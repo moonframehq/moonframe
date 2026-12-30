@@ -19,10 +19,11 @@ use {
         io::{BufRead, BufReader, Read, Write},
         path::{Path, PathBuf},
         sync::{Arc, atomic::AtomicBool},
-        time::Duration,
+        time::{Duration, Instant},
     },
 };
 
+const HOUR: Duration = Duration::from_secs(3600);
 const TELL: &str = include_str!("elsewhere/tell.py");
 /// The most one computer may send, compressed, in bytes.
 const MOST: u64 = 512 << 20;
@@ -49,7 +50,7 @@ pub(crate) struct Elsewhere {
     folder: PathBuf,
     computers: Computers,
     busy: HashSet<String>,
-    failed: HashMap<String, String>,
+    failed: HashMap<String, (Instant, String)>,
 }
 
 /// What copying from one needs, on a thread of its own.
@@ -108,13 +109,14 @@ impl Elsewhere {
             let mut host = json!({ "id": id, "name": name, "state": "new" });
             if let Some(copy) = copies.get(&id) {
                 host["state"] = json!("copied");
+                host["sync"] = json!(self.syncing(&id));
                 for key in ["agents", "at", "chats"] {
                     host[key] = copy[key].clone();
                 }
                 let now = chrono::Utc::now().timestamp_millis();
                 host["age"] = json!(list::age(copy["at"].as_i64().unwrap_or(now), now));
             }
-            if let Some(why) = self.failed.get(&id) {
+            if let Some((_, why)) = self.failed.get(&id) {
                 host["error"] = json!(why);
             }
             if self.busy.contains(&id) {
@@ -177,27 +179,87 @@ impl Elsewhere {
     pub(crate) fn ended(&mut self, id: &str, how: &Result<(), String>) {
         self.busy.remove(id);
         if let Err(why) = how {
-            self.failed.insert(id.to_owned(), why.clone());
+            self.failed
+                .insert(id.to_owned(), (Instant::now(), why.clone()));
         }
+    }
+
+    fn syncing(&self, id: &str) -> bool {
+        place(&self.folder, id).with_extension("sync").is_file()
+    }
+
+    pub(crate) fn sync(&self, id: &str, on: bool) -> Result<(), String> {
+        let _only = only(&self.folder, id)?;
+        let copy = place(&self.folder, id);
+        if !copy.join(ABOUT).is_file() {
+            return Err("Import this computer first.".to_owned());
+        }
+        let marker = copy.with_extension("sync");
+        if on {
+            File::create(marker).map_err(|error| error.to_string())?;
+        } else if marker.exists() {
+            fs::remove_file(marker).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Recompute only at startup, after copy changes and at the next deadline.
+    pub(crate) fn schedule(&self) -> Vec<(String, Duration)> {
+        self.copies()
+            .into_iter()
+            .filter_map(|(id, copy)| {
+                if !self.syncing(&id) || self.busy.contains(&id) {
+                    return None;
+                }
+                let wait = if let Some((at, _)) = self.failed.get(&id) {
+                    HOUR.saturating_sub(at.elapsed())
+                } else {
+                    until_due(&copy)
+                };
+                Some((id, wait))
+            })
+            .collect()
     }
 
     /// Deletes what was copied from the computer `id`.
     pub(crate) fn forget(&mut self, id: &str) -> Result<(), String> {
         let _only = only(&self.folder, id)?;
+        if self.syncing(id) {
+            fs::remove_file(place(&self.folder, id).with_extension("sync"))
+                .map_err(|error| error.to_string())?;
+        }
         self.failed.remove(id);
         clear(&place(&self.folder, id))
     }
 }
 
+fn until_due(copy: &Value) -> Duration {
+    let now = chrono::Utc::now().timestamp_millis();
+    let age = now.saturating_sub(copy["at"].as_i64().unwrap_or(0));
+    HOUR.saturating_sub(Duration::from_millis(u64::try_from(age).unwrap_or(0)))
+}
+
 impl Errand {
     /// Asks the computer, and keeps what it tells. It waits on the network.
-    pub(crate) fn run(&self, stopped: &AtomicBool) -> Result<(), String> {
+    pub(crate) fn run(&self, stopped: &AtomicBool, automatic: bool) -> Result<(), String> {
         let told = |fault: Fault| match fault {
             Fault::Missing => format!("{} has no Python 3, which copying needs.", self.name),
             fault => fault.told(&self.name),
         };
         // Another of the user's apps may copy from it too.
         let _only = only(&self.folder, &self.id)?;
+        // A second app may have updated or forgotten the copy while queued.
+        if automatic {
+            let copy = place(&self.folder, &self.id);
+            if !copy.with_extension("sync").is_file() {
+                return Ok(());
+            }
+            let about = fs::read(copy.join(ABOUT)).map_err(|error| error.to_string())?;
+            let about = serde_json::from_slice(&about).map_err(|error| error.to_string())?;
+            if !until_due(&about).is_zero() {
+                return Ok(());
+            }
+        }
         let machine = self.computers.machine(&self.id).map_err(told)?;
         let kept = |error: std::io::Error| format!("The copy could not be written: {error}");
         let to = place(&self.folder, &self.id);
@@ -294,9 +356,19 @@ fn place(folder: &Path, id: &str) -> PathBuf {
     folder.join(format!("host-{}", key(id)))
 }
 
+struct CopyLock(File);
+
+impl Drop for CopyLock {
+    fn drop(&mut self) {
+        // A concurrent fork can hold a duplicate until exec. Release the
+        // lock before reporting completion even while that child starts.
+        let _ = self.0.unlock();
+    }
+}
+
 /// Held while the copy of the computer `id` changes: the user's apps share it.
 /// It ends with the file, also when the app dies.
-fn only(folder: &Path, id: &str) -> Result<File, String> {
+fn only(folder: &Path, id: &str) -> Result<CopyLock, String> {
     let kept = |error: std::io::Error| format!("The copy could not be changed: {error}");
     private(folder).map_err(kept)?;
     let to = place(folder, id);
@@ -310,6 +382,7 @@ fn only(folder: &Path, id: &str) -> Result<File, String> {
         },
         Err(TryLockError::Error(error)) => return Err(kept(error)),
     }
+    let lock = CopyLock(lock);
     // An app that died between the two moves of a swap left it so.
     let old = to.with_extension(OLD);
     if old.exists() {

@@ -10009,6 +10009,7 @@ dependencies = [
  "moonframe-packages",
  "moonframe-providers",
  "moonframe-reach",
+ "notify",
  "regex",
  "rusqlite",
  "serde",

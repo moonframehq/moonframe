@@ -569,6 +569,25 @@ fn chats_of_another_computer_come_only_when_asked_for() {
     let copied = json!({ "reply": "copied", "ok": true, "hosts": copied });
     ws.send("provider:past", &computers, map(&copied));
     let find = one(&sent(&mut ws), "past", "find");
+    let sync = one(
+        &tell(&mut ws, &computers, json!({ "sync": 1 })),
+        "past",
+        "sync",
+    );
+    assert_eq!(text(&sync, "sync"), "box");
+    assert_eq!(sync.get("on"), Some(&Data::Bool(true)));
+    let synced = hosts(json!({ "state": "copied", "chats": 2, "sync": true }));
+    tell(
+        &mut ws,
+        "provider:past",
+        json!({ "reply": "sync", "ok": true, "hosts": synced }),
+    );
+    let stop = one(
+        &tell(&mut ws, &computers, json!({ "sync": 1 })),
+        "past",
+        "sync",
+    );
+    assert_eq!(stop.get("on"), Some(&Data::Bool(false)));
     let mut rows = rows.as_array().unwrap().clone();
     rows.push(json!({ "app": "opencode", "name": "OpenCode", "session": "u", "repo": "box:/srv/api", "repo_name": "api on Tower", "host": "Tower", "updated": 2 }));
     says(

@@ -149,7 +149,7 @@ local function ask(state: State, view: View): { any }
 	view.own_known, view.own_next, view.own_last = false, nil, 0
 	return {
 		ask_own(state, view),
-		{ to = "provider:past", msg = dated(state, { find = true, words = if searching(view) then view.words else nil, id = `others:{state.seq}` }) },
+		{ to = "provider:past", msg = dated(state, { find = true, watch = true, words = if searching(view) then view.words else nil, id = `others:{state.seq}` }) },
 	}
 end
 
@@ -616,12 +616,13 @@ return component {
 		local view = view_of(state, props)
 		local service = app and app.chat
 		local revision = service and service.history and service.history.revision
+		local past = app and app.past and app.past.revision
 		-- A view can't send: these do, as each is first drawn.
 		local watch = ui.row {
 			height = 0,
 			shrink = false,
 			gap = "none",
-			history_watch { id = `ask-{string.sub((string.gsub(wanted(props), "%W+", "-")), 1, 48)}`, msg = "again" },
+			history_watch { id = `ask-{(past or 0) % 97}-{string.sub((string.gsub(wanted(props), "%W+", "-")), 1, 48)}`, msg = "again" },
 			revision and history_watch { id = `revision-{revision % 97}`, msg = { went_on = revision } },
 		}
 		if view.problem or not view.loaded then

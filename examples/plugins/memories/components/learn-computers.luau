@@ -2,11 +2,12 @@
 -- can be copied here and learned from too. None is reached before its button is
 -- pressed. The `past` provider copies (crates/moonframe-past/src/elsewhere.rs).
 
+local history_watch = use "history-watch"
 local icon_button = use "icon-button"
 
-type Host = { id: string, name: string, state: string, chats: number?, agents: { string }?, age: string?, error: string? }
+type Host = { id: string, name: string, state: string, sync: boolean?, chats: number?, agents: { string }?, age: string?, error: string? }
 
-type State = { hosts: { Host } }
+type State = { hosts: { Host }, problem: string? }
 
 type Props = { hosts: { Host }? }
 
@@ -61,6 +62,12 @@ return component {
 	update = function(state: State, msg: any): (State?, { any }?)
 		if type(msg) ~= "table" then
 			return nil, nil
+		elseif msg.refresh then
+			return nil, { { to = PROVIDER, msg = { hosts = true, id = "hosts" } } }
+		elseif msg.reply == "sync" then
+			state.problem = if msg.ok then nil else msg.error
+			state.hosts = msg.hosts or state.hosts
+			return state, nil
 		elseif msg.reply == "hosts" then
 			state.hosts = msg.hosts or state.hosts
 			return state, nil
@@ -72,9 +79,11 @@ return component {
 			-- Which failed, and why, is said of each.
 			return nil, { { to = PROVIDER, msg = { hosts = true, id = "hosts" } } }
 		end
-		local host = state.hosts[msg.copy or msg.forget]
+		local host = state.hosts[msg.copy or msg.forget or msg.sync]
 		if not host or host.state == "copying" then
 			return nil, nil
+		elseif msg.sync then
+			return nil, { { to = PROVIDER, msg = { sync = host.id, on = not host.sync, id = "sync" } } }
 		elseif msg.forget then
 			return nil, { { to = PROVIDER, msg = { forget = host.id, id = "copied" } } }
 		end
@@ -82,7 +91,7 @@ return component {
 		return state, { { to = PROVIDER, msg = { import = host.id, id = "copied" } } }
 	end,
 
-	build = function(_: Props, state: State): any
+	build = function(props: Props, state: State, app: any): any
 		if #state.hosts == 0 then
 			return ui.row { height = 0, shrink = false }
 		end
@@ -102,6 +111,13 @@ return component {
 					ui.text { host.name, truncate = true },
 					ui.text { said, size = "small", tone = tone, wrap = true },
 				},
+				copied and ui.button {
+					if host.sync then "Stop Sync" else "Sync Hourly",
+					small = true,
+					variant = "outline",
+					disabled = host.state == "copying",
+					msg = { sync = index },
+				},
 				copied and host.state ~= "copying" and icon_button { icon = "trash-2", size = "small", tooltip = "Delete the copy on this computer", msg = { forget = index } },
 				ui.button {
 					if host.state == "copying" then "Copying…" elseif copied then "Update" else "Import",
@@ -115,9 +131,11 @@ return component {
 		return ui.column {
 			shrink = false,
 			gap = "small",
+			not props.hosts and app.past and app.past.copies and history_watch { id = `copies-{app.past.copies % 97}`, msg = { refresh = true } },
+			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
 			ui.text { "Chats on your other computers", size = "small", tone = "muted", weight = "medium" },
 			ui.column { scroll = true, max_height = 170, shrink = false, gap = "small", table.unpack(rows) },
-			ui.text { "Import copies what was said in the last year's chats to this computer. It connects only when you press it, so press Update for newer ones.", size = "small", tone = "muted", wrap = true },
+			ui.text { "Import copies what was said in the last year's chats to this computer. Choose Sync Hourly after importing to keep the copy up to date while Simple is running.", size = "small", tone = "muted", wrap = true },
 		}
 	end,
 }

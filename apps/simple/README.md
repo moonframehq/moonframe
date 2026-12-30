@@ -235,8 +235,10 @@ offers the same sign-in over its message box.
   `~/.ssh/config` names. **Import** copies the last year's chats with the same
   agents from one, only what was said and not what tools answered, to
   `~/.local/state/moonframe/past-elsewhere/`. It only reads there,
-  connects only when you press it, and needs Python 3 on
-  that computer. The chats are then learned from as those here
+  needs Python 3 on that computer, and connects on demand. After importing,
+  choose **Sync Hourly** to refresh that computer’s copy automatically while
+  Simple runs. Overdue copies refresh on launch. **Stop Sync** keeps the
+  last copy, and deleting the copy also stops sync. The chats are then learned from as those here
   are, and show in the window of all your chats; the bin deletes the copy
   ([`learn-computers`](../../examples/plugins/memories/components/learn-computers.luau)).
 - **Choose Myself**, in the same dialog, goes over up to 20 chats of the last
@@ -417,8 +419,9 @@ offers the same sign-in over its message box.
   Ask to "make it comfortable" or "compact" for the other look. The example
   "Find any chat you had" is this window, with your own chats.
 
-  Other apps' chats are read where they are, each time: nothing of them is
-  copied, changed or kept until you carry one on. The component asks for them
+  The list refreshes automatically when an agent saves a local chat or a
+  synced computer’s copy changes. Simple reads local chats in place and
+  keeps a copy only when you carry one on. The component asks for them
   itself and the window's code gets nothing ([Past Chats plugin](../../examples/plugins/past-chats), on by default, and `providers/chat`), but an agent that looks at its
   window sees what you see there.
 - Mail in an account you signed in to (Fastmail) shows in the same list:

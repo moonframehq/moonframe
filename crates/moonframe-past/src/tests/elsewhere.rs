@@ -151,7 +151,7 @@ fn a_newer_copy_takes_the_place_of_the_one_before() {
     app.ask(json!({ "import": "Box" }));
     fs::remove_dir_all(there.path().join(".pi")).unwrap();
     let again = app.ask(json!({ "import": "Box" }));
-    assert_eq!(again["hosts"][0]["chats"], 5);
+    assert_eq!(again["hosts"][0]["chats"], 5, "{again}");
     assert_eq!(app.copies(), 1);
 }
 
@@ -195,6 +195,7 @@ fn a_window_an_agent_wrote_reaches_no_computer() {
     for message in [
         json!({ "import": "Box" }),
         json!({ "hosts": true }),
+        json!({ "sync": "Box", "on": true }),
         json!({ "forget": "Box" }),
     ] {
         for from in ["window-1/chats-window", "window-1"] {
@@ -281,6 +282,7 @@ fn two_apps_do_not_copy_from_one_computer_at_once() {
         assert_eq!(refused["ok"], false);
         assert!(refused["error"].as_str().unwrap().contains("being copied"));
     }
+    other.unlock().unwrap();
     drop(other);
     assert_eq!(app.ask(json!({ "find": true }))["total"], 6);
 
@@ -380,4 +382,64 @@ fn what_another_app_copied_is_found_at_once() {
     )
     .unwrap();
     assert_eq!(mine.ask(json!({ "find": true }))["total"], 6);
+}
+
+#[test]
+fn hourly_sync_catches_up_on_restart_and_can_be_stopped() {
+    let there = home();
+    let mut app = app(there.path());
+    let enable = json!({ "sync": "Box", "on": true });
+    assert_eq!(app.ask(enable.clone())["ok"], false);
+    app.ask(json!({ "import": "Box" }));
+    let enabled = app.ask(enable.clone());
+    assert_eq!(enabled["hosts"][0]["sync"], true, "{enabled}");
+    let about = app.home.path().join("copies/host-_42ox/about.json");
+    let mut metadata: Value = serde_json::from_slice(&fs::read(&about).unwrap()).unwrap();
+    metadata["at"] = json!(0);
+    fs::write(&about, metadata.to_string()).unwrap();
+    let line = json!({ "type": "user", "cwd": PROJECT, "message": { "content": "A later chat" } });
+    write(
+        there.path(),
+        ".claude/projects/-srv-shop/later.jsonl",
+        &format!("{line}\n"),
+        1,
+    );
+    app.past = Past::default();
+    app.past.home = Some(app.home.path().to_owned());
+    app.past.start(&app.host).unwrap();
+    let started = Instant::now();
+    loop {
+        let hosts = app.ask(json!({ "hosts": true }));
+        if hosts["hosts"][0]["state"] != "copying" {
+            assert_eq!(hosts["hosts"][0]["chats"], 7, "{hosts}");
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+    assert_eq!(app.copies(), 1);
+    let stopped = app.ask(json!({ "sync": "Box", "on": false }));
+    assert_eq!(stopped["hosts"][0]["sync"], false);
+    assert_eq!(app.copies(), 1);
+    app.ask(enable);
+    app.ask(json!({ "forget": "Box" }));
+    assert!(!app.home.path().join("copies/host-_42ox.sync").exists());
+}
+
+#[test]
+fn a_new_local_chat_wakes_the_watching_list() {
+    let mut app = App::new(&["false"]);
+    let dir = app.home.path().join(".claude/projects/-srv-shop");
+    app.ask(json!({ "find": true, "watch": true }));
+    fs::create_dir_all(&dir).unwrap();
+    let line = json!({ "type": "user", "cwd": PROJECT, "message": { "content": "A later chat" } });
+    fs::write(dir.join("new.jsonl"), format!("{line}\n")).unwrap();
+    let started = Instant::now();
+    while !app.seen.lock().unwrap().iter().any(
+        |event| matches!(event, Event::Published { data, .. } if data.get("revision").is_some()),
+    ) {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(10));
+    }
+    let found = app.ask(json!({ "find": true }));
+    assert_eq!(found["rows"][0]["session"], "new");
 }
