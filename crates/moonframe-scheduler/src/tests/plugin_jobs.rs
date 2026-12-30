@@ -637,3 +637,37 @@ fn agents_have_no_part_in_them_and_their_schedules_lose_nothing() -> Result<()> 
     }
     Ok(())
 }
+
+/// Two copies of the app may run on one profile, and the second to open must
+/// not take what the first is doing for given up.
+#[test]
+fn a_copy_that_opens_leaves_the_runs_of_one_still_there_alone() -> Result<()> {
+    let db = memory()?;
+    let opens = |app: u32| {
+        let roster = json!({"plugins":["weather"],"reopen":true,"app":app});
+        ask(&db, NOW + 61, "jobs_roster", &roster)
+    };
+    let me = std::process::id();
+    let mut other = std::process::Command::new("sleep").arg("60").spawn()?;
+    opens(other.id())?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 60))?;
+    let run = ask(&db, NOW + 60, "jobs_take", &json!({"app":other.id()}))?["runs"][0].take();
+    assert_eq!(run["attempt"], 1);
+
+    // It is doing that run: it neither comes again nor ends for it.
+    opens(me)?;
+    assert!(taken(&db, NOW + 61)?.is_empty());
+    let running = &ask(&db, NOW + 61, "jobs_list", &json!({}))?["jobs"][0]["runs"][0];
+    assert_eq!(running["state"], "running");
+
+    // It quit: whoever opens next goes on with it.
+    other.kill()?;
+    other.wait()?;
+    opens(me)?;
+    let again = ask(&db, NOW + 61, "jobs_take", &json!({"app":me}))?["runs"][0].take();
+    assert_eq!((&again["run"], &again["attempt"]), (&run["run"], &json!(2)));
+    // As does one that has the number of the one that had it.
+    opens(me)?;
+    assert_eq!(taken(&db, NOW + 61)?[0]["attempt"], 3);
+    Ok(())
+}

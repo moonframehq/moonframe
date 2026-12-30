@@ -14,6 +14,7 @@ use {
         audio::Audio,
         capture::{Heard, Listener},
         engine::Engine,
+        local::Models,
         voice::{SpeechChunks, Wav},
     },
     moonframe_providers::Origin,
@@ -118,6 +119,19 @@ pub(super) struct Session {
 }
 
 impl Session {
+    /// Whether it hears or reads with the files `models`.
+    pub(super) fn uses(&self, models: &Arc<Models>) -> bool {
+        #[cfg(feature = "recognizers")]
+        let hears = self.engine.local().map(|local| local.files());
+        #[cfg(not(feature = "recognizers"))]
+        let hears: Option<Arc<Models>> = None;
+        let reads = self.reader.as_ref().and_then(|it| it.speaker.files());
+        [hears, reads]
+            .iter()
+            .flatten()
+            .any(|used| Arc::ptr_eq(used, models))
+    }
+
     pub(super) fn new(
         (owner, origin): (String, Origin),
         engine: Engine,

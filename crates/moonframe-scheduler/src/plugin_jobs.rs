@@ -112,6 +112,15 @@ fn name(a: &V) -> Result<&str> {
     Ok(name)
 }
 
+/// Whether a process of this number runs, whoever's it is.
+fn runs(process: i64) -> bool {
+    let process = i32::try_from(process).ok();
+    let process = process.and_then(rustix::process::Pid::from_raw);
+    process.is_some_and(|process| {
+        rustix::process::test_kill_process(process) != Err(rustix::io::Errno::SRCH)
+    })
+}
+
 /// The first time of a plan that is new. One that is over is refused.
 fn first(trigger: &Trigger, now: i64) -> Result<i64> {
     if let Trigger::At { at } = trigger {
@@ -128,7 +137,7 @@ impl Store<'_> {
             "jobs_roster" => self.roster(a)?,
             "jobs_schedule" => self.schedule(a)?,
             "jobs_cancel" => self.cancel(a)?,
-            "jobs_take" => self.take()?,
+            "jobs_take" => self.take(a)?,
             "jobs_end" => self.end(a)?,
             "jobs_control" => self.control(a)?,
             "jobs_list" => self.plugin_jobs_listed()?,
@@ -141,8 +150,9 @@ impl Store<'_> {
 
     /// The packages that may have jobs now. The others' stop, and are dropped
     /// if they stay away, but for what the user paused or deleted: the plugin
-    /// may be back, and their word is kept. `reopen`: the app started again, so what it was
-    /// doing is not being done.
+    /// may be back, and their word is kept. `reopen`: the process `app` just
+    /// began, so what one before it was doing is not being done. Another copy
+    /// of the app may still run, and its runs go on.
     fn roster(&self, a: &V) -> Result<V> {
         ensure!(a["plugins"].is_array(), "invalid");
         let plugins = a["plugins"].to_string();
@@ -162,19 +172,36 @@ impl Store<'_> {
             params![self.scope, self.now - RETAIN],
         )?;
         if a["reopen"] == true {
+            let gone = self.left_behind(a["app"].as_i64())?;
             let last = "state='failed',at=NULL,error='The app quit before it ended.'";
             for (which, end) in [("<", "state='waiting',at=?2"), (">=", last)] {
                 self.db.execute(
                     &format!(
                         "UPDATE plugin_runs SET {end},updated=?2 WHERE state='running'
                          AND attempt{which}?3
-                         AND job IN (SELECT seq FROM plugin_jobs WHERE scope=?1)"
+                         AND job IN (SELECT seq FROM plugin_jobs WHERE scope=?1)
+                         AND (app IS NULL OR app IN (SELECT value FROM json_each(?4)))"
                     ),
-                    params![self.scope, self.now, ATTEMPTS as i64],
+                    params![self.scope, self.now, ATTEMPTS as i64, gone],
                 )?;
             }
         }
         Ok(json!({}))
+    }
+
+    /// The processes runs were handed to that do not do them, as JSON: they are
+    /// gone, or had the number `app` has now. Where another program got the
+    /// number of one that quit, the run is over when its time is.
+    fn left_behind(&self, app: Option<i64>) -> Result<String> {
+        let mut q = self.db.prepare_cached(
+            "SELECT DISTINCT r.app FROM plugin_runs r JOIN plugin_jobs j ON j.seq=r.job
+             WHERE j.scope=? AND r.state='running' AND r.app IS NOT NULL",
+        )?;
+        let mut gone = q
+            .query_map([self.scope], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        gone.retain(|process| Some(*process) == app || !runs(*process));
+        Ok(json!(gone).to_string())
     }
 
     /// Drops the jobs `which` names, with their runs.
@@ -363,10 +390,11 @@ impl Store<'_> {
         Ok(json!({"changed":true}))
     }
 
-    /// Every run to do now, each counted as begun.
-    fn take(&self) -> Result<V> {
+    /// Every run to do now, each counted as begun by the process `app`.
+    fn take(&self, a: &V) -> Result<V> {
+        let app = a["app"].as_i64();
         self.time_out()?;
-        let mut runs = self.again()?;
+        let mut runs = self.again(app)?;
         let mut q = self.db.prepare_cached(&format!(
             "SELECT {JOB} FROM plugin_jobs j WHERE {RUNS} AND state='active' AND next<=?2
              AND NOT EXISTS (SELECT 1 FROM plugin_runs r WHERE r.job=j.seq AND r.at IS NOT NULL)
@@ -377,7 +405,7 @@ impl Store<'_> {
             .query_map(params![self.scope, self.now, room as i64], job)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for row in due {
-            if let Some(run) = self.begin(Job::read(row)?)? {
+            if let Some(run) = self.begin(Job::read(row)?, app)? {
                 runs.push(run);
             }
         }
@@ -406,7 +434,7 @@ impl Store<'_> {
     }
 
     /// Begins the runs whose next attempt is due.
-    fn again(&self) -> Result<Vec<i64>> {
+    fn again(&self, app: Option<i64>) -> Result<Vec<i64>> {
         let mut q = self.db.prepare_cached(&format!(
             "SELECT r.seq FROM plugin_runs r JOIN plugin_jobs j ON j.seq=r.job
              WHERE {RUNS} AND r.state='waiting' AND r.at<=?2 ORDER BY r.at,r.seq LIMIT ?3"
@@ -418,16 +446,16 @@ impl Store<'_> {
             .collect::<rusqlite::Result<Vec<i64>>>()?;
         for run in &runs {
             self.db.execute(
-                "UPDATE plugin_runs SET state='running',attempt=attempt+1,at=?2,updated=?3
-                 WHERE seq=?1",
-                params![run, self.now + RUN_SECONDS, self.now],
+                "UPDATE plugin_runs SET state='running',attempt=attempt+1,at=?2,updated=?3,
+                 app=?4 WHERE seq=?1",
+                params![run, self.now + RUN_SECONDS, self.now, app],
             )?;
         }
         Ok(runs)
     }
 
     /// Begins the newest run `job` missed, or skips it as its plan says.
-    fn begin(&self, mut job: Job) -> Result<Option<i64>> {
+    fn begin(&self, mut job: Job, app: Option<i64>) -> Result<Option<i64>> {
         let trigger = clock::trigger(&job.plan)?;
         let now = UnixMillis::from_secs(self.now);
         let mut timing = Timing {
@@ -457,9 +485,9 @@ impl Store<'_> {
             return Ok(None);
         };
         self.db.execute(
-            "INSERT INTO plugin_runs(run,job,state,due,attempt,at,updated)
-             VALUES(?,?,'running',?,1,?,?)",
-            params![id(), job.seq, due, self.now + RUN_SECONDS, self.now],
+            "INSERT INTO plugin_runs(run,job,state,due,attempt,at,updated,app)
+             VALUES(?,?,'running',?,1,?,?,?)",
+            params![id(), job.seq, due, self.now + RUN_SECONDS, self.now, app],
         )?;
         let run = self.db.last_insert_rowid();
         // Here, as every run passes, however those before it ended.

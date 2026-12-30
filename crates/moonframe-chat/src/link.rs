@@ -244,6 +244,7 @@ pub(crate) fn session(
             } => {
                 #[cfg(unix)]
                 state.scheduler.observe(id, &message);
+                state.sharing.acknowledge(id, command, rejected.is_none());
                 if let Some(pending) = state.pending.remove(&command) {
                     let answer = match rejected {
                         Some(why) => json!({

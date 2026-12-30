@@ -12,13 +12,20 @@ const SHOWN: &str = "schedules#shown";
 
 fn simple(user: &Path) -> Workspace {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let page = root.join("examples/plugins/schedules");
+    // As the app lays a plugin it ships, once the user turned it on.
+    with_page(user, &page, |roots| roots.trusting(&page))
+}
+
+fn with_page(user: &Path, page: &Path, laid: impl FnOnce(Roots) -> Roots) -> Workspace {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
         path: root.join("apps/simple"),
         keep: Vec::new(),
     };
-    let packages = [root.join("examples/projects")];
+    let packages = [root.join("examples/projects"), page.to_owned()];
     let roots = Roots::profile(root.join("app"), packages, Some(app), None, user.to_owned());
-    let mut ws = Workspace::open(roots, false);
+    let mut ws = Workspace::open(laid(roots), false);
     // The page has no schedules on Windows, where these run too.
     ws.set_window(crate::WindowState {
         platform: crate::Platform::Macos,
@@ -117,6 +124,33 @@ fn only_the_page_on_screen_asks_for_the_jobs() {
     let part = jobs_part(&mut ws).unwrap();
     ws.send(SHELL, SHELL, data(json!({ "activity": false })));
     assert!(ws.slot(&part).is_none(), "{part} is still there");
+}
+
+/// The same page, installed by the user rather than shipped, is a plugin as
+/// any other: it neither sees nor manages the jobs of the others.
+#[test]
+fn an_installed_page_of_that_name_does_not_manage_the_jobs() {
+    let user = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let page = root.join("examples/plugins/schedules");
+    let mut ws = with_page(user.path(), &page, |roots| roots);
+    assert_eq!(jobs_part(&mut ws), None);
+
+    let jobs = crate::Grants {
+        jobs: true,
+        ..Default::default()
+    };
+    let mut ws = with_page(user.path(), &page, |roots| roots.granting(&page, jobs));
+    ws.take_outbox();
+    ws.send(SHELL, SHELL, data(json!({ "activity": PAGE })));
+    let asked = plugin_packages::sent(&mut ws, "jobs");
+    assert!(!asked.is_empty());
+    for asked in asked {
+        assert!(
+            asked.get("app").is_none() && asked.get("by").is_some(),
+            "{asked:?}"
+        );
+    }
 }
 
 #[test]

@@ -21,6 +21,7 @@ chrono.workspace           = true
 jsonschema                 = { default-features = false, version = "0.45" }
 moonkit-schedule.workspace = true
 rusqlite.workspace         = true
+rustix                     = { features = ["process"], workspace = true }
 serde.workspace            = true
 serde_json.workspace       = true
 sha2.workspace             = true

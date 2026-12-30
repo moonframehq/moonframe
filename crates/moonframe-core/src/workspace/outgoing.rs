@@ -1,4 +1,5 @@
-//! What the modules sent out of the workspace, for the app to take.
+//! What mods sent to providers and asked of the app, for the host to take.
+
 use super::*;
 
 impl Workspace {
@@ -13,6 +14,14 @@ impl Workspace {
     pub fn take_outbox(&mut self) -> Vec<(String, String, Data)> {
         causal::drained(&self.trace);
         std::mem::take(&mut self.outbox)
+    }
+
+    /// Makes `problem` the module `name`'s update error: what it asked of
+    /// the app could not be done.
+    pub fn refuse(&mut self, name: &str, problem: Error) {
+        if let Some(slot) = self.slot_mut(name) {
+            slot.update_error = Some(problem);
+        }
     }
 
     /// Whether mods sent providers, or asked the app, something not taken

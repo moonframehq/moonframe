@@ -745,6 +745,10 @@ impl Module {
         self.definition.menus.as_ref().map_or(&[], |menus| &menus.0)
     }
 
+    pub(crate) fn menus_mut(&mut self) -> Option<&mut [AppMenu]> {
+        self.definition.menus.as_mut().map(|menus| &mut menus.0[..])
+    }
+
     /// The keys it takes anywhere in the window.
     pub(crate) fn keys(&self) -> &Keys {
         &self.definition.keys

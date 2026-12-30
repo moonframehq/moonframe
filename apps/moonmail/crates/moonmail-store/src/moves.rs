@@ -185,6 +185,7 @@ impl Archive {
             };
             let Some(destination) = destination else {
                 crate::gmail::queue_label(&transaction, id, "\\Inbox", false)?;
+                crate::reply_zero::recompute_message_on(&transaction, "", id)?;
                 count += 1;
                 continue;
             };
@@ -267,10 +268,21 @@ impl Archive {
     }
 
     pub fn fail_queued_move(&self, id: i64, detail: &str) -> Result<()> {
-        self.connection.execute(
-            "UPDATE move_operations SET state='failed',detail=?2,finished=unixepoch() WHERE id=?1 AND state='queued'",
-            params![id, detail],
-        )?;
+        let message: Option<i64> = self
+            .connection
+            .query_row(
+                "UPDATE move_operations SET state='failed',detail=?2,finished=unixepoch() WHERE id=?1 AND state='queued' RETURNING message_id",
+                params![id, detail],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(message) = message {
+            crate::reply_zero::recompute_message_on(
+                &self.connection,
+                "",
+                MessageId(message as u64),
+            )?;
+        }
         Ok(())
     }
 
@@ -319,15 +331,23 @@ impl Archive {
                 "UPDATE move_operations SET state=?2,detail=detail || ?3,finished=unixepoch() WHERE id=?1 AND state='running'",
                 params![id, state, detail],
             )?;
+            crate::reply_zero::recompute_message_on(&transaction, "", MessageId(message as u64))?;
         }
         transaction.commit()?;
         Ok(())
     }
 
     pub fn cancel_move(&self, id: i64) -> Result<()> {
-        if self.connection.execute("UPDATE move_operations SET state='cancelled',detail='Cancelled before dispatch',finished=unixepoch() WHERE id=?1 AND state IN ('queued','failed')", [id])? == 0 {
-            return Err(Error::Invalid("Only queued or failed moves can be cancelled"));
-        }
+        let message: i64 = self
+            .connection
+            .query_row(
+                "UPDATE move_operations SET state='cancelled',detail='Cancelled before dispatch',finished=unixepoch() WHERE id=?1 AND state IN ('queued','failed') RETURNING message_id",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Error::Invalid("Only queued or failed moves can be cancelled"))?;
+        crate::reply_zero::recompute_message_on(&self.connection, "", MessageId(message as u64))?;
         Ok(())
     }
 
@@ -414,6 +434,7 @@ impl Archive {
                 "UPDATE move_operations SET state=?2,detail=?3,finished=unixepoch() WHERE id=?1 AND state='queued'",
                 params![id, state, detail],
             )?;
+            crate::reply_zero::recompute_message_on(&transaction, "", MessageId(message as u64))?;
         }
         transaction.commit()?;
         Ok(())
@@ -630,6 +651,7 @@ pub(crate) fn transfer_one_detailed(
         }
         (None, present)
     };
+    crate::reply_zero::recompute_message_on(transaction, account, id)?;
     Ok(Some(MoveRecord {
         message_id: id,
         operation_id,

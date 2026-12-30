@@ -371,12 +371,14 @@ const GATE_KEYS: &[&str] = &[
     "files",
     "folders",
     "keepers",
+    "launchers",
     "managers",
     "openers",
     "owners",
     "readers",
     "recorders",
     "runners",
+    "scheduler",
     "starters",
     "talkers",
     "within",
@@ -412,6 +414,14 @@ fn mounted(app: &Path) -> BTreeSet<String> {
             continue;
         };
         let settings = manifest.get("settings").and_then(toml::Value::as_table);
+        // Chat names its guarded scheduler page with a single string.
+        // Protect the name even when the app's Schedules plugin is off.
+        if let Some(page) = settings
+            .and_then(|s| s.get("scheduler"))
+            .and_then(toml::Value::as_str)
+        {
+            found.insert(page.to_owned());
+        }
         let names: Vec<&str> = GATE_KEYS
             .iter()
             .filter_map(|key| settings?.get(*key)?.as_array())
@@ -486,7 +496,7 @@ const GATED: &[(&str, &str, &[&str])] = &[
     ),
     (
         "location",
-        include_str!("../../../apps/simple/providers/location/provider.toml"),
+        include_str!("../../../examples/plugins/location/providers/location/provider.toml"),
         &["components"],
     ),
     (
@@ -594,6 +604,7 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
                 .filter_map(|name| name.as_str().map(str::to_owned))
                 .collect(),
             toml::Value::Table(table) => table.keys().cloned().collect(),
+            toml::Value::String(name) if key == "scheduler" => vec![name],
             _ => Vec::new(),
         })
         // An instance the shell mounts (`agents#shown`) is the mod before it.

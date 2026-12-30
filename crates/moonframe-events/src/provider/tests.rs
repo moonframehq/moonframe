@@ -82,6 +82,20 @@ fn it_tells_followers_and_who_watches_and_shares_no_payload() {
     assert_eq!(told.unwrap().by, "weather");
 }
 
+/// Two copies of the app may run on one profile.
+#[test]
+fn a_follower_hears_what_another_copy_of_the_app_publishes() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (Rig::new(folder.path()), Rig::new(folder.path()));
+    one.say("dash", json!({ "follow": "weather/reading", "id": 1 }));
+    one.hear("dash");
+    for seq in 1..4 {
+        two.say("weather", json!({ "publish": "reading" }));
+        assert_eq!(one.hear("dash")["event"]["seq"], seq);
+        one.say("dash", json!({ "ack": "weather/reading", "seq": seq }));
+    }
+}
+
 #[test]
 fn a_provider_that_replaces_it_goes_on_with_its_followers() {
     let folder = tempfile::tempdir().unwrap();

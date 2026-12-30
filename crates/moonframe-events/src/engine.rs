@@ -55,6 +55,8 @@ pub(crate) struct Engine {
     settled: BTreeMap<String, String>,
     live: Vec<Live>,
     rates: BTreeMap<String, Allowance>,
+    /// Something was published since [`Self::take_news`].
+    news: bool,
 }
 
 impl Engine {
@@ -68,11 +70,31 @@ impl Engine {
             settled: BTreeMap::new(),
             live,
             rates: BTreeMap::new(),
+            news: false,
         }
     }
 
     pub(crate) fn into_live(self) -> Vec<Live> {
         self.live
+    }
+
+    /// Whether something was published since this was last asked, which other
+    /// copies of the app are to hear of.
+    pub(crate) fn take_news(&mut self) -> bool {
+        std::mem::take(&mut self.news)
+    }
+
+    /// Whether a follower runs here, for whom another copy may publish.
+    pub(crate) fn has_followers(&self) -> bool {
+        !self.live.is_empty()
+    }
+
+    /// Another copy of the app may have published: looks for each follower
+    /// that waits for news.
+    pub(crate) fn look_again(&mut self) {
+        for one in &mut self.live {
+            one.look.get_or_insert(0);
+        }
     }
 
     /// Does what the mod `from` asks, or notes what the app says (`from` is
@@ -192,6 +214,7 @@ impl Engine {
             for one in (self.live.iter_mut()).filter(|one| one.stream == event.stream) {
                 one.look.get_or_insert(0);
             }
+            self.news = true;
             event.seq = published.seq;
             announce(&event);
         }

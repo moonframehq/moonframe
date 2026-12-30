@@ -127,7 +127,7 @@ plugin `jobs`. The two never cross:
   the provider which plugin asks, by its package. A message can't say so itself.
 - A run is told only to a mod that is still that package's, so another plugin of
   the same name, or a mod in the user's folder, does not get it.
-- Schedules shows every job that may still run: at most 200 for all plugins
+- Schedules, a plugin Simple ships and has on, shows every job that may still run: at most 200 for all plugins
   together and 50 for one, with those over in the room that is left. When all 200
   are taken, those of a plugin that is off or gone make room for a new one.
 - A job the user deleted stays refused until they allow it again there. It is
@@ -143,7 +143,13 @@ jobs while the app is closed. `jobs_roster` tells it which plugins may have jobs
 The jobs of any other stop, and are deleted after 30 days, except those the user
 paused or deleted: a plugin that comes back later does not undo that.
 
-The service is always in the app's own state folder. No provider setting moves it.
+The service is always in the app's own state folder. No provider setting moves
+it, and two apps never share one.
+
+Two copies of an app may run on one profile. Each run says which process has it,
+so a copy that opens takes up only the runs of one that is gone. Each tells the
+others as it changes the jobs (a file in `<profile>.jobs-bell`, beside the
+service), so whichever is left does what comes due. None looks on a timer.
 
 An app that was updated replaces a service of an older version that doesn't
 know these operations. What it kept is on disk.

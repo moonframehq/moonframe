@@ -6,13 +6,15 @@ use {
         file,
         store::Store,
     },
+    moonframe_bell::Bell,
     moonframe_core::Data,
     moonframe_providers::{Handle, Native, Origin, from_json, to_json},
     serde_json::{Value, json},
     std::{
         path::{Path, PathBuf},
         sync::{
-            Mutex, PoisonError,
+            Arc, Mutex, PoisonError,
+            atomic::{AtomicBool, Ordering},
             mpsc::{self, RecvTimeoutError},
         },
         thread::{self, JoinHandle},
@@ -31,6 +33,8 @@ static LEFT: Mutex<Vec<(PathBuf, Vec<Live>)>> = Mutex::new(Vec::new());
 enum Job {
     /// From whom, of which package, in which window, and what.
     Heard(String, Option<String>, Origin, Value),
+    /// Another copy of the app published something.
+    Others,
     Quit,
 }
 
@@ -56,9 +60,10 @@ impl Events {
         let engine = Engine::new(store, take(&self.file));
         let (jobs, inbox) = mpsc::channel();
         let (host, file) = (host.clone(), self.file.clone());
+        let others = Others::new(&file, jobs.clone());
         let thread = thread::Builder::new()
             .name("events".to_owned())
-            .spawn(move || run(&host, engine, &inbox, file))
+            .spawn(move || run(&host, engine, &inbox, file, others))
             .map_err(|error| format!("cannot keep the events: {error}"))?;
         self.jobs = Some(jobs);
         self.thread = Some(thread);
@@ -130,9 +135,56 @@ impl Native for Events {
     }
 }
 
+/// The other running copies of the app on the same file. They tell each other
+/// as they publish, and so none has to look.
+struct Others {
+    bell: Bell,
+    jobs: mpsc::Sender<Job>,
+    /// Told, and not looked at yet: many rings are one look.
+    told: Arc<AtomicBool>,
+    listening: bool,
+}
+
+impl Others {
+    fn new(file: &Path, jobs: mpsc::Sender<Job>) -> Self {
+        Self {
+            bell: Bell::new(file.with_extension("bell")),
+            jobs,
+            told: Arc::default(),
+            listening: false,
+        }
+    }
+
+    /// Passes on what `engine` published, and listens once it has a follower.
+    fn meet(&mut self, engine: &mut Engine) {
+        if engine.take_news() {
+            self.bell.ring();
+        }
+        if self.listening || !engine.has_followers() {
+            return;
+        }
+        self.listening = true;
+        let (jobs, told) = (self.jobs.clone(), Arc::clone(&self.told));
+        self.bell.listen(move || {
+            if !told.swap(true, Ordering::AcqRel) {
+                let _ = jobs.send(Job::Others);
+            }
+        });
+        // What came between its first look and this.
+        engine.look_again();
+    }
+}
+
 /// Sleeps until a message comes or an event is due again.
-fn run(host: &Handle, mut engine: Engine, inbox: &mpsc::Receiver<Job>, file: PathBuf) {
+fn run(
+    host: &Handle,
+    mut engine: Engine,
+    inbox: &mpsc::Receiver<Job>,
+    file: PathBuf,
+    mut others: Others,
+) {
     loop {
+        others.meet(&mut engine);
         let (news, next) = engine.due(now());
         for out in news {
             tell(host, out);
@@ -151,6 +203,10 @@ fn run(host: &Handle, mut engine: Engine, inbox: &mpsc::Receiver<Job>, file: Pat
                 {
                     tell(host, answer);
                 }
+            },
+            Ok(Job::Others) => {
+                others.told.store(false, Ordering::Release);
+                engine.look_again();
             },
             Err(RecvTimeoutError::Timeout) => {},
             Ok(Job::Quit) | Err(RecvTimeoutError::Disconnected) => break,

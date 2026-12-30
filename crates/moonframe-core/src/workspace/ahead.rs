@@ -188,6 +188,7 @@ impl Workspace {
                 }
                 let read = Library::read(files)
                     .with_features(&capabilities)
+                    .with_bundled_components(&roots)
                     .with_words(words);
                 library = Some(read.snapshot());
                 if demos {

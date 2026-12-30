@@ -18,6 +18,7 @@ fn element(block: Option<Blocking>, blocking: bool) -> Browser {
         look: Look::default(),
         id: "reader".to_owned(),
         url: Some("https://news.example/".to_owned()),
+        resume_url: None,
         zoom: 1.0,
         navigate: None,
         loading: None,

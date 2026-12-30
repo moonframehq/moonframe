@@ -4,13 +4,17 @@
 use {
     super::plan,
     crate::scheduler::Home,
+    moonframe_bell::Bell,
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, Origin, owner, to_json},
     serde_json::{Value, json},
     std::{
         collections::{BTreeMap, BTreeSet},
         path::PathBuf,
-        sync::{Mutex, PoisonError},
+        sync::{
+            Arc, Mutex, PoisonError,
+            atomic::{AtomicBool, Ordering},
+        },
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     },
 };
@@ -51,6 +55,10 @@ pub(super) struct Jobs {
     /// Where the chats are kept, which tells one app's jobs from another's.
     pub(super) store: Option<PathBuf>,
     pub(super) known: Known,
+    /// The other running copies of the app, which share its jobs.
+    others: Option<Bell>,
+    /// One of them changed something since this last asked.
+    news: Arc<AtomicBool>,
 }
 
 /// What the app and its mods said, which they do not say again when the app
@@ -104,19 +112,18 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// Where the chat provider keeps its records, beside which the service is. No
 /// setting moves it: a package may bring a provider of this name with settings
-/// of its own, and must not choose which service the app trusts.
-fn store() -> Option<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(moonframe_providers::program::home()?.join(".local/state")))?;
+/// of its own, and must not choose which service the app trusts. Each app has a
+/// folder of its own, as the plugins of one are not those of another.
+fn store() -> PathBuf {
     let profile = moonframe_providers::profile().unwrap_or("default");
-    Some(state.join("moonframe/chat").join(format!("{profile}.json")))
+    let state = moonframe_packages::paths::state_dir();
+    state.join("chat").join(format!("{profile}.json"))
 }
 
 impl Native for Jobs {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.managers = Mods::from_settings(host.settings(), "managers");
-        self.store = self.store.take().or_else(store);
+        self.store = self.store.take().or_else(|| Some(store()));
         if self.service.is_none() {
             let home = self.store.as_deref().and_then(Home::new);
             self.service = home.map(|home| Box::new(home) as _);
@@ -124,6 +131,7 @@ impl Native for Jobs {
         if let Some(store) = &self.store {
             let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
             self.known = left.remove(store).unwrap_or_default();
+            self.others = Some(Bell::new(store.with_extension("jobs-bell")));
         }
         // Nothing of the jobs, as every mod reads `app`.
         host.publish_json(&json!({ "available": self.service.is_some() }));
@@ -180,6 +188,9 @@ impl Jobs {
             return;
         };
         self.known.windows.insert(window);
+        if !plugins.is_empty() {
+            self.listen(host);
+        }
         let names = plugins.iter().filter_map(Value::as_str);
         let allowed: BTreeSet<String> = names.map(str::to_owned).collect();
         if self.known.told && allowed == self.known.allowed {
@@ -196,12 +207,54 @@ impl Jobs {
         }
     }
 
+    /// Wakes for what other copies of the app do: a job one of them asked for
+    /// may come due when only this one is left.
+    fn listen(&mut self, host: &Handle) {
+        let (host, news) = (host.clone(), Arc::clone(&self.news));
+        if let Some(others) = &mut self.others {
+            others.listen(move || {
+                if !news.swap(true, Ordering::AcqRel) {
+                    host.wake();
+                }
+            });
+        }
+    }
+
+    /// Asks when the next run is, after another copy of the app changed that.
+    fn catch_up(&mut self, host: &Handle) {
+        if !self.news.swap(false, Ordering::AcqRel)
+            || self.known.windows.is_empty()
+            || !self.service.as_ref().is_some_and(|service| service.used())
+        {
+            return;
+        }
+        self.known.told = false;
+        // Told as soon as the service may be asked again.
+        if self.known.hold.is_some() {
+            return;
+        }
+        match self.tell() {
+            Ok(()) => self.show(host),
+            Err(problem) => self.failed(&problem),
+        }
+    }
+
+    /// Tells the other copies of the app that the jobs changed.
+    fn ring(&mut self) {
+        if let Some(others) = &mut self.others {
+            others.ring();
+        }
+    }
+
     /// Tells the service who may have jobs, before anything else it is asked.
     fn tell(&mut self) -> Result<(), String> {
         if self.known.told {
             return Ok(());
         }
-        let args = json!({ "plugins": self.known.allowed, "reopen": !self.known.opened });
+        let args = json!({
+            "plugins": self.known.allowed, "reopen": !self.known.opened,
+            "app": std::process::id(),
+        });
         let service = self.service.as_mut().ok_or("there is no service")?;
         let reply = service.ask("jobs_roster", &args)?;
         (self.known.told, self.known.opened) = (true, true);
@@ -244,6 +297,7 @@ impl Jobs {
         }
         crate::send(host, from, &answer);
         if answer["ok"] == true {
+            self.ring();
             self.show(host);
         }
     }
@@ -331,6 +385,9 @@ impl Jobs {
             };
             args["action"] = json!(action);
             let refused = self.ask("jobs_control", &args).err();
+            if refused.is_none() {
+                self.ring();
+            }
             let refused = refused.map(|problem| plan::refusal(&problem, action));
             self.show_with(host, refused);
         }
@@ -410,6 +467,7 @@ impl Jobs {
     /// copy that asked for it, else the mod itself in the app's first. The app
     /// sees that it is still that plugin's.
     fn give(&mut self, host: &Handle) {
+        self.catch_up(host);
         if self.waits(host) {
             return;
         }
@@ -417,7 +475,7 @@ impl Jobs {
         let Some(first) = self.known.windows.first().copied().filter(|_| due) else {
             return;
         };
-        let mut reply = match self.ask("jobs_take", &json!({})) {
+        let mut reply = match self.ask("jobs_take", &json!({ "app": std::process::id() })) {
             Ok(reply) => reply,
             Err(problem) => {
                 self.failed(&problem);
@@ -442,6 +500,7 @@ impl Jobs {
             crate::send_to(host, window, to, &plan::telling(plugin, &run));
         }
         if !runs.is_empty() {
+            self.ring();
             self.show(host);
         }
     }

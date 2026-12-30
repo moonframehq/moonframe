@@ -121,17 +121,6 @@ impl Layer {
             grants: self.plugin?,
         })
     }
-
-    fn as_job_plugin(&self) -> Option<Plugin<'_>> {
-        if self.role != Role::Package {
-            return None;
-        }
-        Some(Plugin {
-            folder: &self.path,
-            name: self.path.file_name()?.to_str()?,
-            grants: self.plugin.unwrap_or_default(),
-        })
-    }
 }
 
 /// Which of the app's components a package brings its own in place of. A
@@ -548,10 +537,10 @@ impl Roots {
             .any(|layer| disk::is_file(&layer.path.join(&manifest)))
     }
 
-    /// The package `source` is in, if it is in one. Its grants say whether it
-    /// may have jobs: one never asked about, as a part of the app, has none.
+    /// The installed package `source` is in, if it is in one: its grants say
+    /// whether it may have jobs. One that is a part of the app has none.
     pub(crate) fn job_plugin(&self, source: &Path) -> Option<Plugin<'_>> {
-        self.layer_of(source)?.as_job_plugin()
+        self.layer_of(source)?.as_plugin()
     }
 
     /// The plugin `source` is in, by [`Self::package_id`]: none for the app's
@@ -563,7 +552,7 @@ impl Roots {
 
     /// The packages that may have jobs now, by [`Self::package_id`].
     pub(crate) fn job_plugins(&self) -> impl Iterator<Item = String> {
-        let plugins = self.layers.iter().filter_map(Layer::as_job_plugin);
+        let plugins = self.layers.iter().filter_map(Layer::as_plugin);
         plugins
             .filter(|plugin| plugin.grants.jobs)
             .map(|plugin| self.package_id(plugin.folder))

@@ -3,6 +3,7 @@
  "title": "Plan a weekend in Big Sur",
  "kind": "Map",
  "icon": "map",
+ "needs": "trip-map",
  "reply": "Three stops and one night in Big Sur. Click a stop for its notes.",
  "next": {
   "label": "Plan my trip",

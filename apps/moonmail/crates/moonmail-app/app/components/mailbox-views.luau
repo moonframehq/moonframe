@@ -2,6 +2,8 @@
 -- folder's color and symbol. Kept out of main.luau so the shell stays small.
 
 local layout_button = use "layout-button"
+local layout_segmented = use "layout-segmented"
+local subscriptions_view = use "subscriptions-view"
 
 local function heading(title, subtitle, ...)
 	return ui.row { class = "drafts-heading", height = 48, shrink = false, align = "center",
@@ -23,8 +25,35 @@ local function lists_view(props)
 	local mail, row_height = props.mail, props.row_height or 22
 	local layout = resolve_layout(props)
 	local lists = mail.mailing_lists or {}
+	local subs = mail.subscriptions or {}
+	local subs_counts = subs.counts or {}
+	local active_tab = (props.state and props.state.lists_tab) or "lists"
+	local tab_switch = layout_segmented {
+		layout = layout,
+		compact = true,
+		selected = active_tab,
+		options = {
+			{ id = "lists", label = "Mailing Lists", count = #lists, msg = { lists_tab = "lists" } },
+			{
+				id = "subscriptions",
+				label = "Bulk Unsubscribe",
+				count = subs_counts.rarely_read,
+				count_tone = if (subs_counts.rarely_read or 0) > 0 then "warning" else "muted",
+				msg = { lists_tab = "subscriptions" },
+			},
+		},
+	}
+
+	if active_tab == "subscriptions" then
+		return ui.column { grow = true, gap = "none",
+			heading("Bulk Unsubscribe", tostring(subs_counts.unhandled or 0) .. " unhandled senders", tab_switch),
+			subscriptions_view { mail = mail, state = props.state, row_height = row_height, layout = layout },
+		}
+	end
+
 	return ui.column { grow = true, gap = "none",
 		heading("Mailing Lists", tostring(#lists) .. " lists with live messages",
+			tab_switch,
 			layout_button { layout = layout, label = "Refresh", icon = "refresh-cw", msg = { action = "mailing_lists" }, to = "provider:mail" }),
 		ui.row { height = 25, shrink = false, gap = "none", class = "mail-table-heading", cell("List", 260, true), cell("List-Id", nil, true), cell("Messages ↓", 90, true), cell("Unread", 80, true, nil, true) },
 		if #lists > 0 then ui.list { id = "mailing-lists", count = #lists, row_height = row_height, grow = true,

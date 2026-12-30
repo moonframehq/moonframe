@@ -18,7 +18,9 @@ mod tests;
 
 use {
     crate::{
-        Data, Error, IconName, Node, Rules, Stylesheet, TabKind, node,
+        Data, Error, IconName, Node, Roots, Rules, Stylesheet, TabKind,
+        data::SharedData,
+        node,
         read::{Cx, Fields, NO_NAMES, Read as _},
         received::Origin,
         vm::{self, Meter},
@@ -35,11 +37,19 @@ use {
 
 /// Every component's source, by name, as the reload found them, and the
 /// app's words, which every state they are loaded into is given too.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct Library {
     // Overlays can shadow a component without copying every inherited path.
     sources: Arc<BTreeMap<String, Arc<Source>>>,
     words: Words,
+    /// The same trusted package components at shell declaration and render time.
+    pub(crate) bundled_components: SharedData,
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        Self::read(BTreeMap::new())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,12 +105,15 @@ pub(crate) fn loaded_names(lua: &Lua) -> Result<Vec<String>, Error> {
 pub(crate) struct LibrarySnapshot {
     sources: Arc<BTreeMap<String, Arc<Source>>>,
     words: WordSnapshot,
+    bundled_components: SharedData,
 }
 
 impl LibrarySnapshot {
     /// Whether both are of the very same library.
     pub(crate) fn shares(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.sources, &other.sources) && self.words.shares(&other.words)
+        Arc::ptr_eq(&self.sources, &other.sources)
+            && self.words.shares(&other.words)
+            && self.bundled_components.ptr_eq(&other.bundled_components)
     }
 }
 
@@ -139,7 +152,9 @@ impl Library {
     }
 
     pub(crate) fn matches_snapshot(&self, snapshot: &LibrarySnapshot) -> bool {
-        self.sources == snapshot.sources && self.words.matches_snapshot(&snapshot.words)
+        self.sources == snapshot.sources
+            && self.words.matches_snapshot(&snapshot.words)
+            && self.bundled_components == snapshot.bundled_components
     }
 
     /// Whether `snapshot` is of this very library, not only an equal one:
@@ -152,6 +167,7 @@ impl Library {
         LibrarySnapshot {
             sources: self.sources.clone(),
             words: self.words.snapshot(),
+            bundled_components: self.bundled_components.clone(),
         }
     }
 
@@ -159,6 +175,7 @@ impl Library {
         Self {
             sources: snapshot.sources,
             words: Words::from_snapshot(snapshot.words),
+            bundled_components: snapshot.bundled_components,
         }
     }
 
@@ -166,6 +183,7 @@ impl Library {
         Self {
             sources: Arc::new(sources::read(files)),
             words: Words::default(),
+            bundled_components: SharedData::new(Data::Map(BTreeMap::new())),
         }
     }
 
@@ -194,6 +212,21 @@ impl Library {
         self
     }
 
+    /// Resolve optional imports after overrides and feature gating. A user's
+    /// plugin can reuse a disabled bundled component's name.
+    pub(crate) fn with_bundled_components(mut self, roots: &Roots) -> Self {
+        let bundled = self
+            .sources
+            .iter()
+            .filter(|(_, source)| {
+                roots.package_of(&source.path).is_some() && roots.is_the_apps(&source.path)
+            })
+            .map(|(name, _)| (name.clone(), Data::Bool(true)))
+            .collect();
+        self.bundled_components = SharedData::new(Data::Map(bundled));
+        self
+    }
+
     /// These components, with `words` for `ui.t` and the formats.
     pub(crate) fn with_words(mut self, words: Words) -> Self {
         self.words = words;
@@ -211,6 +244,7 @@ impl Library {
         Self {
             sources: Arc::new(all),
             words: self.words.clone(),
+            bundled_components: SharedData::new(Data::Map(BTreeMap::new())),
         }
     }
 }

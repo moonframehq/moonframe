@@ -24,6 +24,7 @@ mod history;
 mod incremental;
 mod jobs;
 mod kept;
+mod keys;
 mod limited;
 mod load;
 mod look;
@@ -347,7 +348,7 @@ pub(crate) fn scratch(name: &str) -> bool {
 /// the last good view instead of blanking the window.
 #[derive(Default)]
 pub struct Slot {
-    brief: Option<String>, // what it tells new chats (`app:brief`)
+    brief: Option<crate::Brief>, // what it tells new chats (`app:brief`)
     personal: Option<Box<personal::Overrides>>,
     /// The last working module and its file path until the new module's first
     /// view succeeds.
@@ -759,14 +760,6 @@ impl Workspace {
             .map(|(key, problem)| (key.as_str(), problem))
     }
 
-    /// Makes `problem` the module `name`'s update error: what it asked of
-    /// the app could not be done.
-    pub fn refuse(&mut self, name: &str, problem: Error) {
-        if let Some(slot) = self.slot_mut(name) {
-            slot.update_error = Some(problem);
-        }
-    }
-
     pub fn shell(&self) -> &Slot {
         &self.shell
     }
@@ -895,33 +888,6 @@ impl Workspace {
             self.languages = languages;
             self.reload();
         }
-    }
-
-    /// The shell, each mod and each mounted copy of a mod (a tab's
-    /// `editor#1`) with `keys` of its own: who a keystroke nothing nearer
-    /// takes goes to. Every copy hears it, so the one on screen does.
-    pub fn mod_keys(&self) -> impl Iterator<Item = (&str, &crate::Keys)> {
-        self.named_slots()
-            .filter_map(|(name, slot)| Some((name, slot.keys()?)))
-            .filter(|(_, keys)| !keys.is_empty())
-    }
-
-    /// The shell, each mod and each copy of one, by name.
-    fn named_slots(&self) -> impl Iterator<Item = (&str, &Slot)> {
-        std::iter::once((SHELL, &self.shell))
-            .chain(self.mods.iter().map(|(name, slot)| (name.as_str(), slot)))
-            .chain(
-                self.instances
-                    .iter()
-                    .map(|(key, mounted)| (key.as_str(), &mounted.slot)),
-            )
-    }
-
-    /// Each module with `paste` of its own, and what it hears a paste as:
-    /// files or a picture pasted while no field or terminal has focus.
-    pub fn mod_pastes(&self) -> impl Iterator<Item = (&str, &Data)> {
-        self.named_slots()
-            .filter_map(|(name, slot)| Some((name, slot.paste()?)))
     }
 
     pub fn mod_names(&self) -> impl Iterator<Item = &str> {

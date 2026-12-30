@@ -1,5 +1,9 @@
 use {
-    crate::{Calendar, CalendarApi, Error, Event, Invitation, Window, http},
+    crate::{
+        Calendar, CalendarApi, Error, Event, Invitation, Participant, RsvpStatus, Window,
+        event::{sanitize_location, sanitize_notes_preview, upsert_participant},
+        http,
+    },
     moonmail_network::WriteAccess,
     reqwest::{
         Method,
@@ -83,16 +87,119 @@ struct Entry {
     etag: String,
     start: Option<Value>,
     end: Option<Value>,
+    #[serde(default)]
+    location: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    organizer: Option<Organizer>,
     attendees: Option<Vec<Guest>>,
     status: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct Organizer {
+    email: Option<String>,
+    display_name: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Guest {
     email: Option<String>,
+    display_name: Option<String>,
     response_status: Option<String>,
+    #[serde(default)]
+    organizer: bool,
+    #[serde(default)]
+    resource: bool,
     #[serde(rename = "self", default)]
     own: bool,
+}
+
+fn google_rsvp(status: Option<&str>) -> RsvpStatus {
+    match status.unwrap_or_default() {
+        "accepted" => RsvpStatus::Accepted,
+        "tentative" => RsvpStatus::Tentative,
+        "declined" => RsvpStatus::Declined,
+        "needsAction" => RsvpStatus::NeedsAction,
+        _ => RsvpStatus::Unknown,
+    }
+}
+
+impl Entry {
+    fn into_event(self) -> Event {
+        let attendees = self.attendees.unwrap_or_default();
+        let accepted_guests = attendees
+            .iter()
+            .filter(|g| g.response_status.as_deref() == Some("accepted"))
+            .filter_map(|g| g.email.clone())
+            .collect();
+        let mut participants = Vec::new();
+        if let Some(org) = self.organizer
+            && let Some(email) = org.email
+        {
+            upsert_participant(
+                &mut participants,
+                Participant {
+                    email,
+                    name: org.display_name.unwrap_or_default(),
+                    status: RsvpStatus::Unknown,
+                    is_organizer: true,
+                    is_resource: false,
+                },
+            );
+        }
+        let mut own_pending = None;
+        for guest in attendees {
+            if guest.own
+                && guest.response_status.as_deref() == Some("needsAction")
+                && own_pending.is_none()
+            {
+                own_pending = guest.email.clone();
+            }
+            if let Some(email) = guest.email {
+                upsert_participant(
+                    &mut participants,
+                    Participant {
+                        email,
+                        name: guest.display_name.unwrap_or_default(),
+                        status: google_rsvp(guest.response_status.as_deref()),
+                        is_organizer: guest.organizer,
+                        is_resource: guest.resource,
+                    },
+                );
+            }
+        }
+        let date = |v: &Option<Value>| {
+            v.as_ref()
+                .and_then(|s| s.get("dateTime").or_else(|| s.get("date")))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        Event {
+            recurrence_id: String::new(),
+            id: self.id,
+            title: self.summary.unwrap_or_else(|| "(Untitled event)".into()),
+            start: date(&self.start),
+            end: date(&self.end),
+            etag: self.etag,
+            pending: own_pending.is_some(),
+            own_attendee: own_pending.unwrap_or_default(),
+            accepted_guests,
+            participants,
+            location: self
+                .location
+                .as_deref()
+                .map(sanitize_location)
+                .unwrap_or_default(),
+            notes_preview: self
+                .description
+                .as_deref()
+                .map(sanitize_notes_preview)
+                .unwrap_or_default(),
+        }
+    }
 }
 impl CalendarApi for Google {
     type Error = Error;
@@ -122,36 +229,7 @@ impl CalendarApi for Google {
             .list::<Entry>(url)?
             .into_iter()
             .filter(|r| r.status.as_deref() != Some("cancelled"))
-            .map(|r| {
-                let attendees = r.attendees.unwrap_or_default();
-                let accepted_guests = attendees
-                    .iter()
-                    .filter(|g| g.response_status.as_deref() == Some("accepted"))
-                    .filter_map(|g| g.email.clone())
-                    .collect();
-                let guest = attendees
-                    .into_iter()
-                    .find(|g| g.own && g.response_status.as_deref() == Some("needsAction"))
-                    .and_then(|g| g.email);
-                let date = |v: &Option<Value>| {
-                    v.as_ref()
-                        .and_then(|s| s.get("dateTime").or_else(|| s.get("date")))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string()
-                };
-                Event {
-                    recurrence_id: String::new(),
-                    id: r.id,
-                    title: r.summary.unwrap_or_else(|| "(Untitled event)".into()),
-                    start: date(&r.start),
-                    end: date(&r.end),
-                    etag: r.etag,
-                    pending: guest.is_some(),
-                    own_attendee: guest.unwrap_or_default(),
-                    accepted_guests,
-                }
-            })
+            .map(Entry::into_event)
             .collect())
     }
     fn invite(&self, _access: &WriteAccess, c: &Calendar, i: &Invitation) -> Result<(), Error> {
@@ -189,6 +267,66 @@ impl CalendarApi for Google {
 }
 
 // A read-only build sends no guest update; see `http::tests`.
+#[cfg(test)]
+mod entry_tests {
+    use super::*;
+
+    #[test]
+    fn google_entry_populates_participants_location_and_bounded_notes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let description = format!("Notes:\n\x01{}", "a".repeat(3000));
+        let entry: Entry = serde_json::from_value(json!({
+            "id": "ev1",
+            "summary": "Partner Sync",
+            "etag": "\"e1\"",
+            "start": { "dateTime": "2026-10-12T14:00:00Z" },
+            "end": { "dateTime": "2026-10-12T15:00:00Z" },
+            "location": "Zoom\nRoom 2",
+            "description": description,
+            "organizer": { "email": "alice@partner.io", "displayName": "Alice Chen" },
+            "attendees": [
+                { "email": "alice@partner.io", "responseStatus": "accepted", "organizer": true },
+                { "email": "bob@acme.com", "displayName": "Bob", "responseStatus": "tentative" },
+                { "email": "carol@partner.io", "responseStatus": "declined" },
+                { "email": "conf@resource.calendar.google.com", "displayName": "Conf 1", "resource": true, "responseStatus": "accepted" },
+                { "email": "me@acme.com", "self": true, "responseStatus": "needsAction" }
+            ]
+        }))?;
+        let event = entry.into_event();
+        assert!(event.pending);
+        assert_eq!(event.own_attendee, "me@acme.com");
+        assert_eq!(event.location, "Zoom Room 2");
+        assert_eq!(
+            event.notes_preview.chars().count(),
+            crate::event::MAX_NOTES_PREVIEW_CHARS
+        );
+        assert!(!event.notes_preview.chars().any(char::is_control));
+        assert_eq!(event.participants.len(), 5);
+        assert!(
+            event
+                .accepted_guests
+                .contains(&"alice@partner.io".to_owned())
+        );
+
+        let alice = event
+            .participants
+            .iter()
+            .find(|p| p.email == "alice@partner.io")
+            .ok_or("missing alice")?;
+        assert!(alice.is_organizer);
+        assert_eq!(alice.name, "Alice Chen");
+        assert_eq!(alice.status, RsvpStatus::Accepted);
+
+        let room = event
+            .participants
+            .iter()
+            .find(|p| p.email == "conf@resource.calendar.google.com")
+            .ok_or("missing room")?;
+        assert!(room.is_resource);
+        Ok(())
+    }
+}
+
 #[cfg(all(test, not(feature = "read-only")))]
 mod tests {
     use {

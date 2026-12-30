@@ -8,6 +8,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/001_initial.sql"),
     include_str!("../../migrations/002_cache_usage.sql"),
     include_str!("../../migrations/003_plugin_jobs.sql"),
+    include_str!("../../migrations/004_plugin_run_app.sql"),
 ];
 
 fn version(db: &Connection) -> Result<usize> {

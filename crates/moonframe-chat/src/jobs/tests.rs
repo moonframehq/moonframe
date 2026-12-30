@@ -157,7 +157,9 @@ fn a_plugin_is_answered_and_the_service_told_who_may_first() {
     assert_eq!(answer["id"], 7);
     let asked = std::mem::take(&mut app.script.lock().unwrap().asked);
     assert_eq!(asked[0].0, "jobs_roster");
-    assert_eq!(asked[0].1, json!({ "plugins": ["brief"], "reopen": true }));
+    let process = std::process::id();
+    let roster = json!({ "plugins": ["brief"], "reopen": true, "app": process });
+    assert_eq!(asked[0].1, roster);
     assert_eq!(asked[1].0, "jobs_schedule");
     assert_eq!(asked[1].1["plugin"], "brief");
     assert_eq!(asked[1].1["mod"], "brief");
@@ -296,6 +298,31 @@ fn nothing_ticks_without_a_job_or_a_window() {
     assert!(app.asked().is_empty());
     app.hears("", &json!({ "closed": true }));
     assert!(!app.jobs.needs_tick());
+}
+
+/// Two copies of the app may run on one profile: a job one of them asked for
+/// must not wait for the other to be started anew.
+#[test]
+fn what_another_copy_of_the_app_changed_is_heard() {
+    let mut app = App::open(&["brief"]);
+    app.plugin(json!({ "schedule": "mine", "every": 3600 }));
+    assert!(!app.jobs.needs_tick());
+    let folder = app.folder.path().join("a.jobs-bell");
+    let rings = |app: &mut App, from: &str| {
+        std::fs::write(folder.join(from), from).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        app.asked();
+        while app.asked().is_empty() {
+            assert!(Instant::now() < until, "it heard nothing");
+            std::thread::sleep(Duration::from_millis(20));
+            // The app ticks it as the bell wakes it.
+            app.jobs.tick(&app.host);
+        }
+    };
+    app.script.lock().unwrap().wake = json!(super::worker::now() + 900);
+    rings(&mut app, "another");
+    assert!(app.jobs.needs_tick());
+    assert!(app.jobs.next_tick().unwrap() > Duration::from_secs(60));
 }
 
 #[test]

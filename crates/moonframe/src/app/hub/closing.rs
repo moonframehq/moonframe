@@ -8,9 +8,12 @@ use {
 };
 
 /// The providers told `{ closed = true }`, from no mod: the files a window
-/// follows, looks through or measures, the drafts in it that hold a chat's Auto, the
-/// mods in it that follow events, and those that are told of their jobs.
-const TOLD: &[&str] = &["chat", "diskmap", "events", "files", "folders", "jobs"];
+/// follows, looks through or measures, the drafts in it that hold a chat's
+/// Auto, the mods in it that follow events, those that are told of their jobs,
+/// and the metrics it shows.
+const TOLD: &[&str] = &[
+    "chat", "diskmap", "events", "files", "folders", "jobs", "metrics",
+];
 
 /// The providers that go on telling a mod: one keeps what it did not hear, for
 /// later, the other stops showing it the jobs.

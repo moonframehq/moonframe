@@ -13,9 +13,10 @@ set -euo pipefail
 [[ $# == 1 ]] || { echo "usage: sheprd-acp.sh OUT_DIR" >&2; exit 2; }
 
 REPOSITORY=sheprd-labs/sheprd
-RELEASE=20261220.350
-MACOS_SHA256=0e1c1402d385b715e7d65a00c42ae1d2a1ed880db47e5121f38f870fce9f2f6c
-LINUX_SHA256=a87dd26f74ffda008e823453dd9cbd9574b1d0018fdeac9dabd8b4201d924161
+# Live links require acknowledgment of SetShared before contacting a relay.
+RELEASE=20261228.524
+MACOS_SHA256=93125161461e42b83a4efce5c1f2dc46e3cfb5510601e4e2ad97c7cacd6bb7fa
+LINUX_SHA256=a7aa4316bc7a63f119e2575cb37d136ac191a98644a4d12d3f852df1f60c1852
 
 out=$1
 mkdir -p "$out"

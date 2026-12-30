@@ -1,0 +1,6 @@
+[plugin]
+access      = "Measures how much space folders and files take on this computer, only when a disk map is shown; changes nothing"
+description = "A live map of what takes up space on your disk, ready for any chat's window"
+miniature   = '{"page":[{"lines":[[{"bar":{"width":0.5,"ink":"accent/80"}},{"bar":{"width":0.3,"ink":"muted-foreground/40"}}]]},{"ink":"muted-foreground/16","lines":[[{"icon":{"name":"hard-drive","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/50"}}]]}]}'
+permissions = ["chats.brief"]
+title       = "Disk Map"

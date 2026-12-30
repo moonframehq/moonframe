@@ -2,7 +2,7 @@
 //! leave and no review of its own, so the provider is told who asks by the
 //! app, which knows, and never takes a message's word for it: each arrives as
 //! `{ by = { plugin, mod }, msg }`, or `{ app = true, msg }` from the app's
-//! own mods. Checked at every message, against what the user allows now. The
+//! own mods, those of a plugin it ships included. Checked at every message, against what the user allows now. The
 //! `plugin` is its package, as another plugin may have its name.
 //!
 //! A run comes back as `{ plugin, msg }`, and is told only to a mod that is
@@ -15,6 +15,10 @@ const JOBS: &str = "jobs";
 /// How far up an instance's owners is looked.
 const MAX_OWNERS: usize = 64;
 const ONLY_PLUGINS: &str = "only an installed plugin has jobs, asked for by its own mods";
+const NOT_ALLOWED: &str = "the user did not allow it: list `jobs` in the package's moonframe.toml, \
+                           which asks them as it is installed";
+/// What a plugin asks of its own jobs, which the app's mods have none of.
+const ACTIONS: &[&str] = &["schedule", "cancel", "done", "failed"];
 
 /// The mod `from` is, is a copy of, or is drawn by.
 fn module(from: &str) -> &str {
@@ -31,15 +35,19 @@ impl Workspace {
         if provider != JOBS {
             return Ok(msg);
         }
-        match self.job_sender(from) {
+        let action = ACTIONS.iter().find(|key| msg.get(key).is_some());
+        let sender = match self.job_sender(from) {
+            // One the app ships or requires was never asked about.
+            Ok(None) if action.is_some() && self.in_package(from) => Err(NOT_ALLOWED.to_owned()),
+            sender => sender,
+        };
+        match sender {
             Ok(Some(plugin)) => {
                 let by = Data::map([("plugin", plugin.into()), ("mod", module(from).into())]);
                 Ok(Data::map([("by", by), ("msg", msg)]))
             },
             Ok(None) => Ok(Data::map([("app", Data::Bool(true)), ("msg", msg)])),
             Err(problem) => {
-                const ACTIONS: &[&str] = &["schedule", "cancel", "done", "failed"];
-                let action = ACTIONS.iter().find(|key| msg.get(key).is_some());
                 let mut answer = BTreeMap::from([
                     ("jobs".to_owned(), (*action.unwrap_or(&"refused")).into()),
                     ("ok".to_owned(), Data::Bool(false)),
@@ -51,6 +59,12 @@ impl Workspace {
                 Err(Data::Map(answer))
             },
         }
+    }
+
+    /// Whether the mod `from` is of came in a package.
+    fn in_package(&self, from: &str) -> bool {
+        let source = self.slot(module(from)).and_then(Slot::source);
+        source.is_some_and(|source| self.roots.package_of(source).is_some())
     }
 
     /// What the provider tells `to`, and who hears it. A run is for a plugin: a
@@ -98,11 +112,7 @@ impl Workspace {
                 return Err(ONLY_PLUGINS.to_owned());
             }
             if plugin.is_some_and(|plugin| !plugin.grants.jobs) {
-                return Err(
-                    "the user did not allow it: list `jobs` in the package's moonframe.toml, \
-                     which asks them as it is installed"
-                        .to_owned(),
-                );
+                return Err(NOT_ALLOWED.to_owned());
             }
             let first = *asker.get_or_insert(plugin);
             if plugin.is_some() && plugin != first {

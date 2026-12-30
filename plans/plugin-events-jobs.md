@@ -109,6 +109,9 @@ As built:
 - At most 200 jobs may still run, of all plugins together, so the user sees each,
   and 50 of one plugin.
 - A provider the app starts anew goes on with what the last one was told.
+- Two copies of the app on one profile share the jobs and the events. A run notes
+  its process, so a copy that opens leaves the others' runs alone. A small crate,
+  `moonframe-bell`, has them tell each other of changes through a watched folder.
 - A job the user paused stays paused. One they deleted is refused, whatever the
   plugin changes, until they allow it again in Schedules.
 
@@ -149,5 +152,5 @@ One owner each. In another's file, claim it, make the smallest edit, release.
 |---|---|
 | 1 | `crates/moonframe-events/`, `app/providers/events/`, `examples/plugins/{cups,day-log}/` |
 | 2 | `crates/moonframe-chat/src/jobs*`, `{app,apps/simple}/providers/jobs/`, `crates/moonframe-packages/src/packages/permissions.rs`, a new migration and new modules in `crates/moonframe-scheduler/` |
-| 3 | `crates/moonframe-chat/src/scheduler/events.rs`, `apps/simple/mods/schedules/`, the scheduler text in `apps/simple/components/simple-chat.luau` |
+| 3 | `crates/moonframe-chat/src/scheduler/events.rs`, `examples/plugins/schedules/`, the scheduler text in `apps/simple/components/simple-chat.luau` |
 | Shared: lock, edit, release | `Cargo.toml`, `Cargo.lock`, `crates/moonframe*/Cargo.toml`, `crates/moonframe/src/natives.rs`, `apps/simple/moonframe.toml`, `types/`, `docs/`, the skills, `crates/moonframe-chat/src/{lib,scheduler}.rs`, existing files of `crates/moonframe-scheduler/` |

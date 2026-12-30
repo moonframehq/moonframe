@@ -85,8 +85,10 @@ default = [
   "media",
   "memories",
   "messaging",
+  "metrics",
   "msgvault",
   "notes",
+  "parakeet",
   "past",
   "pi",
   "planner",
@@ -106,6 +108,7 @@ default = [
   "studio",
   "tcp",
   "terminals",
+  "tinyasr",
   "tokio",
   "torrent",
   "tracks",
@@ -199,9 +202,11 @@ math           = ["moonframe/math"]
 mcp-servers    = ["moonframe/mcp-servers"]
 media          = ["moonframe/media"]
 messaging      = ["moonframe/messaging"]
+metrics        = ["moonframe/metrics"]
 moondata       = ["moonframe-rune?/moondata", "moonframe/moondata"]
 msgvault       = ["moonframe/msgvault"]
 notes          = ["moonframe/notes"]
+parakeet       = ["moonframe/parakeet"]
 past           = ["moonframe/past"]
 pi             = ["moonframe/pi"]
 planner        = ["moonframe/planner"]
@@ -227,6 +232,7 @@ system         = ["moonframe/system"]
 tcp            = ["moonframe/tcp"]
 terminal       = ["moonframe/terminal"]
 terminals      = ["moonframe/terminals"]
+tinyasr        = ["moonframe/tinyasr"]
 tokio          = ["moonframe/tokio"]
 torrent        = ["moonframe/torrent"]
 torrent-native = ["moonframe/torrent-native"]
