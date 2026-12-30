@@ -1,11 +1,11 @@
 use {
-    super::{body, tone},
     crate::{
         ApiKey, Error, Method, Wav,
         stt::{
             MAX_PROMPT, TranscriptionAccount, TranscriptionOptions, TranscriptionProvider, request,
             text,
         },
+        tests::{body, tone},
     },
     base64::{Engine, engine::general_purpose::STANDARD},
     std::collections::HashSet,
@@ -288,6 +288,17 @@ fn google_gets_json_with_the_samples_and_a_language_it_requires() {
         request_bytes(TranscriptionProvider::Google, b"not a wav"),
         Err(Error::Wav(_))
     ));
+}
+
+#[test]
+fn unsupported_recording_rates_reach_the_provider_as_wav_errors() {
+    for rate in [0, 7_999, 192_001, u32::MAX] {
+        let bytes = Wav::new(rate, vec![1, 2]).to_bytes();
+        assert!(matches!(
+            request_bytes(TranscriptionProvider::Google, &bytes),
+            Err(Error::Wav("unsupported sample rate"))
+        ));
+    }
 }
 
 fn request_bytes(

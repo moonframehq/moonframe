@@ -6,6 +6,7 @@ use super::*;
 /// The keys of `app` it sets itself, over any the host shares by that name.
 pub(super) const BUILT: &[&str] = &[
     "appearance",
+    "bundled_components",
     "capabilities",
     "dark",
     "desktop",
@@ -28,7 +29,8 @@ impl Workspace {
     /// window (`app/window`), and settling after that.
     pub(super) fn redraw(&mut self) {
         self.render();
-        let moved: VecDeque<_> = self.rehomed().into();
+        let mut moved: VecDeque<_> = self.rehomed().into();
+        moved.extend(self.told_broken());
         if !moved.is_empty() || self.listeners().any(|(_, slot)| slot.fresh) {
             self.process(moved);
             self.settle();
@@ -81,6 +83,7 @@ impl Workspace {
                 .collect();
             // What modules sent from `init`, after the catch-up.
             catch_up.extend(self.rehomed());
+            catch_up.extend(self.told_broken());
             catch_up.extend(self.take_pending());
             if catch_up.is_empty() {
                 break;
@@ -147,6 +150,10 @@ impl Workspace {
         // provider event for provider/* listeners on mount or reload.
         app.entry("desktop".to_owned())
             .or_insert_with(commands::disabled);
+        app.insert(
+            "bundled_components".to_owned(),
+            self.library.bundled_components.clone(),
+        );
         app.insert("kinds".to_owned(), SharedData::new(self.kinds()));
         app.insert(
             "looks".to_owned(),
@@ -642,6 +649,7 @@ impl Workspace {
                 };
                 let slot = Slot {
                     restored,
+                    reloaded: self.returned.reloads,
                     props: instance.props.clone(),
                     ..Slot::default()
                 };

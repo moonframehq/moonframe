@@ -1,6 +1,6 @@
 use {
     crate::{Data, component::Library, module::Module},
-    std::rc::Rc,
+    std::sync::Arc,
 };
 
 #[test]
@@ -85,5 +85,5 @@ fn loaded_mods_share_retained_source_by_text() {
     let second = load(source);
     let first = first.capture_source.unwrap();
     assert_eq!(&*first, source);
-    assert!(Rc::ptr_eq(&first, &second.capture_source.unwrap()));
+    assert!(Arc::ptr_eq(&first, &second.capture_source.unwrap()));
 }

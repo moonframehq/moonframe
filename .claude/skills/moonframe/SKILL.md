@@ -575,6 +575,7 @@ where it went; it can't run scripts in the page.
 ui.browser {
 	id = "docs",                      -- one page per mod and id
 	url = state.url,                  -- http, https or file
+	resume_url = state.last,          -- optional http(s) address for a recreated web view only
 	navigate = { navigated = true },  -- arrives as { navigated = true, url, title, loading, back, forward }
 	loading = "loading",              -- arrives as { msg = "loading", loading = true|false, url = ... }
 	zoom = 1.25,                      -- 0.25 to 5
@@ -1563,6 +1564,20 @@ end,
   (the built-in app, the user's folder, a profile's app package) may open
   a panel: never an installed package's, an embedder's entry or a scratch
   window, since a panel lies over every app and takes the keyboard.
+  `desktop = true` makes the window part of the desktop, for what should be
+  a glance away without taking room (a list of chats): under every app's
+  windows and over the wallpaper and its icons, on every Space, with no
+  title bar, shadow or background, so only what the layout draws is seen.
+  It opens at the bottom right, clear of the Finder's icons, or at the
+  corner it names (`desktop = "bottom-left"`), and moves by a `drag = true`
+  row. A click on it reaches its layout without bringing the app forward or
+  taking the keyboard; one beside it, where a row or column has no
+  background, edge or action, reaches the desktop, and still sends
+  `outside` to a row or column that has it. It stays when the app is
+  hidden. Only as it opens: a window already open elsewhere is raised
+  where it is, so close it first. Not with `panel`,
+  `on_top` or `fullscreen`; macOS, so far (elsewhere it opens as any
+  window), and only the app's own mods may, as for a panel.
   `on_top = true` keeps the window above every other app's, there while
   another app is in front (a meeting's compact window); `private = true`
   leaves it out of screen captures, recordings and screen sharing. Either
@@ -1704,8 +1719,11 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   each: never typing, a shortcut or an agent's click; the shell
   hears `app/start-chat` with `{ text, by }`.
 - `app:page`, `msg` `{ browser, act, reply? }`: an agent's side of the mod's own
-  `ui.browser` with a `profile`: `read`, `click`, `fill`, `press`, `scroll`,
-  `picture` and `pause`, with the permission `pages.control` (`PageMsg`, macOS).
+  `ui.browser` with a `profile`: `go`, `back`, `read`, `click`, `fill`, `press`,
+  `scroll`, `picture` and `pause`, drawn with `use "shared-page"`, with the permission `pages.control` (`PageMsg`, macOS).
+  Use a plain browser id. A dispatched action may still happen after Pause.
+  Read again after resuming and check before retrying. Reads fit the 32 KiB
+  answer limit. Only return unchanged pictures from the current mod session.
 - `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
   hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
@@ -1719,6 +1737,11 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
 - `app:window-restore`, `msg` `{ mod, id, state }`, from the shell alone: that
   mounted copy starts again from what `app:window-state` answered, as when a
   window goes back to an earlier version. Without a `state` it starts as new.
+- `app/broken`, a topic only the shell hears (`subscribe = { "app/broken" }`):
+  the list of what fails now of the mods it draws, each `{ mod, copy, key,
+  error, phase, props?, msg?, loads }`, when that changes, and `{}` once all
+  draws. `phase` is `load`, `update` (`msg` is what it failed on) or `view`.
+  Simple repairs its chats' windows from it (`window-mender`).
 - `app:pdf`, `msg` `{ html | html_file | url, pdf, paper?, reply? }`: a page
   made into a PDF file, as a reader saves an article (macOS, with the
   `browser` feature). The page is `html` (text, up to 1 MiB), `html_file`
@@ -2857,7 +2880,8 @@ return state, { { to = "app:brief", msg = { text = "Use `recall` first." } } }
 
 An app's own `main.luau` may give tools too: agents use those without asking,
 and each call also says `by`, the chat's window (`window-3`), or "" for no
-chat, as the app knows it. A plugin is not told which chat calls.
+chat, as the app knows it. So does a call to a plugin with `pages.control`, which
+has a page beside each chat. No other plugin is told which chat calls.
 
 See "Tools for agents" in docs/plugins.md.
 
@@ -3709,19 +3733,27 @@ fixture in the provider settings and lists Mockup alongside installed agents. Se
 
 `app.speech` (speech, native, the `speech` feature, crates/moonframe-speech):
 dictation. Only `[settings] recorders` may listen, and a take obeys only the
-mod that started it: `{ start = true, id?, engine? }` (answered `{ reply,
+mod that started it: `{ start = true, id?, engine?, language? }` (answered `{ reply,
 action = "start", ok, engine | error }`), `{ stop = true }` (answered `{
 reply, action = "transcript", ok, text | error, engine }`), `{ release = true
 }` (the button coming up: a stop for a take held 350 ms, nothing for a tap),
-`{ cancel = true }` (answered as a transcript with `cancelled = true`). Any other message
+`{ cancel = true }` (answered as a transcript with `cancelled = true`). Only
+`[settings] managers` may send `{ download = { listen = engine, language? } }`,
+which fetches the model of an engine that runs here, and `{ remove = { … } }`,
+which deletes it; `use "speech-models"` draws both. Any other message
 checks the engines again. It publishes `{ available, reason?, engine?,
-engines, state ("idle" "recording" "transcribing"), owner?, level, seconds
-}`, each engine `{ name, title, kind ("apple" "command" "host" "remote" "sherpa"),
-remote, ready, reason? }`; what was said goes only to the mod that asked. Engines are
+engines, state ("idle" "recording" "transcribing"), owner?, level, seconds,
+problem? (why the last `download` or `remove` failed) }`, each engine `{ name, title, kind ("apple" "command" "host" "parakeet" "remote" "sherpa" "tinyasr"),
+remote, ready, reason?, model? = { state, percent, size, error? }, language?,
+languages? = { { id, name, pack, ready, size } } }`; what was said goes only to the mod that asked. Engines are
 `[settings.engines.<name>]`: `kind = "apple"` (macOS, on device, the bundled
 app only), `"command"` (`command = { ..., "{file}" }`, run without a shell,
 its output is the text), `"sherpa"` (`model`, the folder of a sherpa-onnx
-model; `command` when it is not `sherpa-onnx-offline`), `"remote"` (`provider`: openai, groq, deepgram,
+model; `command` when it is not `sherpa-onnx-offline`), `"parakeet"` (the
+`parakeet` feature: 25 European languages, 740 MB) and `"tinyasr"` (the
+`tinyasr` feature: over 70 languages in packs of about 35 MB, one heard at a
+time; `languages` to offer and the `language` to start with), which run here
+once downloaded, `"remote"` (`provider`: openai, groq, deepgram,
 elevenlabs, mistral or google, with its own address and default `model`; or
 without it `url` and `model`, a server with OpenAI's `audio/transcriptions`
 request, https or http on this machine; `key_env`, `language`, `prompt`). `prefer`
@@ -3793,7 +3825,7 @@ seen.
 
 **Listings.** List what has dates, names and titles with `use "listing"`, not
 rows of your own: from its `items`, or from a provider that searches
-(`source = "provider:<name>"`, as `apps/simple/providers/msgvault`).
+(`source = "provider:<name>"`, as `examples/plugins/msgvault/providers/msgvault`).
 A source hears `{ watch = true }`, `{ leave = true }`, `{ open = id }`,
 `{ save | show = { id, file } }`, `{ look = "comfortable" | "console" }`,
 `{ stop = true }` and, from a `listing-card`, `{ window = true }` with its

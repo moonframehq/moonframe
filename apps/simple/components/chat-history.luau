@@ -15,6 +15,7 @@
 local confirm = use "confirm"
 local copy_row = use "copy-row"
 local example_gallery = use "example-gallery"
+local recipe_picker = use "recipe-picker"
 local history_lines = use "history-lines"
 local history_menu = use "history-menu"
 local history_picked = use "history-picked"
@@ -23,7 +24,6 @@ local history_rail = use "history-rail"
 local history_row = use "history-row"
 local history_watch = use "history-watch"
 local icon_button = use "icon-button"
-local learn_offer = use "learn-offer"
 local saved_uis = use "saved-uis"
 local picks: any = history_picks { data = true }
 local lines: any = history_lines { data = true }
@@ -42,6 +42,7 @@ type Pages = { place: any, items: { Item }, at: { [string]: number }, count: num
 type State = {
 	-- The place shown; until the user picks one, what `start` says.
 	place: any,
+	recipes: boolean?,
 	query: string,
 	-- Numbers the searches, so an answer to an older one is dropped.
 	seq: number,
@@ -123,22 +124,7 @@ local function act(msg: any): any
 	return ask(msg, "history:act")
 end
 
-local function place_of(state: State, props: Props): any
-	if state.place ~= nil then
-		return state.place
-	elseif props.start then
-		return props.start
-	end
-	-- With no chat yet, there are the examples to see.
-	local none = props.history and props.history.total == 0 and #(props.copies or {}) == 0
-	local examples = props.examples
-	return if none and examples and not examples.hidden then "examples" else "recent"
-end
-
--- Whether the provider has the chats of a place.
-local function paged(place: any): boolean
-	return place ~= "examples" and place ~= "received" and place ~= "saved"
-end
+local place_of, paged = lines.place_of, lines.paged
 
 local function fresh(place: any, want: number): Pages
 	return { place = place, items = {}, at = {}, count = 0, day = nil, next = nil, want = want }
@@ -439,6 +425,7 @@ end
 
 local function go(state: State, props: Props, place: any): { any }
 	state.place = place
+	state.recipes = nil
 	state.rail = false
 	state.at = nil
 	state.query = ""
@@ -667,7 +654,12 @@ local function step(state: State, msg: any, props: Props): { any }
 		return pick_all(state, items_of(state, props) or {})
 	elseif kind == "delete-picked" then
 		state.asks = if #picked.order > 0 then { picked = true, name = "" } :: any else nil
+	elseif kind == "recipes" then
+		state.recipes = not state.recipes
 	elseif kind == "find" then
+		if state.recipes then
+			return { { to = "recipe-picker#ideas", msg = "find" } }
+		end
 		if place_of(state, props) == "saved" then
 			return { { to = "saved-uis#saved", msg = "find" } }
 		end
@@ -746,7 +738,7 @@ local function step(state: State, msg: any, props: Props): { any }
 			return { { to = "saved-uis#saved", msg = msg } }
 		end
 		state.problem = if msg.ok then nil else msg.error
-	elseif msg.example or msg.copy or msg.delete_copy or msg.open_ui or msg.seed or msg.start_with or msg.ask then
+	elseif msg.recipe or msg.example or msg.copy or msg.delete_copy or msg.open_ui or msg.seed or msg.start_with or msg.ask then
 		return { { to = "parent", msg = msg } }
 	end
 	return {}
@@ -837,6 +829,7 @@ return component<<Props>> {
 		for _, kind in (app and app.kinds) or {} do
 			windows[kind.kind] = kind
 		end
+		local bundled = app and app.bundled_components
 		local rail = history_rail {
 			place = if found then nil else place,
 			unread = history.unread,
@@ -880,7 +873,9 @@ return component<<Props>> {
 		-- They have a search of their own.
 		local shelf = not found and place == "saved"
 		local body: any = ui.column { grow = true }
-		if not found and place == "examples" then
+		if state.recipes then
+			body = recipe_picker { id = "ideas", narrow = props.narrow }
+		elseif not found and place == "examples" then
 			body = ui.column { grow = true, gap = "none", example_gallery { examples = (props.examples and props.examples.list) or {} } }
 		elseif shelf then
 			body = saved_uis { id = "saved", start = props.opens or "last", kinds = app and app.kinds, width = (props.width or 680) - (if props.narrow then 0 else RAIL), narrow = props.narrow, folded = not state.rail, mac = props.mac }
@@ -927,7 +922,7 @@ return component<<Props>> {
 			ui.column {
 				grow = true,
 				gap = "none",
-				not shelf and ui.row {
+				not shelf and not state.recipes and ui.row {
 					shrink = false,
 					align = "center",
 					gap = "small",
@@ -967,7 +962,13 @@ return component<<Props>> {
 					ui.spacer(),
 					ui.text { if state.picking then "↑↓ to move, ↩ to tick" else "↑↓ to move, ↩ to open", size = "small", tone = "muted" },
 				},
-				not found and place == "recent" and learn_offer { apps = app and app.past and app.past.apps, elsewhere = app and app.past and app.past.elsewhere, memories = app and app.memories, learning = state.learning, unoffered = state.unoffered },
+				not found and place == "recent" and bundled and bundled["learn-offer"] and (use "learn-offer") {
+					apps = app.past and app.past.apps,
+					elsewhere = app.past and app.past.elsewhere,
+					memories = app.memories,
+					learning = state.learning,
+					unoffered = state.unoffered,
+				},
 				body,
 				state.picking and history_picked { count = #picked.order, some = found and hits ~= nil and hits.more, busy = state.all },
 			},

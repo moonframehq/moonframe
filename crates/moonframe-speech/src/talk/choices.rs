@@ -17,6 +17,10 @@ pub(super) struct Choices {
     pub(super) speak: Option<String>,
     /// By such entry, the voice of it.
     pub(super) voices: BTreeMap<String, String>,
+    /// What the user speaks, for an engine that must be told; what they are
+    /// answered in until they pick.
+    pub(super) hears: Option<String>,
+    /// What answers are written and read in.
     pub(super) language: String,
     pub(super) speed: f32,
     /// Seconds of quiet that end what was said.
@@ -35,6 +39,7 @@ impl Default for Choices {
             listen: None,
             speak: None,
             voices: BTreeMap::new(),
+            hears: None,
             language: "en".into(),
             speed: 1.0,
             pause: 0.9,
@@ -129,6 +134,7 @@ impl Choices {
         if let (Some(voice), Some(speak)) = (text("voice"), next.speak.clone()) {
             next.voices.insert(speak, voice);
         }
+        next.hears = text("hears").or(next.hears);
         next.language = text("language").unwrap_or(next.language);
         next.speed = number("speed").unwrap_or(next.speed);
         next.pause = number("pause").unwrap_or(next.pause);

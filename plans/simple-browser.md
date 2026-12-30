@@ -118,22 +118,22 @@ so and offers XWayland, as Sheprd does.
    is off screen (`browser/apart.rs`). Concurrent profiles still need testing
    on Windows. On macOS, each mod can keep up to eight profiles. Removing a
    plugin signs out profiles belonging only to its mods.
-1. **Working a page** (written): `app:page` reads, clicks, fills, presses, scrolls,
+1. **Working a page** (written): `app:page` goes to an address and back, reads, clicks, fills, presses, scrolls,
    takes a picture and pauses, in a `ui.browser` with a `profile`, under a new
    permission, `pages.control`. Without it, any plugin could read a page you are
    signed in to.
 2. **Pictures in answers** (written): `app:answer` takes the path of a picture
    `app:page` took for that mod, never bytes or another file from Luau.
 3. **A place for C.** The panel stops at 640 px. The page goes where the chat's
-   own window goes, which a plugin can't ask for yet: a new `region`, beside
-   `right` and the others in `apps/simple/README.md`.
+   own window goes (written): the region `stage`, for the chats a plugin names on
+   `simple/stage`.
 4. **Notes in the message box.** `app:suggest` takes 500 characters. Add an
    attachment the host writes from its own `Note`s: the prompt and the pictures.
 
 ## The agent's tools
 
-`open`, `read`, `click`, `fill`, `press`, `scroll`, `wait`, `screenshot`, `back`,
-`tabs`. `read` lists the visible text and the elements that can be used, each with
+`open`, `read`, `click`, `fill`, `press`, `scroll`, `wait`, `screenshot` and `back`:
+each chat has one page, so there are no tabs. `read` lists the visible text and the elements that can be used, each with
 a short id that lasts until the page changes. `click` and `fill` name an id, so a
 stale one is refused instead of hitting something else.
 
@@ -150,7 +150,7 @@ Each is a pull request of its own.
    a `profile` is as before.
 3. **The component and the plugin**, once the host can work a page (`app:page`,
    written). Layout C, the tools, the agent's pointer, Pause, the row of
-   steps.
+   steps (written: `shared-page` and `examples/plugins/browser`).
 4. **Notes.** The picker and the list in the message box. The picker posts through
    `window.ipc`, which wry gives only the page's own world: give ours a message
    handler of its own, which the page then can't post to either.

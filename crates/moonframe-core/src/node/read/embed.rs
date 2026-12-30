@@ -63,12 +63,32 @@ pub(super) fn plain_id(value: &Value, cx: &Cx) -> Result<String, Error> {
 
 impl Build for Browser {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "id", "url", "folder", "storage", "profile", "zoom", "navigate", "loading", "popups",
-        "block", "hide", "blocking",
+        "id",
+        "url",
+        "folder",
+        "storage",
+        "profile",
+        "zoom",
+        "navigate",
+        "loading",
+        "popups",
+        "block",
+        "hide",
+        "blocking",
+        "resume_url",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
         let url = fields.get::<WebUrl>("url")?.map(|url| url.0);
+        let resume_url = fields.get::<WebUrl>("resume_url")?.map(|url| url.0);
+        if let Some(resume) = &resume_url
+            && (!is_remote_url(resume) || !url.as_deref().is_some_and(is_remote_url))
+        {
+            return Err(fields
+                .cx()
+                .key("resume_url")
+                .fail("resume_url and url must both be web addresses"));
+        }
         let folder = fields.get::<AppFolder>("folder")?.map(|folder| folder.0);
         if url.is_some() && folder.is_some() {
             return Err(fields
@@ -122,6 +142,7 @@ impl Build for Browser {
             block: (!block.is_empty()).then(|| std::sync::Arc::new(block)),
             blocking: fields.get("blocking")?.unwrap_or(true),
             url,
+            resume_url,
             zoom: fields.number("zoom", 0.25..=5.0)?.unwrap_or(1.0),
             navigate: fields.get("navigate")?,
             loading: fields.get("loading")?,

@@ -2987,6 +2987,9 @@ export type BrowserProps = {
 	state: string?,
 	id: string?,
 	url: string?,
+	-- Last http(s) address to restore when the host creates a view. Changing
+	-- it leaves a live browser alone. Requires an http(s) url.
+	resume_url: string?,
 	-- A folder app, in place of `url`: an absolute folder whose
 	-- `index.html` shows in an opaque origin with no network, its scripts
 	-- and stylesheets from the folder only.
@@ -4635,16 +4638,35 @@ export type Acp = {
 	runs: { AcpRun },
 }
 
+-- A model an engine or a voice runs on this computer; `size` in bytes.
+export type SpeechModel = {
+	state: "missing" | "downloading" | "ready" | "failed",
+	percent: number,
+	size: number,
+	error: string?,
+}
+
+-- A language of an engine that hears one at a time. Those with one `pack`
+-- share a model: `ready` once it is there, `size` in bytes, and `model` while
+-- it downloads or once that failed.
+export type SpeechLanguage = { id: string, name: string, pack: string, ready: boolean, size: number, model: SpeechModel? }
+
 -- `app.speech`, from providers/speech: dictation, for `use "dictation"`.
 export type SpeechEngine = {
 	name: string,
 	title: string,
-	kind: "apple" | "command" | "remote" | "host",
+	kind: "apple" | "command" | "host" | "parakeet" | "remote" | "sherpa" | "tinyasr",
 	-- Whether the user's voice leaves this machine.
 	remote: boolean,
 	ready: boolean,
 	-- What the user can do about it, when it is not ready.
 	reason: string?,
+	-- The model it runs here, which `download` fetches and `remove` deletes.
+	model: SpeechModel?,
+	-- For an engine that hears one language at a time: the one it hears, and
+	-- those it could.
+	language: string?,
+	languages: { SpeechLanguage }?,
 }
 
 export type Speech = {
@@ -4660,6 +4682,8 @@ export type Speech = {
 	-- How loud it is, from 0 to 1, and how long it has listened.
 	level: number,
 	seconds: number,
+	-- Why the last `download` or `remove` of a model could not be done.
+	problem: string?,
 }
 
 -- `app.voice`, from the Voice plugin's providers/voice: a spoken conversation
@@ -4673,6 +4697,12 @@ export type VoiceChoice = {
 	ready: boolean,
 	-- What the user can do about it, when it is not ready.
 	reason: string?,
+	-- The model it runs here, which `download` fetches and `remove` deletes.
+	model: SpeechModel?,
+	-- For an engine that hears one language at a time: the one it hears, and
+	-- those it could.
+	language: string?,
+	languages: { SpeechLanguage }?,
 }
 
 export type Voice = {
@@ -4700,7 +4730,8 @@ export type Voice = {
 	-- What can hear and what can read, each with its voices.
 	engines: { VoiceChoice },
 	voices: { VoiceChoice & { voices: { { id: string, name: string } } } },
-	-- Those picked, by name; `voice` is one of the reader's.
+	-- Those picked, by name; `voice` is one of the reader's, and `language`
+	-- what answers are written and read in.
 	listen: string,
 	speak: string,
 	voice: string?,
@@ -4718,8 +4749,6 @@ export type Voice = {
 	server_error: string?,
 	-- A voice is being tried.
 	sampling: boolean,
-	-- The models of `local`; `size` in bytes.
-	models: { state: "missing" | "downloading" | "ready" | "failed", percent: number, size: number, error: string? },
 }
 
 -- A native provider's answer to an action a mod asked for, arriving in that
@@ -4862,6 +4891,8 @@ export type App = {
 	hotkeys: { [string]: "claimed" | "taken" | "unsupported" | "asked" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },
+	-- Components available to the shell from the app's trusted packages.
+	bundled_components: { [string]: boolean },
 	mods: { string },
 	regions: { [string]: { string } },
 	-- Nil until each provider first publishes.
@@ -5166,23 +5197,28 @@ export type PdfMsg = {
 
 -- What `{ to = "app:page", msg = ... }` does in the page of the mod's own
 -- `ui.browser` `browser` (its `id`), for an agent (macOS so far). The browser
--- needs a `profile`, and a web address: not a file. `act` is
--- "read": the page as `text` for an agent, with `title` and `url`. What can
---   be used in it has a name such as `s1e2`, good until the page is read again
---   or changes;
+-- needs a `profile` and an HTTP or HTTPS address. Use the plain browser id in its own
+-- module. Reloads and permission loss discard pending results.
+-- "go": to `url`, an http or https address, even the one it shows; "back": to
+--   the page before. `navigate` says when it loaded;
+-- "read": up to 32 KiB of `text` with omissions marked, plus `title` and `url`.
+--   Each element has a name such as `s1e2`, good until the page changes
+--   or is read again;
 -- "click", "fill" (`text`) and "press" (`key`), each on an `element` by that
 --   name: heard back with where it was, `at` `{ x, y, width, height }`;
 -- "scroll" by `x` and `y`: heard back with where the page is then;
 -- "picture": what shows, a PNG, as `picture`, a path `ui.image` shows and
 --   `app:answer` takes. A mod keeps its newest 50, for a day;
 -- "pause": while `paused` every other act is refused, and what was asked
---   before is not heard. For the user's own button.
+--   before is not heard. A dispatched action may still happen. Read again
+--   after resuming and check before retrying. For the user's own button.
 -- With `reply`, the mod hears it back with those, or `error`. What a page
 -- says is its own: give it to an agent as data. Only of a plugin the user gave
 -- `pages.control`, or of a mod the app ships.
 export type PageMsg = {
 	browser: string,
-	act: "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	act: "go" | "back" | "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	url: string?,
 	element: string?,
 	text: string?,
 	key: ("enter" | "escape" | "up" | "down" | "left" | "right")?,
@@ -5254,7 +5290,8 @@ export type ShowMsg = {
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
 -- `text` (up to 32 KB), or why there is none in `error`. Beside `text`,
--- `picture` shows the agent one `app:page` took for this mod: its path.
+-- `picture` takes the path of an unchanged `app:page` capture for this mod
+-- from the current window session since its last reload (up to 8 MiB).
 export type AnswerMsg = {
 	call: string,
 	text: string?,
@@ -5264,11 +5301,13 @@ export type AnswerMsg = {
 
 -- What `{ to = "app:brief", msg = ... }` tells the agent of every new chat
 -- before the user's first message, until it is sent again: up to 4000
--- characters; no `text` takes it back. The app forgets it as it closes, so
--- send it from `init`. Only of a plugin the user gave `chats.brief`, or of a
--- mod the app ships.
+-- characters; no `text` takes it back. With `window = true`, it is given only
+-- to chats that have a window beside them (not worktree or quiet chats). The
+-- app forgets it as it closes, so send it from `init`. Only of a plugin the
+-- user gave `chats.brief`, or of a mod the app ships.
 export type BriefMsg = {
 	text: string?,
+	window: boolean?,
 }
 
 -- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
@@ -5290,6 +5329,24 @@ export type KeepChatMsg = {
 	chat: string,
 	on: boolean,
 	reply: Data?,
+}
+
+-- What the app's shell alone hears on the topic `app/broken`: a list of these,
+-- each time what is broken of the mods it draws changes, and `{}` once all
+-- draws again. `error` may quote what the window holds.
+export type BrokenPart = {
+	mod: string,
+	-- The mounted copy (`shown` of `window-5#shown`), and the part of it that
+	-- broke (`window-5#shown/list#a`).
+	copy: string,
+	key: string,
+	error: string,
+	phase: "load" | "update" | "view",
+	-- What the copy is drawn with, and the message its `update` failed on.
+	props: Data?,
+	msg: Data?,
+	-- How often it was loaded: a changed file that fails alike is news.
+	loads: number,
 }
 
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
@@ -5332,6 +5389,11 @@ export type EditMsg = {
 -- pointer and kept on its screen, over every Space and full-screen app,
 -- taking the keyboard without bringing the app forward, and closed once
 -- another window takes the keyboard (a capture card a shortcut brings up).
+-- `desktop = true`, or the corner it opens at ("bottom-right" when true),
+-- makes it part of the desktop: under every window, on every Space, with no
+-- title bar, shadow or background, so that only what it draws is seen, and
+-- clicks beside that reach the desktop (macOS). Only as it opens: a window
+-- already open elsewhere is raised where it is.
 -- `on_top = true` keeps it above every other app's windows, and
 -- `private = true` leaves it out of screen captures and sharing (macOS).
 --
@@ -5354,6 +5416,7 @@ export type WindowMsg =
 		send: Data?,
 		size: { width: number, height: number }?,
 		panel: boolean?,
+		desktop: (boolean | "top-left" | "top-right" | "bottom-left" | "bottom-right")?,
 		on_top: boolean?,
 		private: boolean?,
 		closed: Data?,
@@ -5907,6 +5970,7 @@ export type MenuItem = {
 	checked: (boolean | { [string]: Data })?,
 	once: boolean?,
 	hidden: boolean?,
+	mod: string?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
@@ -6276,6 +6340,7 @@ type UseAgentChatProps = {
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,
+	read recipes: boolean?,
 	read modes: { [string]: string }?,
 	read compact: boolean?,
 	read machines: boolean?,
@@ -6832,6 +6897,7 @@ type UseChatQuestionProps = {
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatRecipesProps = { read brief: string?, read prompt: string, read shows: boolean? }
 type UseChatShellProps = {
 	read key: string?,
 	read row: any,
@@ -9144,6 +9210,22 @@ type UseShareBarProps = {
 	read width: number?,
 	read height: number?,
 }
+type UseSharedPageStep = any
+type UseSharedPagePage = any
+type UseSharedPageProps = {
+	read id: string?,
+	read url: string?,
+	read profile: string?,
+	read page: UseSharedPagePage?,
+	read navigate: any,
+	read agent: string?,
+	read at: { read x: number, read y: number }?,
+	read paused: boolean?,
+	read pause: any,
+	read close: any,
+	read steps: { UseSharedPageStep }?,
+	read event: string?,
+}
 type UseSheetProps = {
 	read open: boolean?,
 	read dismiss: any,
@@ -9274,6 +9356,19 @@ type UseSparklineProps = {
 	read height: number?,
 	read hot: number?,
 }
+type UseSpeechModelsProps = {
+	read id: string?,
+	read engines: { any }?,
+	read voices: { any }?,
+	read listen: string?,
+	read speak: string?,
+	read to: string,
+	read asked: any,
+	read compact: boolean?,
+	read together: boolean?,
+}
+type UseSpeechModelsState = any
+type UseSpeechModelsRow = any
 type UseSplitTreeTreeNode = any
 type UseSplitTreeProps = {
 	read root: UseSplitTreeTreeNode,
@@ -10110,6 +10205,7 @@ type UseProps = {
 	["chat-prompt"]: UseChatPromptProps,
 	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-recipes"]: UseChatRecipesProps,
 	["chat-shell"]: UseChatShellProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-suggested"]: UseChatSuggestedProps,
@@ -10290,6 +10386,7 @@ type UseProps = {
 	["settings-page"]: UseSettingsPageProps,
 	["settings-row"]: UseSettingsRowProps,
 	["share-bar"]: UseShareBarProps,
+	["shared-page"]: UseSharedPageProps,
 	["sheet"]: UseSheetProps,
 	["shortcut-field"]: UseShortcutFieldProps,
 	["shortcuts"]: UseShortcutsProps,
@@ -10300,6 +10397,7 @@ type UseProps = {
 	["sign-in"]: UseSignInProps,
 	["slider"]: UseSliderProps,
 	["sparkline"]: UseSparklineProps,
+	["speech-models"]: UseSpeechModelsProps,
 	["split-tree"]: UseSplitTreeProps,
 	["split-view"]: UseSplitViewProps,
 	["spotlight-bars"]: UseSpotlightBarsProps,

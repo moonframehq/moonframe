@@ -218,6 +218,8 @@ local function call(state: any, msg: any): { any }
 			table.remove(desk.list, at)
 		end
 		return { answer(if at then "Closed." else "It was closed already.") }
+	elseif state.mute_popups then
+		return { answer(nil, "The user muted agent popups. Say it in the chat instead, and don't try again.") }
 	elseif desk.muted[by] then
 		return { answer(nil, "The user muted this chat's popups. Say it in the chat instead, and don't try again.") }
 	end
@@ -397,6 +399,21 @@ local function forget(state: any, by: string)
 	desk.muted[by] = nil
 end
 
+-- Mute this window without changing individual chat mutes or reusing ids.
+local function toggle_mute(state: any): { any }?
+	state.mute_popups = not state.mute_popups
+	if not state.mute_popups then return nil end
+	local desk = desk_of(state)
+	local sends = {}
+	for _, popup in desk.list do
+		if passes(popup) then
+			table.insert(sends, { to = "provider:clock", msg = { stop = TIMER .. popup.n } })
+		end
+	end
+	desk.list = {}
+	return sends
+end
+
 -- After a launch: a note of the last run says nothing now, what waits still does.
 local function restore(state: any)
 	local desk = desk_of(state)
@@ -409,7 +426,7 @@ local function restore(state: any)
 	end
 end
 
-local all = { tools = TOOLS, hear = hear, opened = opened, view = view, muted = muted, forget = forget, restore = restore }
+local all = { tools = TOOLS, hear = hear, opened = opened, view = view, muted = muted, toggle_mute = toggle_mute, forget = forget, restore = restore }
 
 return component {
 	title = "Popup Desk",

@@ -1,0 +1,9 @@
+interval = 0.1
+kind     = "native"
+start    = "on-demand"
+
+[settings]
+folders      = []
+picker_only  = true
+recorders    = ["audio-studio#shown"]
+stop_on_hide = true

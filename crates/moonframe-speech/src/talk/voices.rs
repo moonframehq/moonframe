@@ -3,13 +3,13 @@
 //! program of the user's (`command`: Piper, a script) or a service
 //! (`remote`: ElevenLabs, OpenAI, Gemini, Google Cloud, Deepgram, OpenRouter,
 //! or a server with OpenAI's speech request). The servers the user adds bring
-//! theirs too (see [`super::servers`]). Each gives samples as they are ready.
+//! theirs too (see [`crate::talk::servers`]). Each gives samples as they are ready.
 
 use {
-    super::local::Local,
     crate::{
         Cancel, cloud,
         engine::{check_program, expand, key, resolve, variable},
+        local::{self, Models, Store},
         run,
     },
     moonframe_providers::to_json,
@@ -50,6 +50,10 @@ pub(super) type Sink<'a> = &'a mut dyn FnMut(&[f32], u32);
 pub(super) trait Speak: Send + Sync {
     /// Why it can't speak now, as the user reads it. May take a moment.
     fn check(&self) -> Option<String>;
+    /// The files of the model it runs here, if it does.
+    fn files(&self) -> Option<Arc<Models>> {
+        None
+    }
     /// Reads `text` into `sink`, ending early once `cancel` is set.
     fn say(
         &self,
@@ -73,7 +77,7 @@ pub(super) struct Voice {
 }
 
 impl Voice {
-    fn read(name: &str, value: &Value, local: &Arc<Local>) -> Result<Self, String> {
+    fn read(name: &str, value: &Value, store: &Arc<Store>) -> Result<Self, String> {
         let text = |key: &str| {
             value
                 .get(key)
@@ -89,7 +93,7 @@ impl Voice {
                     .iter()
                     .map(|(id, name)| ((*id).to_owned(), (*name).to_owned()))
                     .collect();
-                ("local", Arc::new(OnThisComputer(Arc::clone(local))))
+                ("local", Arc::new(OnThisComputer(Arc::clone(store))))
             },
             Some("system") => ("system", Arc::new(Program::system())),
             Some("command") => {
@@ -134,7 +138,7 @@ impl Voice {
     /// All that the settings name, and what could not be read.
     pub(super) fn all(
         settings: &moonframe_core::Data,
-        local: &Arc<Local>,
+        store: &Arc<Store>,
     ) -> (Vec<Self>, Vec<String>) {
         let settings = to_json(settings);
         let mut problems = Vec::new();
@@ -144,7 +148,7 @@ impl Voice {
             .into_iter()
             .flatten()
             .filter_map(|(name, value)| {
-                Self::read(name, value, local)
+                Self::read(name, value, store)
                     .map_err(|problem| problems.push(format!("voice {name}: {problem}")))
                     .ok()
             })
@@ -154,7 +158,7 @@ impl Voice {
 
     /// `reason` is what its check found; none before it ran.
     pub(super) fn publish(&self, checked: Option<&Option<String>>) -> Value {
-        json!({
+        let mut value = json!({
             "name": self.name,
             "title": self.title,
             "kind": self.kind,
@@ -164,15 +168,23 @@ impl Voice {
             "voices": self.choices.iter()
                 .map(|(id, name)| json!({ "id": id, "name": name }))
                 .collect::<Vec<_>>(),
-        })
+        });
+        if let Some(files) = self.speaker.files() {
+            value["model"] = local::publish(&files);
+        }
+        value
     }
 }
 
-struct OnThisComputer(Arc<Local>);
+struct OnThisComputer(Arc<Store>);
 
 impl Speak for OnThisComputer {
     fn check(&self) -> Option<String> {
-        (!self.0.models.ready()).then(|| super::local::NOT_READY.to_owned())
+        (!self.0.voice_files().ready()).then(|| local::NO_VOICE.to_owned())
+    }
+
+    fn files(&self) -> Option<Arc<Models>> {
+        Some(self.0.voice_files())
     }
 
     fn say(
@@ -193,14 +205,15 @@ impl Speak for OnThisComputer {
             if cancel.is_set() {
                 break;
             }
-            self.0.say(
-                &sentence,
+            let sentence = speech_engine::Sentence {
+                text: &sentence,
                 voice,
+                speed: manner.speed,
                 language,
-                manner.speed,
-                cancel.flag(),
-                &mut |samples| sink(samples, rate),
-            )?;
+                seed: None,
+            };
+            self.0
+                .say(&sentence, cancel.flag(), &mut |samples| sink(samples, rate))?;
             sink(&vec![0.0; (rate as f32 * GAP) as usize], rate);
         }
         Ok(())
@@ -460,11 +473,7 @@ impl Speak for Service {
             cloud::speak(&account, text, cancel).map_err(|error| error.to_string())?;
         match answer {
             SpeechAnswer::Pcm(rate) => {
-                let (pairs, _) = bytes.as_chunks::<2>();
-                let samples: Vec<f32> = pairs
-                    .iter()
-                    .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
-                    .collect();
+                let samples = moonkit_voice::wav::floats(&bytes);
                 sink(&samples, rate);
                 Ok(())
             },
@@ -528,7 +537,7 @@ fn play_mp3(bytes: Vec<u8>, sink: Sink<'_>) -> Result<(), String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use crate::talk::voices::*;
 
     #[test]
     fn sentences_keep_abbreviations_and_initials_whole() {
@@ -561,8 +570,8 @@ mod tests {
                 "command": ["sh", "-m", "{voice}", "-i", "{text}", "-f", "{file}"],
                 "voices": dir.path(),
             });
-            let local = Local::new(super::super::models::Models::new(dir.path().join("models")));
-            Voice::read("piper", &value, &local).unwrap()
+            let store = Store::new(dir.path().join("models"));
+            Voice::read("piper", &value, &store).unwrap()
         };
         assert!(read().speaker.check().unwrap().contains(".onnx.json"));
         for file in [

@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads the counts, times and models in the logs of your Simple chats, which actions you used, and how much memory Simple and its agents take"
+description = "Simple's own numbers over time: tokens, turns, memory and the actions you use most"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"chart-column","ink":"muted-foreground"}},{"bar":{"width":0.35,"ink":"muted-foreground/70"}}]]},{"lines":[[{"bar":{"width":0.75,"ink":"accent"}}]]},{"lines":[[{"bar":{"width":0.5,"ink":"accent"}}]]},{"lines":[[{"bar":{"width":0.25,"ink":"accent"}}]]}]}'
+title       = "Metrics"

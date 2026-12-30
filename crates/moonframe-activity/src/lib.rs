@@ -15,6 +15,7 @@
 //!   event is dropped and counted.
 
 // keep-sorted start
+mod counts;
 pub mod memory;
 pub mod miners;
 mod reader;
@@ -26,7 +27,6 @@ mod writer;
 #[cfg(test)]
 mod tests;
 
-pub use schema::MIGRATIONS;
 use {
     crate::{
         memory::MemoryStore,
@@ -42,6 +42,10 @@ use {
         path::{Path, PathBuf},
         sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
     },
+};
+pub use {
+    counts::{ActionCount, most_used},
+    schema::MIGRATIONS,
 };
 
 /// Raw events older than this are pruned automatically.
@@ -73,6 +77,8 @@ pub enum Error {
     },
     #[error("cannot start the activity writer: {0}")]
     Thread(std::io::Error),
+    #[error(transparent)]
+    Wal(moonkit_sqlite::Error),
     // keep-sorted end
 }
 

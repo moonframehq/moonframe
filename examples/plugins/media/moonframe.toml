@@ -1,0 +1,6 @@
+[plugin]
+access      = "Plays videos you pick or drop in a chat and saves exported movies to Movies/Simple"
+description = "Play, trim, annotate and export videos in a chat's window"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"film","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.8,"ink":"muted-foreground/40"}}]]}]}'
+permissions = ["chats.brief"]
+title       = "Video Editor"

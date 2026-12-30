@@ -1,9 +1,10 @@
 # Sharing a Simple chat
 
-Status (2026-12-24): step 1 mostly built, with the received-window mode of
-step 0; the rest planned. The look and the decisions below were agreed on
-mockups: `design/simple-sharing/mockups.luau`. The shared data layer (section
-3 below) was added on 2026-12-24.
+Status (2026-12-29). Step 1 is mostly built, as is the received-window mode
+of step 0. Step 2 has read-only chat links and controls. The shared
+window is still planned. Step 3 has in-process document editing, with
+no remote editing yet. See `design/simple-sharing/mockups.luau` for the
+agreed design.
 
 You share a Simple chat with people, live: they read the conversation, use the
 window its agent built, talk with each other, and ask the agent. Or you send a
@@ -31,11 +32,9 @@ copy, which opens as their own chat.
 
 ## What there is already
 
-- **Sheprd's relay share** (`sheprd-remote-control/src/sharing`): invitations,
-  expiry, revocation, encrypted gateway, snapshots and a browser viewer. Read
-  only: its protocol (v0) has no way to send anything. About 5,000 lines before
-  tests, and tied to the daemon in few places: two hash helpers, the relay
-  registry, the listen token and the card type.
+- **Sheprd's relay share** (`sheprd-share`) handles invitations, expiry,
+  revocation, the encrypted gateway and read-only snapshots. The v0 browser
+  viewer can follow the conversation. Guests cannot send messages or edits.
 - **Guest prompts** (`sheprd-chat-protocol` revision 6, `docs/chat-guests.md`):
   a guest's words wait for the owner, and the agent is told they are a guest's.
   `chat-waiting` and `chat-prompt` already draw both.
@@ -177,9 +176,8 @@ Each is one or more pull requests that work by themselves.
 
 ### 0. Groundwork
 
-- **Sheprd:** move `sharing` out of the daemon into a crate, `sheprd-share`:
-  the caller supplies the relay connection and the transcript. The daemon uses
-  it with no change in behavior; its tests move along.
+- **Sheprd (available):** `sheprd-share` takes the relay connection and a
+  feed of transcript snapshots from its host.
 - **Moonframe:** the received-window mode of section 2.
 - **Simple:** ship `sheprd-acp` in the app (under way in another worktree), at a
   version that has what the steps below add.
@@ -283,8 +281,47 @@ and a hostile archive is refused.
 
 ### 2. Live link, to read
 
-- A native provider, `moonframe-share`, runs the gateway on its own thread. Only
-  the shell may drive it.
+**Available in the chat provider.** The native `moonframe-share` crate runs
+Sheprd's v0 gateway on a worker thread. It allows one live link at a time
+to a connected local chat owned by the shell. The chat program must
+acknowledge the sharing notice before the host contacts a relay. Guests see
+owner and agent text starting at the click, including replies begun during
+setup. The host omits prior entries, Auto and guest prompts, app context,
+attachments, tools and reasoning. Agent components appear as inert code.
+Recognized invitation fragments are masked, but other secrets can still
+appear in conversation text. The link lasts up to 12 hours and ends on
+stop, chat disconnect, session replacement or app exit.
+
+In Simple, open Share beside a local chat's name and choose **Create Link**.
+Once the bar says **Live**, choose **Copy Link**. Anyone with that link can
+read new messages. Simple asks macOS and Windows to exclude the invitation
+from clipboard history and device sync. While running, it tries to clear
+the link after a minute if still present. Clipboard managers may keep it.
+**Stop Sharing** disconnects readers. **Cancel** stops a connection in progress.
+
+Only an explicit start contacts the relays. Simple tries Sheprd's San
+Francisco and Amsterdam relays concurrently with their built-in QUIC
+certificate pins. The first successful connection hosts the link. To use
+only a private HTTPS relay, set the following under `[settings]` in
+`apps/simple/providers/chat/provider.toml`. The relay must serve the browser
+viewer without requiring a listen token. Use its unpadded base64url pin.
+
+```toml
+share_relay = { address = "https://relay.example.org", pin = "<QUIC certificate pin>" }
+```
+
+The guarded shell's share panel sends `live_link`, `copy_live_link` and
+`stop_sharing` to `provider:chat`, each with the chat ID. The panel offers
+creation for IDs in `app.chat.live_links`. Copy and stop include the generation
+shown when the button was drawn. The native provider keeps the invitation
+in memory. Only the active chat ID, generation and link expiry are published
+in `app.chat.sharing`. The expiry is absent while connecting.
+Run `cargo test --locked -p moonframe-share --lib` for the local relay and
+guest test and `cargo test --locked -p moonframe-core --lib simple_copies`
+for the panel.
+
+**Still to build**
+
 - Protocol v1 beside v0: the filtered conversation, the window's tree, who is
   here, and `sync` for shared documents, sent to guests and not yet accepted
   from them. Sheprd's own shares stay on v0.
@@ -298,15 +335,34 @@ and a hostile archive is refused.
   limited per guest. Only tiles of the map's own source can be asked for, by
   zoom and position, never by address. The page's policy stays closed to
   outside servers.
-- The relays are Sheprd's public ones, compiled in with their pins, or ones
-  added in Simple's settings with their listen token, kept in the keychain.
-- "Live" in the title bar opens the people list, with Stop Sharing.
-- The link ends after at most 12 hours, on Stop, or when Simple quits, which
-  asks first.
+- Add private relays in Settings and keep listen tokens in the keychain.
+- Show who is connected in the Live panel and ask before quitting while live.
 
 Done when a browser follows a chat and its map, and stopping cuts it off at once.
 
 ### 3. Collaborate
+
+**Native editing (2026-12-29).** The owner can use
+`moonframe_sync::provider::native_with_editing` to get the provider and a
+handle for inviting editors. Each invitation names one existing mod and
+document. A guest worker receives a private Loro copy, edits it immediately
+with the same four operations as the mod, and receives the other editors'
+changes. The owner saves the merged document and publishes it to the window.
+Dropping the grant cuts off that editor, including edits still in the queue.
+Removing a document ends every grant to it.
+One guest edit writes at most 64 KiB, a document past 2 MiB takes no more guest
+edits (one that tries is disconnected and told why), and no edit nests it
+deeper than 32 tables and lists.
+
+This runs inside one process. Live Links remain read-only. A remote session
+still needs authenticated edit grants and transport, plus the guest UI.
+Never send the internal snapshot to a viewer. It includes deleted history.
+
+Run `cargo test -p moonframe-sync --features provider` for concurrent edits,
+isolation and revocation. Run `cargo test -p moonframe --features shared,markdown --lib e2e::shared_documents`
+for a guest and a real Luau window editing the same checklist.
+
+**Still to build**
 
 - **Protocol v1 takes five requests:** say (to people), ask (the agent), act (on
   the window), sync (shared data), take back. Each is checked against the grant

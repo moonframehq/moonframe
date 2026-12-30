@@ -23,6 +23,7 @@ return mod {{ view = function() return chats_window {{ id = "c"{props} }} end }}
     let roots = [
         root.join("app"),
         root.join("examples/projects"),
+        root.join("examples/plugins/past-chats"),
         root.join("apps/simple"),
         user.path().to_owned(),
     ];
@@ -630,7 +631,10 @@ return mod { tab = { title = "Chats" }, view = function() return chats_window { 
         path: root.join("apps/simple"),
         keep: Vec::new(),
     };
-    let packages = vec![root.join("examples/projects")];
+    let packages = vec![
+        root.join("examples/projects"),
+        root.join("examples/plugins/past-chats"),
+    ];
     let roots = crate::Roots::profile(
         root.join("app"),
         packages,
@@ -690,4 +694,18 @@ return mod { tab = { title = "Chats" }, view = function() return chats_window { 
         .lines();
     assert!(title.contains("Orders"), "{title}");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn a_project_selected_while_history_loads_filters_the_first_results() {
+    let (_user, mut ws) = open(", days = 0");
+    let initial = shown(&ws);
+    assert!(
+        initial.contains("Search what was said") && initial.contains("Any project"),
+        "{initial}"
+    );
+    told(&mut ws, json!({"field":"project","value":"shop"}));
+    assert!(shown(&ws).contains("shop"));
+    answer(&mut ws, true);
+    assert_eq!(listed(&ws), ["The login redirect"]);
 }

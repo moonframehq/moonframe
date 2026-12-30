@@ -1,0 +1,11 @@
+# Only the guarded folder browser receives listings and previews. Generated
+# windows can place the browser and see availability through `app.folders`.
+# On Linux and macOS the browser can create a folder, rename an item or undo
+# the last rename under the original root. Each change needs a fresh review
+# and confirmation. Other platforms are read-only. Adding a reader grants
+# no write access. See crates/moonframe/src/natives/folders.rs (feature fs).
+interval = 60.0
+kind     = "native"
+
+[settings]
+readers = ["folder-browser"]

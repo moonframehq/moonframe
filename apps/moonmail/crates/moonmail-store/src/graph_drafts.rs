@@ -200,6 +200,7 @@ impl Archive {
             hash,
             attachments,
             list,
+            subscription: _,
         } = raw;
         let text = display_text(&mut parsed);
         let snippet = text

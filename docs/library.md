@@ -79,9 +79,11 @@ moonframe = { git = "https://github.com/moonframehq/moonframe", branch = "main" 
 opt-level = 2
 ```
 
-`Cargo.lock` pins the commit (`cargo update -p moonframe` moves it). The
-library needs the toolchain in [rust-toolchain.toml](../rust-toolchain.toml)
-or newer.
+`Cargo.lock` pins the commit (`cargo update -p moonframe` moves it). It pins
+[moonkit](https://github.com/moonframehq/moonkit) too, which Moonframe takes from
+its main branch: if Moonframe does not build after an update, move moonkit as
+well, with `cargo update -p moonkit-time`. The library needs the toolchain in
+[rust-toolchain.toml](../rust-toolchain.toml) or newer.
 
 Features: `acp`, `alacritty`, `browser`, `chat`, `docs`, `forge`, `git`,
 `herdr-core`, `markdown`, `prose`, `shell`, `studio`, `tokio`, `updates`, `usage` and
@@ -165,6 +167,7 @@ ship only their selected components.
 | `feeds` | The `feeds` native provider: the RSS, Atom and JSON feeds the user follows, for `use "feed-reader"`. An app ships `providers/feeds/provider.toml` with the mod that draws the reader in `writers`. Off by default. |
 | `boards` | The `boards` native provider: diagrams that several chats, and the user's other apps, show and change at once, for `use "diagram-board"` with a `board`, with tools for agents (`moonframe mcp boards`, on Unix). One app keeps them all in one file, and the others ask it. An app ships `providers/boards/provider.toml`, with the mods that may show every board in `managers`; a chat's own window needs no leave for the boards its chat made. Off by default. |
 | `memories` | The `memories` native provider: what the user and their agents want remembered, shared by the user's apps, for `use "memories"`, with tools for agents (`moonframe mcp memories`, on Unix); what an agent saves waits for the user to keep it, and what is pinned goes with each new chat's first prompt. An app ships `providers/memories/provider.toml` with the mod that draws the panel in `managers`. Off by default. |
+| `metrics` | The `metrics` native provider: the tokens and turns of an app's own Claude Code, Codex and Pi chats, read from their logs, the memory the app and its agents use, looked at every five minutes and kept for two months, and the actions taken most, from the activity log. It answers only the mods in `readers`. For Simple's Metrics plugin (`examples/plugins/metrics`), which ships it, off until turned on. Off by default. |
 | `files` | The `files` capability: wasm providers read the files the user picked, once a mod hands them over with `app:allow-files` (macOS and Linux). Off by default. |
 | `browser` | Native web views and Wry on macOS/Windows, and `app:pdf` (pages made into PDF files, macOS). Linux keeps its system-browser fallback. |
 | `terminal` | Terminal rendering, local PTYs and tmux; choose an engine below to run a shell. |
@@ -186,8 +189,10 @@ ship only their selected components.
 | `studio` | Developer Mode: Inspect Element, the Developer tools (their code editor colors Luau), Reload Modules and the component gallery. Without it the app is always in release mode. |
 | `updates` | Release checks, downloads and in-place app updates. Omitting it hides the updater menu and disables automatic checks. |
 | `acp`, `chat`, `docs`, `forge`, `git`, `shell`, `usage` | The respective built-in native providers. |
-| `speech` | The `speech` native provider: dictation from the microphone (`use "dictation"`), through Apple's on-device recognizer, a local program or a remote service. Opt-in. |
-| `voice` | The `voice` native provider: a spoken conversation with a chat's agent, through open models on this computer (no key), the system's voice, a local program or a remote service. Opt-in. |
+| `speech` | The `speech` native provider: dictation from the microphone (`use "dictation"`), through Apple's on-device recognizer, a local program or a remote service, and the models `parakeet` and `tinyasr` add. Opt-in. |
+| `voice` | The `voice` native provider: a spoken conversation with a chat's agent. An open model on this computer (no key), the system's voice, a local program or a remote service reads the answers; it hears with the same engines as `speech`, so add `parakeet` or `tinyasr` to hear on this computer with no key. Opt-in. |
+| `parakeet` | Speech engines of kind `parakeet`, for `speech` and `voice`: 25 European languages, recognized on this computer once the user downloads the model (740 MB). Off by default; the starter turns it on. |
+| `tinyasr` | Speech engines of kind `tinyasr`, for `speech` and `voice`: over 70 languages, one heard at a time, recognized on this computer in downloads of about 35 MB. Off by default; the starter turns it on. |
 | `words` | The `words` native provider: the words spoken in a media file, each with its start and end, through Apple's on-device recognizer or a local program such as whisper.cpp, for editors and captions. Opt-in. |
 | `terminals` | The `terminals` native provider: every terminal herdr-core and tmux run, the coding agents in them and what each is doing, for an agent workspace such as Moonmux. Opt-in. |
 | `tokio` | Async native-provider support. |

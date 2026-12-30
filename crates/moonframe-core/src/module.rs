@@ -35,6 +35,7 @@ use {
         cell::RefCell,
         collections::{BTreeMap, BTreeSet},
         rc::Rc,
+        sync::Arc,
     },
 };
 
@@ -385,7 +386,7 @@ enum Start<'a> {
 
 pub(crate) struct Module {
     /// Exact loaded text for mods. Stateful component code lives in the library.
-    pub(crate) capture_source: Option<Rc<str>>,
+    pub(crate) capture_source: Option<Arc<str>>,
     lua: Lua,
     meter: Meter,
     peaks: Option<Peaks>,
@@ -750,6 +751,10 @@ impl Module {
     /// The menus the shell asks for.
     pub(crate) fn menus(&self) -> &[AppMenu] {
         self.definition.menus.as_ref().map_or(&[], |menus| &menus.0)
+    }
+
+    pub(crate) fn menus_mut(&mut self) -> Option<&mut [AppMenu]> {
+        self.definition.menus.as_mut().map(|menus| &mut menus.0[..])
     }
 
     /// The keys it takes anywhere in the window.

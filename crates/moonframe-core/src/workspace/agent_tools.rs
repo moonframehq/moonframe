@@ -5,7 +5,7 @@
 use {
     super::{SHELL, Slot, Workspace},
     crate::{
-        AgentTool, Data, Grants, InstanceOf, MAX_BRIEF,
+        AgentTool, Brief, Data, Grants, InstanceOf, MAX_BRIEF,
         module::{
             Module,
             agent_tools::{MAX_TOOLS, MAX_WORDS},
@@ -26,6 +26,14 @@ pub struct AgentTools {
     /// Agents use them without asking: the user lets them, or they are the
     /// shell's of the app itself, as its `commands` are.
     pub unasked: bool,
+}
+
+/// Permission to work a page, tied to the running modules that drew it.
+/// A redraw keeps this identity, a reload or a new copy does not.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PageAccess {
+    pub owner: String,
+    lineage: Vec<(u64, u64)>,
 }
 
 impl Workspace {
@@ -95,31 +103,43 @@ impl Workspace {
 
     /// Keeps what the mod `name` tells new chats from now on, if it may
     /// (`app:brief`); none forgets it. A plugin's mods share one's length.
-    pub fn brief(&mut self, name: &str, text: Option<String>) -> Result<(), String> {
+    pub fn brief(&mut self, name: &str, brief: Option<Brief>) -> Result<(), String> {
         self.may_brief(name)?;
-        let long = |text: &String| text.chars().count();
+        let long = |brief: &Brief| brief.text.chars().count();
         let others: usize = (self.of_its_plugin(name).filter(|other| *other != name))
             .filter_map(|other| self.mods.get(other)?.brief.as_ref().map(long))
             .sum();
-        if text
+        if brief
             .as_ref()
-            .is_some_and(|text| others + long(text) > MAX_BRIEF)
+            .is_some_and(|brief| others + long(brief) > MAX_BRIEF)
         {
             return Err(format!(
                 "the mods of a plugin tell new chats up to {MAX_BRIEF} characters together"
             ));
         }
         if let Some(slot) = self.mods.get_mut(name) {
-            slot.brief = text;
+            slot.brief = brief;
         }
         Ok(())
     }
 
-    /// What each mod that may tells new chats now, by its name.
+    /// What each mod that may tells every new local chat (`window = false`), by name.
     pub fn briefs(&self) -> Vec<(String, String)> {
+        self.briefs_of(false)
+    }
+
+    /// What each mod that may tells window-building chats alone (`window = true`), by name.
+    pub fn window_briefs(&self) -> Vec<(String, String)> {
+        self.briefs_of(true)
+    }
+
+    fn briefs_of(&self, window: bool) -> Vec<(String, String)> {
         self.mods
             .iter()
-            .filter_map(|(name, slot)| Some((name.clone(), slot.brief.clone()?)))
+            .filter_map(|(name, slot)| {
+                let brief = slot.brief.as_ref()?;
+                (brief.window == window).then(|| (name.clone(), brief.text.clone()))
+            })
             .filter(|(name, _)| self.may_brief(name).is_ok())
             .collect()
     }
@@ -128,12 +148,25 @@ impl Workspace {
     /// the mod it is, or is of. All that draw it must be allowed too, so none
     /// borrows another's leave through a copy it mounts.
     pub fn may_work_pages(&self, key: &str) -> Result<String, String> {
+        self.page_access(key).map(|access| access.owner)
+    }
+
+    /// Compare again before delivering an asynchronous page reply.
+    pub fn page_access(&self, key: &str) -> Result<PageAccess, String> {
         let mut of = None;
+        let mut lineage = Vec::new();
         let mut at = key;
         for _ in 0..MAX_OWNERS {
-            self.leave(at, self.slot(at), |grants| grants.pages, "pages.control")?;
+            let slot = self
+                .slot(at)
+                .ok_or_else(|| format!("no mod named `{at}`"))?;
+            self.leave(at, Some(slot), |grants| grants.pages, "pages.control")?;
+            lineage.push((slot.action_lifetime(at), slot.loads));
             let Some(mounted) = self.instances.get(at) else {
-                return Ok(of.unwrap_or(at).to_owned());
+                return Ok(PageAccess {
+                    owner: of.unwrap_or(at).to_owned(),
+                    lineage,
+                });
             };
             if let InstanceOf::Mod(name) = &mounted.of {
                 of.get_or_insert(name.as_str());
@@ -141,6 +174,13 @@ impl Workspace {
             at = &mounted.owner;
         }
         Err("it is drawn too deep".to_owned())
+    }
+
+    /// Whether the module `name` is told which chat calls its tools. The app's
+    /// own shell shows whose words these are, and a mod that works pages has
+    /// one beside each chat. No other is.
+    pub fn hears_who_calls(&self, name: &str) -> bool {
+        name == SHELL || self.may_work_pages(name).is_ok()
     }
 
     fn may_brief(&self, name: &str) -> Result<(), String> {

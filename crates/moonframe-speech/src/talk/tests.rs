@@ -1,9 +1,16 @@
 //! A whole conversation without a microphone, a speaker or a model: the
 //! test says what is heard, and sees what is read.
 
+mod models;
+
 use {
-    super::*,
-    crate::{Cancel, SpeechEngine, capture::Heard, voice::Wav},
+    crate::{
+        Cancel, SpeechEngine,
+        capture::Heard,
+        local::{NO_VOICE, NOT_READY, State},
+        talk::*,
+        voice::Wav,
+    },
     moonframe_providers::Event,
     player::Output,
     session::Hears,
@@ -49,8 +56,9 @@ impl Speak for Reads {
 struct Speaker(Shared<usize>, Shared<Option<String>>);
 
 impl Output for Speaker {
-    fn push(&mut self, samples: &[f32], _: u32) {
+    fn push(&mut self, samples: &[f32], _: u32) -> Result<(), String> {
         *crate::lock(&self.0) += samples.len();
+        Ok(())
     }
 
     fn left(&self) -> f32 {
@@ -115,7 +123,7 @@ impl Rig {
         let (problem, frames) = (Arc::clone(&broken), Arc::clone(&pause));
         let mut talk = Talk::new(
             folder.path().join("voice.json"),
-            folder.path().join("models"),
+            Store::new(folder.path().join("models")),
             Arc::new(move |quiet, hears| {
                 *crate::lock(&frames) = quiet;
                 *crate::lock(&held) = Some(hears);
@@ -132,7 +140,16 @@ impl Rig {
         );
         let (sender, events) = mpsc::channel();
         let sender = Mutex::new(sender);
-        let settings = json!({ "talkers": ["shell"], "managers": ["shell", "voice-settings"] });
+        let settings = json!({
+            "talkers": ["shell"],
+            "managers": ["shell", "voice-settings"],
+            "engines": {
+                "parakeet": { "kind": "parakeet" },
+                "tiny": { "kind": "tinyasr", "languages": ["en", "fr", "de"] },
+            },
+            "prefer": ["parakeet"],
+            "voices": { "local": { "kind": "local" } },
+        });
         let host = Handle::new(
             "voice",
             folder.path(),
@@ -144,7 +161,7 @@ impl Rig {
         talk.start(&host).unwrap();
         let (read, writes) = (Shared::default(), Shared::default());
         let scribe = HostEngine::new("scribe", "Scribe", Scribe(Arc::clone(&writes)));
-        talk.engines = Engines::read_with(&Data::Nil, &[scribe]);
+        talk.engines = Engines::read_with(&Data::Nil, &[scribe], &Place::shared());
         talk.voices = vec![Voice {
             name: "reader".into(),
             title: "Reader".into(),
@@ -203,6 +220,11 @@ impl Rig {
             );
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    fn listed(&self, list: &str, name: &str) -> Value {
+        let all = self.state[list].as_array().unwrap();
+        all.iter().find(|one| one["name"] == name).unwrap().clone()
     }
 
     fn begin(&mut self) {
@@ -489,6 +511,21 @@ fn nothing_heard_is_never_silent() {
 }
 
 #[test]
+fn the_first_block_can_fail_before_any_sound_is_queued() {
+    let mut rig = Rig::new();
+    // Reads supplies 100 Hz. Let the real player reject that rate.
+    rig.talk.output = Arc::new(|| Ok(Box::new(Player::without_device(48_000))));
+    rig.begin();
+    rig.tell(CHAT, json!({ "say": "a1", "text": "Hello.", "done": true }));
+    rig.until("reader finished", |rig| {
+        !crate::lock(&rig.read).is_empty() && rig.talk.session.as_ref().unwrap().mouth.made()
+    });
+    rig.talk.tick(&rig.host);
+    rig.collect();
+    assert_eq!(rig.state["error"], "unsupported sample rate 100 Hz");
+}
+
+#[test]
 fn a_speaker_that_stops_is_not_waited_for() {
     let mut rig = Rig::new();
     rig.begin();
@@ -568,19 +605,109 @@ fn another_mod_can_neither_listen_nor_have_something_read() {
 #[test]
 fn nothing_is_fetched_or_heard_before_the_user_says_so() {
     let mut rig = Rig::new();
-    let local = HostEngine::new(LOCAL, "Local", Recognizer(Arc::clone(&rig.talk.local)));
-    rig.talk.engines = Engines::read_with(&Data::Nil, &[local]);
-    rig.talk.check(&rig.host);
-    rig.until("looked", |rig| rig.state["engines"][0]["name"] == LOCAL);
-    rig.until("checked", |rig| {
-        rig.state["engines"][0]["reason"].is_string()
+    rig.tell("voice-settings", json!({ "refresh": true }));
+    rig.until("looked", |rig| {
+        rig.listed("voices", LOCAL)["reason"].is_string()
     });
     assert_eq!(rig.state["chosen"], false);
-    assert_eq!(rig.state["models"]["state"], "missing");
+    assert_eq!(rig.state["listen"], "parakeet");
+    for (list, name) in [
+        ("engines", "parakeet"),
+        ("engines", "tiny"),
+        ("voices", LOCAL),
+    ] {
+        let one = rig.listed(list, name);
+        assert_eq!(one["model"]["state"], "missing", "{one}");
+        let reason = if name == LOCAL {
+            NO_VOICE
+        } else {
+            NOT_READY
+        };
+        assert_eq!(one["reason"], reason, "{one}");
+    }
     rig.tell(CHAT, json!({ "start": true }));
-    assert_eq!(rig.told.pop().unwrap()["error"], local::NOT_READY);
+    assert_eq!(rig.told.pop().unwrap()["error"], NOT_READY);
     assert!(!rig.open());
     assert!(!rig.folder.path().join("models").exists());
+}
+
+/// Each model is fetched and deleted alone, and one heard a language at a
+/// time follows what the user speaks. Files of the right size stand in.
+#[test]
+fn each_model_comes_and_goes_alone() {
+    let mut rig = Rig::new();
+    let french = crate::local::tests::stand_in(&rig.talk.store, "fr-de");
+    rig.tell("voice-settings", json!({ "refresh": true }));
+    let tiny = rig.listed("engines", "tiny");
+    assert_eq!(
+        (&tiny["language"], &tiny["ready"]),
+        (&json!("en"), &json!(false))
+    );
+    let ready = |tiny: &Value| {
+        let all = tiny["languages"].as_array().unwrap().iter();
+        all.map(|one| one["ready"] == true).collect::<Vec<_>>()
+    };
+    // French and German share a pack.
+    assert_eq!(ready(&tiny), [false, true, true]);
+
+    // What they are answered in is what they speak, until they say.
+    rig.tell("voice-settings", json!({ "use": { "language": "fr" } }));
+    let tiny = rig.listed("engines", "tiny");
+    assert_eq!(
+        (&tiny["language"], &tiny["ready"]),
+        (&json!("fr"), &json!(true))
+    );
+    rig.tell("voice-settings", json!({ "use": { "hears": "en" } }));
+    assert_eq!(rig.listed("engines", "tiny")["language"], "en");
+    rig.tell("voice-settings", json!({ "use": { "hears": "de" } }));
+    assert_eq!(rig.listed("engines", "tiny")["ready"], true);
+    assert_eq!(rig.listed("engines", "parakeet")["ready"], false);
+
+    // One it does not offer is not another's to delete.
+    let unknown = json!({ "remove": { "listen": "tiny", "language": "ja" } });
+    rig.tell("voice-settings", unknown);
+    assert!(rig.state["error"].as_str().unwrap().contains("`ja`"));
+    assert!(french.iter().all(|file| file.exists()));
+
+    let asked = json!({ "remove": { "listen": "tiny", "language": "fr" } });
+    rig.tell("shell-impostor", asked.clone());
+    assert!(french.iter().all(|file| file.exists()));
+    rig.tell("voice-settings", asked);
+    assert!(!french.iter().any(|file| file.exists()));
+    assert_eq!(rig.listed("engines", "tiny")["model"]["state"], "missing");
+    rig.tell(
+        "voice-settings",
+        json!({ "download": { "listen": "nobody" } }),
+    );
+    assert!(rig.state["error"].as_str().unwrap().contains("nobody"));
+}
+
+#[test]
+fn a_conversation_ends_when_what_hears_is_told_another_language() {
+    let mut rig = Rig::new();
+    crate::local::tests::stand_in(&rig.talk.store, "fr-de");
+    rig.tell("voice-settings", json!({ "refresh": true }));
+    let picked = json!({ "use": { "listen": "tiny", "language": "fr" } });
+    rig.tell("voice-settings", picked);
+    let hold = json!({ "start": true, "hold": true });
+    rig.tell(CHAT, hold.clone());
+    assert!(rig.open(), "{:?}", rig.told);
+    rig.tell("voice-settings", json!({ "use": { "language": "de" } }));
+    assert_eq!(rig.told.pop().unwrap()["ended"], true);
+    assert!(!rig.open());
+    // Told German itself, it goes on whatever it is answered in.
+    rig.tell("voice-settings", json!({ "use": { "hears": "de" } }));
+    rig.tell(CHAT, hold);
+    rig.tell("voice-settings", json!({ "use": { "language": "fr" } }));
+    assert!(rig.open());
+}
+
+#[test]
+fn what_was_picked_before_there_were_two_recognizers_is_parakeet() {
+    let mut rig = Rig::new();
+    rig.tell("voice-settings", json!({ "refresh": true }));
+    rig.tell("voice-settings", json!({ "use": { "listen": "local" } }));
+    assert_eq!(rig.state["listen"], "parakeet");
 }
 
 #[test]
@@ -618,6 +745,17 @@ fn a_server_is_added_picked_kept_and_taken_off() {
     });
     let engines = rig.state["engines"].as_array().unwrap();
     assert!((engines.iter()).any(|one| one["name"] == engine.as_str() && one["remote"] == false));
+    // It hears nothing before it is picked, whatever was picked before.
+    assert_eq!(rig.state["listen"], "parakeet");
+    rig.tell("voice-settings", json!({ "use": { "listen": "local" } }));
+    assert_eq!(rig.state["listen"], "parakeet");
+    let all = rig.talk.engines.all.clone();
+    rig.talk.engines.all.retain(|one| one.name == engine);
+    assert_eq!(rig.talk.listen(), "");
+    rig.talk.choices.listen = None;
+    assert_eq!(rig.talk.listen(), "");
+    assert!(rig.talk.engine().is_err());
+    rig.talk.engines.all = all;
     rig.tell("voice-settings", json!({ "use": { "listen": engine } }));
     assert_eq!(rig.state["listen"], engine);
     let kept = Choices::load(&rig.folder.path().join("voice.json"));
@@ -625,7 +763,7 @@ fn a_server_is_added_picked_kept_and_taken_off() {
 
     rig.tell("voice-settings", json!({ "server": { "remove": address } }));
     assert_eq!(rig.state["servers"], json!([]));
-    assert_eq!(rig.state["listen"], LOCAL);
+    assert_eq!(rig.state["listen"], "parakeet");
     // Taken off while it is looked at again, it stays off.
     rig.tell("voice-settings", json!({ "server": { "add": address } }));
     rig.tell("voice-settings", json!({ "server": { "remove": address } }));
@@ -691,56 +829,84 @@ fn what_is_picked_is_kept() {
     );
 }
 
-/// The real thing: fetches the models (1.1 GB) into the folder named unless
-/// they are there, says a sentence and hears it back.
-/// `MOONFRAME_VOICE_MODELS=<folder> cargo test --release --features talk -- --ignored --nocapture local_voice`
+/// The real thing: fetches the models (1.2 GB) into the folder named unless
+/// they are there, says a sentence and hears it back with each recognizer.
+/// `MOONFRAME_VOICE_MODELS=<folder> cargo test --release -p moonframe-speech --all-features -- --ignored --nocapture the_local_voice`
 #[test]
-#[ignore = "downloads 1.1 GB"]
-fn the_local_voice_is_understood_by_the_local_recognizer() {
+#[ignore = "downloads 1.2 GB"]
+fn the_local_voice_is_understood_by_the_local_recognizers() {
     let folder = std::env::var("MOONFRAME_VOICE_MODELS").unwrap();
-    let local = Local::new(Models::new(folder.into()));
-    local.models.download(|| {});
-    while local.models.state() == State::Downloading {
+    let store = Store::new(folder.into());
+    let place = Place {
+        store: Arc::clone(&store),
+    };
+    let settings = json!({ "engines": {
+        "parakeet": { "kind": "parakeet" },
+        "tiny": { "kind": "tinyasr" },
+    } });
+    let mut engines = Engines::read_with(&from_json(&settings).unwrap(), &[], &place);
+    let mut needed = vec![store.voice_files()];
+    for language in ["en", "fr"] {
+        engines.speak(&[language]);
+        needed.extend(
+            engines
+                .all
+                .iter()
+                .filter_map(Engine::local)
+                .map(|one| one.files()),
+        );
+    }
+    needed
+        .iter()
+        .for_each(|files| store.download("voice", files));
+    while store.downloading() {
         thread::sleep(Duration::from_millis(200));
     }
-    assert_eq!(local.models.state(), State::Ready);
-    let mut sound = Vec::new();
-    let start = Instant::now();
-    local.tts().unwrap();
-    local.stt().unwrap();
-    eprintln!("loaded in {:?}", start.elapsed());
-    let (start, mut first) = (Instant::now(), None);
-    let stop = std::sync::atomic::AtomicBool::new(false);
-    local
-        .say(
-            "The quick brown fox jumps over the lazy dog.",
-            "F1",
+    for files in &needed {
+        assert_eq!(files.state(), State::Ready);
+    }
+    for (language, text, expected) in [
+        (
             "en",
-            1.0,
-            &stop,
-            &mut |samples| {
-                first.get_or_insert_with(|| start.elapsed());
-                sound.extend_from_slice(samples);
-            },
-        )
-        .unwrap();
-    let seconds = sound.len() as f32 / speech_engine::SAMPLE_RATE as f32;
-    eprintln!(
-        "{seconds:.1} s of speech in {:?}, first after {first:?}",
-        start.elapsed()
-    );
-    let audio = crate::Audio {
-        samples: sound,
-        rate: speech_engine::SAMPLE_RATE,
-    };
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), audio.wav()).unwrap();
-    let start = Instant::now();
-    let text = Recognizer(local)
-        .transcribe(file.path(), &Cancel::default())
-        .unwrap();
-    eprintln!("heard in {:?}: {text}", start.elapsed());
-    assert!(text.to_lowercase().contains("quick brown fox"), "{text}");
+            "The quick brown fox jumps over the lazy dog.",
+            "quick brown fox",
+        ),
+        (
+            "fr",
+            "Bonjour, je voudrais une table pour demain.",
+            "voudrais une table pour demain",
+        ),
+    ] {
+        let mut samples = Vec::new();
+        let sentence = speech_engine::Sentence {
+            text,
+            voice: "F1",
+            speed: 1.0,
+            language,
+            seed: Some(1),
+        };
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        store
+            .say(&sentence, &stop, &mut |piece| {
+                samples.extend_from_slice(piece)
+            })
+            .unwrap();
+        let rate = speech_engine::SAMPLE_RATE;
+        let audio = crate::Audio { samples, rate };
+        engines.speak(&[language]);
+        for engine in &engines.all {
+            let start = Instant::now();
+            engine.local().unwrap().load().unwrap();
+            let (loaded, start) = (start.elapsed(), Instant::now());
+            let heard = crate::run_engine(engine, &audio, &Cancel::default()).unwrap();
+            let took = start.elapsed();
+            eprintln!(
+                "{}: loaded in {loaded:.0?}, heard in {took:.0?}: {heard}",
+                engine.name
+            );
+            assert!(heard.to_lowercase().contains(expected), "{heard}");
+        }
+    }
 }
 
 /// What the provider does with each piece of a long answer it is handed, and

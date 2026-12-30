@@ -1,0 +1,5 @@
+[plugin]
+access      = "Connects to your configured qBittorrent server on request. Can pause, resume and limit one selected transfer."
+description = "Search qBittorrent transfers, inspect peers and files, and manage bandwidth"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"arrow-down","ink":"accent"}},{"bar":{"width":0.45,"ink":"foreground"}},{"icon":{"name":"arrow-up","ink":"foreground"}}]]},{"ink":"muted-foreground/12","lines":[[{"bar":{"width":0.72,"ink":"accent"}}],[{"bar":{"width":0.36,"ink":"accent"}}],[{"bar":{"width":0.92,"ink":"muted-foreground/50"}}]]}]}'
+title       = "Downloads"

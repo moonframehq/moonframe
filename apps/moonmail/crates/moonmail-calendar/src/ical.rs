@@ -1,5 +1,8 @@
 use {
-    crate::{Error, Event, Invitation},
+    crate::{
+        Error, Event, Invitation, Participant, RsvpStatus,
+        event::{sanitize_location, sanitize_notes_preview, upsert_participant},
+    },
     chrono::{DateTime, Utc},
     std::borrow::Cow,
 };
@@ -68,6 +71,72 @@ pub(super) fn attendee(head: &str, value: &str, email: &str) -> Option<String> {
     }
     Some(format!("{};PARTSTAT=ACCEPTED:{value}", kept.join(";")))
 }
+fn unescape_text(value: &str) -> String {
+    if !value.contains('\\') {
+        return value.to_owned();
+    }
+    let mut chars = value.chars();
+    let mut out = String::with_capacity(value.len());
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(if matches!(next, 'n' | 'N') { ' ' } else { next });
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn mailto_address(value: &str) -> Option<&str> {
+    let prefix = value.get(..7)?;
+    if !prefix.eq_ignore_ascii_case("mailto:") {
+        return None;
+    }
+    let addr = value.get(7..)?.trim();
+    if addr.is_empty() {
+        return None;
+    }
+    Some(addr)
+}
+
+fn parse_participant(head: &str, value: &str, is_organizer: bool) -> Option<Participant> {
+    let email = mailto_address(value)?;
+    let mut name = String::new();
+    let mut status = RsvpStatus::Unknown;
+    let mut is_resource = false;
+    let mut params = head;
+    while let Some((_, tail)) = split(params, ';') {
+        params = tail;
+        let current = split(params, ';').map_or(params, |(part, _)| part);
+        let Some((param_key, param_val)) = current.split_once('=') else {
+            continue;
+        };
+        let cleaned = param_val.trim().trim_matches('"');
+        if param_key.eq_ignore_ascii_case("CN") {
+            name = unescape_text(cleaned);
+        } else if param_key.eq_ignore_ascii_case("PARTSTAT") {
+            status = match cleaned.to_ascii_uppercase().as_str() {
+                "ACCEPTED" => RsvpStatus::Accepted,
+                "TENTATIVE" => RsvpStatus::Tentative,
+                "DECLINED" => RsvpStatus::Declined,
+                "NEEDS-ACTION" => RsvpStatus::NeedsAction,
+                _ => RsvpStatus::Unknown,
+            };
+        } else if param_key.eq_ignore_ascii_case("CUTYPE") {
+            is_resource = matches!(cleaned.to_ascii_uppercase().as_str(), "ROOM" | "RESOURCE");
+        }
+    }
+    Some(Participant {
+        email: email.to_owned(),
+        name,
+        status,
+        is_organizer,
+        is_resource,
+    })
+}
+
 fn parse_event_field(
     e: &mut Event,
     head: &str,
@@ -79,21 +148,14 @@ fn parse_event_field(
     let mut recurring = false;
     let mut cancelled = false;
     if key.eq_ignore_ascii_case("SUMMARY") {
-        if value.contains('\\') {
-            let mut chars = value.chars();
-            let mut title = String::with_capacity(value.len());
-            while let Some(c) = chars.next() {
-                if c == '\\' {
-                    if let Some(next) = chars.next() {
-                        title.push(if matches!(next, 'n' | 'N') { ' ' } else { next })
-                    }
-                } else {
-                    title.push(c)
-                }
-            }
-            e.title = title;
-        } else {
-            e.title = value.into();
+        e.title = unescape_text(value);
+    } else if key.eq_ignore_ascii_case("LOCATION") {
+        e.location = sanitize_location(&unescape_text(value));
+    } else if key.eq_ignore_ascii_case("DESCRIPTION") {
+        e.notes_preview = sanitize_notes_preview(&unescape_text(value));
+    } else if key.eq_ignore_ascii_case("ORGANIZER") {
+        if let Some(participant) = parse_participant(head, value, true) {
+            upsert_participant(&mut e.participants, participant);
         }
     } else if key.eq_ignore_ascii_case("DTSTART") || key.eq_ignore_ascii_case("DTEND") {
         let tzid = head
@@ -141,16 +203,11 @@ fn parse_event_field(
         if !email.is_empty() {
             e.pending |= attendee(head, value, email).is_some();
         }
-        let mut params = head;
-        while let Some((_, tail)) = split(params, ';') {
-            params = tail;
-            let current = split(params, ';').map_or(params, |(part, _)| part);
-            if current.eq_ignore_ascii_case("PARTSTAT=ACCEPTED")
-                && let Some(address) = value.get(7..)
-            {
-                e.accepted_guests.push(address.into());
-                break;
+        if let Some(participant) = parse_participant(head, value, false) {
+            if participant.status == RsvpStatus::Accepted {
+                e.accepted_guests.push(participant.email.clone());
             }
+            upsert_participant(&mut e.participants, participant);
         }
     } else if key.eq_ignore_ascii_case("RECURRENCE-ID") || key.eq_ignore_ascii_case("RRULE") {
         recurring = true;
@@ -189,6 +246,9 @@ pub(super) fn events(raw: &str, id: &str, etag: &str, email: &str) -> Result<Vec
                     pending: false,
                     own_attendee: String::new(),
                     accepted_guests: Vec::new(),
+                    participants: Vec::new(),
+                    location: String::new(),
+                    notes_preview: String::new(),
                 });
                 recurring = false;
                 cancelled = false
@@ -258,6 +318,9 @@ pub(super) fn parse_folder_events(raw: &str, file_name: &str) -> Result<Vec<Even
                     pending: false,
                     own_attendee: String::new(),
                     accepted_guests: Vec::new(),
+                    participants: Vec::new(),
+                    location: String::new(),
+                    notes_preview: String::new(),
                 });
                 cancelled = false;
             }
@@ -416,6 +479,90 @@ mod tests {
                 .ok_or(Error::Invalid("Missing event time"))?;
             assert_eq!(span.0.to_string(), "2026-01-01 14:00:00");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn parses_participants_resources_location_and_bounded_notes() -> Result<(), Error> {
+        let long_body = format!("Agenda:\x00\x07 {}", "x".repeat(2500));
+        let raw = format!(
+            "BEGIN:VCALENDAR\r\n\
+             BEGIN:VEVENT\r\n\
+             SUMMARY:Q4 Roadmap Review\r\n\
+             DTSTART:20261001T150000Z\r\n\
+             DTEND:20261001T160000Z\r\n\
+             LOCATION:Room 4B\\, HQ\r\n\
+             DESCRIPTION:{long_body}\r\n\
+             ORGANIZER;CN=\"Alice Chen\":mailto:alice@partner.io\r\n\
+             ATTENDEE;CN=\"Alice Chen\";PARTSTAT=ACCEPTED:mailto:alice@partner.io\r\n\
+             ATTENDEE;CN=\"Bob; Ops\";PARTSTAT=TENTATIVE:mailto:bob@acme.com\r\n\
+             ATTENDEE;CN=Carol;PARTSTAT=DECLINED:mailto:carol@partner.io\r\n\
+             ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:me@acme.com\r\n\
+             ATTENDEE;CN=\"Boardroom\";CUTYPE=ROOM;PARTSTAT=ACCEPTED:mailto:room4b@resource.acme.com\r\n\
+             ATTENDEE;CUTYPE=RESOURCE;PARTSTAT=ACCEPTED:mailto:projector@resource.acme.com\r\n\
+             END:VEVENT\r\n\
+             END:VCALENDAR\r\n"
+        );
+        let parsed = events(&raw, "/ev.ics", "\"v1\"", "me@acme.com")?;
+        assert_eq!(parsed.len(), 1);
+        let ev = &parsed[0];
+        assert!(ev.pending);
+        assert_eq!(ev.location, "Room 4B, HQ");
+        assert_eq!(
+            ev.notes_preview.chars().count(),
+            crate::event::MAX_NOTES_PREVIEW_CHARS
+        );
+        assert!(!ev.notes_preview.chars().any(char::is_control));
+        assert!(ev.notes_preview.starts_with("Agenda: "));
+        assert!(ev.accepted_guests.contains(&"alice@partner.io".to_owned()));
+        assert_eq!(ev.participants.len(), 6);
+
+        let alice = ev
+            .participants
+            .iter()
+            .find(|p| p.email == "alice@partner.io")
+            .ok_or(Error::Invalid("missing alice"))?;
+        assert!(alice.is_organizer);
+        assert_eq!(alice.name, "Alice Chen");
+        assert_eq!(alice.status, RsvpStatus::Accepted);
+        assert!(!alice.is_resource);
+
+        let bob = ev
+            .participants
+            .iter()
+            .find(|p| p.email == "bob@acme.com")
+            .ok_or(Error::Invalid("missing bob"))?;
+        assert_eq!(bob.name, "Bob; Ops");
+        assert_eq!(bob.status, RsvpStatus::Tentative);
+        assert!(!bob.is_organizer);
+
+        let carol = ev
+            .participants
+            .iter()
+            .find(|p| p.email == "carol@partner.io")
+            .ok_or(Error::Invalid("missing carol"))?;
+        assert_eq!(carol.status, RsvpStatus::Declined);
+
+        let me = ev
+            .participants
+            .iter()
+            .find(|p| p.email == "me@acme.com")
+            .ok_or(Error::Invalid("missing me"))?;
+        assert_eq!(me.status, RsvpStatus::NeedsAction);
+
+        let room = ev
+            .participants
+            .iter()
+            .find(|p| p.email == "room4b@resource.acme.com")
+            .ok_or(Error::Invalid("missing room"))?;
+        assert!(room.is_resource);
+
+        let projector = ev
+            .participants
+            .iter()
+            .find(|p| p.email == "projector@resource.acme.com")
+            .ok_or(Error::Invalid("missing projector"))?;
+        assert!(projector.is_resource);
         Ok(())
     }
 }

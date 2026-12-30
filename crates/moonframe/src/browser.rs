@@ -787,7 +787,11 @@ impl Browsers {
         let start = if folder.is_some() {
             Some(folder::start())
         } else {
-            element.url.clone()
+            element
+                .resume_url
+                .as_ref()
+                .or(element.url.as_ref())
+                .cloned()
         };
         let generation = self.next_generation();
         let page = Rc::new(Page {

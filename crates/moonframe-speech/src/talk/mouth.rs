@@ -3,11 +3,13 @@
 //! [`Mouth::stop`] is silence at once.
 
 use {
-    super::{
-        player::Output,
-        voices::{Manner, Speak},
+    crate::{
+        Cancel,
+        talk::{
+            player::Output,
+            voices::{Manner, Speak},
+        },
     },
-    crate::Cancel,
     std::{
         collections::VecDeque,
         sync::{Arc, Condvar, Mutex, PoisonError},
@@ -91,7 +93,7 @@ impl Mouth {
     }
 
     /// Whether all there is to read was made, and at most still plays.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "parakeet", feature = "tinyasr"))]
     pub(super) fn made(&self) -> bool {
         let state = crate::lock(&self.0.state);
         state.queue.is_empty() && state.making.is_none()
@@ -225,15 +227,19 @@ impl Shared {
             let output = (self.open)()?;
             *crate::lock(&self.output) = Some(output);
         }
+        // A rate error belongs to this piece, even if nothing reached the
+        // speaker. Keep the first failure across the voice's callbacks.
+        let mut playback = Ok(());
         let mut sink = |samples: &[f32], rate: u32| {
             let _state = crate::lock(&self.state);
-            if cancel.is_set() {
+            if playback.is_err() || cancel.is_set() {
                 return;
             }
             if let Some(output) = crate::lock(&self.output).as_mut() {
-                output.push(samples, rate);
+                playback = output.push(samples, rate);
             }
         };
-        reader.speaker.say(text, &reader.manner, cancel, &mut sink)
+        let spoken = reader.speaker.say(text, &reader.manner, cancel, &mut sink);
+        playback.and(spoken)
     }
 }

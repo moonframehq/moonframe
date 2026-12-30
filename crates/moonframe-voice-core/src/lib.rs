@@ -20,9 +20,7 @@ mod error;
 mod http;
 mod key;
 pub mod stt;
-mod text;
 pub mod tts;
-pub mod wav;
 // keep-sorted end
 
 #[cfg(test)]
@@ -33,12 +31,14 @@ mod tests;
 pub use url;
 pub use {
     address::{LocalHttp, local_host, loopback_host, service_base},
-    chunks::{GATHER, LONGEST, SpeechChunks},
+    chunks::SpeechChunks,
     error::Error,
     http::{HttpRequest, Method, Multipart, boundary, error_detail, refusal, refusal_message},
     key::ApiKey,
-    text::{LINK_WORDS, remove_code_fences, remove_tables, speakable, speakable_with},
-    wav::Wav,
+    moonkit_voice::{
+        GATHER, LINK_WORDS, LONGEST, Wav, remove_code_fences, remove_tables, speakable,
+        speakable_with, wav,
+    },
 };
 
 /// Whether `name` is a model a request can name: printable ASCII, without
