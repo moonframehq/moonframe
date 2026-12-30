@@ -74,6 +74,8 @@ pub struct Grants {
     pub start_chats: bool,
     /// Keeps a chat from being deleted for its age, with `app:keep-chat`.
     pub keep_chats: bool,
+    /// Works the pages of its own `ui.browser`s, with `app:page`.
+    pub pages: bool,
 }
 
 impl Grants {
@@ -86,6 +88,7 @@ impl Grants {
             brief,
             start_chats,
             keep_chats,
+            pages,
         } = other;
         self.read_chats >= read_chats
             && self.suggest >= suggest
@@ -93,6 +96,7 @@ impl Grants {
             && self.brief >= brief
             && self.start_chats >= start_chats
             && self.keep_chats >= keep_chats
+            && self.pages >= pages
     }
 }
 

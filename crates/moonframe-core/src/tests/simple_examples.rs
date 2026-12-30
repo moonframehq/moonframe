@@ -59,7 +59,11 @@ fn simple(view: &str, hosted: &[String]) -> (tempfile::TempDir, Workspace) {
     };
     let roots = Roots::profile(
         root.join("app"),
-        [root.join("examples/projects")],
+        [
+            root.join("examples/projects"),
+            root.join("examples/plugins/past-chats"),
+            root.join("examples/plugins/trip-map"),
+        ],
         Some(app),
         None,
         user.path().to_owned(),
@@ -72,6 +76,7 @@ fn simple(view: &str, hosted: &[String]) -> (tempfile::TempDir, Workspace) {
     }
     let mut ws = Workspace::open(entries.apply(roots), false);
     ws.set_host("chat", service(&[]));
+    ws.take_requests();
     (user, ws)
 }
 
@@ -254,6 +259,7 @@ fn a_window_does_what_its_chat_says() {
         let view = format!(r#"ui.mount {{ "received:example-{id}", id = "shown" }}"#);
         let (user, mut ws) = simple(&view, &[id.to_owned()]);
         ws.take_outbox();
+        ws.take_requests();
         (user, ws, shown)
     };
     let (_user, mut ws, offers) = open("offers");

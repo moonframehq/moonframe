@@ -3,7 +3,6 @@
 -- components, callbacks and window messages. Only layout goes in state.
 
 local workspace = use "app-workspace"
-local project = use "project-window"
 local terminals = use "terminal-workspace"
 
 type Props = {
@@ -62,6 +61,10 @@ return mod {
 		local files = {
 			id = "files", title = "Files", min = 410,
 			view = function()
+				local available, project = pcall(use, "project-window")
+				if not available then
+					return ui.text "Turn on Project Editor in Settings → Plugins to browse files."
+				end
 				return project { path = props.path, file = props.file, terminal = false }
 			end,
 		}

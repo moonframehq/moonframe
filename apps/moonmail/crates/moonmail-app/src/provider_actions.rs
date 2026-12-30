@@ -28,6 +28,63 @@ impl Mail {
                 self.calendar_jump(&message)?;
             },
             Action::CalendarMailAccept => self.accept_mail_invite(&message)?,
+            Action::MeetingBriefLoad | Action::MeetingBriefRefresh => {
+                let force = action == Action::MeetingBriefRefresh;
+                let req = meeting_briefs::BriefRequest::from_data(&message, force).or_else(|| {
+                    let key = message.get("calendar_event").and_then(Data::as_str)?;
+                    let (account, calendar_id, event) = self.calendar_slot.event_for_key(key)?;
+                    Some(meeting_briefs::BriefRequest::from_event(
+                        account,
+                        calendar_id,
+                        &event,
+                        force,
+                    ))
+                });
+                if let Some(req) = req {
+                    self.meeting_brief.request_brief_with(
+                        self.root.clone(),
+                        req,
+                        self.writer_handle.clone(),
+                        Some(self.wake.clone()),
+                    );
+                }
+            },
+            Action::MeetingBriefSummarize => {
+                let seq = message.get("summarize_seq").and_then(Data::as_i64);
+                if self.meeting_brief.prepare_summary_prompt(seq).is_some() {
+                    self.status = "Prepared meeting brief prompt in Assistant".into();
+                }
+            },
+            Action::ReplyZeroOpen
+            | Action::ReplyZeroRefresh
+            | Action::ReplyZeroTab
+            | Action::ReplyZeroDone
+            | Action::ReplyZeroSetState
+            | Action::ReplyZeroSnooze
+            | Action::ReplyZeroSettings => self.handle_reply_zero(action, &message)?,
+            Action::ReplyZeroFollowUp => {
+                let id = message
+                    .get("id")
+                    .and_then(Data::as_i64)
+                    .filter(|id| *id > 0)
+                    .context("Missing message id")?;
+                self.reply_zero_follow_up(MessageId(id as u64))?;
+            },
+            Action::SubscriptionsRefresh
+            | Action::SubscriptionsFilter
+            | Action::SubscriptionsSort
+            | Action::SubscriptionsToggleSelect
+            | Action::SubscriptionsClearSelection
+            | Action::SubscriptionsSelectRarelyRead
+            | Action::SubscriptionsApprove
+            | Action::SubscriptionsRestore
+            | Action::SubscriptionsAutoArchive
+            | Action::SubscriptionsPrepareUnsubscribe
+            | Action::SubscriptionsConfirmToggleArchive
+            | Action::SubscriptionsCancelUnsubscribe
+            | Action::SubscriptionsConfirmUnsubscribe
+            | Action::SubscriptionsOpenWeb
+            | Action::SubscriptionsOpenMailto => self.handle_subscriptions(action, &message)?,
             Action::ToggleScramble => self.scrambled = !self.scrambled,
             Action::DryRunClear => {
                 self.write_high("clear_dry_runs", |archive| archive.clear_dry_runs())?;
@@ -177,12 +234,22 @@ impl Mail {
             Action::ListPosition => self.set_list_position(&message)?,
             Action::Layout => self.set_layout(&message)?,
             Action::SettingsSave => self.save_settings(&message)?,
-            Action::Select | Action::Related => self.select_clicked(action, &message)?,
+            Action::Select | Action::Related => {
+                self.select_clicked(action, &message)?;
+                let selected = self.selected.as_ref().map(|d| d.summary.id);
+                if let Some(archive) = self.archive.as_ref() {
+                    let _ = self.reply_zero.refresh_banner(archive, selected);
+                }
+            },
             Action::Move => {
                 if self.outbox_active {
                     self.handle_outbox(Action::OutboxMove, &message)?;
                 } else {
                     self.navigate_message(text(&message, "value") == "up")?;
+                    let selected = self.selected.as_ref().map(|d| d.summary.id);
+                    if let Some(archive) = self.archive.as_ref() {
+                        let _ = self.reply_zero.refresh_banner(archive, selected);
+                    }
                 }
             },
             Action::Star | Action::Unread => self.flag_selected(action)?,
@@ -298,6 +365,140 @@ impl Mail {
             .is_some_and(|windows| windows.contains(&id));
         if in_window {
             self.draft = self.archive()?.draft(&id)?;
+        }
+        Ok(())
+    }
+
+    fn handle_reply_zero(&mut self, action: Action, message: &Data) -> Result<()> {
+        let selected = self.selected.as_ref().map(|d| d.summary.id);
+        let mut state = self.reply_zero.clone();
+        let action_name = action.as_str().to_owned();
+        let msg_clone = message.clone();
+        let (updated, status) = self.write_high("reply_zero", move |archive| {
+            Ok(
+                reply_zero::handle_action(&mut state, archive, selected, &action_name, &msg_clone)
+                    .map(|status| (state, status)),
+            )
+        })??;
+        self.reply_zero = updated;
+        if let Some(status) = status {
+            self.status = status;
+        }
+        Ok(())
+    }
+
+    fn handle_subscriptions(&mut self, action: Action, message: &Data) -> Result<()> {
+        use moonmail_store::subscriptions::{SubscriptionFilter, SubscriptionSort};
+        let list_strings = |key: &str| -> Vec<String> {
+            match message.get(key) {
+                Some(Data::List(items)) => items
+                    .iter()
+                    .filter_map(Data::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+                _ => Vec::new(),
+            }
+        };
+        let keys = list_strings("sender_keys");
+        let val = text(message, "value");
+        match action {
+            Action::SubscriptionsRefresh => {
+                let archive = self.archive.as_ref().context("Archive is not open")?;
+                self.subscriptions.refresh(archive)?;
+                self.subscriptions.start_backfill(
+                    self.root.clone(),
+                    self.writer_handle.clone(),
+                    Arc::clone(&self.wake),
+                );
+            },
+            Action::SubscriptionsFilter => {
+                let filter = match val.as_str() {
+                    "rarely_read" => SubscriptionFilter::RarelyRead,
+                    "all" => SubscriptionFilter::All,
+                    "approved" => SubscriptionFilter::Approved,
+                    "unsubscribed" => SubscriptionFilter::Unsubscribed,
+                    "done" => SubscriptionFilter::Done,
+                    _ => SubscriptionFilter::Unhandled,
+                };
+                let archive = self.archive.as_ref().context("Archive is not open")?;
+                self.subscriptions.set_filter(archive, filter)?;
+            },
+            Action::SubscriptionsSort => {
+                let sort = match val.as_str() {
+                    "lowest_read_rate" => SubscriptionSort::LowestReadRate,
+                    "most_recent" => SubscriptionSort::MostRecent,
+                    _ => SubscriptionSort::Volume,
+                };
+                let archive = self.archive.as_ref().context("Archive is not open")?;
+                self.subscriptions.set_sort(archive, sort)?;
+            },
+            Action::SubscriptionsToggleSelect => {
+                self.subscriptions
+                    .toggle_selected(&text(message, "sender_key"));
+            },
+            Action::SubscriptionsClearSelection => self.subscriptions.clear_selection(),
+            Action::SubscriptionsSelectRarelyRead => {
+                let _ = self.subscriptions.select_rarely_read();
+            },
+            Action::SubscriptionsApprove => {
+                let mut archive = Archive::open(&self.root)?;
+                self.subscriptions.approve(&mut archive, &keys)?;
+            },
+            Action::SubscriptionsRestore => {
+                let mut archive = Archive::open(&self.root)?;
+                self.subscriptions.restore(&mut archive, &keys)?;
+            },
+            Action::SubscriptionsAutoArchive => {
+                let archive_existing = message
+                    .get("archive_existing")
+                    .and_then(Data::as_bool)
+                    .unwrap_or(false);
+                let mut archive = Archive::open(&self.root)?;
+                self.subscriptions
+                    .auto_archive_future(&mut archive, &keys, archive_existing)?;
+                if archive_existing {
+                    self.refresh()?;
+                }
+            },
+            Action::SubscriptionsPrepareUnsubscribe => {
+                let archive_existing = message
+                    .get("archive_existing")
+                    .and_then(Data::as_bool)
+                    .unwrap_or(false);
+                let archive = self.archive.as_ref().context("Archive is not open")?;
+                self.subscriptions
+                    .prepare_confirmation(archive, &keys, archive_existing)?;
+            },
+            Action::SubscriptionsConfirmToggleArchive => {
+                self.subscriptions.toggle_confirmation_archive();
+            },
+            Action::SubscriptionsCancelUnsubscribe => self.subscriptions.cancel_confirmation(),
+            Action::SubscriptionsConfirmUnsubscribe => {
+                let hosts = list_strings("hosts");
+                self.subscriptions.confirm_one_click_unsubscribe(
+                    &self.root,
+                    &hosts,
+                    self.demo,
+                    Arc::clone(&self.wake),
+                )?;
+            },
+            Action::SubscriptionsOpenWeb => {
+                let url = self
+                    .subscriptions
+                    .web_unsubscribe_url(&text(message, "sender_key"))?;
+                open::that_detached(url)?;
+            },
+            Action::SubscriptionsOpenMailto => {
+                let fallback = self.configured_account().unwrap_or_default();
+                let draft = self
+                    .subscriptions
+                    .build_mailto_draft(&text(message, "sender_key"), &fallback)?;
+                let save = draft.clone();
+                self.write_high("save_unsubscribe_draft", move |a| a.save_draft(&save))?;
+                self.draft = Some(draft);
+                self.draft_before = None;
+            },
+            _ => {},
         }
         Ok(())
     }

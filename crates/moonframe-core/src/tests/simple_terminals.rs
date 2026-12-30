@@ -42,7 +42,10 @@ fn open(user: &Path, memory: &Memory) -> Workspace {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let roots = crate::Roots::profile(
         root.join("app"),
-        [root.join("examples/projects")],
+        [
+            root.join("examples/projects"),
+            root.join("examples/plugins/project-editor"),
+        ],
         Some(crate::AppLayer {
             path: root.join("apps/simple"),
             keep: Vec::new(),

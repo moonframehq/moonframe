@@ -35,7 +35,10 @@ fn simple(entries: &Entries) -> (tempfile::TempDir, Workspace) {
     };
     let roots = Roots::profile(
         root.join("app"),
-        [root.join("examples/projects")],
+        [
+            root.join("examples/projects"),
+            root.join("examples/plugins/trip-map"),
+        ],
         Some(app),
         None,
         user.path().to_owned(),
@@ -407,4 +410,163 @@ fn an_ended_chat_known_only_by_its_reply_keeps_its_star() {
     ws.send(&to, &to, msg);
     let bar = format!("{:?}", ws.slot(SHELL).unwrap().view().unwrap());
     assert!(bar.contains("Add to favorites"), "{bar}");
+}
+
+#[test]
+fn live_links_follow_the_provider_across_panel_reopens() {
+    let (_user, mut ws) = simple(&Entries::default());
+    let status = |ws: &mut Workspace, sharing: Data| {
+        let Data::Map(mut service) = service(&[]) else {
+            panic!()
+        };
+        service.insert("live_links".into(), map([("a", true.into())]));
+        service.insert("sharing".into(), sharing);
+        ws.set_host("chat", Data::Map(service));
+    };
+    let panel = |ws: &Workspace| format!("{:?}", ws.slot(SHARE).unwrap().view().unwrap());
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    ws.send(SHARE, SHARE, "toggle".into());
+    // The connection is live but the provider has no usable session yet.
+    assert!(!panel(&ws).contains("Create Link"));
+    ws.send(SHARE, SHARE, "start-link".into());
+    assert!(
+        ws.take_outbox()
+            .iter()
+            .all(|(_, _, msg)| msg.get("live_link").is_none())
+    );
+    status(&mut ws, Data::Nil);
+    assert!(panel(&ws).contains("Create Link"));
+    let press = |link: &str, generation: &str| {
+        map([("link", link.into()), ("generation", generation.into())])
+    };
+    ws.send(SHARE, SHARE, "start-link".into());
+    assert_eq!(
+        sent(&mut ws, "live_link").get("live_link"),
+        Some(&"a".into())
+    );
+    status(
+        &mut ws,
+        map([("chat", "a".into()), ("generation", "first".into())]),
+    );
+    assert!(panel(&ws).contains("Connecting to the relay"));
+    ws.send(SHARE, SHARE, press("copy", "first"));
+    assert!(
+        ws.take_outbox()
+            .iter()
+            .all(|(_, _, msg)| msg.get("copy_live_link").is_none())
+    );
+    ws.send(SHARE, SHARE, "close".into());
+    status(
+        &mut ws,
+        map([
+            ("chat", "a".into()),
+            ("generation", "first".into()),
+            ("expires_ms", Data::Integer(123)),
+        ]),
+    );
+    assert!(panel(&ws).contains("Manage live link"));
+    ws.send(SHARE, SHARE, "toggle".into());
+    assert!(panel(&ws).contains("Stop Sharing"));
+    ws.send(SHARE, SHARE, press("copy", "first"));
+    let copy = sent(&mut ws, "copy_live_link");
+    assert_eq!(copy.get("copy_live_link"), Some(&"a".into()));
+    assert_eq!(copy.get("generation"), Some(&"first".into()));
+    assert!(!panel(&ws).contains("Copied"));
+    let reply = |ok: bool| {
+        map([
+            ("action", "copy_live_link".into()),
+            ("generation", "first".into()),
+            ("ok", ok.into()),
+        ])
+    };
+    ws.send(SHARE, SHARE, reply(false));
+    assert!(panel(&ws).contains("unavailable"));
+    ws.send(SHARE, SHARE, press("copy", "first"));
+    sent(&mut ws, "copy_live_link");
+    ws.send(SHARE, SHARE, reply(true));
+    assert!(panel(&ws).contains("Copied"));
+    ws.send(SHARE, SHARE, press("stop", "first"));
+    let stop = sent(&mut ws, "stop_sharing");
+    assert_eq!(stop.get("stop_sharing"), Some(&"a".into()));
+    assert_eq!(stop.get("generation"), Some(&"first".into()));
+    status(
+        &mut ws,
+        map([
+            ("chat", "a".into()),
+            ("generation", "second".into()),
+            ("expires_ms", Data::Integer(123)),
+        ]),
+    );
+    ws.send(SHARE, SHARE, reply(true));
+    assert!(!panel(&ws).contains("Copied"));
+    for action in ["copy", "stop"] {
+        ws.send(SHARE, SHARE, press(action, "first"));
+    }
+    assert!(ws.take_outbox().iter().all(
+        |(_, _, msg)| msg.get("stop_sharing").is_none() && msg.get("copy_live_link").is_none()
+    ));
+    status(&mut ws, Data::Nil);
+    assert!(panel(&ws).contains("Create Link"));
+    status(&mut ws, map([("chat", "b".into())]));
+    assert!(panel(&ws).contains("Another chat is live"));
+    ws.send(SHARE, SHARE, press("stop", "first"));
+    assert!(
+        ws.take_outbox()
+            .iter()
+            .all(|(_, _, msg)| msg.get("stop_sharing").is_none())
+    );
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn the_sender_is_suggested_once_and_can_be_edited_or_cleared() {
+    let (_user, mut ws) = simple(&Entries::default());
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    ws.send(SHARE, SHARE, "open".into());
+    assert_eq!(
+        sent(&mut ws, "share_name").get("share_name"),
+        Some(&true.into())
+    );
+    let suggestion = map([
+        ("action", "share_name".into()),
+        ("ok", true.into()),
+        ("name", "Ana Lee".into()),
+    ]);
+    ws.send("provider:chat", SHARE, suggestion.clone());
+    let panel = |ws: &Workspace| format!("{:?}", ws.slot(SHARE).unwrap().view().unwrap());
+    assert!(panel(&ws).contains("Ana Lee"));
+    for name in ["Alex", ""] {
+        ws.send(
+            SHARE,
+            SHARE,
+            map([("msg", "from".into()), ("value", name.into())]),
+        );
+        ws.send(SHARE, SHARE, "close".into());
+        ws.send(SHARE, SHARE, "open".into());
+        assert!(
+            ws.take_outbox()
+                .iter()
+                .all(|(_, _, msg)| msg.get("share_name").is_none())
+        );
+        ws.send("provider:chat", SHARE, suggestion.clone());
+        assert!(!panel(&ws).contains("Ana Lee"));
+        if !name.is_empty() {
+            assert!(panel(&ws).contains(name));
+        }
+    }
+    ws.take_requests();
+    ws.send(SHARE, SHARE, "share".into());
+    for (_, request) in ws.take_requests() {
+        if let Request::WindowState(asked) = request {
+            ws.send(SHARE, SHARE, asked.answer(None, None));
+        }
+    }
+    assert!(sent(&mut ws, "send_copy").get("from").is_none());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

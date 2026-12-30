@@ -2,7 +2,6 @@
 -- tile requests and street routes, and neither choice survives a new snapshot.
 local library: any = use "map-explorer-library" {}
 local overview = use "map-explorer-surface"
-local placeCard = use "place-card"
 local lightbox = use "lightbox"
 local segmented = use "segmented"
 local searchField = use "search-field"
@@ -241,6 +240,27 @@ local function guideEditor(state: State): Element
 	}
 end
 
+-- This view works offline, including when the Trip Map plugin is disabled.
+local function placeDetails(place: any): Element
+	local facts: { Element } = {}
+	for _, fact in place.facts or {} do
+		table.insert(facts, ui.text { `{fact.label}: {fact.value}`, wrap = true, size = "small" })
+	end
+	local subtitle = place.address or place.category
+	return ui.column {
+		gap = "small",
+		ui.row {
+			align = "center",
+			ui.column { grow = true, ui.text { place.name, weight = "semibold", wrap = true } },
+			iconButton { icon = "x", tooltip = "Close", msg = "close" },
+		},
+		subtitle and hint(subtitle),
+		place.about and ui.text { place.about, wrap = true },
+		place.warning and ui.text { place.warning, tone = "danger", wrap = true },
+		table.unpack(facts),
+	}
+end
+
 local function details(state: State, place: any, route: { string }): Element
 	local saved = table.find(state.saved, place.id) ~= nil
 	local at = table.find(route, place.id)
@@ -248,11 +268,7 @@ local function details(state: State, place: any, route: { string }): Element
 	local coords = string.format("%.5f, %.5f", place.lat, place.lon)
 	return ui.column {
 		gap = "small", shrink = false,
-		-- Never forward a lookup name, link or other provider instruction.
-		placeCard {
-			id = "detail", name = place.name, note = place.address or place.category,
-			about = place.about, warning = place.warning, facts = place.facts, close = "close",
-		},
+		placeDetails(place),
 		place.note and hint(place.note),
 		ui.row { align = "center", gap = "small", copy = coords, tooltip = "Copy coordinates",
 			ui.icon { name = "map-pin", size = "small", tone = "muted" }, hint(coords),

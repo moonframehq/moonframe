@@ -24,7 +24,9 @@ moonframe-env.workspace         = true
 moonframe-packages.workspace    = true
 moonframe-providers.workspace   = true
 moonframe-reach.workspace       = true
+moonframe-share.workspace       = true
 rusqlite.workspace              = true
+secrecy.workspace               = true
 serde.workspace                 = true
 serde_json.workspace            = true
 sheprd-client.workspace         = true
@@ -39,6 +41,7 @@ anyhow.workspace    = true
 iana-time-zone      = "0.1"
 libc.workspace      = true
 moonframe-scheduler = { path = "../moonframe-scheduler" }
+nix                 = { features = ["user"], workspace = true }
 rustix              = { features = ["process"], workspace = true }
 sha2.workspace      = true
 ureq.workspace      = true

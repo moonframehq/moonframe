@@ -44,6 +44,7 @@ type Props = {
 	link: any,
 	to: string?,
 	view: any,
+	focus: boolean?,
 }
 
 type State = {
@@ -210,17 +211,6 @@ local function picks_of(props: Props, state: State): any
 	all[agent] = all[agent] or {}
 	state.picks = all
 	return all[agent]
-end
-
--- What a new chat starts with, to show: the picks, else the app's `modes`.
-local function start_picks(props: Props, state: State, agent: string): any
-	local picks = (state.picks or {})[new_agent(props, state)]
-	local mode = (props.modes or {})[agent]
-	if mode and (picks == nil or picks.mode == nil) then
-		picks = if picks then table.clone(picks) else {}
-		picks.mode = mode
-	end
-	return picks
 end
 
 -- How a new chat starts, whichever agent it is.
@@ -472,7 +462,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		drop = "drop-in", -- in the text; beside it, `drop` below
 		marks = chat_drops.marks(state.draft, state.files),
 		keys = keys,
-		focus = true,
+		focus = props.focus ~= false,
 		grow = true,
 		disabled = not accepts,
 		class = "agent-chat-field",
@@ -500,7 +490,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	}
 	local settings = chat_controls {
 		controls = controls,
-		picks = if view then nil else start_picks(props, state, agent),
+		picks = if view then nil else chat_picks.start((state.picks or {})[new_agent(props, state)], (props.modes or {})[agent]),
 		agent = if view then nil else agent,
 		open = state.open,
 		compact = compact,
@@ -577,6 +567,7 @@ return component {
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
 		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there",
 		["voice"] = "with `compact`, an element beside Send, such as a mic; `{ spoken = text }` it sends its parent is sent as a prompt, and what is typed stays",
+		["focus"] = "false leaves the keyboard where it is as it appears, for one of several that show (default true)",
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
@@ -631,7 +622,8 @@ end
 		end
 		local id = props.chat or state.chat
 		if id and not props.view then
-			local sends = { tell(props, { focus = id }) }
+			-- One of several, it goes behind the one that has the keyboard.
+			local sends = { tell(props, { focus = id, beside = if props.focus == false then true else nil }) }
 			state.held = nil -- A new provider was not told.
 			hold(props, state, sends)
 			return state, sends

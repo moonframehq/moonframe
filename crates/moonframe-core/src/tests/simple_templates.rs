@@ -87,7 +87,10 @@ fn open(file: &str) -> (tempfile::TempDir, Workspace) {
     );
     let roots = Roots::profile(
         root().join("app"),
-        [root().join("examples/projects")],
+        [
+            root().join("examples/projects"),
+            root().join("examples/plugins/project-editor"),
+        ],
         Some(AppLayer {
             path: root().join("apps/simple"),
             keep: vec![],

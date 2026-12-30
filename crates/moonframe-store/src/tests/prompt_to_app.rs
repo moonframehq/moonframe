@@ -1,6 +1,9 @@
 //! Probe a generated window without starting providers or dispatching host
 //! commands. Reopen a real store after each candidate action. A clean
 //! restart and an otherwise untouched UI are the persistence controls.
+#[path = "../../../moonframe-core/tests/support/simple_manifest.rs"]
+mod simple_manifest;
+
 use {
     crate::Store,
     moonframe_core::{Acting, AppLayer, Input, Roots, ViewAct, ViewTree, Workspace},
@@ -14,7 +17,7 @@ const MARK: &str = "Juniper 4827";
 fn open(root: &Path, dir: &Path) -> Workspace {
     let roots = Roots::profile(
         root.join("app"),
-        [root.join("examples/projects")],
+        simple_manifest::packages(root, None).unwrap(),
         Some(AppLayer {
             path: root.join("apps/simple"),
             keep: vec![],

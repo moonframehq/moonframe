@@ -31,6 +31,7 @@ return mod {
     let layers = [
         root.join("app"),
         root.join("examples/projects"),
+        root.join("examples/plugins/past-chats"),
         root.join("apps/simple"),
         dir.to_owned(),
     ];

@@ -23,11 +23,13 @@ mod gallery;
 mod history;
 mod incremental;
 mod kept;
+mod keys;
 mod limited;
 mod load;
 mod look;
 mod luau_mount;
 mod messages;
+mod outgoing;
 pub mod personal;
 mod preview;
 mod render;
@@ -194,8 +196,7 @@ pub struct Workspace {
     topics: BTreeMap<String, Data>,
     /// What views last got as `app`.
     app: Rc<AppData>,
-    /// When each key of `app` last changed, for views to tell whether
-    /// what they read is still current.
+    /// When each key of `app` last changed, which tells what views are stale.
     versions: Versions,
     unsaved_topics: BTreeSet<String>, // cleared on disk: see `Module::is_saved`
     /// As `app`, for modules that may not read the user's chats.
@@ -345,7 +346,7 @@ pub(crate) fn scratch(name: &str) -> bool {
 /// the last good view instead of blanking the window.
 #[derive(Default)]
 pub struct Slot {
-    brief: Option<String>, // what it tells new chats (`app:brief`)
+    brief: Option<crate::Brief>, // what it tells new chats (`app:brief`)
     personal: Option<Box<personal::Overrides>>,
     /// The last working module and its file path until the new module's first
     /// view succeeds.
@@ -757,40 +758,6 @@ impl Workspace {
             .map(|(key, problem)| (key.as_str(), problem))
     }
 
-    /// Pending destinations in dispatch order. A host can check whether a
-    /// whole batch can go to existing workers without starting a provider.
-    pub fn outbox_targets(&self) -> impl Iterator<Item = &str> {
-        self.outbox.iter().map(|(name, ..)| name.as_str())
-    }
-
-    /// Messages mods sent to providers since the last call, as
-    /// `(provider, sending module, message)`.
-    pub fn take_outbox(&mut self) -> Vec<(String, String, Data)> {
-        causal::drained(&self.trace);
-        std::mem::take(&mut self.outbox)
-    }
-
-    /// Makes `problem` the module `name`'s update error: what it asked of
-    /// the app could not be done.
-    pub fn refuse(&mut self, name: &str, problem: Error) {
-        if let Some(slot) = self.slot_mut(name) {
-            slot.update_error = Some(problem);
-        }
-    }
-
-    /// Whether mods sent providers, or asked the app, something not taken
-    /// yet: a redraw that ran mods (an instance told its new window) may
-    /// leave some for the app to pass on.
-    pub fn has_outgoing(&self) -> bool {
-        !self.outbox.is_empty() || !self.requests.is_empty()
-    }
-
-    /// What modules asked of the app since the last call, as `(sending
-    /// module, request)`, in the order they asked.
-    pub fn take_requests(&mut self) -> Vec<(String, Request)> {
-        std::mem::take(&mut self.requests)
-    }
-
     pub fn shell(&self) -> &Slot {
         &self.shell
     }
@@ -919,33 +886,6 @@ impl Workspace {
             self.languages = languages;
             self.reload();
         }
-    }
-
-    /// The shell, each mod and each mounted copy of a mod (a tab's
-    /// `editor#1`) with `keys` of its own: who a keystroke nothing nearer
-    /// takes goes to. Every copy hears it, so the one on screen does.
-    pub fn mod_keys(&self) -> impl Iterator<Item = (&str, &crate::Keys)> {
-        self.named_slots()
-            .filter_map(|(name, slot)| Some((name, slot.keys()?)))
-            .filter(|(_, keys)| !keys.is_empty())
-    }
-
-    /// The shell, each mod and each copy of one, by name.
-    fn named_slots(&self) -> impl Iterator<Item = (&str, &Slot)> {
-        std::iter::once((SHELL, &self.shell))
-            .chain(self.mods.iter().map(|(name, slot)| (name.as_str(), slot)))
-            .chain(
-                self.instances
-                    .iter()
-                    .map(|(key, mounted)| (key.as_str(), &mounted.slot)),
-            )
-    }
-
-    /// Each module with `paste` of its own, and what it hears a paste as:
-    /// files or a picture pasted while no field or terminal has focus.
-    pub fn mod_pastes(&self) -> impl Iterator<Item = (&str, &Data)> {
-        self.named_slots()
-            .filter_map(|(name, slot)| Some((name, slot.paste()?)))
     }
 
     pub fn mod_names(&self) -> impl Iterator<Item = &str> {

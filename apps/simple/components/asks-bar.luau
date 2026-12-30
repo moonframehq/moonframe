@@ -11,7 +11,8 @@ local progress_question = use "progress-question"
 type Props = {
 	questions: any?,
 	id: string?,
-	app: any,
+	-- A preview's stand-in for the app's own.
+	app: any?,
 	-- The chat shown, whose questions are in its own view.
 	current: string?,
 }
@@ -20,9 +21,10 @@ type State = { at: number, helper: number? }
 
 type Asked = { chat: any, permission: any }
 
-local function waiting(props: Props): { Asked }
+local function waiting(props: Props, app: any): { Asked }
 	local found: { Asked } = {}
-	local service = props.app and props.app.chat
+	local shared = props.app or app
+	local service = shared and shared.chat
 	for _, chat in (service and service.chats) or {} do
 		local permissions = chat.view and chat.view.permissions
 		if chat.owner == "shell" and chat.id ~= props.current and chat.waiting and permissions and permissions[1] then
@@ -79,7 +81,7 @@ return component {
 	when = "In Simple's chat, so a question elsewhere waits neither for a visit nor in silence. The chat's own questions are its `chat-waiting`.",
 	props = {
 		["id"] = "an id for this bar",
-		["app"] = "the shell's `app`: the chats and what each asks",
+		["app"] = "for a preview: stands in for `app`, the chats and what each asks. A real one reads its own: given here, every chat is copied for each word an agent writes",
 		["questions"] = "decisions in other chats",
 		["current"] = "the chat shown, left out",
 	},
@@ -123,8 +125,8 @@ return component {
 		return nil
 	end,
 
-	build = function(props: Props, state: State)
-		local found = waiting(props)
+	build = function(props: Props, state: State, app: any)
+		local found = waiting(props, app)
 		local questions = props.questions or {}
 		if #questions == 0 then
 			return if #found > 0 then permission_bar(found, state.at) else ui.text { "", size = "small" }

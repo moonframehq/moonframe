@@ -1,5 +1,8 @@
 //! The gallery and prompt builder both search this data, including in a
 //! sealed app where the example profiles themselves are absent.
+#[path = "../../tests/support/simple_manifest.rs"]
+mod simple_manifest;
+
 use {
     super::*,
     mlua::{Function, Lua, Table},
@@ -48,6 +51,8 @@ fn all_apps_are_searchable_and_their_suggested_components_exist() {
         .load("return recipes { query = '' }")
         .eval::<Vec<Table>>()
         .unwrap();
+    let mut layers = vec![root.join("app"), root.join("apps/simple")];
+    layers.extend(simple_manifest::packages(&root, None).unwrap());
     let mut sources = BTreeSet::new();
     let mut ids = BTreeSet::new();
     for recipe in all {
@@ -63,14 +68,12 @@ fn all_apps_are_searchable_and_their_suggested_components_exist() {
         assert!(!components.is_empty(), "{id}");
         for component in components {
             assert!(
-                ["app", "apps/simple", "examples/projects"]
-                    .iter()
-                    .any(|layer| {
-                        root.join(layer)
-                            .join("components")
-                            .join(format!("{component}.luau"))
-                            .is_file()
-                    }),
+                layers.iter().any(|layer| {
+                    layer
+                        .join("components")
+                        .join(format!("{component}.luau"))
+                        .is_file()
+                }),
                 "{id} suggests missing component {component}",
             );
         }

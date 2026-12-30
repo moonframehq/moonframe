@@ -48,6 +48,7 @@ fn beside(memory: &Memory, body: &str) -> (tempfile::TempDir, Workspace) {
     let grants = Grants {
         start_chats: true,
         keep_chats: true,
+        pages: false,
         ..Grants::default()
     };
     let roots = Roots::profile(

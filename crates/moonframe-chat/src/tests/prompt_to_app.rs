@@ -1,5 +1,8 @@
 //! One clean Simple chat per process. The runner supplies an empty profile and
 //! a natural-language prompt. No connected accounts or plugin approvals.
+#[path = "../../../moonframe-core/tests/support/simple_manifest.rs"]
+mod simple_manifest;
+
 use {
     super::*,
     moonframe_core::{AppLayer, Roots, Workspace},
@@ -30,13 +33,13 @@ fn prompt_to_app() {
     fs::create_dir(&mods).unwrap();
     let app = root.join("apps/simple");
     let toolbox = root.join("app");
-    let projects = root.join("examples/projects");
-    let layers = vec![
-        ("toolbox".to_owned(), toolbox.clone()),
-        ("package".to_owned(), projects.clone()),
+    let packages = simple_manifest::packages(&root, None).unwrap();
+    let mut layers = vec![("toolbox".to_owned(), toolbox.clone())];
+    layers.extend(packages.iter().cloned().map(|p| ("package".to_owned(), p)));
+    layers.extend([
         ("app".to_owned(), app.clone()),
         ("user".to_owned(), user.clone()),
-    ];
+    ]);
     let paths = layers
         .iter()
         .map(|(role, path)| json!({"role":role,"path":path}))
@@ -51,7 +54,7 @@ fn prompt_to_app() {
     });
     let roots = Roots::profile(
         toolbox,
-        [projects],
+        packages,
         Some(AppLayer {
             path: app,
             keep: vec![],

@@ -22,6 +22,16 @@ tokens! {
     }
 }
 
+tokens! {
+    /// Which of a preview card's two texts is drawn in the foreground color.
+    TimelineEmphasis {
+        // keep-sorted start
+        Label = "label",
+        Summary = "summary",
+        // keep-sorted end
+    }
+}
+
 /// Pixel dimensions and the continuous lens, shared by layout and painting.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimelineMetrics {
@@ -31,6 +41,9 @@ pub struct TimelineMetrics {
     pub magnification: f32,
     pub radius: f32,
     pub spread: f32,
+    /// Room above the first tick and below the last, for a preview card taller
+    /// than the ticks.
+    pub inset: f32,
 }
 
 impl Default for TimelineMetrics {
@@ -42,6 +55,7 @@ impl Default for TimelineMetrics {
             magnification: 4.5,
             radius: 4.5,
             spread: 1.8,
+            inset: 20.0,
         }
     }
 }
@@ -65,6 +79,12 @@ pub struct RevisionTimeline {
     pub labels: TimelineLabels,
     pub dates: bool,
     pub preview: bool,
+    /// A preview card's width, which may reach past the ruler's box; without
+    /// one the card stays inside.
+    pub card_width: Option<f32>,
+    /// Lines of summary a preview card shows at most.
+    pub summary_lines: usize,
+    pub emphasis: TimelineEmphasis,
 }
 
 #[derive(Clone, Debug, PartialEq)]

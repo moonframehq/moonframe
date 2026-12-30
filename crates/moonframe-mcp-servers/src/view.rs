@@ -256,5 +256,6 @@ fn auth(auth: Auth) -> &'static str {
         Auth::Oauth => "oauth",
         Auth::Bearer => "bearer",
         Auth::Header => "header",
+        Auth::ClientCredentials => "client_credentials",
     }
 }

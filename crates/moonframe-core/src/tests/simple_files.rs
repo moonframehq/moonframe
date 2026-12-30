@@ -29,7 +29,7 @@ return mod {{
             ),
         );
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let simple = root.join("apps/simple");
+        let simple = root.join("examples/plugins/folder-browser");
         for file in fs::read_dir(simple.join("components")).unwrap() {
             let file = file.unwrap();
             let name = file.file_name().into_string().unwrap();

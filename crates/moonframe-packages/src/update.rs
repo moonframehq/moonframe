@@ -28,6 +28,8 @@ mod install;
 #[cfg(feature = "updates")]
 mod later;
 #[cfg(feature = "updates")]
+mod notes;
+#[cfg(feature = "updates")]
 mod release;
 #[cfg(feature = "updates")]
 mod schedule;

@@ -76,6 +76,7 @@ mod menu;
 pub(crate) mod menu_bar;
 mod notifications;
 mod omarchy;
+mod pages;
 mod panes;
 mod pdfs;
 mod picking;

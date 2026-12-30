@@ -80,6 +80,8 @@ mod lists;
 mod mail_operations;
 #[path = "provider_mailboxes.rs"]
 mod mailboxes;
+#[path = "provider_meeting_briefs.rs"]
+mod meeting_briefs;
 #[path = "provider_navigation.rs"]
 mod navigation;
 #[cfg(test)]
@@ -107,6 +109,8 @@ pub(crate) mod reader_fidelity;
 mod reader_view;
 #[path = "provider_relationships.rs"]
 mod relationships;
+#[path = "provider_reply_zero.rs"]
+mod reply_zero;
 #[path = "provider_rules.rs"]
 mod rules;
 #[path = "provider_safety.rs"]
@@ -123,6 +127,8 @@ mod settings;
 mod snapshot;
 #[path = "provider_spamsieve.rs"]
 mod spamsieve;
+#[path = "provider_subscriptions.rs"]
+mod subscriptions;
 #[path = "provider_sync.rs"]
 mod sync;
 #[path = "provider_tick.rs"]
@@ -270,6 +276,9 @@ pub struct Mail {
     cached_snapshot: Option<serde_json::Value>,
     spamsieve: spamsieve::Filter,
     hooks: hooks::HooksState,
+    meeting_brief: meeting_briefs::MeetingBriefState,
+    reply_zero: reply_zero::ReplyZeroState,
+    subscriptions: subscriptions::SubscriptionsState,
     last_slow_tick: Option<std::time::Instant>,
     last_calendar_mail_publish: Option<std::time::Instant>,
     deferred_mail_refresh: bool,
@@ -412,6 +421,9 @@ impl Mail {
             cached_snapshot: None,
             spamsieve: Default::default(),
             hooks: Default::default(),
+            meeting_brief: Default::default(),
+            reply_zero: Default::default(),
+            subscriptions: Default::default(),
             last_slow_tick: None,
             last_calendar_mail_publish: None,
             deferred_mail_refresh: false,

@@ -24,7 +24,6 @@ local history_rail = use "history-rail"
 local history_row = use "history-row"
 local history_watch = use "history-watch"
 local icon_button = use "icon-button"
-local learn_offer = use "learn-offer"
 local saved_uis = use "saved-uis"
 local picks: any = history_picks { data = true }
 local lines: any = history_lines { data = true }
@@ -125,22 +124,7 @@ local function act(msg: any): any
 	return ask(msg, "history:act")
 end
 
-local function place_of(state: State, props: Props): any
-	if state.place ~= nil then
-		return state.place
-	elseif props.start then
-		return props.start
-	end
-	-- With no chat yet, there are the examples to see.
-	local none = props.history and props.history.total == 0 and #(props.copies or {}) == 0
-	local examples = props.examples
-	return if none and examples and not examples.hidden then "examples" else "recent"
-end
-
--- Whether the provider has the chats of a place.
-local function paged(place: any): boolean
-	return place ~= "examples" and place ~= "received" and place ~= "saved"
-end
+local place_of, paged = lines.place_of, lines.paged
 
 local function fresh(place: any, want: number): Pages
 	return { place = place, items = {}, at = {}, count = 0, day = nil, next = nil, want = want }
@@ -845,6 +829,7 @@ return component<<Props>> {
 		for _, kind in (app and app.kinds) or {} do
 			windows[kind.kind] = kind
 		end
+		local bundled = app and app.bundled_components
 		local rail = history_rail {
 			place = if found then nil else place,
 			unread = history.unread,
@@ -977,7 +962,13 @@ return component<<Props>> {
 					ui.spacer(),
 					ui.text { if state.picking then "↑↓ to move, ↩ to tick" else "↑↓ to move, ↩ to open", size = "small", tone = "muted" },
 				},
-				not found and place == "recent" and learn_offer { apps = app and app.past and app.past.apps, elsewhere = app and app.past and app.past.elsewhere, memories = app and app.memories, learning = state.learning, unoffered = state.unoffered },
+				not found and place == "recent" and bundled and bundled["learn-offer"] and (use "learn-offer") {
+					apps = app.past and app.past.apps,
+					elsewhere = app.past and app.past.elsewhere,
+					memories = app.memories,
+					learning = state.learning,
+					unoffered = state.unoffered,
+				},
 				body,
 				state.picking and history_picked { count = #picked.order, some = found and hits ~= nil and hits.more, busy = state.all },
 			},
