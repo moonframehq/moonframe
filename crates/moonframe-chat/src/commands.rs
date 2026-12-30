@@ -278,8 +278,10 @@ pub(crate) fn send(
     if prompts {
         chat.context = None;
         chat.fresh = false;
-        // One from a view brings the app's brief, if the chat still lacks it.
-        if !channel::is_from(from) && std::mem::take(&mut chat.unbriefed) {
+        // One the user sends from a view brings the app's brief, if the chat
+        // still lacks it. A plugin's poke and Auto's next step bring none.
+        let briefs = poke_note == poke::Note::UserPrompt && !channel::is_from(from);
+        if briefs && std::mem::take(&mut chat.unbriefed) {
             state.briefings.sent(id, command_id);
             state.unsaved = true;
         }

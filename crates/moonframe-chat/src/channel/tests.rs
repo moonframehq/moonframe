@@ -333,6 +333,18 @@ fn the_brief_comes_with_the_first_prompt_from_a_view() {
     rig.ask("Hello");
     let _ = rig.command();
     assert!(lock(&rig.chats.state).chats[0].unbriefed);
+    // Nor do a plugin's poke and Auto's next step, though the shell sends them.
+    let auto = moonframe_chat_view::auto::Sender::Auto;
+    for text in [
+        moonframe_chat_view::poke::poke("Boards", "A card moved"),
+        moonframe_chat_view::auto::tell(auto, "Go on"),
+    ] {
+        let sent = crate::commands::typed(text, Vec::new());
+        rig.chats
+            .command("shell", "c1", sent, json!("p"), "prompt")
+            .unwrap();
+        assert!(lock(&rig.chats.state).chats[0].unbriefed);
+    }
     let view = crate::commands::typed("Now a map".to_owned(), Vec::new());
     rig.chats
         .command("shell/agent-chat#talk-1", "c1", view, json!("p"), "prompt")

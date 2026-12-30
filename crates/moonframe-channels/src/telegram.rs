@@ -702,6 +702,14 @@ impl Telegram {
     }
 }
 
+/// One that takes its place has another name with the chats, and could not take
+/// back what this one asked.
+impl Drop for Telegram {
+    fn drop(&mut self) {
+        self.hub.ask(&self.channel(), Ask::Leave);
+    }
+}
+
 /// Whether its sender wrote `message`, and not someone whose words they passed
 /// on, or a bot they wrote through.
 fn own_words(message: &Value) -> bool {

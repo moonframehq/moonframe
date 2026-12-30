@@ -303,6 +303,24 @@ fn a_launch_goes_on_with_the_bot_and_says_what_was_lost() {
 }
 
 #[test]
+fn what_it_asked_is_taken_back_as_it_goes() {
+    let mut rig = rig(Kept::default());
+    rig.paired();
+    rig.hub.take();
+    rig.hears(wrote(ALEX, "Think hard"));
+    let channel = rig.telegram.channel();
+    let Rig {
+        telegram,
+        hub,
+        _serving: serving,
+        ..
+    } = rig;
+    drop(telegram);
+    assert_eq!(hub.take(), [(channel, Ask::Leave)]);
+    drop(serving);
+}
+
+#[test]
 fn settings_turn_it_off_and_forget_it() {
     let mut rig = rig(Kept::default());
     assert_eq!(rig.telegram.connected().unwrap(), []);
