@@ -266,15 +266,22 @@ impl Flow {
         })
     }
 
-    /// The links with an event that `before` did not have, and that was
-    /// published since: a search that finds more brings none.
+    /// The links with an event that went along them since `before`: one
+    /// published since, or one its follower was done with since, however old.
+    /// A search that finds more brings none.
     pub fn news(&self, before: &Self) -> Vec<usize> {
         // A follower is told a little after the event is published.
         let since = before.talk.at - RECENT;
         let links = self.links.iter().zip(self.before(before)).enumerate();
         let new = links.filter(|(_, (link, was))| {
+            let was = was.map(|was| &before.links[was]);
+            if let Some(was) = was
+                && self.nodes[link.to].side == Side::To
+            {
+                return link.newest > was.carries.1;
+            }
             link.times.last().is_some_and(|time| *time >= since)
-                && was.is_none_or(|was| link.newest > before.links[was].newest)
+                && was.is_none_or(|was| link.newest > was.newest)
         });
         new.map(|(at, _)| at).collect()
     }
@@ -408,7 +415,10 @@ mod tests {
             "sky/reading",
             "log"
         ]);
+        // One it is done with long after.
+        assert_eq!(named(&later("[1,4,40]", "\"seen\":4")), ["log"]);
         // One a wider search brings back.
-        assert!(named(&later("[1,4,40]", "\"seen\":4")).is_empty());
+        let narrow = Flow::read(&SEEN.replace("[1,2,20],", "")).unwrap();
+        assert!(before.news(&narrow).is_empty());
     }
 }

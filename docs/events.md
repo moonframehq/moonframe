@@ -85,7 +85,9 @@ newest first, and adds new ones as they come.
 
 - **Search** looks in what the events say, in the names of the streams, and in where
   the plugin is installed. Every word has to be there.
-- **Every stream** narrows it to one.
+- **Every stream** narrows it to one. It offers the 200 with the newest events.
+- **Scroll down** for older ones, up to 1,000. To see events from before those, search or
+  pick a stream.
 - **Click an event** for all of it: when it was published, which plugin it came from
   and where that is installed, what it says, and each follower: whether it is past
   the event, was not told yet, or was told and did not say it was done.

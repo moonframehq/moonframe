@@ -15,9 +15,10 @@ use {
 
 /// Between two looks for news, however fast events come.
 const PACE: Duration = Duration::from_millis(250);
-/// Events shown at first, and at most.
+/// Events shown at first, and at most: with the streams and followers beside
+/// them they are within what a message to a mod may hold.
 const FEW: i64 = 200;
-const MOST: i64 = 2000;
+const MOST: i64 = 1000;
 /// Days drawn at most: no event is kept for longer.
 const MOST_DAYS: i64 = 30;
 /// Bytes of what is looked for.
@@ -94,7 +95,13 @@ fn run(host: &Handle, file: &std::path::Path, inbox: &mpsc::Receiver<Look>) {
             let told = json!({ "log": read(&mut store, file, &page.query) });
             match from_json(&told) {
                 Ok(told) => host.send_to_origin(page.origin, &page.to, told),
-                Err(problem) => tracing::warn!("cannot show the events: {problem}"),
+                Err(problem) => {
+                    tracing::warn!("cannot show the events: {problem}");
+                    let error = json!({ "log": { "error": problem.to_string() } });
+                    if let Ok(error) = from_json(&error) {
+                        host.send_to_origin(page.origin, &page.to, error);
+                    }
+                },
             }
         }
     }

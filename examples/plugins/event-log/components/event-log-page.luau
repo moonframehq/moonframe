@@ -29,6 +29,8 @@ type State = {
 	stream: string?,
 	open: { stream: string, seq: number }?,
 	limit: number,
+	-- There are more, and no more are told.
+	full: boolean?,
 	-- Who sent to whom over the last `days`, instead of the list.
 	flow: boolean?,
 	days: number?,
@@ -232,7 +234,8 @@ return component {
 		elseif msg == "all" then
 			state.find, state.stream, state.limit = "", nil, STEP
 		elseif msg == "older" then
-			if not (log and log.more) then
+			-- Asked for more than it was told: there are no more to have.
+			if not (log and log.more and #log.events >= state.limit) then
 				return nil, nil
 			end
 			state.limit += STEP
@@ -249,6 +252,9 @@ return component {
 				if not log.events then
 					log.events, log.more = before.events, before.more
 				end
+			end
+			if msg.log.events then
+				state.full = if log.more and #log.events < state.limit then true else nil
 			end
 			state.told += 1
 			return state, nil
@@ -327,6 +333,7 @@ return component {
 				},
 			},
 			log.error and note(log.error, "danger"),
+			not flow and state.full and note(`The newest {#events} are listed. Search or pick a stream for older ones.`),
 			ui.row {
 				grow = true, align = "stretch", style = { gap = 14 },
 				(wide or not whole) and ui.column { grow = true, list },

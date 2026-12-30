@@ -51,6 +51,27 @@ return {
 		test.equal({ app.state(page).find, app.state(page).stream }, { "" })
 	end,
 
+	["it says when there are more than it lists"] = function(test: PluginTest)
+		local app, page = opened(test)
+		local events = {}
+		for seq = 1, 400 do
+			table.insert(events, event("weather/reading", seq, "1"))
+		end
+		app.send(page, "older", page)
+		app.answer("events", told({ table.unpack(events, 1, 200) }, { more = true }), page)
+		app.send(page, "older", page)
+		app.answer("events", told(events, { more = true }), page)
+		test.lacks(app.text(page), "are listed")
+		app.send(page, "older", page)
+		-- Not while the next ones are on their way.
+		test.lacks(app.text(page), "are listed")
+		app.answer("events", told(events, { more = true }), page)
+		test.has(app.text(page), "The newest 400 are listed")
+		-- And asks for no more.
+		app.send(page, "older", page)
+		test.equal(app.state(page).limit, 600)
+	end,
+
 	["an open event says where it came from and who heard it"] = function(test: PluginTest)
 		local app, page = opened(test)
 		local one = event("weather/reading", 1, "1")

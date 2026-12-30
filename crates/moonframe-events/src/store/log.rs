@@ -15,6 +15,10 @@ const MAX_TEXT: usize = 32 * 1024;
 const DAY_LONG: i64 = 24 * 60 * 60;
 /// Events drawn at once, the newest: ten streams with all they keep.
 const MOST_DRAWN: i64 = 10_000;
+/// Streams to pick from, those with the newest events. Search finds the others.
+const MOST_STREAMS: i64 = 200;
+/// Followers of the open event.
+const MOST_FOLLOWERS: i64 = 50;
 /// Words looked for; more are left out.
 const MAX_WORDS: usize = 8;
 /// A time as the user's clock says it.
@@ -196,9 +200,9 @@ fn streams(db: &Connection) -> rusqlite::Result<Vec<Value>> {
     db.prepare(
         "SELECT s.name, s.package, s.last, s.bytes,
                 (SELECT count(*) FROM events e WHERE e.stream = s.name)
-         FROM streams s ORDER BY s.name",
+         FROM (SELECT * FROM streams ORDER BY at DESC, name LIMIT ?1) s ORDER BY s.name",
     )?
-    .query_map([], |row| {
+    .query_map([MOST_STREAMS], |row| {
         Ok(json!({
             "name": row.get::<_, String>(0)?,
             "package": row.get::<_, String>(1)?,
@@ -241,9 +245,9 @@ fn opened(db: &Connection, stream: &str, seq: i64) -> rusqlite::Result<Value> {
     let followers = db
         .prepare(
             "SELECT follower, seen, tried, attempts, aside FROM follows
-             WHERE stream = ?1 ORDER BY follower",
+             WHERE stream = ?1 ORDER BY follower LIMIT ?2",
         )?
-        .query_map([stream], |row| {
+        .query_map(params![stream, MOST_FOLLOWERS], |row| {
             let (seen, tried): (i64, i64) = (row.get(1)?, row.get(2)?);
             let trying = seen < seq && tried == seq;
             Ok(json!({

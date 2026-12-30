@@ -178,6 +178,21 @@ fn the_app_s_page_sees_every_event_and_what_comes_while_it_shows() {
     let streams = log["streams"].as_array().unwrap();
     assert_eq!(streams.len(), 2);
 
+    // And of who follows there, and is done with one.
+    let open = json!({ "stream": "weather/reading", "seq": 1 });
+    rig.show(json!({ "open": open }));
+    let follow = json!({ "follow": "weather/reading", "from": "start" });
+    copy.say("dash", follow);
+    rig.log(|log| log["open"]["followers"][0]["past"] == false);
+    copy.say("dash", json!({ "ack": "weather/reading", "seq": 1 }));
+    rig.log(|log| log["open"]["followers"][0]["past"] == true);
+    copy.say("dash", json!({ "unfollow": "weather/reading" }));
+    rig.log(|log| {
+        log["open"]["followers"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    });
+
     // The app no longer knows a page that went.
     rig.say("log", json!({ "show": false }));
     rig.say("weather", json!({ "publish": "reading", "id": 1 }));
@@ -185,6 +200,36 @@ fn the_app_s_page_sees_every_event_and_what_comes_while_it_shows() {
     thread::sleep(Duration::from_millis(600));
     let told = |said| matches!(said, Said::Sent { to, .. } if to == "log");
     assert!(!rig.heard.try_iter().any(told), "told after it left");
+}
+
+#[test]
+fn the_most_there_can_be_is_told() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut rig = Rig::new(folder.path());
+    rig.say("weather", json!({ "publish": "reading", "id": 1 }));
+    rig.hear("weather");
+    let db = rusqlite::Connection::open(folder.path().join("events.sqlite")).unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+         INSERT INTO events (stream, seq, at, data)
+            SELECT 'weather/reading', i, unixepoch(), '1' FROM n;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+         INSERT INTO streams (name, owner, package, at) SELECT 'many/' || i, 'many', '', 1 FROM n;
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+         INSERT INTO follows (follower, stream, owner, seen, at)
+            SELECT 'one' || i, 'weather/reading', 'one', 0, 1 FROM n;",
+    )
+    .unwrap();
+    let open = json!({ "stream": "weather/reading", "seq": 1 });
+    rig.show(json!({ "limit": 1_000_000, "open": open }));
+    let log = rig.log(|_| true);
+    assert!(log["error"].is_null(), "{}", log["error"]);
+    assert_eq!(log["more"], true);
+    assert!(log["events"].as_array().unwrap().len() >= 1000);
+    // The one with the newest event is among those to pick from.
+    let streams = log["streams"].as_array().unwrap();
+    assert!(streams.iter().any(|one| one["name"] == "weather/reading"));
+    assert!(!log["open"]["followers"].as_array().unwrap().is_empty());
 }
 
 #[test]
