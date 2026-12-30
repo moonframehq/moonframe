@@ -72,9 +72,13 @@ pub fn frame(context: &str, prompt: &str) -> String {
 }
 
 /// A prompt's context frame and the prompt after it; no frame, no context.
-/// What [`auto`] and [`poke`] put before them is left out.
+/// What [`auto`] and [`poke`] put before them is left out. Pokes never carry
+/// an app context frame, so `<app-context>` inside a poke body stays visible.
 pub fn unframe(text: &str) -> (Option<&str>, &str) {
-    let (_, text) = poke::poked(auto::told(text).1);
+    let (_, text) = auto::told(text);
+    if let (Some(_), body) = poke::poked(text) {
+        return (None, body);
+    }
     text.strip_prefix(CONTEXT_OPEN)
         .and_then(|rest| rest.split_once(CONTEXT_CLOSE))
         .map_or((None, text), |(context, prompt)| (Some(context), prompt))

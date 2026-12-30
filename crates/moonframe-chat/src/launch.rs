@@ -279,6 +279,7 @@ impl Chats {
         chat.closing = true;
         state.settle(host, id, "the chat was closed");
         state.kept.forget(id);
+        state.pokes.forget(id);
         let kept = state.history.on();
         if kept {
             let ask = Ask::of(host, (from, owner), "close", message);

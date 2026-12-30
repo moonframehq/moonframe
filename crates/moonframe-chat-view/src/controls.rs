@@ -269,7 +269,11 @@ pub(crate) fn queue(transcript: &Transcript, limits: &Limits) -> Vec<QueuedView>
         .iter()
         .take(limits.queue)
         .map(|queued| {
-            let (context, prompt) = unframe(&queued.text);
+            let (context, prompt) = if queued.guest.is_none() {
+                unframe(&queued.text)
+            } else {
+                (None, queued.text.as_str())
+            };
             QueuedView {
                 id: queued.id.0.to_string(),
                 text: text::head(prompt, limits.text),

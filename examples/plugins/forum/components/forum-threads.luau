@@ -232,12 +232,18 @@ local function due(state: any, chats: { any }?, chat_of: any, stand: any): { any
 	if #state.waits == 0 or not chats or #chats == 0 then
 		return wakes
 	end
+	local busy: { [string]: boolean } = {}
+	for _, one in state.pokes or {} do
+		if one.chat then
+			busy[one.chat] = true
+		end
+	end
 	local by_chat: { [string]: any } = {}
 	local left: { any } = {}
 	for _, one in state.waits do
 		local chat = chat_of(chats, one.by)
 		local over = if chat then met(state, chats, one, stand) else nil
-		if chat and not (over and chat.view and chat.view.status == "idle") then
+		if chat and not (over and not busy[chat.id] and chat.view and chat.view.status == "idle") then
 			table.insert(left, one)
 		elseif chat then
 			local wake = by_chat[chat.id]

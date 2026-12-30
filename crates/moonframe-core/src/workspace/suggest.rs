@@ -192,16 +192,25 @@ impl Workspace {
                 Some(plugin) => {
                     name.get_or_insert(plugin.name);
                 },
-                None => {},
+                None => {
+                    let Some(source) = source.filter(|source| self.roots.is_the_apps(source))
+                    else {
+                        return Err("only installed packages may ask".to_owned());
+                    };
+                    if leave.own
+                        && let Some(own) = self
+                            .roots
+                            .package_of(source)
+                            .and_then(|pkg| pkg.file_name()?.to_str())
+                    {
+                        name.get_or_insert(own);
+                    }
+                },
             }
             match self.instances.get(at) {
                 Some(mounted) => at = &mounted.owner,
                 None => {
-                    let own = source.filter(|source| leave.own && self.roots.is_the_apps(source));
-                    let own = own.and_then(|source| self.roots.package_of(source));
-                    let own = || own?.file_name()?.to_str();
-                    return (name.or_else(own))
-                        .ok_or_else(|| "only installed packages may ask".to_owned());
+                    return name.ok_or_else(|| "only installed packages may ask".to_owned());
                 },
             }
         }

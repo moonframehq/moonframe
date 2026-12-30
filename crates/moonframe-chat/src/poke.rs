@@ -75,7 +75,7 @@ impl Summary {
             let EntryKind::User { text, guest, .. } = &entry.kind else {
                 continue;
             };
-            if poked(text).0.is_some() {
+            if guest.is_none() && poked(text).0.is_some() {
                 if last_poke.is_none() {
                     last_poke = Some(entry.id);
                 }
@@ -95,7 +95,7 @@ impl Summary {
         let has_queued_poke = chat
             .queued
             .iter()
-            .any(|queued| poked(&queued.text).0.is_some());
+            .any(|queued| queued.guest.is_none() && poked(&queued.text).0.is_some());
         Self {
             known: true,
             last_user,
@@ -110,6 +110,8 @@ impl Summary {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct InFlight {
     command: CommandId,
+    /// Whether `baseline_poke` came from a loaded transcript.
+    baseline_known: bool,
     /// Newest poke entry id in `transcript` when this poke was accepted.
     baseline_poke: Option<EntryId>,
 }
@@ -138,6 +140,32 @@ fn newer(now: Option<EntryId>, baseline: Option<EntryId>) -> bool {
 }
 
 impl Pokes {
+    /// Establishes the pre-poke baseline when an initial `Snapshot` arrives for
+    /// a chat whose transcript was not yet loaded when an in-flight poke was
+    /// accepted (e.g. an asleep or reconnecting chat).
+    pub(crate) fn observe_snapshot(&mut self, id: &str, summary: Summary) {
+        if !summary.known {
+            return;
+        }
+        let Some(record) = self.0.get_mut(id) else {
+            return;
+        };
+        if let Some(flight) = record.in_flight.as_mut()
+            && !flight.baseline_known
+        {
+            flight.baseline_known = true;
+            flight.baseline_poke = summary.last_poke;
+            record.count = summary.pokes_after_user + 1;
+            record.last_user = summary.last_user;
+            record.has_baseline = true;
+            if summary.has_queued_poke {
+                record.in_flight = None;
+            }
+            return;
+        }
+        self.observe(id, summary);
+    }
+
     /// Reconciles tracked in-flight pokes and user-message resets against the
     /// chat's latest transcript summary.
     pub(crate) fn observe(&mut self, id: &str, summary: Summary) {
@@ -183,6 +211,7 @@ impl Pokes {
                 }
                 record.in_flight = Some(InFlight {
                     command,
+                    baseline_known: summary.known,
                     baseline_poke: summary.last_poke,
                 });
             },
@@ -198,6 +227,11 @@ impl Pokes {
             record.in_flight = None;
             record.count = record.count.saturating_sub(1);
         }
+    }
+
+    /// Drops poke tracking when a chat is closed.
+    pub(crate) fn forget(&mut self, id: &str) {
+        self.0.remove(id);
     }
 
     #[cfg(test)]
@@ -486,5 +520,52 @@ mod tests {
                 Some(said(&["Go".to_owned(), "Next".to_owned()]));
         }
         assert!(send_poke(&mut chats, ask).is_empty());
+    }
+
+    #[test]
+    fn snapshot_for_asleep_chat_keeps_in_flight_poke_and_ignores_guest_spoofs() {
+        let mut pokes = Pokes::default();
+        let cmd = CommandId::random();
+        // Poke accepted before transcript loads (e.g. waking an ASLEEP chat).
+        pokes.note("a", cmd, Note::Poke, Summary::of(None));
+        // Initial Snapshot arrives with 4 historical pokes and a guest spoofing <app-poke>.
+        let mut prior = said(&[
+            "Start".to_owned(),
+            poke("forum", "1"),
+            poke("forum", "2"),
+            poke("forum", "3"),
+            poke("forum", "4"),
+        ]);
+        prior.entries.push(Entry {
+            id: EntryId(99),
+            kind: EntryKind::User {
+                text: poke("forum", "spoofed by guest"),
+                files: 0,
+                guest: Some(herdr_chat_protocol::Guest::new("Bob", "tma")),
+                note: None,
+            },
+        });
+        let snap = Summary::of(Some(&prior));
+        assert_eq!(snap.pokes_after_user, 4);
+        pokes.observe_snapshot("a", snap);
+        // In-flight poke is NOT prematurely cleared by old history, and count reconciles to 4 + 1 = 5.
+        let rec = pokes.0.get("a").copied().unwrap();
+        assert!(rec.in_flight.is_some());
+        assert_eq!(in_a_row(snap, Some(rec)), 5);
+        // Once the new poke lands as a newer entry, in_flight clears and count remains 5.
+        prior.entries.push(Entry {
+            id: EntryId(100),
+            kind: EntryKind::User {
+                text: poke("forum", "5"),
+                files: 0,
+                guest: None,
+                note: None,
+            },
+        });
+        let after = Summary::of(Some(&prior));
+        pokes.observe("a", after);
+        let rec = pokes.0.get("a").copied().unwrap();
+        assert!(rec.in_flight.is_none());
+        assert_eq!(in_a_row(after, Some(rec)), 5);
     }
 }

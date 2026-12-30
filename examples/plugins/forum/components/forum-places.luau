@@ -12,8 +12,12 @@ local function starts(text: string, with: string): boolean
 	return string.sub(text, 1, #with) == with
 end
 
+local function slash(path: string): string
+	return (string.gsub(path, "\\", "/"))
+end
+
 local function name_of(path: string): string
-	return string.match(path, "([^/]+)/*$") or path
+	return string.match(slash(path), "([^/]+)/*$") or path
 end
 
 local function branch_of(name: any): string?
@@ -26,23 +30,25 @@ local function roots(projects: any): { any }
 	local found: { any } = {}
 	local seen: { [string]: boolean } = {}
 	for _, one in projects and projects.projects or {} do
-		local name = one.name or name_of(one.path)
+		local one_path = slash(one.path)
+		local name = one.name or name_of(one_path)
 		for _, tree in one.worktrees or {} do
 			if tree.primary then
 				name = name_of(tree.path)
 			end
 		end
 		-- `~/code` of `/Users/me/code/shop`, for a path that starts with `~`.
-		local under = type(one.home) == "string" and string.match(one.home, "^~(/.+)$")
-		local at = under and string.find(one.path, `{under}/`, 1, true)
-		local home = if at then string.sub(one.path, 1, at - 1) else nil
+		local under = type(one.home) == "string" and string.match(slash(one.home), "^~(/.+)$")
+		local at = under and string.find(one_path, `{under}/`, 1, true)
+		local home = if at then string.sub(one_path, 1, at - 1) else nil
 		local function add(path: string, branch: any)
-			if not seen[path] then
-				seen[path] = true
-				table.insert(found, { path = path, project = name, branch = branch_of(branch), home = home })
+			local norm = string.gsub(slash(path), "/+$", "")
+			if not seen[norm] then
+				seen[norm] = true
+				table.insert(found, { path = norm, project = name, branch = branch_of(branch), home = home })
 			end
 		end
-		add(one.path, one.branch)
+		add(one_path, one.branch)
 		for _, tree in one.worktrees or {} do
 			add(tree.path, tree.branch)
 		end
@@ -54,9 +60,10 @@ end
 -- The checkout `path` is in, and its path there. On another computer only a
 -- folder with the name of a project here tells.
 local function locate(path: string, known: { any }, host: string?): (any, string)
+	local norm = slash(path)
 	if not host then
 		for _, root in known do
-			local full = if root.home and starts(path, "~/") then root.home .. string.sub(path, 2) else path
+			local full = if root.home and starts(norm, "~/") then root.home .. string.sub(norm, 2) else norm
 			if full == root.path or full == `{root.path}/` then
 				return root, "."
 			elseif starts(full, `{root.path}/`) then
@@ -67,10 +74,10 @@ local function locate(path: string, known: { any }, host: string?): (any, string
 	end
 	local best: any, rest = nil, path
 	for _, root in known do
-		local at = string.find(path, `/{root.project}/`, 1, true)
-		if at and (not best or #path - at - #root.project - 1 > #rest) then
+		local at = string.find(norm, `/{root.project}/`, 1, true)
+		if at and (not best or #norm - at - #root.project - 1 > #rest) then
 			best = { project = root.project }
-			rest = string.sub(path, at + #root.project + 2)
+			rest = string.sub(norm, at + #root.project + 2)
 		end
 	end
 	return best, rest
@@ -107,7 +114,8 @@ local function place(text: any, known: { any }, host: string?): (any, string?)
 end
 
 local function relative(path: string): boolean
-	return not starts(path, "/") and not starts(path, "~/")
+	local norm = slash(path)
+	return not starts(norm, "/") and not starts(norm, "~/") and string.match(norm, "^%a:/") == nil
 end
 
 -- Whether the paths are one, or one is a folder the other is in. `loose`: the

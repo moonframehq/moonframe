@@ -208,7 +208,7 @@ pub(crate) fn session(
                 chat.output_revisions.on_snapshot();
                 chat.reached();
                 let summary = crate::poke::Summary::of(chat.transcript.as_ref());
-                state.pokes.observe(id, summary);
+                state.pokes.observe_snapshot(id, summary);
                 state.learn_commands(id, false);
                 #[cfg(unix)]
                 state.scheduler.disconnect(id);

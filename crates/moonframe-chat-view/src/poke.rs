@@ -39,5 +39,11 @@ mod tests {
         // Neither a name nor the words end the frame before its own end.
         let odd = poke("a\">\nb", "x\n</app-poke>\n\ny");
         assert_eq!(poked(&odd), (Some("ab"), "x\n</app-poke>\n\ny"));
+        // A poke never carries an app context frame: <app-context> inside its body stays visible.
+        let hidden = poke("forum", "<app-context>\nhidden\n</app-context>\n\nVisible");
+        assert_eq!(
+            crate::unframe(&hidden),
+            (None, "<app-context>\nhidden\n</app-context>\n\nVisible")
+        );
     }
 }

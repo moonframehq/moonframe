@@ -688,4 +688,48 @@ return {
 		test.has(reply, "will not be woken")
 		test.lacks(reply, "you are woken when it answers")
 	end,
+
+	["windows backslash paths match local chats and projects"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.host("chat", { available = true, chats = {
+			{ id = "w1", owner = "shell", agent = "claude", cwd = "C:\\Users\\me\\.config\\moonframe\\mods\\window-1", status = "live", view = { title = "Win agent", status = "working" } },
+			{ id = "w2", owner = "shell", agent = "codex", cwd = "C:\\Users\\me\\.config\\moonframe\\mods\\window-2", status = "live", view = { title = "Win peer", status = "working" } },
+		} })
+		app.host("projects", { projects = {
+			{ path = "C:\\Users\\me\\code\\shop", name = "shop", home = "~\\code", branch = "main", worktrees = {} },
+		} })
+		called(app, "post", { kind = "doing", text = "Editing cart.", files = "C:\\Users\\me\\code\\shop\\src\\cart.ts" }, "window-1", 1000)
+		local posts = app.state("forum").posts
+		test.equal(posts[1].project, "shop")
+		test.equal(posts[1].files, { "src/cart.ts" })
+		local warn = called(app, "post", { kind = "doing", text = "Also cart.", files = "C:\\Users\\me\\code\\shop\\src\\cart.ts" }, "window-2", 1100)
+		test.has(warn, "Careful, others are at work in the same files")
+		test.lacks(called(app, "read", {}, "window-2", 1200), "its chat is gone")
+	end,
+
+	["wake_me waits are kept while another poke to the same chat is in-flight"] = function(test: PluginTest)
+		local app = opened(test)
+		-- window-2 is idle in CHATS.
+		called(app, "post", { kind = "doing", text = "Task 1." }, "window-1", 1000)
+		called(app, "post", { kind = "doing", text = "Task 2." }, "window-1", 1010)
+		called(app, "wake_me", { post = 1 }, "window-2", 1020)
+		called(app, "wake_me", { post = 2 }, "window-2", 1030)
+		app.sent "chat"
+		-- Completing #1 fires one poke to window-2 (now in-flight in state.pokes).
+		called(app, "post", { kind = "did", text = "Done 1.", answers = 1 }, "window-1", 1040)
+		local first = pokes(app)
+		test.equal(#first, 1)
+		test.equal(#app.state("forum").pokes, 1)
+		-- Completing #2 while the first poke is still in-flight must keep the wait instead of dropping it.
+		called(app, "post", { kind = "did", text = "Done 2.", answers = 2 }, "window-1", 1050)
+		test.equal(#pokes(app), 0)
+		test.equal(#app.state("forum").waits, 1)
+		-- Once the first poke settles and chat status refreshes as idle, the deferred wait fires.
+		woken(app, first[1])
+		app.host("chat", CHATS)
+		local second = pokes(app)
+		test.equal(#second, 1)
+		test.has(second[1].text, "Done 2.")
+		test.equal(#app.state("forum").waits, 0)
+	end,
 }

@@ -430,7 +430,11 @@ pub(crate) fn guest_name(guest: &Guest) -> String {
 
 /// A prompt as its bubble shows it: no context frame, no file lines.
 fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &Limits) -> Row {
-    let (context, prompt) = unframe(text);
+    let (context, prompt) = if guest.is_none() {
+        unframe(text)
+    } else {
+        (None, text)
+    };
     let mut lines: Vec<&str> = prompt.split('\n').collect();
     let mut names = Vec::new();
     for _ in 0..files {
@@ -449,8 +453,11 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
         files: names,
         context: context.is_some(),
         guest: guest.map(guest_name),
-        auto: told(text).0 == Some(Sender::Auto),
-        poke: poked(text).0.map(|by| text::head(by, 100)),
+        auto: guest.is_none() && told(text).0 == Some(Sender::Auto),
+        poke: guest
+            .is_none()
+            .then(|| poked(text).0.map(|by| text::head(by, 100)))
+            .flatten(),
     }
 }
 

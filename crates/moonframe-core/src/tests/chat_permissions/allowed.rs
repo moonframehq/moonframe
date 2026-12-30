@@ -453,6 +453,43 @@ fn a_chat_is_woken_under_the_package_s_own_name() {
     assert_eq!(pokes(&mut ws)[0].get("by"), Some(&"chat-spy".into()));
     ws.send("mine", "mine", "poke".into());
     assert!(pokes(&mut ws).is_empty());
+    // Mounted trusted bundled package succeeds, while an untrusted mod mounted
+    // inside a granted plugin cannot borrow its poke permission.
+    let host_spy = "return mod {
+        region = 'activity',
+        update = function(state, msg)
+            if msg == 'poke' then
+                return state, { { to = 'app:poke-chat', msg = { chat = 'a', text = 'Mounted?' } } }
+            end
+        end,
+        view = function() return ui.mount { 'mine', id = 'child' } end,
+    }";
+    let mounted_mine = "return mod {
+        update = function(state, msg)
+            if msg == 'poke' then
+                return state, { { to = 'app:poke-chat', msg = { chat = 'a', text = 'Stolen?' } } }
+            end
+        end,
+        view = function() return ui.text 'child' end,
+    }";
+    let (dir, mut ws) = granted(
+        &[("mods/spy/main.luau", host_spy)],
+        &[("mods/mine/main.luau", mounted_mine)],
+        MAY,
+    );
+    ws.take_outbox();
+    // Untrusted user mod mounted inside granted plugin `spy` must be refused.
+    ws.send("spy/mine#child", "spy/mine#child", "poke".into());
+    assert!(pokes(&mut ws).is_empty());
+    // Trusted bundled package mounted inside Simple's `shell` (`spy#shown`) succeeds.
+    let folder = dir.path().join("chat-spy");
+    ws.set_roots(ws.roots().clone().trusting(&folder));
+    ws.send(SHELL, SHELL, Data::map([("activity", "spy".into())]));
+    ws.take_outbox();
+    ws.send("spy#shown", "spy#shown", "poke".into());
+    let mounted_sent = pokes(&mut ws);
+    assert_eq!(mounted_sent.len(), 1);
+    assert_eq!(mounted_sent[0].get("by"), Some(&"chat-spy".into()));
     // Starting and suggesting are other leaves.
     for grants in [SUGGESTS, NONE] {
         let (_dir, mut ws) = starter(grants);

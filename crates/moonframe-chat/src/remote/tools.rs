@@ -253,7 +253,10 @@ pub(super) fn working(chat: &Chat) -> bool {
 fn from(chat: &Chat) -> elsewhere::From {
     let place = super::Place::of(&chat.cwd);
     elsewhere::From {
-        window: place.map_or_else(String::new, |place| place.window().to_owned()),
+        window: place.map_or_else(
+            || format!("chat:{}", chat.id),
+            |place| place.window().to_owned(),
+        ),
         host: chat
             .host
             .as_ref()

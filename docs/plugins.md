@@ -390,8 +390,9 @@ An update that asks for one more asks you about that one. To take one back, set
 its `on` to `false` in `capabilities.toml`, in the app's folder in
 `~/.config/moonframe` (`profiles/simple` for Simple). It counts at once.
 
-No plugin can send a message in a chat you have, answer an agent's question, change a chat's mode
-or hide text in a message. Its components can't take the place of the app's
+Without `chats.poke`, no plugin can send a message in a chat you have; and no
+plugin can answer an agent's question, change a chat's mode, or hide text in a
+message. Its components can't take the place of the app's
 either: one with the name of a component the app has is left out, even if you
 agreed to it as you installed the plugin. Where two
 plugins bring one of the same name, each plugin's own mods use its own; any
@@ -549,14 +550,14 @@ return mod {
   limits, and the brief's: those past them, by name, give none.
 - A call also says who made it, which the agent can't change: `by`, the window
   of its chat (`"window-3"`, the last part of that chat's `cwd` in
-  `app.chat.chats`), `at`, the time in seconds as `ui.date` takes it, and `host`,
-  the other computer's name when it runs on one. `by` is nil when the app can't tell.
+  `app.chat.chats`, or `"chat:<id>"` for a chat without a window), `at`, the
+  time in seconds as `ui.date` takes it, and `host`, the other computer's name
+  when it runs on one. `by` is nil when the app can't tell.
 - Answer within a minute, with `text` (up to 32 KB) or `error`. `picture` beside
   `text` shows the agent one `app:page` took for your mod. The answer may
   come later than the call, once your provider has one.
-- With `pages.control`, `msg.by` is the window of the chat whose agent calls, such as
-  `window-3`: the `window` of `simple/chats` while that chat shows, and empty for an
-  agent that is no chat's. No other plugin is told which chat calls it.
+- With `pages.control`, `msg.by` also identifies the window (`window-3`) whose
+  page beside the chat the agent acts on.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
   tools there were as it started.
 - The brief is up to 4000 characters, and every new chat pays for them. Send it

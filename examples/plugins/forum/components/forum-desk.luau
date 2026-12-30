@@ -148,7 +148,7 @@ local function chat_of(chats: { any }?, by: string?): any
 	end
 	local id = string.match(by, "^chat:(.+)$")
 	for _, chat in chats or {} do
-		if (id and chat.id == id) or (not id and string.match(chat.cwd or "", "([^/]+)$") == by) then
+		if (id and chat.id == id) or (not id and string.match(chat.cwd or "", "([^/\\]+)$") == by) then
 			return chat
 		end
 	end
