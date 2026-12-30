@@ -49,10 +49,12 @@ impl Drop for Grant {
 }
 
 pub(crate) enum Frame {
-    Snapshot(Vec<u8>),
-    Update(Arc<[u8]>),
+    // keep-sorted start
     Accepted,
     Closed,
+    Snapshot(Vec<u8>),
+    Update(Arc<[u8]>),
+    // keep-sorted end
 }
 
 pub(super) struct Subscriber {
