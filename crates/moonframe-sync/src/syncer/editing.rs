@@ -6,15 +6,23 @@ use {
         DocId, Document, Limits,
         syncer::{Command, Syncer},
     },
-    std::sync::{
-        Arc, OnceLock, Weak,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, Sender, SyncSender},
+    std::{
+        collections::BTreeMap,
+        sync::{
+            Arc, OnceLock, Weak,
+            atomic::{AtomicBool, Ordering},
+            mpsc::{self, Receiver, Sender, SyncSender},
+        },
     },
 };
 
 const MAX_EDITORS: usize = 16;
 const QUEUE: usize = 32;
+/// The largest change one guest edit may send.
+const EDIT_BYTES: usize = 64 << 10;
+/// Past this size a document takes no more guest edits. Below what
+/// [`Editors::join`] sends, so guests can't leave it too large to share.
+const DOC_BYTES: usize = 2 << 20;
 const CLOSED: &str = "this editing session has ended";
 
 /// Owner's permission for one editor on one document. Drop it to revoke,
@@ -135,7 +143,7 @@ impl Port {
 
     pub(crate) fn submit(&mut self, bytes: Vec<u8>) -> Result<(), String> {
         self.check()?;
-        if bytes.len() > Limits::default().update_bytes {
+        if bytes.len() > EDIT_BYTES {
             return Err("edit too large".to_owned());
         }
         self.commands
@@ -161,38 +169,50 @@ pub(super) struct Submission {
 }
 
 #[derive(Default)]
-pub(super) struct Editors(Vec<Subscriber>);
+pub(super) struct Editors {
+    subscribers: Vec<Subscriber>,
+    /// About how large each joined document is: its last snapshot plus every
+    /// change since, so a guest edit doesn't export it to find out.
+    sizes: BTreeMap<DocId, usize>,
+}
 
 impl Editors {
     // The snapshot and subscription are one command. Every owner edit
     // either precedes the snapshot or follows it in the same FIFO.
     pub(super) fn join(&mut self, sub: Subscriber, document: Option<&Document>) {
-        self.0.retain(|s| active(&s.lease).is_some());
+        self.subscribers.retain(|s| active(&s.lease).is_some());
         let (Some(lease), Some(document)) = (active(&sub.lease), document) else {
             return;
         };
-        if self.0.len() >= MAX_EDITORS {
+        if self.subscribers.len() >= MAX_EDITORS {
             return;
         }
         let Ok(snapshot) = document.snapshot() else {
             return;
         };
-        if snapshot.len() <= Limits::default().update_bytes
+        let size = snapshot.len();
+        if size <= Limits::default().update_bytes
             && lease.tx.try_send(Frame::Snapshot(snapshot)).is_ok()
         {
-            self.0.push(sub);
+            self.sizes.insert(sub.doc.clone(), size);
+            self.subscribers.push(sub);
         }
     }
 
     pub(super) fn end(&mut self, id: &DocId) {
-        self.0.retain(|s| &s.doc != id);
+        self.subscribers.retain(|s| &s.doc != id);
+        self.sizes.remove(id);
     }
 
     pub(super) fn submit(&mut self, submission: Submission, doc: Option<&Document>) -> bool {
         let Some(lease) = active(&submission.lease) else {
             return false;
         };
-        let Some(Ok(changed)) = doc.map(|doc| doc.apply(&submission.bytes)) else {
+        let Some(doc) = doc.filter(|doc| self.fits(&submission, doc)) else {
+            lease.close();
+            return false;
+        };
+        let Ok(changed) = doc.apply(&submission.bytes) else {
             lease.close();
             return false;
         };
@@ -205,9 +225,27 @@ impl Editors {
         changed
     }
 
+    /// Whether the document has room for a guest's change.
+    fn fits(&mut self, submission: &Submission, doc: &Document) -> bool {
+        let more = submission.bytes.len();
+        let fits = |size: usize| size.saturating_add(more) <= DOC_BYTES;
+        if self.sizes.get(&submission.doc).copied().is_some_and(fits) {
+            return true;
+        }
+        // The estimate only grows, so measure again before refusing.
+        let Ok(snapshot) = doc.snapshot() else {
+            return false;
+        };
+        self.sizes.insert(submission.doc.clone(), snapshot.len());
+        fits(snapshot.len())
+    }
+
     pub(super) fn broadcast(&mut self, id: &DocId, bytes: &[u8], source: Option<&Submission>) {
+        if let Some(size) = self.sizes.get_mut(id) {
+            *size = size.saturating_add(bytes.len());
+        }
         let mut update = None;
-        self.0.retain(|s| {
+        self.subscribers.retain(|s| {
             if &s.doc != id {
                 return true;
             }

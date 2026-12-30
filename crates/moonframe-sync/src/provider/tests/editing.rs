@@ -206,3 +206,69 @@ fn a_full_send_queue_refuses_an_edit_before_the_local_copy_changes() -> TestResu
     assert_eq!(owner.settled()?["trip"]["plan"], value(&guest)?);
     Ok(())
 }
+
+#[test]
+fn edits_by_id_cannot_nest_a_document_without_end() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell("trip", json!({"doc":"plan","set":["next"],"value":{}}))?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    let mut id = value(&guest)?["next"]["_id"]
+        .as_str()
+        .ok_or("no id")?
+        .to_owned();
+    let mut added = 0;
+    loop {
+        let edit = from_json(&json!({"doc":"plan","set":[id,"next"],"value":{}}))?;
+        if guest.edit(&edit).is_err() {
+            break;
+        }
+        receive(&mut guest, Change::Accepted)?;
+        let plan = value(&guest)?;
+        let mut node = &plan["next"];
+        while node["next"].is_object() {
+            node = &node["next"];
+        }
+        id = node["_id"].as_str().ok_or("no id")?.to_owned();
+        added += 1;
+        assert!(added < 64, "never refused");
+    }
+    // The root and the first table, then up to the limit.
+    assert_eq!(added, 30);
+    Ok(())
+}
+
+#[test]
+fn a_guest_cannot_grow_a_document_past_what_can_be_shared() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell("trip", json!({"doc":"plan","set":["notes"],"value":[]}))?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    // Text that doesn't compress, so the snapshot really grows.
+    let mut seed = 1u64;
+    let mut note = || -> String {
+        (0..40_000)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                char::from(b'!' + (seed % 90) as u8)
+            })
+            .collect()
+    };
+    let mut accepted = 0;
+    loop {
+        let edit = from_json(&json!({"doc":"plan","insert":["notes"],"value":note()}))?;
+        if guest.edit(&edit).is_err() || guest.receive(WAIT).is_err() {
+            break;
+        }
+        accepted += 1;
+        assert!(accepted < 200, "never refused");
+    }
+    assert!(accepted > 10);
+    let (_new, mut next) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut next, Change::Opened)?;
+    Ok(())
+}
