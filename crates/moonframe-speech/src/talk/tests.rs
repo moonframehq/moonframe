@@ -1,6 +1,8 @@
 //! A whole conversation without a microphone, a speaker or a model: the
 //! test says what is heard, and sees what is read.
 
+mod models;
+
 use {
     super::*,
     crate::{

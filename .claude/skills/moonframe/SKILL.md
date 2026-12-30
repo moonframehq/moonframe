@@ -3732,8 +3732,8 @@ reply, action = "transcript", ok, text | error, engine }`), `{ release = true
 which fetches the model of an engine that runs here, and `{ remove = { … } }`,
 which deletes it; `use "speech-models"` draws both. Any other message
 checks the engines again. It publishes `{ available, reason?, engine?,
-engines, state ("idle" "recording" "transcribing"), owner?, level, seconds
-}`, each engine `{ name, title, kind ("apple" "command" "host" "parakeet" "remote" "sherpa" "tinyasr"),
+engines, state ("idle" "recording" "transcribing"), owner?, level, seconds,
+problem? (why the last `download` or `remove` failed) }`, each engine `{ name, title, kind ("apple" "command" "host" "parakeet" "remote" "sherpa" "tinyasr"),
 remote, ready, reason?, model? = { state, percent, size, error? }, language?,
 languages? = { { id, name, pack, ready, size } } }`; what was said goes only to the mod that asked. Engines are
 `[settings.engines.<name>]`: `kind = "apple"` (macOS, on device, the bundled

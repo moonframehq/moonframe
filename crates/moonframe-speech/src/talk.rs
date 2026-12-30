@@ -59,7 +59,7 @@ use {
         HostEngine, Shared,
         capture::Listener,
         engine::{Engine, Engines, Place, Status},
-        local::{RESTING, Store},
+        local::{Models, RESTING, Store},
     },
     choices::Choices,
     moonframe_core::Data,
@@ -131,6 +131,8 @@ struct Talk {
     adding: Option<Adding>,
     session: Option<Session>,
     sample: Option<Mouth>,
+    /// The model that reads it, if it runs here.
+    sampled: Option<Arc<Models>>,
     /// The models fetched and deleted at the last look.
     changes: u64,
     error: Option<String>,
@@ -159,6 +161,7 @@ impl Talk {
             adding: None,
             session: None,
             sample: None,
+            sampled: None,
             changes: 0,
             error: None,
             last: None,
@@ -175,6 +178,15 @@ impl Talk {
             store: Arc::clone(&self.store),
         };
         self.engines = Engines::read_with(host.settings(), &hosts, &place);
+        // Picked when it was always there, by settings that may be the
+        // user's own copy from then.
+        #[cfg(feature = "parakeet")]
+        if self.choices.listen.as_deref() == Some(LOCAL)
+            && self.engines.named(LOCAL).is_none()
+            && self.engines.here().is_none()
+        {
+            self.engines.add_parakeet(LOCAL, &place);
+        }
         self.speak();
         let (mut voices, problems) = Voice::all(host.settings(), &self.store);
         voices.extend(self.choices.servers.iter().flat_map(Server::voices));
@@ -221,25 +233,35 @@ impl Talk {
     /// Fetches or deletes the models a mod names: what hears in `listen`,
     /// what reads in `speak`.
     fn manage(&mut self, host: &Handle, asked: &Value, fetch: bool) {
-        self.error = None;
-        if !fetch {
-            self.end(host, None);
-            self.sample = None;
-        }
         #[cfg(feature = "recognizers")]
-        if let Err(problem) = self.engines.manage("voice", asked, fetch) {
-            self.error = Some(problem);
-        }
+        let hears = self.engines.model(asked);
+        #[cfg(not(feature = "recognizers"))]
+        let hears: Result<Option<Arc<Models>>, String> = Ok(None);
+        let mut problem = hears.as_ref().err().cloned();
         let speak = asked.get("speak").and_then(Value::as_str);
         let voice = self.voices.iter().find(|voice| Some(&*voice.name) == speak);
-        let Some(files) = voice.and_then(|voice| voice.speaker.files()) else {
-            return;
-        };
-        if fetch {
-            self.store.download("voice", &files);
-        } else if let Err(problem) = self.store.remove(&files) {
-            self.error = Some(problem);
+        let reads = voice.and_then(|voice| voice.speaker.files());
+        for models in hears.ok().flatten().into_iter().chain(reads) {
+            if fetch {
+                self.store.download("voice", &models);
+                continue;
+            }
+            if let Err(error) = self.store.remove(&models) {
+                problem = Some(error);
+                continue;
+            }
+            if self.session.as_ref().is_some_and(|it| it.uses(&models)) {
+                self.end(host, None);
+            }
+            if self
+                .sampled
+                .as_ref()
+                .is_some_and(|it| Arc::ptr_eq(it, &models))
+            {
+                self.sample = None;
+            }
         }
+        self.error = problem;
     }
 
     /// What the settings page asks about servers.
@@ -536,6 +558,7 @@ impl Talk {
                 None => Mouth::new(Arc::clone(&self.output))?,
             };
             mouth.stop();
+            self.sampled = reader.speaker.files();
             mouth.say(vec![SAMPLE.to_owned()], &reader);
             Ok(mouth)
         });

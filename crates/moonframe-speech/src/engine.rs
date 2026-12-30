@@ -21,7 +21,7 @@ pub(crate) use {
 };
 
 #[cfg(feature = "recognizers")]
-use crate::local::{Recognizer, Store};
+use crate::local::{Models, Recognizer, Store};
 use {
     crate::words::Word,
     moonframe_core::Data,
@@ -426,29 +426,36 @@ impl Engines {
     }
 
     /// Has those that must be told hear the first of `languages` they have,
-    /// codes or locales, or their usual one.
+    /// codes or locales, or their usual one. The names of those that have none
+    /// of them.
     #[cfg(feature = "recognizers")]
-    pub(crate) fn speak(&mut self, languages: &[&str]) {
+    pub(crate) fn speak(&mut self, languages: &[&str]) -> Vec<String> {
+        let mut deaf = Vec::new();
         for engine in &mut self.all {
-            if let Kind::Local(local) = &mut engine.kind {
-                local.speak(languages);
+            if let Kind::Local(local) = &mut engine.kind
+                && !local.speak(languages)
+            {
+                deaf.push(engine.name.clone());
             }
         }
+        deaf
     }
 
-    /// Fetches the model of the engine a mod names in `listen`, or deletes
-    /// it, for `language` when it hears one at a time. Nothing without a name.
-    /// `who` is the provider asked.
+    /// Adds Parakeet as `name`, for a user who picked it when it needed no
+    /// entry in the settings.
+    #[cfg(all(feature = "parakeet", feature = "talk"))]
+    pub(crate) fn add_parakeet(&mut self, name: &str, place: &Place) {
+        let value = json!({ "kind": "parakeet", "title": "Parakeet (on this computer)" });
+        self.all.extend(Engine::read(name, &value, place));
+    }
+
+    /// The model a mod names: that of the engine in `listen`, for `language`
+    /// when it hears one at a time. None without a name.
     #[cfg(feature = "recognizers")]
-    pub(crate) fn manage(
-        &self,
-        who: &'static str,
-        asked: &Value,
-        fetch: bool,
-    ) -> Result<(), String> {
+    pub(crate) fn model(&self, asked: &Value) -> Result<Option<Arc<Models>>, String> {
         let text = |key: &str| asked.get(key).and_then(Value::as_str);
         let Some(name) = text("listen") else {
-            return Ok(());
+            return Ok(None);
         };
         let mut local = self
             .named(name)
@@ -458,13 +465,9 @@ impl Engines {
         if let Some(language) = text("language")
             && !local.speak(&[language])
         {
-            return Err(format!("`{name}` does not hear `{language}`"));
+            return Err(does_not_hear(name, language));
         }
-        if fetch {
-            local.store.download(who, &local.files());
-            return Ok(());
-        }
-        local.store.remove(&local.files())
+        Ok(Some(local.files()))
     }
 
     /// The first preferred engine that is ready.
@@ -478,6 +481,11 @@ impl Engines {
             })
             .find_map(|name| self.named(name))
     }
+}
+
+#[cfg(feature = "recognizers")]
+pub(crate) fn does_not_hear(name: &str, language: &str) -> String {
+    format!("`{name}` does not hear `{language}`")
 }
 
 /// `~/x` under the home folder; anything else as it is.

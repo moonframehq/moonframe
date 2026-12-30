@@ -176,6 +176,13 @@ fn the_first_tap_asks_before_anything_is_downloaded_or_heard() {
         ("voice".into(), serde_json::json!({ "use": ask })),
     ]);
 
+    // What is there already is not downloaded again.
+    let mut half = json(&voice());
+    half["chosen"] = false.into();
+    half["voices"][0]["model"]["state"] = "ready".into();
+    ws.set_host("voice", data(&half));
+    assert!(shown(&ws, &both).contains("Accept and Download 740 MB"));
+
     // Dictation needs no voice, and only the pack of what the user speaks.
     let light = format!("{MIC}/speech-models#light");
     assert!(shown(&ws, &light).contains("Accept and Download 35 MB"));

@@ -108,7 +108,7 @@ impl Store {
         if let Some(known) = all.get(name) {
             return Arc::clone(known);
         }
-        let models = Models::new(self.dir.clone(), files());
+        let models = Models::new(self.dir.clone(), name, files());
         all.insert(name.to_owned(), Arc::clone(&models));
         models
     }

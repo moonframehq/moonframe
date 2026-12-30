@@ -117,17 +117,19 @@ end
 
 local function control(row: Row, sure: boolean, compact: boolean): any
 	local model = row.model
+	-- Of several, only those not there yet are fetched.
+	local bytes = model.left or model.size or 0
 	if model.state == "downloading" then
 		return progress { label = "Downloading", value = (model.percent or 0) / 100, width = if compact then 300 else 200 }
 	elseif model.state == "ready" then
 		return ui.button { if sure then "Delete It" else "Delete…", small = true, variant = if sure then "danger" else "outline", msg = { delete = row.key, ask = row.ask } }
 	end
-	return ui.button { if model.error then "Try Again" else `Accept and Download {size(model.size or 0)}`, icon = "download", small = true, variant = "primary", msg = { fetch = row.ask } }
+	return ui.button { if model.error then "Try Again" else `Accept and Download {size(bytes)}`, icon = "download", small = true, variant = "primary", msg = { fetch = row.ask } }
 end
 
 -- Several fetched as one: a button, or how far they are together.
 local function joined(list: { Row }): Row
-	local all: Row = { key = "all", title = "", kind = "", model = { state = "ready", size = 0, percent = 0 }, ask = {}, picked = true }
+	local all: Row = { key = "all", title = "", kind = "", model = { state = "ready", size = 0, left = 0, percent = 0 }, ask = {}, picked = true }
 	local done = 0
 	for _, row in list do
 		local model = row.model
@@ -135,6 +137,9 @@ local function joined(list: { Row }): Row
 			all.ask[key] = name
 		end
 		all.model.size += model.size
+		if model.state ~= "ready" then
+			all.model.left += model.size
+		end
 		done += model.size * (if model.state == "ready" then 100 else model.percent or 0) / 100
 		all.model.error = all.model.error or model.error
 		if model.state == "downloading" then

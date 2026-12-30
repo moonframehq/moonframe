@@ -70,11 +70,14 @@ impl Tiny {
     pub(super) fn speak(&mut self, ids: &[&str]) -> bool {
         let offered = |id: &str| {
             let mut all = self.offered.iter();
-            all.find(|language| language.id == id).copied()
+            all.find(|language| language.id.eq_ignore_ascii_case(id))
+                .copied()
         };
         let found = ids.iter().find_map(|id| {
-            let base = id.split(['-', '_']).next().unwrap_or(id);
-            offered(id).or_else(|| offered(base))
+            let id = id.replace('_', "-");
+            // "zh-Hant-TW", then "zh-Hant", then "zh".
+            std::iter::successors(Some(&*id), |tag| Some(tag.rsplit_once('-')?.0))
+                .find_map(|tag| offered(tag).or_else(|| offered(also(tag)?)))
         });
         self.spoken = found.unwrap_or(self.usual);
         found.is_some()
@@ -147,6 +150,22 @@ impl Tiny {
         }
         Ok(said(&text).to_owned())
     }
+}
+
+/// What `packs` calls the language that systems call `tag`, where another name
+/// or the country alone says which it is.
+fn also(tag: &str) -> Option<&'static str> {
+    const ALSO: &[(&str, &str)] = &[
+        // keep-sorted start
+        ("nb", "no"),
+        ("zh-HK", "zh-Hant"),
+        ("zh-MO", "zh-Hant"),
+        ("zh-TW", "zh-Hant"),
+        // keep-sorted end
+    ];
+    let mut all = ALSO.iter();
+    all.find(|(known, _)| known.eq_ignore_ascii_case(tag))
+        .map(|(_, id)| *id)
 }
 
 /// `text` without the "..." it ends a take with whenever it guesses that
@@ -235,6 +254,29 @@ mod tests {
         ] {
             assert!(Tiny::read(&wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_systems_locale_is_the_language_it_means() {
+        let mut tiny = Tiny::read(&json!({})).unwrap();
+        for (locale, id) in [
+            ("fr_FR", "fr"),
+            ("nb-NO", "no"),
+            ("nn-NO", "nn"),
+            ("sr_Latn_RS", "sr-Latn"),
+            ("sr-RS", "sr"),
+            ("zh-CN", "zh"),
+            ("zh-Hans-SG", "zh"),
+            ("zh-Hant-TW", "zh-Hant"),
+            ("zh_TW", "zh-Hant"),
+        ] {
+            assert!(tiny.speak(&[locale]), "{locale}");
+            assert_eq!(tiny.spoken.id, id, "{locale}");
+        }
+        // The other way to write it, where that is all there is.
+        let mut tiny = Tiny::read(&json!({ "languages": ["en", "zh"] })).unwrap();
+        assert!(tiny.speak(&["zh-TW"]));
+        assert_eq!(tiny.spoken.id, "zh");
     }
 
     #[test]

@@ -9,7 +9,8 @@
 //! the mod that started it):
 //! - `{ start = true, id?, engine?, language? }` starts a take, with the
 //!   engine named or the first ready in `prefer`; `language` is for one that
-//!   hears one at a time (`tinyasr`). Answered with
+//!   hears one at a time (`tinyasr`), refused if it does not hear that one.
+//!   Answered with
 //!   `{ reply = id, action = "start", ok, engine | error }`.
 //! - `{ stop = true }` ends it and transcribes it. Answered with
 //!   `{ reply = id, action = "transcript", ok, text | error, engine }`.
@@ -25,11 +26,12 @@
 //! - Anything else, from anyone, checks the engines again.
 //!
 //! `app.speech` is `{ available, reason?, engine?, engines, state, owner?,
-//! level, seconds }`: `state` is `"idle"`, `"recording"` or
+//! level, seconds, problem? }`: `state` is `"idle"`, `"recording"` or
 //! `"transcribing"`, `level` how loud it is from 0 to 1, and `engines`
 //! `{ name, title, kind, remote, ready, reason?, model?, language?,
 //! languages? }`, `model` being `{ state, percent, size, error? }` and
-//! `languages` `{ id, name, pack, ready, size }`. What was said is never
+//! `languages` `{ id, name, pack, ready, size, model? }`. `problem` is why the
+//! last `download` or `remove` could not be done. What was said is never
 //! published: only the mod that asked gets it.
 //!
 //! The crate's other provider, [`words()`], hears media files rather than
@@ -250,10 +252,20 @@ impl Speech {
         // Told before it is picked: each language has a model of its own.
         let mut engines = self.engines.clone();
         #[cfg(feature = "recognizers")]
-        if let Some(language) = language {
-            engines.speak(&[language]);
+        let deaf = match language {
+            Some(language) => engines.speak(&[language]),
+            None => Vec::new(),
+        };
+        let mut statuses = engines.current(&statuses);
+        // It would write down another language as if it were its own.
+        #[cfg(feature = "recognizers")]
+        for status in &mut statuses {
+            if deaf.contains(&status.name) {
+                let language = language.unwrap_or_default();
+                status.ready = false;
+                status.reason = Some(engine::does_not_hear(&status.name, language));
+            }
         }
-        let statuses = engines.current(&statuses);
         let engine = match wanted {
             Some(name) => {
                 let engine = engines
@@ -277,6 +289,19 @@ impl Speech {
             id: Value::Null,
             engine: engine.clone(),
         })
+    }
+
+    /// Fetches the model a mod names, or deletes it.
+    #[cfg(feature = "recognizers")]
+    fn manage(&self, asked: &Value, fetch: bool) -> Result<(), String> {
+        let Some(models) = self.engines.model(asked)? else {
+            return Ok(());
+        };
+        if !fetch {
+            return self.place.store.remove(&models);
+        }
+        self.place.store.download("speech", &models);
+        Ok(())
     }
 
     /// Ends the take and hands it to its engine.
@@ -545,7 +570,7 @@ impl Native for Speech {
             if self.managers.allows(from) {
                 for (key, fetch) in [("download", true), ("remove", false)] {
                     if let Some(asked) = message.get(key) {
-                        self.problem = self.engines.manage("speech", asked, fetch).err();
+                        self.problem = self.manage(asked, fetch).err();
                     }
                 }
             }

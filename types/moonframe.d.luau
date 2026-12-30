@@ -4678,6 +4678,8 @@ export type Speech = {
 	-- How loud it is, from 0 to 1, and how long it has listened.
 	level: number,
 	seconds: number,
+	-- Why the last `download` or `remove` of a model could not be done.
+	problem: string?,
 }
 
 -- `app.voice`, from the Voice plugin's providers/voice: a spoken conversation
