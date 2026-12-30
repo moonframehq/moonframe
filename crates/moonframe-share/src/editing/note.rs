@@ -7,13 +7,16 @@ mod model;
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
 
-pub use model::{Frame, Input, Reply};
+pub use {
+    crate::editing::server::RevocationError,
+    model::{Frame, Input, Reply},
+};
 
 use {
     crate::{
         Relay,
         editing::{
-            Error, Server, Tunnel, admit,
+            Error, Server, admit,
             link::{Offer, signing_key},
             note::model::{LIMIT, MAX_PEOPLE, Room, valid_name},
             wire::DEADLINE,
@@ -24,7 +27,7 @@ use {
     sheprd_relay::client,
     sheprd_share::{MAX_LIFETIME, gateway::io},
     sheprd_tunnel::{Initiator, Keys, stream},
-    std::{collections::BTreeMap, sync::Arc, thread},
+    std::{collections::BTreeMap, sync::Arc, thread, time::Duration},
     tokio::{
         io::{AsyncRead, AsyncWrite, join},
         sync::{mpsc, oneshot},
@@ -33,21 +36,36 @@ use {
     },
 };
 
+// Include discovery and fallback to another pinned relay in a single budget.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+const RUNTIME_DRAIN: Duration = Duration::from_millis(250);
 const HELLO: &[u8] = b"simple/note/1";
 const PREFIX: &str = "simple://note/v1/share/#";
 // Two strings of LIMIT bytes, even if JSON escapes every byte.
 const MAX_FRAME: usize = 12 * LIMIT + 4096;
 
 pub enum Command {
-    Invite,
+    // keep-sorted start
     Input(Input),
+    Invite,
+    // keep-sorted end
 }
 
 pub enum Event {
+    // keep-sorted start
+    Ended,
     Frame(Frame),
     Invitation(SecretString),
     InviteFailed,
-    Ended,
+    RevocationFailed(RevocationError),
+    // keep-sorted end
+}
+
+enum Connection {
+    // keep-sorted start
+    Guest(stream::Tunnel),
+    Host(Server),
+    // keep-sorted end
 }
 
 pub struct Session {
@@ -66,8 +84,21 @@ impl Session {
         if !valid_name(&name) {
             return Err(Error::Invitation);
         }
+        Self::spawn(name, notify, async move {
+            match link {
+                Some(link) => connect(&relays, &link).await.map(Connection::Guest),
+                None => Server::listen(relays).await.map(Connection::Host),
+            }
+        })
+    }
+
+    fn spawn(
+        name: String,
+        notify: impl Fn(Event) + Send + 'static,
+        open: impl Future<Output = Result<Connection, Error>> + Send + 'static,
+    ) -> Result<Self, Error> {
         let (commands, rx) = mpsc::channel(32);
-        let (stop, mut stopped) = oneshot::channel();
+        let (stop, stopped) = oneshot::channel();
         thread::Builder::new()
             .name("simple-note".into())
             .spawn(move || {
@@ -75,22 +106,10 @@ impl Session {
                     .enable_all()
                     .build()
                 {
-                    runtime.block_on(async {
-                        let run = async {
-                            if let Some(link) = link {
-                                let mut tunnel = connect(&relays, &link).await?;
-                                guest(&mut tunnel.io, name, rx, &notify).await
-                            } else {
-                                let server = Server::listen(relays).await?;
-                                owner(&server, name, rx, &notify).await
-                            }
-                        };
-                        tokio::select! {
-                            biased;
-                            _ = &mut stopped => {},
-                            _ = timeout(MAX_LIFETIME, run) => {},
-                        }
-                    });
+                    runtime.block_on(run_session(name, rx, stopped, &notify, open));
+                    // DNS and HTTP discovery can outlive a cancelled future. Do not
+                    // hold the panel open waiting for a blocking system call.
+                    runtime.shutdown_timeout(RUNTIME_DRAIN);
                 }
                 notify(Event::Ended);
             })
@@ -117,20 +136,58 @@ impl Session {
     }
 }
 
-async fn connect(relays: &[Relay], link: &SecretString) -> Result<Tunnel, Error> {
+async fn run_session(
+    name: String,
+    rx: mpsc::Receiver<Command>,
+    mut stopped: oneshot::Receiver<()>,
+    notify: &impl Fn(Event),
+    open: impl Future<Output = Result<Connection, Error>>,
+) {
+    let mut connection = tokio::select! {
+        biased;
+        _ = &mut stopped => return,
+        result = timeout(OPEN_TIMEOUT, open) => match result {
+            Ok(Ok(connection)) => connection,
+            _ => return,
+        },
+    };
+    let run = async {
+        match &mut connection {
+            Connection::Guest(tunnel) => guest(&mut tunnel.io, name, rx, notify).await,
+            Connection::Host(server) => owner(server, name, rx, notify).await,
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = stopped => {},
+        _ = timeout(MAX_LIFETIME, run) => {},
+    }
+    // Complete the relay exchange before shutting down the private runtime.
+    match connection {
+        Connection::Guest(tunnel) => {
+            let _ = tunnel.close().await;
+        },
+        Connection::Host(server) => {
+            if let Err(reason) = server.finish().await {
+                notify(Event::RevocationFailed(reason));
+            }
+        },
+    }
+}
+
+async fn connect(relays: &[Relay], link: &SecretString) -> Result<stream::Tunnel, Error> {
     let (offer, relay) = Offer::decode_for(link.expose_secret(), relays, PREFIX)?;
     let connection = client::reach_pinned(&relay.endpoint, Some(relay.pin)).await?;
     dial(offer, &connection).await
 }
 
-async fn dial(offer: Offer, connection: &quinn::Connection) -> Result<Tunnel, Error> {
+async fn dial(offer: Offer, connection: &quinn::Connection) -> Result<stream::Tunnel, Error> {
     timeout(DEADLINE, async {
         let (send, recv) = client::dial(connection, offer.route, &offer.dial).await?;
         let (initiator, first) =
             Initiator::session(&offer.guest, &offer.host, offer.route.as_bytes())?;
-        let mut tunnel = Tunnel::new(
-            stream::connect(join(recv, send), initiator, &first, offer.host.x25519()).await?,
-        );
+        let mut tunnel =
+            stream::connect(join(recv, send), initiator, &first, offer.host.x25519()).await?;
         io::write(&mut tunnel.io, HELLO, HELLO.len()).await?;
         Ok(tunnel)
     })
@@ -152,7 +209,7 @@ async fn read<T: DeserializeOwned>(io: &mut (impl AsyncRead + Unpin)) -> Result<
 }
 
 async fn guest(
-    io: &mut stream::TunnelIo,
+    io: &mut (impl AsyncRead + AsyncWrite + Unpin),
     name: String,
     mut commands: mpsc::Receiver<Command>,
     notify: &impl Fn(Event),
@@ -165,7 +222,13 @@ async fn guest(
         let mut budget = crate::editing::wire::Bucket::new(2048, 1200);
         let mut confirmed = String::new();
         loop {
-            let frame: Frame = read(&mut reader).await?;
+            // Only the initial roster is time-sensitive. An editor can sit idle.
+            let frame: Frame = match me {
+                None => timeout(DEADLINE, read(&mut reader))
+                    .await
+                    .map_err(|_| Error::Timeout)??,
+                Some(_) => read(&mut reader).await?,
+            };
             // Never let a remote host send arbitrary shell messages or
             // invalid byte offsets to the UI.
             let text = frame.text.as_deref().unwrap_or(&confirmed);
@@ -211,8 +274,10 @@ async fn guest(
 }
 
 enum Incoming {
-    Join(u32, String, mpsc::Sender<Frame>),
+    // keep-sorted start
     Input(u32, Input),
+    Join(u32, String, mpsc::Sender<Frame>),
+    // keep-sorted end
 }
 
 async fn invite(
