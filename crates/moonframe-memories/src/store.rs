@@ -2,6 +2,7 @@
 
 use {
     crate::words,
+    moonkit_memory::Query,
     rusqlite::{
         Connection, OptionalExtension as _, Result, Row, Transaction, TransactionBehavior, params,
     },
@@ -200,10 +201,10 @@ impl Store {
     /// best first. A word may be the start of one. Those that wait are only
     /// found with `waiting`.
     pub(crate) fn search(&self, text: &str, most: usize, waiting: bool) -> Told<Vec<Memory>> {
-        for any in [false, true] {
-            let Some(query) = words::query(text, any) else {
-                break;
-            };
+        let Some(query) = Query::new(text) else {
+            return Ok(Vec::new());
+        };
+        for words in query.tries() {
             let found = self.all(
                 &format!(
                     "SELECT {FIELDS} FROM memories
@@ -211,7 +212,7 @@ impl Store {
                        ON word = id
                      WHERE {HERE} AND (?4 OR NOT waiting) ORDER BY rank, id DESC LIMIT ?2"
                 ),
-                params![self.app, limit(most), query, waiting],
+                params![self.app, limit(most), words, waiting],
             )?;
             if !found.is_empty() {
                 return Ok(found);

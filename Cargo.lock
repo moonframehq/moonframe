@@ -9896,6 +9896,7 @@ dependencies = [
  "moonframe-core",
  "moonframe-packages",
  "moonframe-providers",
+ "moonkit-memory",
  "rusqlite",
  "serde_json",
  "tempfile",
@@ -10426,6 +10427,15 @@ source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9
 dependencies = [
  "mlua",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "moonkit-memory"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "thiserror 2.0.21",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -82,6 +82,10 @@ fn a_search_wants_every_word_else_any() {
     assert_eq!(found("tuesday hotel"), ["Runs on Tuesday"]);
     assert_eq!(found("train").len(), 2);
     assert!(found("hotel").is_empty() && found("\"*").is_empty());
+    // What the search language would read as its own is a word like others.
+    assert_eq!(found("tuesday OR NOT"), ["Runs on Tuesday"]);
+    assert_eq!(found("runs AND (tuesday"), ["Runs on Tuesday"]);
+    assert_eq!(found("text:tuesday"), ["Runs on Tuesday"]);
 }
 
 #[test]

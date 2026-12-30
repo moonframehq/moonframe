@@ -1,64 +1,17 @@
-//! What a memory may say, and the words a search looks for.
+//! What a memory may say.
 
-use moonframe_packages::unseen::hidden;
+use moonkit_memory::{has_secret, visible};
 
 /// The longest memory, in bytes: a sentence or two.
 pub(crate) const LONGEST: usize = 500;
 
-/// How a secret starts, as the services that give them out write it.
-const SECRETS: &[&str] = &[
-    // keep-sorted start
-    "-----BEGIN",
-    "AIza",
-    "AKIA",
-    "eyJhbGciOi",
-    "gho_",
-    "ghp_",
-    "github_pat_",
-    "glpat-",
-    "sk-",
-    "sk_live_",
-    "xoxb-",
-    "xoxp-",
-    // keep-sorted end
-];
-
-/// `text` without what is [`hidden`], but for the joiners some scripts and
-/// emoji are written with, one at a time and between two of their letters.
-fn seen(text: &str) -> String {
-    let mut kept = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        let script = |c: Option<char>| c.is_some_and(|c| !c.is_ascii() && !c.is_whitespace());
-        let before = kept.chars().next_back();
-        let joins = match c {
-            '\u{200c}' | '\u{200d}' => {
-                script(before)
-                    && before.is_some_and(|c| c == '\u{fe0f}' || !hidden(c))
-                    && script(chars.peek().copied())
-                    && !chars.peek().copied().is_some_and(hidden)
-            },
-            // Draws a symbol as an emoji.
-            '\u{fe0f}' => {
-                script(before) && before.is_some_and(|c| !hidden(c) && !c.is_alphanumeric())
-            },
-            _ => false,
-        };
-        if joins || !hidden(c) {
-            kept.push(c);
-        }
-    }
-    kept
-}
-
 /// `text` as it is kept: on one line, as it goes in a prompt among others,
 /// and only what the user sees of it.
 pub(crate) fn clean(text: &str) -> Result<String, String> {
-    let line = seen(text)
-        .split(|c: char| c.is_whitespace() || c.is_control())
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    // `visible` drops a control character, which would join the words around it.
+    let spaced = text.replace(|c: char| c.is_control() && c != '\n', " ");
+    let seen = visible(&spaced);
+    let line = seen.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.is_empty() {
         return Err("There is nothing to remember".to_owned());
     }
@@ -67,36 +20,11 @@ pub(crate) fn clean(text: &str) -> Result<String, String> {
             "Too long to remember: keep it to a sentence or two ({LONGEST} characters)"
         ));
     }
-    if line.split([' ', '=', ':', '"', '\'', '`']).any(secret) {
+    // A line's end tells a value from prose, and a value may be on the next one.
+    if has_secret(&seen) || has_secret(&line) {
         return Err("That looks like a password or a key, which is never remembered".to_owned());
     }
     Ok(line)
-}
-
-fn secret(word: &str) -> bool {
-    word == "-----BEGIN"
-        || SECRETS
-            .iter()
-            .any(|start| word.starts_with(start) && word.len() >= start.len() + 12)
-}
-
-/// `text`'s words for SQLite's full text search, all of them wanted or, with
-/// `any`, one of them. They are letters and digits alone, in quotes, so none
-/// is read as an operator. None without a word.
-pub(crate) fn query(text: &str, any: bool) -> Option<String> {
-    let words: Vec<String> = text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .take(16)
-        .map(|word| format!("\"{word}\"*"))
-        .collect();
-    (!words.is_empty()).then(|| {
-        words.join(if any {
-            " OR "
-        } else {
-            " "
-        })
-    })
 }
 
 #[cfg(test)]
@@ -112,6 +40,11 @@ mod tests {
         assert!(clean(&"a".repeat(LONGEST + 1)).is_err());
         assert!(clean("key=ghp_0123456789abcdefghij").is_err());
         assert!(clean("-----BEGIN OPENSSH PRIVATE KEY-----").is_err());
+        assert!(clean("the db is postgres://app:hunter2@db.local/app").is_err());
+        assert!(clean("DB_PASSWORD=correct-horse").is_err());
+        assert!(clean("password: horsebattery\nfor the shop").is_err());
+        assert!(clean("password:\nhunter2x").is_err());
+        assert!(clean("Their password manager is Bitwarden").is_ok());
         // A word that only starts as one does.
         assert!(clean("sk-learn is the sk- one they like").is_ok());
     }
@@ -133,17 +66,9 @@ mod tests {
         }
         assert_eq!(
             clean("👩\u{200d}\u{200d}\u{200c}💻 a\u{200d}b").unwrap(),
-            "👩\u{200c}💻 ab"
+            "👩💻 ab"
         );
-    }
-
-    #[test]
-    fn a_search_reads_no_operator() {
-        assert_eq!(
-            query("no* OR \"x", false).unwrap(),
-            "\"no\"* \"OR\"* \"x\"*"
-        );
-        assert_eq!(query("a b", true).unwrap(), "\"a\"* OR \"b\"*");
-        assert_eq!(query(" -- ", false), None);
+        // A control character parts words, as a space does.
+        assert_eq!(clean("a\rb\u{7}c\u{85}d").unwrap(), "a b c d");
     }
 }
