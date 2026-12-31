@@ -13,6 +13,7 @@ local AGENTS = {
 	"gemini",
 	"kimi",
 	"muse",
+	"omp",
 	"opencode",
 	"pi",
 	"qwen",

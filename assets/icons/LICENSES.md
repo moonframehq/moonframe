@@ -11,7 +11,7 @@ draws it as a mask in the text color, so the stylesheet's `color` tints it.
 | `agent-claude`, `agent-codex`, `agent-copilot`, `agent-cursor`, `agent-gemini`, `agent-grok`, `agent-kiro`, `agent-opencode`, `agent-amp`, `agent-qwen`, `agent-antigravity`, `agent-kimi`, `agent-muse`, `agent-pi`, `brand-openai` | [Lobe Icons](https://github.com/lobehub/lobe-icons) (`claude`, `openai`, `githubcopilot`, `cursor`, `gemini`, `grok`, `kiro`, `opencode`, `amp`, `qwen`, `antigravity`, `kimi`, `meta`, `pi`; Muse Code has no mark of its own, so it wears Meta's), reduced to a 24px `currentColor` mask; paths unchanged | MIT: [LICENSE-LobeHub.txt](LICENSE-LobeHub.txt) |
 | `brand-anthropic`, `brand-mistral`, `brand-ollama`, `brand-gitlab` (and `gitlab`), `brand-github`, `brand-x`, `brand-wikipedia`, `brand-google-scholar` | [Simple Icons](https://simpleicons.org) (`anthropic`, `mistralai`, `ollama`, `gitlab`, `github`, `x`, `wikipedia`, `googlescholar`; the last three from 16.38.1), with the title removed and the fill set to `currentColor` | CC0 1.0 |
 | `brand-linkedin`, `brand-slack` | [Simple Icons](https://simpleicons.org) `linkedin` from 13.21.0 and `slack` from 15.22.0, the last releases to carry them, with the title removed and the fill set to `currentColor` | CC0 1.0 |
-| `agent-droid` | an original lettermark (Factory Droid has no redistributable mark) | the project's license |
+| `agent-droid`, `agent-omp` | original lettermarks for Factory Droid and Oh My Pi | the project's license |
 
 Brand and agent marks are their owners' trademarks and identify the product
 only; these licenses grant no trademark rights.

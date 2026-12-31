@@ -72,7 +72,7 @@ for the API, limits, caller identity and build policies.
 | Element | Use it for | Keys |
 | --- | --- | --- |
 | `ui.text "..."` | any text; a bare string child is plain text | `text`, `tone`, `size` (a step, `small` `normal` `large` `title` `headline` `display` `hero`, or pixels from 6 to 96: `size = 15`, growing with the page zoom), `weight` (`light` `normal` `medium` `semibold` `bold`), `truncate` (one line), `lines` (at most N lines), `wrap = false` (keep lines whole, for code that scrolls sideways), `syntax` (color it as code in this language, a line at a time), `marks = { { start, end } }` (spans drawn marked, as a search hit: character positions, 1-based and inclusive as `string.sub` takes them; the `text-mark` part styles them), extras |
-| `ui.icon "name"` | a bundled icon at the text's size and color; `spin = true` turns it (loaders). Lucide glyphs (git: `git-branch` `git-commit-horizontal` `git-merge` `git-pull-request` `git-pull-request-draft` `git-pull-request-closed` `git-compare` `circle-dot`), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-pi`, brands `brand-github` `brand-gitlab` `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`; the full list is `IconName` in types/moonframe.d.luau. An app adds its own as `app-NAME` (lowercase words joined by hyphens): `icons/app-NAME.svg` in the host's assets or in one of the app's folders beside its Luau (a single-colour 24x24 SVG drawn in `currentColor`), or `circle-dashed`, a placeholder, where the app lacks it, which `--check` names | `name`, `tone`, `size`, `spin`, extras |
+| `ui.icon "name"` | a bundled icon at the text's size and color; `spin = true` turns it (loaders). Lucide glyphs (git: `git-branch` `git-commit-horizontal` `git-merge` `git-pull-request` `git-pull-request-draft` `git-pull-request-closed` `git-compare` `circle-dot`), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-omp` `agent-pi`, brands `brand-github` `brand-gitlab` `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`; the full list is `IconName` in types/moonframe.d.luau. An app adds its own as `app-NAME` (lowercase words joined by hyphens): `icons/app-NAME.svg` in the host's assets or in one of the app's folders beside its Luau (a single-colour 24x24 SVG drawn in `currentColor`), or `circle-dashed`, a placeholder, where the app lacks it, which `--check` names | `name`, `tone`, `size`, `spin`, extras |
 | `ui.image "avatar.png"` | a picture from a file inside the app's folders or `~/.cache/moonframe/images` (relative to the mod, `~/`, or absolute; no URLs: a provider downloads into that cache); `radius` rounds it into an avatar | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), `zoom` (screen pixels per picture pixel, 1 is 100 %: a viewer that fills its parent unless sized) panned to `center = { x, y }` (fractions of the picture), `overlay = { elements }` drawn over the picture wherever it lands (their `area` is in fractions of the picture: a crop frame, spots), `measure` (sent with the picture's `width`, `height`, `box_width`, `box_height` and the `fit` zoom when they, `measure`, or `to` change), extras |
 | `ui.badge "..."` | a small pill: counts, tags, states | `text`, `tone`, extras |
 | `ui.progress { value = 0.64 }` | a horizontal progress bar: filled smoothly to `value` (0 to 1), or a continuous sweeping bar when `busy = true` or `value` is unset. Styled by `progress`: `background` is the track, `color` (or `gradient`) the fill, `radius` the pill rounding, and `transition` the determinate easing; respects `animation_speed` and Reduce Motion | `value`, `busy`, `tone`, `width`, `height`, `grow`, `class`, `style` |
@@ -243,6 +243,7 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   `start` `move` `end`), `smart_zoom = <msg>` a two-finger double tap,
   `swipe = <msg>` a finished swipe (`direction` `back` `forward` `up` `down`)
   and `force = <msg>` a force click (`pressure`), each with `x`, `y`;
+  `hold = <msg>` gets a long press, whose release is then no click;
   `drop = <msg>` gets files dropped from other
   apps (`paths`), which that mod's `ui.image` may then show; `cursor` sets the pointer's
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
@@ -2086,7 +2087,9 @@ A whole mod using it, with state: `app/components/demos/huddle-bar.luau`.
 | `active` | show it pressed, for a toggle that is on |
 | `badge` | a small count or dot text beside the icon |
 | `command` | an app command to run instead of `msg` |
+| `context` | message a right-click sends |
 | `disabled` | greys it out and ignores clicks |
+| `hold` | message a long press sends, which is then no click |
 | `icon` | icon name |
 | `msg` | message a click sends |
 | `size` | "normal" (32px, default) or "small" (26px) |
