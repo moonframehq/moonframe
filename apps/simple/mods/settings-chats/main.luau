@@ -31,6 +31,8 @@ return mod<<State>> {
 	styles = { [".settings-body"] = { padding = { 20, 24 } } },
 
 	agents = {
+		-- What it shows is there to point at; a click there asks the user.
+		view = "ask",
 		commands = {
 			{ name = "set_menu_bar", about = "Show Simple in the macOS menu bar, to open a new chat window from any app, or take it away.", msg = "menu-bar", value = "on or off" },
 			-- The shortcut asks: its keys no longer reach any other app.
@@ -127,12 +129,12 @@ return mod<<State>> {
 			macos and settings_row {
 				title = "Show in menu bar",
 				description = "Open a new chat window from any app.",
-				switch { on = on, disabled = chat == nil, msg = { menu_bar = not on } },
+				switch { accessibility_label = "Show in menu bar", on = on, disabled = chat == nil, msg = { menu_bar = not on } },
 			},
 			macos and settings_row {
 				title = "New chat shortcut",
 				description = "Opens a new chat window from any app, while Simple is open.",
-				shortcut_field { id = "new-chat-keys", event = "keys_field", value = keys, recording = state.recording, clearable = true, width = 180 },
+				shortcut_field { accessibility_label = "New chat shortcut", id = "new-chat-keys", event = "keys_field", value = keys, recording = state.recording, clearable = true, width = 180 },
 			},
 			taken and ui.text { "Another app has this shortcut. Pick another one.", size = "small", tone = "warning", wrap = true },
 			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },

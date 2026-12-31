@@ -36,6 +36,12 @@ pub struct AgentCommand {
 pub(crate) struct Agents {
     /// Its view is read and used as a person would.
     pub(crate) view: bool,
+    /// `view = "ask"`: they see its controls and point at them, but the user
+    /// is asked before each act, except on a control with `asks = false`.
+    pub(crate) asks: bool,
+    /// `view = "point"`: they see its controls and point at them, and that is
+    /// all: whatever is done there, the user does.
+    pub(crate) points: bool,
     pub(crate) commands: Vec<AgentCommand>,
     /// They may turn the app's plugins on and off, and change them: the
     /// shell's to say.
@@ -53,6 +59,8 @@ pub(crate) struct Agents {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Contract {
     view: bool,
+    asks: bool,
+    points: bool,
     commands: Vec<AgentCommand>,
     plugins: bool,
     tools: Vec<AgentTool>,
@@ -60,10 +68,20 @@ pub(super) struct Contract {
     question: bool,
 }
 
+/// Why a guarded mod is refused that [`Agents::opens`] its view.
+pub(super) const GUARDED: &str = "agents: a guarded mod offers commands, not its view, unless as `view = \"ask\"` or `\"point\"`";
+
 impl Agents {
+    /// Its view is used with nobody asked.
+    pub(crate) fn opens(&self) -> bool {
+        self.view && !self.asks && !self.points
+    }
+
     pub(super) fn contract(&self) -> Contract {
         Contract {
             view: self.view,
+            asks: self.asks,
+            points: self.points,
             commands: self.commands.clone(),
             plugins: self.plugins,
             tools: self.tools.clone(),
@@ -112,8 +130,24 @@ impl Read for Agents {
             }
         }
         let tools = agent_tools::given(fields.get("tools")?.unwrap_or_default(), cx)?;
+        let says = |how: &Value, word: &str| {
+            how.as_string()
+                .and_then(|how| how.to_str().ok())
+                .is_some_and(|how| how == word)
+        };
+        let (view, asks, points) = match fields.raw("view") {
+            None | Some(Value::Nil) => (false, false, false),
+            Some(Value::Boolean(view)) => (*view, false, false),
+            Some(how) if says(how, "ask") => (true, true, false),
+            Some(how) if says(how, "point") => (true, false, true),
+            Some(_) => {
+                return Err(cx.fail("view: expected true, false, \"ask\" or \"point\""));
+            },
+        };
         Ok(Self {
-            view: fields.get("view")?.unwrap_or(false),
+            view,
+            asks,
+            points,
             commands,
             plugins: fields.get("plugins")?.unwrap_or(false),
             tools,

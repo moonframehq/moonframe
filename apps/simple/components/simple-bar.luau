@@ -74,6 +74,7 @@ local function schedules_button(schedules: any): Element
 	local shown = (schedules.count or 0) > 0 or pending or schedules.unread or schedules.attention
 	return popping("schedules", shown, shown and icon_button {
 		icon = "calendar-clock",
+		asks = false,
 		size = "small",
 		tooltip = if pending then "Review schedules" elseif schedules.unread then "New scheduled results" else "Schedules",
 		active = pending or schedules.unread or schedules.attention,
@@ -186,10 +187,10 @@ return component {
 			shrink = false,
 			align = "center",
 			props.left,
-			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
+			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, asks = false, msg = { go = { back = true } } },
 			if props.favorites and #pills == 0
-				then ui.button { "Home", icon = "house", small = true, variant = "ghost", msg = "home" }
-				else icon_button { icon = "house", size = "small", tooltip = "Home", active = props.home, msg = "home" },
+				then ui.button { "Home", icon = "house", asks = false, small = true, variant = "ghost", msg = "home" }
+				else icon_button { icon = "house", asks = false, size = "small", tooltip = "Home", active = props.home, msg = "home" },
 			#pills > 0 and favorite_pills { pills = pills },
 			open and open_chats(open, (app.window and app.window.width) or 0),
 			ui.spacer(),
@@ -199,7 +200,7 @@ return component {
 			popping("update", app.update ~= nil, update_button { id = "update", update = app.update }),
 			props.custom and ui.button { "Edit in chat", small = true, icon = "pencil", variant = "ghost", msg = { open_ui = props.custom } },
 			props.custom and icon_button { icon = "settings-2", size = "small", tooltip = "Change home", msg = "show-saved" },
-			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
+			props.hidden and icon_button { icon = "eye", asks = false, size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
 			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
@@ -223,9 +224,10 @@ return component {
 			schedules and table.find(app.mods, "schedules") and schedules_button(schedules),
 			layout and #layout.styles > 1 and (chat or open) and layout_button { id = "layout", styles = layout.styles, shown = layout.shown, usual = layout.usual, asked = layout.asked },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
-			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
+			icon_button { icon = "square-pen", asks = false, size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			panel and icon_button {
 				icon = "panel-right",
+				asks = false,
 				size = "small",
 				tooltip = if panel.open then "Hide the panel" else "Show the panel",
 				-- Lit while it shows, and when an agent's tabs are behind it.

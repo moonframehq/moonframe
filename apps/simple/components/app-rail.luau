@@ -30,6 +30,7 @@ local function tile(props: Props, id: string?, icon: string, title: string, dot:
 		gap = "none",
 		align = "center",
 		tooltip = title,
+		asks = false,
 		msg = { pick = id or false },
 		ui.row { width = 36, height = 9, justify = "end", dot and ui.row { class = "app-dot", width = 7, height = 7 } },
 		ui.icon { name = icon :: any },

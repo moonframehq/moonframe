@@ -168,6 +168,7 @@ impl Extras {
                 .key("semantic")
                 .fail("a named action needs a click"));
         }
+        let unasked = matches!(fields.raw("asks"), Some(Value::Boolean(false)));
         Ok(Self {
             layout: fields.get("layout")?,
             semantic,
@@ -177,7 +178,12 @@ impl Extras {
             context,
             copy: fields.get("copy")?,
             accessibility_label: fields.get("accessibility_label")?,
-            asks: fields.get("asks")?,
+            asks: if unasked {
+                None
+            } else {
+                fields.get("asks")?
+            },
+            unasked,
             held: fields.get("held")?.unwrap_or(false),
         })
     }

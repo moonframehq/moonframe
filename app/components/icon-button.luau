@@ -14,6 +14,7 @@ type Props = {
 	disabled: boolean?,
 	tone: string?,
 	to: string?,
+	asks: (string | false)?,
 }
 
 local VARIANTS = { ghost = true, outline = true, solid = true }
@@ -36,6 +37,7 @@ return component {
 		["disabled"] = "greys it out and ignores clicks",
 		["tone"] = "\"danger\" for a destructive action, \"accent\" for something that is on",
 		["to"] = "mod to send `msg` to, if not the drawing one",
+		["asks"] = "what the app asks the user before an agent clicks it; false for nothing, in a mod that asks about the rest",
 	},
 	styles = {
 		[".icon-button"] = { radius = 8, gap = 4, color = "muted-foreground" },
@@ -98,6 +100,7 @@ icon_button { icon = "delete", tooltip = "Delete", msg = "delete", size = "small
 			justify = "center",
 			selected = props.active == true,
 			tooltip = props.tooltip,
+			asks = props.asks,
 			msg = if props.disabled then nil else props.msg,
 			command = if props.disabled then nil else props.command,
 			to = if props.disabled then nil else props.to,

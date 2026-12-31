@@ -6,17 +6,32 @@ use {
     moonframe_core::{Action, Workspace},
 };
 
+pub(crate) type Home = Option<WindowId>;
+
 #[derive(Clone, Default)]
 pub(crate) struct Presence {}
 
 impl Presence {
-    pub(crate) fn wanted(&self, _: &Workspace) -> Wanted {
+    pub(crate) fn wanted(&self, _: &Workspace, _: Home) -> Wanted {
         Wanted::new()
     }
 
-    pub(crate) fn pressed(&self, _: Point<Pixels>) -> bool {
+    pub(crate) fn is_in(&self, _: Home) -> bool {
         false
     }
+
+    pub(crate) fn pressed(&self, _: Home, _: Point<Pixels>) -> bool {
+        false
+    }
+}
+
+#[cfg(feature = "connections")]
+impl Presence {
+    pub(crate) fn page_spot(&self, _: Home, _: &str) -> Option<crate::render::spots::Spot> {
+        None
+    }
+
+    pub(crate) fn turned(&self, _: Home) {}
 }
 
 impl MoonframeApp {

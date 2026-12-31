@@ -48,6 +48,16 @@ impl Spot {
         }))
     }
 
+    /// Notes that it is drawn at `bounds`, for one the host draws itself.
+    #[cfg(feature = "connections")]
+    pub(crate) fn put(&self, bounds: Bounds<Pixels>, corners: Corners<Pixels>) {
+        self.0.found.set(Some(Found {
+            visible: bounds,
+            corners,
+            moving: false,
+        }));
+    }
+
     /// Where the frame drew it; `None` where it did not.
     pub(crate) fn take(&self) -> Option<Found> {
         self.0.found.take()

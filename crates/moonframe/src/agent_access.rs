@@ -5,13 +5,16 @@
 //! - `look`: what each mod offers and tells, or one mod's view as roles and
 //!   names, each element with a `ref`;
 //! - `act`: a click, typing, a key or a choice in such a view;
+//! - `point`: its pointer goes to an element, which glows, for the user to
+//!   see where it is; nothing is done to it;
 //! - `appear`: the name, color and cursor it shows itself with;
 //! - `run`: a mod's command. One that `asks` waits for the user's yes in a
 //!   dialog of the app's own, which says what it is about, however much the
 //!   agent may do unasked.
 //!
 //! An act shows before it happens: see `presence`. A control may ask the
-//! user first (`asks`), as a command does.
+//! user first (`asks`), as a command does; in the shell, which holds the
+//! answers to agents' questions, all do but those that say otherwise.
 //!
 //! An agent asks before each tool as its mode says; the chat provider's
 //! `builds` spares the user that. The server is a program of the agent's, so
@@ -25,6 +28,9 @@ mod dialog;
 #[cfg(feature = "chat")]
 mod helpers;
 pub(crate) mod plugins;
+mod point;
+#[cfg(feature = "connections")]
+mod settings;
 pub(crate) mod tools;
 // keep-sorted end
 
@@ -183,6 +189,7 @@ enum Asked {
         #[serde(default, rename = "mod")]
         name: Option<String>,
     },
+    Point(point::Point),
     Run(Run),
     // keep-sorted end
 }
@@ -254,8 +261,15 @@ pub(crate) fn answer_to(windows: &Windows, who: String, line: &str) -> Value {
         Asked::Helpers(proposal) => helpers::propose(windows, &who, proposal),
         Asked::Look { name: None } => offers(windows),
         Asked::Look { name: Some(name) } if name == plugins::NAME => plugins::look(windows),
+        #[cfg(feature = "connections")]
+        Asked::Look { name: Some(name) } if name == settings::NAME => settings::look(windows),
+        #[cfg(feature = "connections")]
+        Asked::Act(asked) if asked.name == settings::NAME => settings::act(windows, &who, &asked),
+        #[cfg(feature = "connections")]
+        Asked::Point(asked) if asked.is_in(settings::NAME) => settings::point(windows, &who, asked),
         Asked::Look { name: Some(name) } => look(windows, Which::Showing(name.clone()), name),
         Asked::Act(asked) => act(windows, &who, asked),
+        Asked::Point(asked) => point::point(windows, &who, asked),
         Asked::Appear(asked) => presence::pick(
             &who,
             asked.name.as_deref(),
@@ -282,6 +296,8 @@ fn offers(windows: &Windows) -> Result<String, String> {
     let (offers, _) = windows.on(Which::Front, WAIT, |app, _, _| Ok(app.agent_offers()))?;
     let mut parts: Vec<String> = offers.iter().map(described).collect();
     parts.extend(plugins::offer(windows));
+    #[cfg(feature = "connections")]
+    parts.extend(settings::offer(windows));
     if parts.is_empty() {
         return Ok("This app offers agents nothing to manage.".to_owned());
     }
@@ -291,7 +307,13 @@ fn offers(windows: &Windows) -> Result<String, String> {
 fn described(offer: &AgentOffer) -> String {
     let mut text = format!("# {}\n", offer.name);
     if offer.view {
-        text.push_str("Its view: `look` at this mod, then `act` on it.\n");
+        text.push_str(if offer.points {
+            "Its view: `look` at this mod, then `point` at an element for the user. Only they use it.\n"
+        } else if offer.asks {
+            "Its view (of the shell: the bars, buttons and lists around the windows): `look` at this mod, then `point` at an element for the user, or `act` on it. The app asks the user before most acts; prefer a command below where one does it.\n"
+        } else {
+            "Its view: `look` at this mod, then `act` on it, or `point`.\n"
+        });
     }
     for command in &offer.commands {
         let _ = write!(text, "- run `{}`", command.name);
@@ -326,8 +348,11 @@ fn described(offer: &AgentOffer) -> String {
 fn look(windows: &Windows, which: Which, asked: String) -> Result<String, String> {
     let (text, _) = windows.on(which, WAIT, move |app, _, cx| {
         let (name, may) = app.agent_view(&asked)?;
-        let tree = app.read_view(&name, &|owner: &str| may.contains(agent_mod(owner)), cx)?;
+        let tree = app.read_for_agent(&name, &|owner: &str| may.contains(agent_mod(owner)), cx)?;
         let mut text = tree.lines();
+        if text.is_empty() {
+            text.push_str("There is nothing to use there now.\n");
+        }
         for problem in app.view_problems(&tree.owners) {
             let _ = writeln!(text, "Problem: {problem}");
         }
@@ -374,8 +399,10 @@ fn act(windows: &Windows, who: &str, asked: Act) -> Result<String, String> {
     windows.on(Which::At(window), WAIT, move |app, window, cx| {
         app.agent_acts(&who, (&of, &reference, &act), &plan, window, cx)
     })?;
-    // In a turn of its own, after what the act set off.
-    look(windows, Which::At(window), name)
+    // In a turn of its own, after what the act set off, which may be that the
+    // view or its window went: it was done all the same.
+    let after = look(windows, Which::At(window), name);
+    Ok(after.unwrap_or_else(|why| format!("Done. Its view can't be read now: {why}")))
 }
 
 /// Whether the agent may do what its pointer went to: the user had time to
@@ -653,6 +680,7 @@ fn tools() -> Value {
             },
             "annotations": { "readOnlyHint": false, "openWorldHint": false },
         },
+        point::schema(),
         {
             "name": "appear",
             "description": "Choose how the user sees you when you use the app: do it once, before your first `act`, if you like. Without it you are `Agent`.",
@@ -731,9 +759,12 @@ mod tests {
         let text = described(&AgentOffer {
             name: "shell".to_owned(),
             view: true,
+            asks: true,
+            points: false,
             commands: vec![command("add", false), command("clear", true)],
             tells: Ok(Data::map([("count", 2.into())])),
         });
+        assert!(text.contains("asks the user before most acts"), "{text}");
         assert!(text.contains("- run `add`. Does add."), "{text}");
         assert!(
             text.contains(

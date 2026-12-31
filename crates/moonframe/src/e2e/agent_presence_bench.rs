@@ -1,6 +1,6 @@
 //! What an agent at work costs a frame: 500 clickable rows with a button
 //! each, with no agent, with one's pointer resting, and with twenty agents
-//! each on its way to a row. Run in release:
+//! each on its way to a row, and with one that points at a row. Run in release:
 //!
 //!   cargo test --release -p moonframe --lib --features chat e2e::agent_presence_bench -- --ignored --nocapture
 
@@ -36,7 +36,7 @@ fn frames_with_agents_at_work(cx: &mut TestAppContext) {
         let rows = tree.nodes.iter().filter(|node| node.name == "Open");
         rows.map(|row| row.reference.clone()).collect()
     });
-    let mut median = |agents: usize| {
+    let mut median = |agents: usize, points: bool| {
         let mut frames: Vec<Duration> = (0..200)
             .map(|_| {
                 window.cx.update(|window, cx| {
@@ -44,6 +44,10 @@ fn frames_with_agents_at_work(cx: &mut TestAppContext) {
                         for (who, row) in rows.iter().take(agents).enumerate() {
                             let who = format!("bench-{who}");
                             let _ = app.agent_goes(&who, SHELL, row, &ViewAct::Click, cx);
+                        }
+                        if points && app.presence.pointed().is_empty() {
+                            let at = (SHELL, rows[0].as_str());
+                            let _ = app.agent_points("bench-points", at, Some("Here"), cx);
                         }
                         cx.notify();
                     });
@@ -57,8 +61,9 @@ fn frames_with_agents_at_work(cx: &mut TestAppContext) {
         frames.sort();
         frames[frames.len() / 2]
     };
-    println!("no agent: median frame {:?}", median(0));
-    println!("one on its way: median frame {:?}", median(1));
-    println!("one at rest: median frame {:?}", median(0));
-    println!("twenty on their way: median frame {:?}", median(20));
+    println!("no agent: median frame {:?}", median(0, false));
+    println!("one on its way: median frame {:?}", median(1, false));
+    println!("one at rest: median frame {:?}", median(0, false));
+    println!("twenty on their way: median frame {:?}", median(20, false));
+    println!("one that glows: median frame {:?}", median(0, true));
 }

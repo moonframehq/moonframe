@@ -22,6 +22,9 @@ pub struct ViewTarget<'w> {
     pub asks: Option<String>,
 }
 
+/// Longest name of a control in the question before an agent uses it.
+const MAX_ASKED: usize = 80;
+
 impl Workspace {
     /// The element of the mod `name`'s view that doing `act` to `reference`
     /// is for, and what that sends.
@@ -67,8 +70,85 @@ impl Workspace {
         Ok(ViewTarget {
             node,
             root: root.node,
-            asks: self.asked_before(name, reaches, &chain, act, &acting),
+            asks: self
+                .asked_before(name, reaches, &chain, act, &acting)
+                .or_else(|| self.asked_anyway(&reading, &chain, act, &acting)),
             acting,
+        })
+    }
+
+    /// [`Self::view_target`] for an agent: refused in a view it only points
+    /// at.
+    pub fn agent_target<'w>(
+        &'w self,
+        name: &'w str,
+        reaches: &dyn Fn(&str) -> bool,
+        reference: &str,
+        act: &ViewAct,
+    ) -> Result<ViewTarget<'w>, String> {
+        if self.only_points(name) {
+            return Err(
+                "only the user does that here: `point` at it, and say what to press".to_owned(),
+            );
+        }
+        self.view_target(name, reaches, reference, act)
+    }
+
+    /// The element `reference` of the mod `name`'s view, for an agent to
+    /// point at, and the whole of that view. Nothing is sent.
+    pub fn view_spot<'w>(
+        &'w self,
+        name: &'w str,
+        reaches: &dyn Fn(&str) -> bool,
+        reference: &str,
+    ) -> Result<(&'w Node, &'w Node), String> {
+        let reading = Reading::new(reaches);
+        let root = self.view_root(name, &reading)?;
+        let (at, _) = self.referred(&reading, root, name, reference)?;
+        Ok((at.node, root.node))
+    }
+
+    /// The question before any act on a view whose mod has the user asked
+    /// first, but a click on a control that says `asks = false`. A key goes
+    /// where the view sends it, so one always asks.
+    fn asked_anyway(
+        &self,
+        reading: &Reading<'_>,
+        chain: &[Visited<'_>],
+        act: &ViewAct,
+        acting: &Acting,
+    ) -> Option<String> {
+        let (Acting::Send { owner, .. }
+        | Acting::Fill { owner, .. }
+        | Acting::Copy { owner, .. }
+        | Acting::FieldKey { owner, .. }) = acting;
+        if !self.asks_first(owner) {
+            return None;
+        }
+        let clicked = chain
+            .iter()
+            .find(|at| action(at.node).is_some() || copied(at.node).is_some());
+        let clicks = matches!(act, ViewAct::Click | ViewAct::Select(_));
+        if clicks && clicked.is_some_and(|at| unasked(at.node)) {
+            return None;
+        }
+        let at = if clicks {
+            clicked
+        } else {
+            chain.first()
+        };
+        let name = at.map(|at| self.name(reading, *at)).unwrap_or_default();
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = super::cut(&name, MAX_ASKED);
+        let what = if name.is_empty() {
+            "something with no name".to_owned()
+        } else {
+            format!("\u{201c}{name}\u{201d}")
+        };
+        Some(match act {
+            ViewAct::Click | ViewAct::Select(_) => format!("Let the agent click {what}?"),
+            ViewAct::Fill(_) => format!("Let the agent type in {what}?"),
+            ViewAct::Press(key) => format!("Let the agent press {key} on {what}?"),
         })
     }
 
@@ -248,5 +328,14 @@ fn asks(node: &Node) -> Option<&String> {
         Node::Item(item) => item.extras.asks.as_ref(),
         Node::Stack(stack) => stack.extras.asks.as_ref(),
         _ => None,
+    }
+}
+
+fn unasked(node: &Node) -> bool {
+    match node {
+        Node::Button(button) => button.extras.unasked,
+        Node::Item(item) => item.extras.unasked,
+        Node::Stack(stack) => stack.extras.unasked,
+        _ => false,
     }
 }

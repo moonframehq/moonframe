@@ -120,6 +120,7 @@ impl Budget {
         copy: option,
         accessibility_label: option,
         asks: option,
+        unasked: boolean,
         held: boolean,
     });
 
