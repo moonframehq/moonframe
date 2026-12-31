@@ -806,7 +806,11 @@ return component {
 		if props.aside then
 			table.insert(notes, props.aside)
 		end
-		local modes, host_modes = modes_of(app, props.aside ~= nil)
+		-- Only for a chat to start: this runs with each word of an answer.
+		local modes: any, host_modes: any = nil, nil
+		if not props.chat then
+			modes, host_modes = modes_of(app, props.aside ~= nil)
+		end
 		local welcome = welcome_of(props, service)
 		local setup = if props.chat then nil else setup_of(service, props.room, welcome ~= nil)
 		if tree then
