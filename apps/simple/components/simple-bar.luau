@@ -12,7 +12,7 @@ local history_button = use "history-button"
 local icon_button = use "icon-button"
 local layout_button = use "layout-button"
 local shared_note = use "shared-note"
-local simple_ideas = use "simple-ideas"
+local simple_trail = use "simple-trail"
 local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
 local update_button = use "update-button"
@@ -28,6 +28,8 @@ type Props = {
 	left: any,
 	-- A saved UI opened from an app (components/app-go): the way back to it.
 	back: any?,
+	-- What components/simple-trail told, which leads back instead.
+	trail: any?,
 	home: boolean?,
 	custom: string?,
 	favorites: { any }?,
@@ -39,6 +41,7 @@ type Props = {
 	chat: { n: number, id: string, title: string, mod: string?, kept: boolean? }?,
 	versions: { version: any, busy: boolean, icon: string? }?,
 	listed: boolean?,
+	apps: boolean?,
 	topics: { any }?,
 	muted: string?,
 	panel: { open: boolean, width: number, lit: boolean }?,
@@ -133,6 +136,7 @@ return component {
 		["home"] = "Home is showing",
 		["custom"] = "the saved UI filling Home, to edit beside a chat",
 		["left"] = "what comes before the title: room for the window's buttons, the sidebar's",
+		["trail"] = "where the user was, for the plugins at the left: those lead back in place of `back`",
 		["back"] = "what showed before a saved UI opened from an app, with its `title`: a button leads back",
 		["favorites"] = "the favorites offered over a new chat, one click away",
 		["title"] = "the chat's",
@@ -143,8 +147,9 @@ return component {
 		["chat"] = "the chat shown, to send a copy of or export, and whether its window is kept in the activity bar",
 		["versions"] = "the chat's window is kept in versions: what its bookmark shows",
 		["listed"] = "Earlier Chats shows, and names itself in place of the title",
+		["apps"] = "or the Apps page, in its place",
 		["muted"] = "the window of the chat shown, once the user muted its popups",
-		["topics"] = "the user's chats, for new ideas, as who asks for an account",
+		["topics"] = "the user's chats, as who asks for an account",
 		["layout"] = "which layout shows, those to pick from, and as `tabs` the open chats it shows together",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
@@ -186,14 +191,15 @@ return component {
 			shrink = false,
 			align = "center",
 			props.left,
-			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
+			props.trail and simple_trail { trail = props.trail },
+			props.back and props.back.title and not props.trail and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
 			if props.favorites and #pills == 0
 				then ui.button { "Home", icon = "house", small = true, variant = "ghost", msg = "home" }
 				else icon_button { icon = "house", size = "small", tooltip = "Home", active = props.home, msg = "home" },
 			#pills > 0 and favorite_pills { pills = pills },
 			open and open_chats(open, (app.window and app.window.width) or 0),
 			ui.spacer(),
-			props.listed and ui.text { "Earlier Chats", size = "small", tone = "muted" },
+			props.listed and ui.text { if props.apps then "Apps" else "Earlier Chats", size = "small", tone = "muted" },
 			props.title and not props.listed and not open and ui.text { props.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
 			popping("update", app.update ~= nil, update_button { id = "update", update = app.update }),
@@ -206,7 +212,6 @@ return component {
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
 			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
 			service and service.shared_notes == true and shared_note { id = "live" },
-			simple_ideas { id = "ideas", found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.
 			chat and popping(
@@ -222,7 +227,7 @@ return component {
 			bundled["learn-year"] and (use "learn-year") { id = "learn" },
 			schedules and table.find(app.mods, "schedules") and schedules_button(schedules),
 			layout and #layout.styles > 1 and (chat or open) and layout_button { id = "layout", styles = layout.styles, shown = layout.shown, usual = layout.usual, asked = layout.asked },
-			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
+			history_button { open = props.listed and not props.apps, unread = unread, show_count = config and config.show_unread_count },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			panel and icon_button {
 				icon = "panel-right",

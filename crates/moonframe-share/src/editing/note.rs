@@ -19,6 +19,7 @@ use {
             Error, Server, admit,
             link::{Offer, signing_key},
             note::model::{LIMIT, MAX_PEOPLE, Room, valid_name},
+            server::OPEN_TIMEOUT,
             wire::DEADLINE,
         },
     },
@@ -36,8 +37,6 @@ use {
     },
 };
 
-// Include discovery and fallback to another pinned relay in a single budget.
-const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const RUNTIME_DRAIN: Duration = Duration::from_millis(250);
 const HELLO: &[u8] = b"simple/note/1";
 const PREFIX: &str = "simple://note/v1/share/#";
@@ -55,10 +54,23 @@ pub enum Event {
     // keep-sorted start
     Ended,
     Frame(Frame),
-    Invitation(SecretString),
+    Invitation(Invitation),
     InviteFailed,
     RevocationFailed(RevocationError),
     // keep-sorted end
+}
+
+/// A registered link cannot admit anyone until the clipboard accepts it.
+/// Dropping the callback also releases the registration.
+pub struct Invitation {
+    pub link: SecretString,
+    copied: oneshot::Sender<()>,
+}
+
+impl Invitation {
+    pub fn finish(self, copied: bool) -> bool {
+        copied && self.copied.send(()).is_ok()
+    }
 }
 
 enum Connection {
@@ -71,6 +83,7 @@ enum Connection {
 pub struct Session {
     commands: mpsc::Sender<Command>,
     _stop: oneshot::Sender<()>,
+    done: std::sync::mpsc::Receiver<()>,
 }
 
 impl Session {
@@ -99,6 +112,7 @@ impl Session {
     ) -> Result<Self, Error> {
         let (commands, rx) = mpsc::channel(32);
         let (stop, stopped) = oneshot::channel();
+        let (finished, done) = std::sync::mpsc::channel();
         thread::Builder::new()
             .name("simple-note".into())
             .spawn(move || {
@@ -112,12 +126,19 @@ impl Session {
                     runtime.shutdown_timeout(RUNTIME_DRAIN);
                 }
                 notify(Event::Ended);
+                let _ = finished.send(());
             })
             .map_err(|_| Error::Setup)?;
         Ok(Self {
             commands,
             _stop: stop,
+            done,
         })
+    }
+
+    /// Cancel immediately. Only provider shutdown needs to wait for cleanup.
+    pub fn stop(self) -> std::sync::mpsc::Receiver<()> {
+        self.done
     }
 
     pub fn ended(&self) -> bool {
@@ -285,7 +306,7 @@ async fn invite(
     id: u32,
     inbox: mpsc::Sender<Incoming>,
     tasks: &mut JoinSet<u32>,
-) -> Result<SecretString, Error> {
+) -> Result<Invitation, Error> {
     let keys = Arc::new(Keys::generate()?);
     let route = server.route;
     let offer = Offer {
@@ -297,7 +318,11 @@ async fn invite(
     let link = offer.encode_for(&server.endpoint, PREFIX)?;
     let (mut mailbox, slot) = server.register(client::public(&offer.dial)).await?;
     let expected = offer.guest.identity().x25519();
+    let (copied, confirmed) = oneshot::channel();
     tasks.spawn(async move {
+        if !matches!(timeout(DEADLINE, confirmed).await, Ok(Ok(()))) {
+            return id;
+        }
         if let Ok(mut tunnel) = admit(&mut mailbox, route, keys, expected, HELLO, None).await {
             // Removing this key also terminates its active relay session.
             // Keep the registration while refusing any replay of the link.
@@ -313,7 +338,7 @@ async fn invite(
         }
         id
     });
-    Ok(link)
+    Ok(Invitation { link, copied })
 }
 
 async fn peer(
@@ -383,7 +408,7 @@ async fn owner(
                     }
                     next = next.checked_add(1).ok_or(Error::Closed)?;
                     match invite(server, next, inbox.clone(), &mut tasks).await {
-                        Ok(link) => notify(Event::Invitation(link)),
+                        Ok(invitation) => notify(Event::Invitation(invitation)),
                         Err(_) => notify(Event::InviteFailed),
                     }
                     continue;

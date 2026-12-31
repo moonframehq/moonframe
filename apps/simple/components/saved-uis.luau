@@ -1,15 +1,14 @@
--- The saved UIs, as cards with their pictures: a place of Earlier
--- Chats. A click opens one beside a new chat; its menu starts a chat on a copy,
+-- The saved UIs, as cards with their pictures: a place of the Apps
+-- page. A click opens one beside a new chat; its menu starts a chat on a copy,
 -- makes it what Simple opens with, shares it, copies a link, renames or
 -- deletes it.
 
 local context_menu = use "context-menu"
-local icon_button = use "icon-button"
 local share_ui = use "share-ui"
 local start_picker = use "start-picker"
 local ui_sketch = use "ui-sketch"
 
-type Props = { start: string, kinds: { any }?, width: number?, narrow: boolean?, folded: boolean?, mac: boolean? }
+type Props = { start: string, kinds: { any }?, width: number?, narrow: boolean?, mac: boolean? }
 
 type State = {
 	list: { any }?,
@@ -81,13 +80,12 @@ return component {
 	category = "Simple",
 	icon = "bookmark",
 	description = "The UIs saved from chats, as cards with their pictures, and which one Simple opens with.",
-	when = "Simple's `chat-history` only: it hears `{ open_ui = id }`, `{ seed = id }`, `{ start_with = id }`, `{ ask = { delete_ui = id } }`, `rail` and `escape`.",
+	when = "Simple's `apps-page` only: it hears `{ open_ui = id }`, `{ seed = id }`, `{ start_with = id }`, `{ ask = { delete_ui = id } }`, `back` and `escape`.",
 	props = {
 		["start"] = "what Simple opens with: `last`, `new`, `home` or a saved UI's id",
 		["width"] = "what they have to fill, for how many are on a line",
 		["kinds"] = "the shell's `app.kinds`, for the icon of one with no picture",
-		["narrow"] = "no room for the places beside them: a button shows those",
-		["folded"] = "and they are folded away",
+		["narrow"] = "no room for the places beside them: what Simple opens with goes under the search",
 		["mac"] = "name the search's shortcut as a Mac does",
 	},
 	styles = {
@@ -119,8 +117,8 @@ return component {
 			state.choosing = not state.choosing
 		elseif msg == "find" then
 			state.focus = true
-		elseif msg == "rail" then
-			return state, { { to = "parent", msg = "rail" } }
+		elseif msg == "back" then
+			return state, { { to = "parent", msg = "back" } }
 		elseif kind == "escape" then
 			if state.query == "" then
 				return state, { { to = "parent", msg = "escape" } }
@@ -216,7 +214,7 @@ return component {
 				shrink = false,
 				align = "center",
 				gap = "small",
-				props.narrow and icon_button { icon = "panel-left", tooltip = "Folders", active = not props.folded, msg = "rail" },
+				ui.button { "Apps", icon = "arrow-left", variant = "ghost", msg = "back" },
 				ui.row {
 					class = "history-search",
 					state = if state.query ~= "" then "searching" else nil,
