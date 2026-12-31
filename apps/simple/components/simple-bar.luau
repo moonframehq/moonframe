@@ -12,7 +12,6 @@ local history_button = use "history-button"
 local icon_button = use "icon-button"
 local layout_button = use "layout-button"
 local shared_note = use "shared-note"
-local simple_ideas = use "simple-ideas"
 local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
 local update_button = use "update-button"
@@ -146,7 +145,7 @@ return component {
 		["listed"] = "Earlier Chats shows, and names itself in place of the title",
 		["apps"] = "or the Apps page, in its place",
 		["muted"] = "the window of the chat shown, once the user muted its popups",
-		["topics"] = "the user's chats, for new ideas, as who asks for an account",
+		["topics"] = "the user's chats, as who asks for an account",
 		["layout"] = "which layout shows, those to pick from, and as `tabs` the open chats it shows together",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
@@ -208,7 +207,6 @@ return component {
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
 			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
 			service and service.shared_notes == true and shared_note { id = "live" },
-			simple_ideas { id = "ideas", found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.
 			chat and popping(

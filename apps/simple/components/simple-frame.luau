@@ -11,6 +11,7 @@ local app_rail = use "app-rail"
 local apps_asks = use "apps-asks"
 local make_room = use "make-room"
 local plugin_note = use "plugin-note"
+local simple_ideas = use "simple-ideas"
 local simple_links = use "simple-links"
 local status_line = use "status-line"
 
@@ -30,9 +31,9 @@ type Props = {
 	-- The app shown, one of `apps`.
 	open: any,
 	-- The shell's: the app picked, and those opened once.
-	-- `note`: what components/plugin-note says.
-	-- `barred`: the window was asked for with room for the bar.
-	state: { app: string?, seen: { [string]: boolean }, note: any?, barred: boolean? },
+	-- `note`: what components/plugin-note says. `chats`: the user's, for new
+	-- ideas. `barred`: the window was asked for with room for the bar.
+	state: { app: string?, seen: { [string]: boolean }, note: any?, chats: { any }?, barred: boolean? },
 	-- What the status line is given, when one shows.
 	status: any,
 	-- The command palette, while it shows.
@@ -163,6 +164,9 @@ return component {
 			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, ready = props.ready, state = props.state },
 			-- A `simple://` link asks app-go too, through the shell.
 			simple_links { id = "links" },
+			-- Here, not in the top bar, which an app takes the place of: drawn
+			-- again, it would ask an agent again.
+			simple_ideas { id = "ideas", found = "ideas", topics = props.state.chats or {} },
 			props.popups and agent_popups(props.popups),
 			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
 			props.state.note and plugin_note { note = props.state.note },
