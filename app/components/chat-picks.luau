@@ -2,7 +2,22 @@
 -- `chat_picks {}` gives the functions.
 
 -- The agents with an icon of their own, `agent-<name>`.
-local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "kimi", "muse", "opencode", "pi", "qwen" }
+local AGENTS = {
+	-- keep-sorted start
+	"amp",
+	"antigravity",
+	"claude",
+	"codex",
+	"copilot",
+	"cursor",
+	"gemini",
+	"kimi",
+	"muse",
+	"opencode",
+	"pi",
+	"qwen",
+	-- keep-sorted end
+}
 
 local function agent_icon(agent: string?): any
 	local name = string.lower(agent or "")
