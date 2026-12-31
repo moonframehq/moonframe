@@ -126,11 +126,10 @@ gpui-platform-capture = { default-features = false, package = "gpui_platform", v
 # Vector maps drawn on the GPU, for `map-vector`. A fork of 0.8.1
 # on the official GPUI; back to a version once a release is on it.
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
-# The UI-free crates shared with Moltis and Sheprd. They follow moonkit's main
-# branch, and Cargo.lock holds the commit, one for all of them:
-# `cargo update -p moonkit-time` moves it. To work on them beside this app,
-# patch them to a local checkout as below.
+# The UI-free crates shared with Moltis and Sheprd follow Moonkit's main
+# branch. Update them together with `cargo update -p moonkit-time`.
 moonkit-agent-talk = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-agents     = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-host       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-luau       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-memory     = { branch = "main", git = "https://github.com/moonframehq/moonkit" }

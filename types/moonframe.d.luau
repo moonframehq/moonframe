@@ -6443,6 +6443,7 @@ type UseAgentChatProps = {
 	read asks: boolean?,
 	read chat: string?,
 	read agent: string?,
+	read remember_agent: boolean?,
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,

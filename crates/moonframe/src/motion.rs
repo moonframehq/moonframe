@@ -6,7 +6,7 @@
 use {
     crate::render::Pending,
     gpui_kit::{Bounds, Hsla, Pixels, Rgba, ScrollHandle, Size},
-    moonframe_core::{Curve, Data, Node, ScrollTo, Transition, TransitionKind},
+    moonframe_core::{Curve, Data, Node, Scroll, ScrollTo, Transition, TransitionKind},
     std::{
         cell::{Cell, RefCell},
         collections::HashMap,
@@ -38,7 +38,7 @@ pub(crate) struct Motion {
     /// Elements with a named state, each between two looks: drawn while
     /// styles resolve, which only borrow the painter.
     pub(crate) tweens: RefCell<Tweens>,
-    /// Where each `ui.list` is scrolled, by path.
+    /// Where each scrolling container or `ui.list` is scrolled, by path.
     scrolls: Recent<ScrollHandle>,
     /// Last request, so redraws do not undo wheel scrolling, and the key
     /// it still has to reveal.
@@ -424,20 +424,39 @@ impl Motion {
             .clone()
     }
 
-    /// What to reveal, asked for when the view's request changes and kept,
-    /// and returned, until it has shown.
-    pub(crate) fn scroll_to(
+    /// Most frames never scroll. Keep an existing offset alive if scrolling
+    /// is temporarily off, without allocating a handle for every plain row.
+    pub(crate) fn frame_scroll(&mut self, path: &str, scroll: Scroll) -> Option<ScrollHandle> {
+        if scroll != Scroll::No {
+            return Some(self.scroll(path));
+        }
+        if let Some((_, seen)) = self.scrolls.entries.get_mut(path) {
+            *seen = now();
+        }
+        None
+    }
+
+    /// A stack's scroll handle and what it still has to reveal. Only keep
+    /// a second copy of the path when there is a request to remember.
+    pub(crate) fn stack_scroll(
         &mut self,
         path: &str,
+        scroll: Scroll,
         target: Option<&ScrollTo>,
-    ) -> (ScrollHandle, Option<Rc<Pending>>) {
+    ) -> Option<(ScrollHandle, Option<Rc<Pending>>)> {
+        let Some(target) = target else {
+            // Asking for the same target again after a frame without it
+            // is a new request, even if scrolling was off in between.
+            self.scroll_targets.remove(path);
+            return self.frame_scroll(path, scroll).map(|handle| (handle, None));
+        };
         let handle = self.scroll(path);
         let (previous, pending) = self.scroll_targets.get_or(path, now(), || (None, None));
-        if !same_request(previous.as_ref(), target) {
-            *pending = match target {
-                Some(ScrollTo::Child(index)) => Some(Rc::new(Pending::child(index - 1))),
-                Some(ScrollTo::Key { key, .. }) => Some(Rc::new(Pending::key(key.clone()))),
-                Some(ScrollTo::At { x, y, .. }) => {
+        if !same_request(previous.as_ref(), Some(target)) {
+            *pending = Some(Rc::new(match target {
+                ScrollTo::Child(index) => Pending::child(index - 1),
+                ScrollTo::Key { key, .. } => Pending::key(key.clone()),
+                ScrollTo::At { x, y, .. } => {
                     // Where it goes from its first layout on, so a `measure`
                     // of the stack never tells where it was before.
                     let now = handle.offset();
@@ -445,16 +464,15 @@ impl Motion {
                         x.map_or(now.x, |x| -crate::zoom::px(x)),
                         y.map_or(now.y, |y| -crate::zoom::px(y)),
                     ));
-                    Some(Rc::new(Pending::at(*x, *y)))
+                    Pending::at(*x, *y)
                 },
-                None => None,
-            };
-            *previous = target.cloned();
+            }));
+            *previous = Some(target.clone());
         }
         if pending.as_ref().is_some_and(|pending| pending.done()) {
             *pending = None;
         }
-        (handle, pending.clone())
+        Some((handle, pending.clone()))
     }
 
     /// What the popover at `path` measured.
@@ -557,6 +575,42 @@ fn time_at(curve: &Curve, progress: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use {super::*, moonframe_core::Curve};
+
+    #[test]
+    fn plain_rows_keep_no_scroll_state() {
+        let mut motion = Motion::default();
+        for row in 0..2_000 {
+            let path = format!("shell/feed/#row-{row}");
+            assert!(motion.stack_scroll(&path, Scroll::No, None).is_none());
+        }
+        assert!(motion.scrolls.entries.is_empty());
+        assert!(motion.scroll_targets.entries.is_empty());
+    }
+
+    #[test]
+    fn turning_scrolling_off_keeps_the_offset_but_resets_the_request() {
+        let mut motion = Motion::default();
+        let request = ScrollTo::Child(2);
+        let Some((handle, Some(first))) = motion.stack_scroll("feed", Scroll::Y, Some(&request))
+        else {
+            panic!("the first request should reveal the child");
+        };
+        let offset = gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-80.));
+        handle.set_offset(offset);
+        assert!(motion.stack_scroll("feed", Scroll::No, None).is_none());
+        assert!(motion.scroll_targets.entries.is_empty());
+        let Some((again, Some(next))) = motion.stack_scroll("feed", Scroll::Y, Some(&request))
+        else {
+            panic!("the repeated request should reveal the child again");
+        };
+        assert!(!Rc::ptr_eq(&first, &next));
+        assert_eq!(again.offset(), offset);
+        assert!(matches!(
+            motion.stack_scroll("feed", Scroll::Y, None),
+            Some((_, None))
+        ));
+        assert!(motion.scroll_targets.entries.is_empty());
+    }
 
     #[test]
     fn a_place_with_a_seq_is_asked_again_only_by_a_new_seq() {

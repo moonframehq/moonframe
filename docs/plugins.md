@@ -134,10 +134,11 @@ tools/tally/main.luau
 | `plugins` | the plugins, each with the fields below |
 | `folder` | where the plugin is, the only field it needs. The folder's own name is the plugin's: `a-z`, `0-9`, `-` and `_`, and no two alike |
 | `title`, `description`, `access`, `icon`, `miniature` | as in [the reviewed list](#getting-yours-listed) |
+| `moonframe`, `needs`, `permissions` | what the plugin needs of the app, from its `moonframe.toml`. An app too old for it shows it, but does not offer to install it |
 | `apps` in a plugin | the apps for that one, in place of the repository's |
 
 Rather than write it by hand, run this in the repository. It finds the plugins
-and takes `title`, `description` and `access` from the `[plugin]` of each one's
+and takes `title`, `description`, `access`, `moonframe`, `needs` and `permissions` from the `[plugin]` of each one's
 `moonframe.toml`, and its icon from its files or its view. What you wrote for
 the other fields stays:
 
@@ -720,17 +721,25 @@ of this with the component `shared-page`.
 [plugin]
 version = "1.2.0"
 news = "Timers survive a restart."
-moonframe = "1.12.0"
+needs = { simple = "1.12.0" }
 ```
 
 | Field | Holds |
 |---|---|
 | `version` | its version: one to three numbers. Raise it with each one you publish |
 | `news` | what is new in it, up to 300 characters, shown beside **Update** |
-| `moonframe` | the oldest Moonframe it works with. An older one refuses to install it, or to update to it, and says why |
+| `needs` | the oldest version of an app it works with, by the `name` in the app's `moonframe.toml`: for Simple, the one its About panel says. An older Simple shows the plugin with what it needs, and does not install it, or update to it |
+| `moonframe` | the same for Moonframe itself, for a plugin of any app: the oldest Moonframe it works with. An older one refuses to install it, or to update to it, and says why. A permission the app does not know does the same, without this |
 
 All are optional. Moonframe 1.11.0 and older refuse a `moonframe.toml` with any
-of them.
+of them, and the ones before `needs` refuse one with that. A Moonframe
+built from source, whose version ends in `.0`, counts as the newest of its line,
+and so does an app that states no version of its own. A plugin an app ships does
+not name that app: they are released together.
+
+An app can be released on an older Moonframe than the one in the repository, so
+ask for what you use: a permission the app does not know counts as needing a
+newer one, whatever these say.
 
 ## Testing it
 
@@ -848,7 +857,7 @@ repository's visibility.
    | `title` | up to 40 characters |
    | `description` | what it does, up to 160 characters |
    | `access` | what it reaches outside the app's window, up to 160 characters; leave it out if nothing |
-   | `version`, `news`, `moonframe` | what the plugin's `moonframe.toml` says at that commit (see [Its version](#its-version)); leave out what it does not have |
+   | `version`, `news`, `moonframe`, `needs`, `permissions` | what the plugin's `moonframe.toml` says at that commit (see [Its version](#its-version) and [Asking for them](#asking-for-them)); leave out what it does not have |
    | `icon` or `miniature` | what `moonframe mod icon` prints (see [Its icon](#its-icon)); a plug if left out |
 
 3. Check it: `python3 website/tools/plugins.py --fetch`. To see your entry in

@@ -12,7 +12,9 @@ pub(crate) fn natives() -> Natives {
         // keep-sorted start
         ("acp", moonframe_acp::native),
         ("audio", moonframe_audio::native),
-        ("chat", moonframe_chat::native),
+        ("chat", || {
+            Box::new(moonframe_chat::Chats::default().with_window_capabilities(crate::compiled))
+        }),
         ("clock", moonframe_providers::clock::native),
         ("diskmap", moonframe_diskmap::native),
         ("docs", moonframe_docs::native),
