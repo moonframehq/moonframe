@@ -272,8 +272,9 @@ impl Asked {
     }
 }
 
-/// Answers the question in the chat of `window` as the user would, with a no.
-#[cfg(test)]
+/// Answers the question in the chat of `window` as the user would, with a no:
+/// for the end-to-end tests, built where they are.
+#[cfg(all(test, unix, feature = "markdown"))]
 pub(crate) fn refuse(window: &Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     if let Some(asked) = asked(id, cx) {
