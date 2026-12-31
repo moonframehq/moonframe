@@ -36,18 +36,23 @@ fn native(own: &mut Fixture, message: Value, answer: Answer) -> Arc<crate::Quest
     native_on(own, &host, message, answer)
 }
 
+/// The dialog that `message` opens.
+fn open(own: &mut Fixture, host: &Handle, message: Value) -> SigningPrompt {
+    own.env.show =
+        Some(|request| DIALOG.with(|dialog| assert!(dialog.replace(Some(request)).is_none())));
+    own.env.copy = Some(|text| COPIED.with(|copied| *copied.borrow_mut() = Some(text)));
+    let reply = own.env.request(host, "settings-environment", message);
+    assert!(reply.is_none(), "{reply:?}");
+    DIALOG.with(|dialog| dialog.take().unwrap())
+}
+
 fn native_on(
     own: &mut Fixture,
     host: &Handle,
     message: Value,
     answer: Answer,
 ) -> Arc<crate::Question> {
-    own.env.show =
-        Some(|request| DIALOG.with(|dialog| assert!(dialog.replace(Some(request)).is_none())));
-    own.env.copy = Some(|text| COPIED.with(|copied| *copied.borrow_mut() = Some(text)));
-    let reply = own.env.request(host, "settings-environment", message);
-    assert!(reply.is_none(), "{reply:?}");
-    let prompt = DIALOG.with(|dialog| dialog.take().unwrap());
+    let prompt = open(own, host, message);
     let question = prompt.question;
     if let Some(id) = own.env.snapshot()["pending_commit"].as_u64() {
         let forged = json!({"decide_commit":id,"decision":id,"approve":true,"confirmed":true});
@@ -284,15 +289,46 @@ fn a_chat_has_one_commit_awaiting_review_at_a_time() {
     assert!(second.join().unwrap().contains("already awaiting review"));
     assert_eq!(own.env.snapshot()["pending_commit"], id);
     // A review that closed on its own decides nothing: it can be opened again.
-    native(&mut own, json!({"review_commit":id}), Answer::Unanswered);
+    let told = told_after(&mut own, json!({"review_commit":id}), Answer::Unanswered);
+    assert!(told[0]["error"].as_str().unwrap().contains("Try again"));
     assert_eq!(own.env.snapshot()["pending_commit"], id);
     native(&mut own, json!({"review_commit":id}), Answer::Cancelled);
     assert!(first.join().unwrap().contains("declined"));
+    // One whose time ran out meanwhile can't be.
+    let told = ask(&mut own);
+    let (path, line) = request(&own, &told, COMMIT);
+    let third = thread::spawn(move || socket::ask(&path, &line).unwrap());
+    while pending(&own).is_none() {
+        own.env.answer_agents();
+        thread::sleep(Duration::from_millis(5));
+    }
+    let id = pending(&own).unwrap();
+    let (host, sent) = heard(&own);
+    let prompt = open(&mut own, &host, json!({"review_commit":id}));
+    own.env.expire_commits();
+    (prompt.finish)(Answer::Unanswered);
+    own.env.finish_prompt(&host);
+    let told = sent.try_recv().unwrap();
+    assert!(
+        told["error"]
+            .as_str()
+            .unwrap()
+            .contains("no longer waiting")
+    );
+    own.env.answer_agents();
+    assert!(third.join().unwrap().contains("timed out"));
     offer_chats(Vec::new);
 }
 
 /// What the page is told when the dialog for `message` ends with `answer`.
 fn told_after(own: &mut Fixture, message: Value, answer: Answer) -> Vec<Value> {
+    let (host, sent) = heard(own);
+    native_on(own, &host, message, answer);
+    sent.try_iter().collect()
+}
+
+/// A host, and what the page is sent through it.
+fn heard(own: &Fixture) -> (Handle, std::sync::mpsc::Receiver<Value>) {
     let (send, sent) = std::sync::mpsc::channel();
     let host = Handle::new(
         "env",
@@ -304,8 +340,7 @@ fn told_after(own: &mut Fixture, message: Value, answer: Answer) -> Vec<Value> {
             }
         }),
     );
-    native_on(own, &host, message, answer);
-    sent.try_iter().collect()
+    (host, sent)
 }
 
 #[test]

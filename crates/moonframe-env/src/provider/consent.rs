@@ -113,6 +113,7 @@ pub(super) fn rows(data: &[u8]) -> Vec<String> {
 }
 
 const UNANSWERED: &str = "The confirmation closed without an answer. Try again.";
+const GONE: &str = "This commit is no longer waiting for approval. Commit again to be asked again.";
 
 pub struct SigningPrompt {
     pub question: Arc<Question>,
@@ -231,6 +232,9 @@ impl Env {
             }),
             (Body::Key(_), Answer::Cancelled) => {
                 Some(answer_to(&message, json!({"cancelled":true})))
+            },
+            (Body::Commit { id, .. }, Answer::Unanswered) if !self.awaits(*id) => {
+                Some(answer_to(&message, json!({"error":GONE})))
             },
             // Nothing was decided: a commit still waits, until its time is up.
             (_, Answer::Unanswered) => Some(answer_to(&message, json!({"error":UNANSWERED}))),

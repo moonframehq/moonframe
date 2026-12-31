@@ -182,13 +182,27 @@ impl Env {
         Ok(())
     }
 
-    pub(super) fn review_commit(&self, id: u64, gate: &mut Gate) {
-        if let Some(pending) = self
-            .pending
+    /// The commit `id`, while it can still be approved.
+    fn awaiting(&self, id: u64) -> Option<&Pending> {
+        self.pending
             .iter()
             .find(|p| p.id == id && !p.left().is_zero())
-        {
+    }
+
+    pub(super) fn awaits(&self, id: u64) -> bool {
+        self.awaiting(id).is_some()
+    }
+
+    pub(super) fn review_commit(&self, id: u64, gate: &mut Gate) {
+        if let Some(pending) = self.awaiting(id) {
             let _ = gate.check(pending.review());
+        }
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn expire_commits(&mut self) {
+        for pending in &mut self.pending {
+            pending.submitted -= gpg::REVIEW;
         }
     }
 
