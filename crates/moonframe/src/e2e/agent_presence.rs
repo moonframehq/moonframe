@@ -493,6 +493,37 @@ fn a_glow_goes_with_its_control_and_not_to_another(cx: &mut TestAppContext) {
     assert!((window.cx).read_entity(&app, |app, _| app.presence.is_empty()));
 }
 
+#[gpui_kit::test]
+fn a_press_on_nothing_draws_the_glow_away(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    let app = window.app.clone();
+    let reference = window.reference("button", "[ ] Chore 25");
+    window.cx.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.agent_points("dismissed", (SHELL, &reference), None, cx)
+                .unwrap()
+        })
+    });
+    window.settle();
+    let told = std::rc::Rc::new(std::cell::Cell::new(0));
+    let hears = told.clone();
+    let _heard =
+        (window.cx).update(|_, cx| cx.observe(&app, move |_, _| hears.set(hears.get() + 1)));
+    let mut press = || {
+        told.set(0);
+        window.cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.agents_pressed(&gpui_kit::MouseDownEvent::default(), window, cx);
+            });
+        });
+        window.cx.run_until_parked();
+        told.get()
+    };
+    assert_eq!(press(), 1, "the window draws without it");
+    assert_eq!(press(), 0, "with none left there is nothing to draw");
+    assert!((window.cx).read_entity(&app, |app, _| app.presence.is_empty()));
+}
+
 /// A shell the user is asked about, with a way around that is free.
 const AROUND: &str = r##"
 return mod {

@@ -150,10 +150,13 @@ impl Presence {
         });
     }
 
-    /// The user pressed somewhere: they saw what was pointed at.
-    pub(super) fn seen_pointed(&self) {
+    /// The user pressed somewhere: they saw what was pointed at. Whether
+    /// anything was.
+    pub(super) fn seen_pointed(&self) -> bool {
         let mut agents = self.agents.borrow_mut();
+        let before = agents.len();
         agents.retain(|agent| agent.points.is_none() || super::is_held(&agent.who));
+        agents.len() != before
     }
 
     /// The elements that glow, with the line about each.

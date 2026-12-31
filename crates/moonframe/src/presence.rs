@@ -335,7 +335,8 @@ impl Presence {
         paused
     }
 
-    /// The user pressed at `position` in the window `home`.
+    /// The user pressed at `position` in the window `home`. Whether that
+    /// paused an agent or took a glow away, which the next frame shows.
     pub(crate) fn pressed(&self, home: Home, position: Point<Pixels>) -> bool {
         let on_pill = self.agents.borrow().iter().any(|agent| {
             let pill = agent.pill.get().filter(|_| agent.home == home);
@@ -344,8 +345,9 @@ impl Presence {
         // The pill has no use for keys, and letting an agent go on is not
         // working where it does.
         self.press.set((!on_pill).then_some((home, position)));
-        self.seen_pointed();
-        !on_pill && self.pause(|agent| agent.is_at(home, position))
+        let seen = self.seen_pointed();
+        let paused = !on_pill && self.pause(|agent| agent.is_at(home, position));
+        seen || paused
     }
 
     /// A key went to a view of the mod `owner`.
