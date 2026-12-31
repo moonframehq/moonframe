@@ -46,13 +46,42 @@ struct CopyRequest {
 
 /// How long the dialog shows before its approving button answers.
 const ARMS: Duration = Duration::from_millis(600);
-/// What the dialog answers its window with: the place of a button, or that it
-/// closed on its own.
-const CANCEL: usize = 0;
-const APPROVE: usize = 1;
-const EXPIRED: usize = 2;
 /// How long what was copied stays on the clipboard.
 const CLEARS: Duration = Duration::from_secs(60);
+
+/// What the dialog answers its window with: the place of a button, or that it
+/// closed on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+enum Choice {
+    Cancel,
+    Approve,
+    Expired,
+}
+
+impl Choice {
+    /// The window hands back only the number.
+    fn of(place: usize) -> Option<Self> {
+        [Self::Cancel, Self::Approve, Self::Expired]
+            .into_iter()
+            .find(|choice| *choice as usize == place)
+    }
+
+    /// An approval counts only while there is time left.
+    fn answer(self, late: bool) -> Answer {
+        match self {
+            Self::Approve if !late => Answer::Approved,
+            Self::Cancel => Answer::Cancelled,
+            Self::Approve | Self::Expired => Answer::Unanswered,
+        }
+    }
+}
+
+impl From<Choice> for PromptResponse {
+    fn from(choice: Choice) -> Self {
+        Self(choice as usize)
+    }
+}
 
 /// Puts `text`, which the user approved copying, on the clipboard, and
 /// takes it off after [`CLEARS`] if it is still there.
@@ -170,15 +199,13 @@ pub(crate) fn install(cx: &mut App) {
                 .ok()
                 .flatten()
             });
-            finish(match result {
-                Some(answer) => match answer.await {
-                    Ok(APPROVE) if Instant::now() < deadline => Answer::Approved,
-                    Ok(CANCEL) => Answer::Cancelled,
-                    _ => Answer::Unanswered,
-                },
-                // No window to ask in, or it is asking something else.
-                None => Answer::Unanswered,
-            });
+            // None with no window to ask in, or one that is asking something else.
+            let choice = match result {
+                Some(answer) => answer.await.ok().and_then(Choice::of),
+                None => None,
+            };
+            let late = Instant::now() >= deadline;
+            finish(choice.map_or(Answer::Unanswered, |choice| choice.answer(late)));
         }
     })
     .detach();
@@ -254,7 +281,7 @@ impl Dialog {
                 cx.background_executor()
                     .timer(deadline.saturating_duration_since(Instant::now()))
                     .await;
-                let _ = this.update(cx, |_, cx| cx.emit(PromptResponse(EXPIRED)));
+                let _ = this.update(cx, |_, cx| cx.emit(Choice::Expired.into()));
             }),
         }
     }
@@ -283,7 +310,7 @@ impl Dialog {
             cx.notify();
             return;
         }
-        cx.emit(PromptResponse(APPROVE));
+        cx.emit(Choice::Approve.into());
     }
 
     /// A commit's `count` rows, of which only those in view are drawn.
@@ -381,7 +408,7 @@ impl Dialog {
                 Button::new("cancel-signing")
                     .debug_selector(|| "cancel-signing".to_owned())
                     .label("Cancel")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PromptResponse(CANCEL)))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Choice::Cancel.into()))),
             )
             .when(fits, |bar| {
                 bar.child(
@@ -446,7 +473,7 @@ impl Render for Dialog {
             .cursor_default()
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    cx.emit(PromptResponse(CANCEL));
+                    cx.emit(Choice::Cancel.into());
                 }
                 cx.stop_propagation();
             }))
@@ -467,7 +494,7 @@ impl Render for Dialog {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{APPROVE, Body, CANCEL, EXPIRED, Field, Question, put},
+        super::{Body, Choice, Field, Question, put},
         gpui_kit::{
             Context, IntoElement, Modifiers, Render, ScrollDelta, ScrollEvent, Styled as _,
             TestAppContext, Window, div, point, px, size,
@@ -522,7 +549,7 @@ mod tests {
         let at = cx.debug_bounds("confirm-signing").unwrap().center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
-        assert_eq!(answer.try_recv().unwrap(), Some(APPROVE));
+        assert_eq!(answer.try_recv().unwrap(), Some(Choice::Approve as usize));
     }
 
     #[gpui_kit::test]
@@ -543,7 +570,7 @@ mod tests {
         assert!(answer.try_recv().unwrap().is_none());
         cx.executor().advance_clock(left);
         cx.run_until_parked();
-        assert_eq!(answer.try_recv().unwrap(), Some(EXPIRED));
+        assert_eq!(answer.try_recv().unwrap(), Some(Choice::Expired as usize));
     }
 
     #[gpui_kit::test]
@@ -589,7 +616,7 @@ mod tests {
                     let cancel = cx.debug_bounds("cancel-signing").unwrap().center();
                     cx.simulate_click(cancel, Modifiers::default());
                     cx.run_until_parked();
-                    assert_eq!(answer.try_recv().unwrap(), Some(CANCEL));
+                    assert_eq!(answer.try_recv().unwrap(), Some(Choice::Cancel as usize));
                     continue;
                 }
                 cx.simulate_event(ScrollEvent {
@@ -602,7 +629,7 @@ mod tests {
                 cx.simulate_click(confirm, Modifiers::default());
                 cx.run_until_parked();
             }
-            assert_eq!(answer.try_recv().unwrap(), Some(APPROVE));
+            assert_eq!(answer.try_recv().unwrap(), Some(Choice::Approve as usize));
         }
     }
 }

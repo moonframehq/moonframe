@@ -23,11 +23,15 @@ type Draft = {
 
 type SaveKind = "key" | "make-ssh" | "add-host" | "remove-host"
 
+-- A card: that of the key with this id, or of one there is not yet, "new" for
+-- signing.
+type Card = number | "new" | "no-ssh"
+
 type State = {
 	draft: Draft?,
 	-- The save waited for, by its number: a late answer to another is not
 	-- about what shows now.
-	request: { id: number, kind: SaveKind, at: number | string }?,
+	request: { id: number, kind: SaveKind, at: Card }?,
 	-- Errors without a request number can arrive after another card was used.
 	page_problem: string?,
 	-- The key whose host is being typed, and the host.
@@ -35,9 +39,8 @@ type State = {
 	host: string,
 	-- The key whose menu is open.
 	menu: number?,
-	-- What went wrong or was done, and the card it is about: a key's id, or
-	-- "new".
-	at: (number | string)?,
+	-- What went wrong or was done, and the card it is about.
+	at: Card?,
 	problem: string?,
 	told: string?,
 }
@@ -58,7 +61,7 @@ local function draft_of(var: any): Draft
 	return { id = var.id, name = var.name, email = "", scope = table.clone(var.scope) }
 end
 
-local function clear(state: State, at: (number | string)?)
+local function clear(state: State, at: Card?)
 	state.at, state.problem, state.told, state.menu = at, nil, nil, nil
 	state.page_problem = nil
 end
@@ -85,7 +88,7 @@ local function needs_consent(draft: Draft, env: any): boolean
 	return draft.id == nil and env ~= nil and env.open_keyring == true and not draft.acknowledge
 end
 
-local function outcome(state: State, at: number | string): (any, any)
+local function outcome(state: State, at: Card): (any, any)
 	if state.at ~= at then
 		return nil, nil
 	end
