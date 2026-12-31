@@ -600,6 +600,7 @@ impl<'w> Painter<'w> {
             Node::Paths(paths) => self.paths(paths, place),
             Node::Cells(cells) => self.cells(cells, place),
             Node::Hatch(hatch) => self.hatch(hatch, place),
+            Node::Progress(progress) => self.progress(progress, place),
             Node::Image(image) => self.image(image, place),
             Node::Terminal(terminal) => self.terminal(terminal, place),
             Node::Browser(browser) => self.browser(browser, place),

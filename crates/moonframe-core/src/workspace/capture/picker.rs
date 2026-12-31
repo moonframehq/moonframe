@@ -29,6 +29,7 @@ impl Node {
             Self::Divider
             | Self::Spacer
             | Self::Hatch(_)
+            | Self::Progress(_)
             | Self::Paths(_)
             | Self::Cells(_)
             | Self::Line(_) => {

@@ -222,3 +222,85 @@ fn no_other_mod_can_have_ideas_start_an_agent() {
     ws.send(SHELL, IDEAS, forged);
     assert_eq!(told(&mut ws).len(), 1);
 }
+
+/// One whose agent only said, in a notice of `level`, why it did not answer.
+fn noticed(id: &str, level: &str) -> Data {
+    let row = |kind: &str| {
+        Data::map([
+            ("type", kind.into()),
+            ("key", kind.into()),
+            ("level", level.into()),
+            ("text", "Claude needs you to sign in".into()),
+        ])
+    };
+    let rows = Data::List(vec![row("user"), row("notice")]);
+    let view = Data::map([("status", "idle".into()), ("rows", rows)]);
+    Data::map([
+        ("id", id.into()),
+        ("cwd", "/user/ideas".into()),
+        ("status", "live".into()),
+        ("view", view),
+    ])
+}
+
+fn started(ws: &mut Workspace, id: &str) {
+    let reply = Data::map([
+        ("reply", "ideas-start".into()),
+        ("ok", true.into()),
+        ("chat", id.into()),
+    ]);
+    ws.send("provider:chat", IDEAS, reply);
+    let asked = told(ws);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].get("prompt").is_some(), "{asked:?}");
+}
+
+#[test]
+fn ideas_end_a_chat_whose_agent_refused_to_answer() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    // One another launch left ends too.
+    publish(&mut ws, vec![noticed("old", "error")]);
+    let asked = told(&mut ws);
+    assert_eq!(asked[0].get("close"), Some(&"old".into()), "{asked:?}");
+    started(&mut ws, "new");
+    // It may still answer after a warning.
+    publish(&mut ws, vec![noticed("new", "warning")]);
+    assert_eq!(told(&mut ws), []);
+    publish(&mut ws, vec![noticed("new", "error")]);
+    assert_eq!(told(&mut ws), [Data::map([("close", "new".into())])]);
+}
+
+#[test]
+fn ideas_are_asked_for_once_however_often_an_app_shows() {
+    // As in a second window, nothing is saved.
+    let (_dir, mut ws) = simple_plugins::simple(&["activity"]);
+    simple_plugins::sized(&mut ws, 1100, 700);
+    publish(&mut ws, vec![]);
+    assert_eq!(told(&mut ws).len(), 1);
+    started(&mut ws, "new");
+    let working = || chat("new", "/user/ideas", "working", &[], false);
+    for app in [Data::from("in-activity"), false.into()] {
+        ws.send(SHELL, SHELL, Data::map([("activity", app.clone())]));
+        publish(&mut ws, vec![working()]);
+        let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+        let shown = state.get("app").cloned().unwrap_or(Data::Nil);
+        assert_eq!(shown != Data::Nil, app != Data::from(false));
+        assert_eq!(told(&mut ws), [], "{app:?}");
+    }
+    // Answered while an app shows, it ends all the same.
+    ws.send(
+        SHELL,
+        SHELL,
+        Data::map([("activity", "in-activity".into())]),
+    );
+    let answer = "IDEA: Plan a trip | Plan a weekend in Porto.".to_owned();
+    publish(&mut ws, vec![chat(
+        "new",
+        "/user/ideas",
+        "idle",
+        &[answer],
+        false,
+    )]);
+    assert_eq!(told(&mut ws), [Data::map([("close", "new".into())])]);
+}
