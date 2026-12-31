@@ -94,6 +94,8 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
     use KeyType::*;
     match (element, key) {
         ("hatch", "gap") => number(2.0, 64.0),
+        ("progress", "value") => number(0.0, 1.0),
+        ("progress", "busy") => Bool,
         ("row", "fit") => Tokens(token_set!(RowFit)),
         ("popover", "gap") => number(0.0, 1000.0),
         ("popover", "align") => Tokens(token_set!(Anchor)),

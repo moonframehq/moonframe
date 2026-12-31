@@ -44,6 +44,7 @@ mod place;
 mod plot;
 mod pointer;
 mod popover;
+mod progress;
 mod reach_end;
 mod reveal;
 mod revision_timeline;
@@ -876,6 +877,7 @@ fn draw_node<'w>(
         Node::Cells(cells) => cells.draw(painter, place, cx),
         Node::RevisionTimeline(timeline) => timeline.draw(painter, place, cx),
         Node::Hatch(hatch) => hatch.draw(painter, place, cx),
+        Node::Progress(progress) => progress.draw(painter, place, cx),
         Node::Map(map) => map.draw(painter, place, cx),
         Node::Terminal(terminal) => terminal.draw(painter, place, cx),
         Node::Browser(browser) => browser.draw(painter, place, cx),
