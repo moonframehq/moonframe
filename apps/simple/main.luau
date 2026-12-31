@@ -227,7 +227,7 @@ end
 
 -- What the user is asked before an agent does one of those that ask.
 local function question(state: State, app: any, command: string, value: string?): string?
-	local chat, titles = current(state), {}
+	local titles = {}
 	for _, one in all_chats(state, app) do
 		titles[`{one.window}:{one.chat}`] = title_of(record(app, one.chat), one)
 	end
@@ -235,8 +235,6 @@ local function question(state: State, app: any, command: string, value: string?)
 		command = command,
 		value = value,
 		presets = app.mcp and app.mcp.presets,
-		versions = ((chat and versions_of(app, chat)) or {}).list,
-		kind = kind_of(app, value or ""),
 		titles = titles,
 	} :: any).text
 end

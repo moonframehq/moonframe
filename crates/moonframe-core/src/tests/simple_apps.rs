@@ -215,16 +215,13 @@ fn the_pin_over_a_window_keeps_it_and_takes_it_off() {
 }
 
 #[test]
-fn an_agent_keeps_or_removes_an_app_only_after_the_user_says_so() {
+fn an_agent_keeps_or_removes_an_app_with_no_question() {
     let (dir, mut ws) = simple(&[]);
     chats(&mut ws, &[], &[]);
     window(&dir, &mut ws, "app = true");
     for command in ["keep_app", "remove_app"] {
-        let ask = |ws: &mut Workspace, allowed| {
-            ws.agent_command(SHELL, command, Some("window-7"), allowed)
-        };
-        assert!(ask(&mut ws, false).is_err(), "{command}");
-        assert!(ask(&mut ws, true).is_ok(), "{command}");
+        let done = ws.agent_command(SHELL, command, Some("window-7"), false);
+        assert!(done.is_ok(), "{command}");
     }
 }
 

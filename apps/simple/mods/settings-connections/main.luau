@@ -30,14 +30,12 @@ local function who(app: any, party: string): string
 	return `“{party}”`
 end
 
--- What an agent may ask, each once the user said yes, to what it asks them.
+-- What an agent does only once the user said yes, and what it asks them.
 -- Adding one is the shell's `add_mcp_server`.
 local CHANGES: { [string]: { does: string, asks: string } } = {
 	turn_on_mcp_server = { does = "enable", asks = "Turn on the MCP server “%s” for every chat?" },
-	turn_off_mcp_server = { does = "disable", asks = "Turn off the MCP server “%s” for every chat?" },
 	remove_mcp_server = { does = "remove", asks = "Remove the MCP server “%s” from every chat?" },
 	import_mcp_server = { does = "import", asks = "Add the MCP server “%s” (%s), set up in %s, for every chat?" },
-	sign_in_to_mcp_server = { does = "sign_in", asks = "Sign in to the MCP server “%s”?" },
 }
 
 return mod {
@@ -51,18 +49,19 @@ return mod {
 	styles = { [".settings-body"] = { padding = { 4, 16, 20, 16 } } },
 
 	-- Never a token: signing in is the user's, on this page, which the shell's
-	-- `show_accounts` opens. The rest the app asks them each time. Adding a
+	-- `show_accounts` opens. The app asks them before what gives a
+	-- chat more, or cannot be taken back. Adding a
 	-- server is the shell's `add_mcp_server`.
 	agents = {
 		commands = {
 			{ name = "sign_out", about = "Sign out of an account: no chat can use it until the user signs in again.", msg = "sign-out", value = "a service's `id`", asks = true },
-			{ name = "take_back_account", about = "Stop a chat from using an account.", msg = "revoke", value = "a `party` in `grants`, a space, and its `account`", asks = true },
+			{ name = "take_back_account", about = "Stop a chat from using an account.", msg = "revoke", value = "a `party` in `grants`, a space, and its `account`" },
 			{ name = "allow_account", about = "Let a chat use an account the user refused it before. Only when they ask for that.", msg = "allow", value = "a `party` in `denied`, a space, and its `account`", asks = true },
 			{ name = "turn_on_mcp_server", about = "Turn an MCP server on.", msg = "enable", value = "its `name` in `servers`", asks = true },
-			{ name = "turn_off_mcp_server", about = "Turn an MCP server off. It stays in the list.", msg = "disable", value = "its `name` in `servers`", asks = true },
+			{ name = "turn_off_mcp_server", about = "Turn an MCP server off. It stays in the list.", msg = "disable", value = "its `name` in `servers`" },
 			{ name = "remove_mcp_server", about = "Take an MCP server off the list.", msg = "remove", value = "its `name` in `servers`", asks = true },
 			{ name = "import_mcp_server", about = "Add an MCP server found in another app's settings.", msg = "import", value = "its `id` in `imports`", asks = true },
-			{ name = "sign_in_to_mcp_server", about = "Start signing in to an MCP server; the user finishes in their browser.", msg = "sign_in", value = "its `name` in `servers`", asks = true },
+			{ name = "sign_in_to_mcp_server", about = "Start signing in to an MCP server; the user finishes in their browser.", msg = "sign_in", value = "its `name` in `servers`" },
 		},
 		tells = function(_, app)
 			local accounts: any = app.accounts or {}
@@ -107,7 +106,7 @@ return mod {
 			if not party or not name then
 				return nil
 			end
-			return if command == "allow_account" then `Allow {who(app, party)} to use your {name} account?` else `Stop {who(app, party)} from using your {name} account?`
+			return `Allow {who(app, party)} to use your {name} account?`
 		end,
 	},
 

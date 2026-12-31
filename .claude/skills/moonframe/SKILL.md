@@ -2851,8 +2851,11 @@ return mod {
 
 - `agents = true` alone is `{ view = true }`: enough for a mod whose controls
   have labels. Commands are for what takes several clicks or has no control.
-- `asks = true` for what deletes, sends or spends: the app shows the user a
-  dialog first, whatever the agent may do unasked. A control in the view says
+- `asks = true` only for what cannot be taken back: what deletes for good, sends
+  or spends, or gives an agent more reach. The app shows the user a card first,
+  whatever the agent may do unasked: over the window, or in the agent's own
+  chat while the shell shows it (`app.question` in `types/moonframe.d.luau`). Never for what harms nothing or can be
+  undone, such as a setting or a delete with an undo. A control in the view says
   it with its question, `ui.button { "Delete", msg = "delete", asks = "Delete
   3 photos?" }`: a key or menu that sends the same message asks the same.
 - The user sees each `act` before it is done: the agent's own pointer goes to
