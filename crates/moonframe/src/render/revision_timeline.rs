@@ -88,13 +88,16 @@ impl RenderOnce for TimelineElement {
             .map_or(theme.primary, |color| color.hsla(theme));
         view.update(cx, |view, cx| {
             if view.model.as_ref() != &self.model {
-                if view.model.selected != self.model.selected
-                    || view.model.entries != self.model.entries
-                {
+                let changed = view.model.entries != self.model.entries;
+                if changed {
+                    // The cursor check runs before paint replaces these indices.
+                    view.painted.borrow_mut().clear();
+                }
+                if changed || view.model.selected != self.model.selected {
                     view.selected = self.model.selected.clone();
                     view.reveal = true;
                 }
-                if view.model.entries != self.model.entries || self.model.disabled {
+                if changed || self.model.disabled {
                     view.target = None;
                     view.pointer_y = None;
                 }

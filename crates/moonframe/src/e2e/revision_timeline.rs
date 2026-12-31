@@ -326,3 +326,40 @@ return mod {
         "the room for the card leaves it to what is around"
     );
 }
+
+/// The cursor check runs before paint replaces the ticks, so a shorter list
+/// under a resting pointer must not be read at the longer one's indices.
+#[gpui_kit::test]
+fn revision_timeline_shrinking_entries_drops_painted_ticks(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function()
+        return { log = '', entries = {
+            { id = 'a', day = 'Today', label = 'First' },
+            { id = 'b', day = 'Today', label = 'Second' },
+            { id = 'c', day = 'Today', label = 'Third' },
+        } }
+    end,
+    update = function(state, msg)
+        state.entries = { state.entries[1] }
+        logged(state, msg.revision)
+    end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            id = 'rail', entries = state.entries, select = 'pick', side = 'left',
+            dates = true, preview = true, width = 160, height = 180,
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    let tick = point(bounds.left() + px(10.0), bounds.center().y);
+    window.click_at(tick);
+    window.settle();
+    assert_eq!(window.log(), "|b");
+    window.click_at(tick);
+    assert_eq!(window.log(), "|b|a");
+}
