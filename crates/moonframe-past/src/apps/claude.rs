@@ -34,19 +34,17 @@ pub(super) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
 #[derive(Deserialize)]
 struct About {
     cwd: String,
-    /// What Claude Code was started as.
-    entrypoint: Option<String>,
     #[serde(rename = "isSidechain", default)]
     side: bool,
 }
 
 pub(super) fn cwd(one: &Found) -> Option<String> {
-    let about = text::heads::<About>(&one.path)
+    // A script's `claude -p` can't be left out: its `entrypoint`, `sdk-cli`, is
+    // also that of the chats a user has through another app, such as Sheprd.
+    text::heads::<About>(&one.path)
         .ok()?
-        .find(|about| !about.side)?;
-    // `claude -p` runs for a script. Apps that talk to it for the user, as
-    // Sheprd does, are `sdk-ts` and the like.
-    (about.entrypoint.as_deref() != Some("sdk-cli")).then_some(about.cwd)
+        .find(|about| !about.side)
+        .map(|about| about.cwd)
 }
 
 pub(super) fn read(one: &Found) -> Option<Chat> {

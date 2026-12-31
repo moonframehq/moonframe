@@ -14,8 +14,8 @@ const OPENED: usize = 2000;
 
 /// The agents with a chat of the user's on this computer, the one used last
 /// first, by their names for the `chat` provider. A sub-agent's chats, those
-/// of `codex exec` and `claude -p`, and those of the apps on Moonframe do not
-/// count. `home` is the user's home folder.
+/// of `codex exec`, and those of the apps on Moonframe do not count. `home` is
+/// the user's home folder.
 ///
 /// Nobody asked to see these chats, so it keeps only when each was had, where,
 /// and by whom. It reads files, so never on the main thread.

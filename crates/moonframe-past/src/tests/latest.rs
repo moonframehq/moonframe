@@ -52,27 +52,25 @@ fn only_chats_the_user_had_count() {
 }
 
 #[test]
-fn a_claude_script_does_not_count_and_an_app_that_talks_to_it_does() {
+fn a_claude_chat_had_through_another_app_counts_and_a_sub_agents_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
-    let claude = |name: &str, entry: &str| {
-        let text = format!(
-            r#"{{"type":"summary","summary":"Old"}}
-{{"type":"user","isSidechain":true,"cwd":"/notes","entrypoint":"cli","message":{{"content":"Look"}}}}
-{{"type":"user","cwd":"/notes","entrypoint":"{entry}","message":{{"content":"Fix it"}}}}
-"#
-        );
-        write(
-            home,
-            &format!(".claude/projects/-notes/{name}.jsonl"),
-            &text,
-            1,
-        );
+    let claude = |lines: &str| {
+        write(home, ".claude/projects/-notes/one.jsonl", lines, 1);
+        latest(home)
     };
-    claude("script", "sdk-cli");
-    assert!(latest(home).is_empty());
-    claude("app", "sdk-ts");
-    assert_eq!(latest(home), ["claude"]);
+    let line = |side: bool| {
+        format!(
+            r#"{{"type":"user","isSidechain":{side},"cwd":"/notes","entrypoint":"sdk-cli","message":{{"content":"Fix it"}}}}
+"#
+        )
+    };
+    let summary = r#"{"type":"summary","summary":"Old"}
+"#;
+    assert!(claude(&format!("{summary}{}", line(true))).is_empty());
+    // As Sheprd starts it.
+    let chat = format!("{summary}{}{}", line(true), line(false));
+    assert_eq!(claude(&chat), ["claude"]);
 }
 
 /// `cargo test --release -p moonframe-past latest_cost -- --ignored --nocapture`
