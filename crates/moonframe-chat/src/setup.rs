@@ -34,6 +34,7 @@ use {
     herdr_chat_protocol::Agent,
     install::Install,
     moonframe_providers::Handle,
+    moonkit_agents::{Catalog, Entry, Recipe},
     serde_json::{Value, json},
     sheprd_client::agent_manage::{auth, install as recipes},
     sign_in::SignIn,
@@ -191,12 +192,18 @@ pub(crate) fn installable(tools: Tools, path: &OsStr) -> Vec<&'static str> {
         !cfg!(target_os = "macos") || moonframe_providers::program::find("npm", path).is_some();
     Agent::ALL
         .iter()
-        .filter(|agent| {
-            (tools.script)(**agent)
-                .is_some_and(|script| node || !script.lines().any(|line| line == "ensure_npm"))
-        })
+        .filter(|agent| (tools.script)(**agent).is_some() && (node || !needs_node(**agent)))
         .map(|agent| agent.name())
         .collect()
+}
+
+/// Whether `agent` is installed with npm.
+fn needs_node(agent: Agent) -> bool {
+    let known = agent.name().parse().ok();
+    let recipe = known
+        .and_then(|agent| Catalog::Sheprd.entry(agent))
+        .and_then(Entry::unix_recipe);
+    matches!(recipe, Some(Recipe::Npm { .. }))
 }
 
 /// Whether `action`, in `message`, is for a chat's own agent.
