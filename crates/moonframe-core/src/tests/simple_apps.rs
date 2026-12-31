@@ -46,32 +46,43 @@ fn has_rail(ws: &Workspace) -> bool {
     ws.slot(RAIL).is_some()
 }
 
-#[test]
-fn without_an_app_there_is_no_bar() {
-    let (dir, mut ws) = simple(&[]);
-    chats(&mut ws, &[], &[]);
-    window(&dir, &mut ws, "");
-    assert!(!has_rail(&ws));
+/// Whether the bar has a tile for the chat's window.
+fn has_tile(ws: &Workspace) -> bool {
+    assert!(has_rail(ws));
+    format!("{:?}", ws.slot(RAIL).unwrap().view()).contains("app-window-7")
 }
 
 #[test]
-fn a_window_that_says_it_is_an_app_brings_the_bar() {
+fn without_an_app_the_bar_has_the_chats_and_the_apps_page() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "");
+    assert!(!has_tile(&ws));
+    let bar = format!("{:?}", ws.slot(RAIL).unwrap().view());
+    assert!(
+        bar.contains("app-chats") && bar.contains("apps-page"),
+        "{bar}"
+    );
+}
+
+#[test]
+fn a_window_that_says_it_is_an_app_is_in_the_bar() {
     let (dir, mut ws) = simple(&[]);
     chats(&mut ws, &[], &[]);
     window(&dir, &mut ws, "app = true");
-    assert!(has_rail(&ws));
+    assert!(has_tile(&ws));
     // Taken off, it stays off.
     chats(&mut ws, &[], &["window-7"]);
     sized(&mut ws, 1100, 700);
-    assert!(!has_rail(&ws));
+    assert!(!has_tile(&ws));
 }
 
 #[test]
-fn a_kept_window_and_a_plugin_bring_the_bar() {
+fn a_kept_window_and_a_plugin_are_in_the_bar() {
     let (dir, mut ws) = simple(&[]);
     chats(&mut ws, &["window-7"], &[]);
     window(&dir, &mut ws, "");
-    assert!(has_rail(&ws));
+    assert!(has_tile(&ws));
     let (_dir, mut ws) = simple(&["activity"]);
     chats(&mut ws, &[], &[]);
     sized(&mut ws, 1100, 700);

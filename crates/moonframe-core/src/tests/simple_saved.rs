@@ -12,7 +12,7 @@ use {
 
 const BOOKMARK: &str = "shell/ui-bookmark#versions-1";
 const HOME: &str = "shell/simple-home#home";
-const SAVED: &str = "shell/chat-history#list/saved-uis#saved";
+const SAVED: &str = "shell/apps-page#apps/saved-uis#saved";
 
 const TICKS: &str = r#"return mod {
   tab = { title = "List", icon = "list", props = { chat = "left" } },
@@ -845,7 +845,7 @@ fn a_saved_ui_reads_nothing_said_in_the_chats() {
 
 #[test]
 fn share_from_a_saved_card_never_asks_for_a_live_window_or_chat() {
-    const SHARE: &str = "shell/chat-history#list/saved-uis#saved/share-ui#saved-1";
+    const SHARE: &str = "shell/apps-page#apps/saved-uis#saved/share-ui#saved-1";
     let user = folder();
     let mut ws = launch(user.path(), &Memory::default());
     ws.send(SHELL, SHELL, "show-saved".into());

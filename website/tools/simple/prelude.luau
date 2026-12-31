@@ -19,7 +19,7 @@ local function element(kind: string, primary: string?)
 		return props
 	end
 end
-for _, kind in { "row", "column", "divider", "spacer", "input", "line", "map", "overlay" } do
+for _, kind in { "row", "column", "divider", "spacer", "input", "line", "map", "overlay", "progress" } do
 	element(kind)
 end
 element("text", "text")
