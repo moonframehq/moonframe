@@ -53,6 +53,11 @@ OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseFilename}
 Compression=lzma2
 SolidCompression=yes
+; Parallelize LZMA2 across runner cores in a 64-bit helper process so packaging
+; does not serialize inside 32-bit ISCC.exe.
+LZMAUseSeparateProcess=yes
+CompressionThreads=auto
+LZMANumBlockThreads=4
 WizardStyle=modern
 CloseApplications=yes
 CloseApplicationsFilter=*.exe
