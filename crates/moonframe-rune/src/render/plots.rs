@@ -4,8 +4,10 @@
 use {
     super::{Painter, Place},
     crate::style::looked,
-    moonframe_core::{Arrow, Dots, Hatch, Line, Part, Paths, Polyline, States, Token},
-    rune::{Color, El, LineCap, Shape, canvas, el},
+    moonframe_core::{
+        Arrow, Dots, Hatch, Line, Part, Paths, Polyline, Progress, States, Token, Tone,
+    },
+    rune::{Color, El, LineCap, Shape, canvas, el, row},
 };
 
 /// Room kept around a line for its stroke and dots, in pixels.
@@ -231,6 +233,89 @@ impl<'w> Painter<'w> {
             element
         };
         looked(element, &look, None, self.palette)
+    }
+
+    pub(super) fn progress(&self, progress: &'w Progress, place: &Place<'w>) -> El {
+        let mut look = self.look(Part::Progress, &progress.look, States::default(), place);
+        // `gradient` paints the completed indicator, not the unfinished track;
+        // explicit element dimensions take precedence over stylesheet sizing.
+        let gradient = look.base.gradient.take();
+        let style_width = look.base.width.take();
+        let style_height = look.base.height.take();
+        let fill = look.base.color.as_ref().map_or_else(
+            || {
+                let token = match progress.tone {
+                    Some(Tone::Muted) => Token::MutedForeground,
+                    Some(Tone::Success) => Token::Success,
+                    Some(Tone::Warning) => Token::Warning,
+                    Some(Tone::Danger) => Token::Danger,
+                    None | Some(Tone::Normal | Tone::Accent) => Token::Accent,
+                };
+                self.palette.token(token)
+            },
+            |color| self.palette.color(color),
+        );
+        let paint = |element: El| match gradient {
+            Some(gradient) => element.linear_gradient(gradient.angle, [
+                (0., self.palette.color(&gradient.from)),
+                (1., self.palette.color(&gradient.to)),
+            ]),
+            None => element.fill(fill),
+        };
+        let track = look.base.background.take().map_or_else(
+            || self.palette.token(Token::MutedForeground).alpha(0.2),
+            |color| self.palette.color(&color),
+        );
+        let height = progress.height.or(style_height).unwrap_or(4.0);
+        let radius = look
+            .base
+            .radius
+            .map_or(height / 2.0, |radius| radius.top_left.min(height / 2.0));
+        let indeterminate = progress.busy || progress.value.is_none();
+        let value = progress.value.unwrap_or(0.0).clamp(0.0, 1.0);
+        let bar = if let Some(width) = progress.width.or(style_width) {
+            let (left, span) = if indeterminate {
+                (width * 0.30, width * 0.40)
+            } else {
+                (0.0, width * value)
+            };
+            let indicator = paint(
+                el().pin(Some(left), Some(0.), None, None)
+                    .w(span)
+                    .h(height)
+                    .radius(radius),
+            );
+            el().key(place.path.clone())
+                .w(width)
+                .h(height)
+                .fill(track)
+                .clip_rounded(radius)
+                .child(indicator)
+        } else {
+            let indicator = paint(el().h(height).radius(radius).grow(if indeterminate {
+                0.4
+            } else {
+                value
+            }));
+            let rest = el().grow(if indeterminate {
+                0.6
+            } else {
+                (1.0 - value).max(0.0)
+            });
+            row()
+                .key(place.path.clone())
+                .h(height)
+                .fill(track)
+                .clip_rounded(radius)
+                .child(indicator)
+                .child(rest)
+        };
+        let bar = if progress.grow {
+            bar.grow(1.).min_w(0.)
+        } else {
+            bar
+        };
+        looked(bar, &look, None, self.palette)
     }
 }
 

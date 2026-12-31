@@ -6,9 +6,9 @@ use {
             Error, Server,
             link::{Offer, signing_key},
             note::{
-                Command, Connection, Event, Frame, Input, OPEN_TIMEOUT, PREFIX, Reply,
+                Command, Connection, Event, Frame, Input, Invitation, OPEN_TIMEOUT, PREFIX, Reply,
                 RevocationError, Session, dial, guest,
-                model::{LIMIT, Room},
+                model::{LIMIT, MAX_PEOPLE, Room},
                 owner, read, run_session, write,
             },
             wire::DEADLINE,
@@ -126,6 +126,20 @@ impl LocalRelay {
         }
     }
 
+    async fn wait_for_revocation(
+        &self,
+        route: sheprd_relay::RouteId,
+        key: &sheprd_relay::wire::Key,
+    ) {
+        timeout(DEADLINE / 2, async {
+            while self.hub.names_dial_key(route, key) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("invitation key still registered");
+    }
+
     async fn server(&self) -> Server {
         let connection = client::connect(self.addr, self.config.pin).await.unwrap();
         Server::start(self.config.endpoint.clone(), connection)
@@ -147,6 +161,24 @@ struct Panel {
 }
 
 impl Panel {
+    fn host(server: Server) -> Self {
+        let (commands, rx) = mpsc::channel(16);
+        let (tx, events) = mpsc::channel(16);
+        let task = tokio::spawn(async move {
+            let result = owner(&server, "Anna".into(), rx, &|event| {
+                tx.try_send(event).unwrap()
+            })
+            .await;
+            server.finish().await.unwrap();
+            result
+        });
+        Self {
+            commands,
+            events,
+            task,
+        }
+    }
+
     async fn frame(&mut self) -> Frame {
         match self.events.recv().await.unwrap() {
             Event::Frame(f) => f,
@@ -158,14 +190,21 @@ impl Panel {
         self.commands.send(Command::Input(input)).await.unwrap();
     }
 
-    async fn offer(&mut self, relay: &Relay) -> Offer {
+    async fn pending_offer(&mut self, relay: &Relay) -> (Invitation, Offer) {
         self.commands.send(Command::Invite).await.unwrap();
-        let Event::Invitation(link) = self.events.recv().await.unwrap() else {
+        let Event::Invitation(invitation) = self.events.recv().await.unwrap() else {
             panic!("invite")
         };
+        let link = &invitation.link;
         let trusted = std::slice::from_ref(relay);
         assert!(Offer::decode(link.expose_secret(), trusted).is_err());
         let (offer, _) = Offer::decode_for(link.expose_secret(), trusted, PREFIX).unwrap();
+        (invitation, offer)
+    }
+
+    async fn offer(&mut self, relay: &Relay) -> Offer {
+        let (invitation, offer) = self.pending_offer(relay).await;
+        assert!(invitation.finish(true));
         offer
     }
 
@@ -199,26 +238,109 @@ impl Panel {
 }
 
 #[tokio::test]
+async fn a_silent_first_relay_leaves_time_to_open_the_second() {
+    let relay = LocalRelay::new();
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    silent.set_nonblocking(true).unwrap();
+    let attempts = [silent.local_addr().unwrap(), relay.addr]
+        .into_iter()
+        .map(|addr| {
+            let endpoint = relay.config.endpoint.clone();
+            let pin = relay.config.pin;
+            async move {
+                let conn = client::connect(addr, pin).await?;
+                Server::start(endpoint, conn).await
+            }
+        });
+    let budget = Duration::from_secs(3);
+    let server = timeout(budget, Server::first_available(attempts, budget))
+        .await
+        .expect("no time left for fallback")
+        .unwrap();
+    assert!(
+        silent.recv_from(&mut [0; 2048]).is_ok(),
+        "skipped first relay"
+    );
+    server.finish().await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_copies_release_every_guest_slot_and_revoke_the_key() {
+    timeout(Duration::from_secs(15), async {
+        let relay = LocalRelay::new();
+        let server = relay.server().await;
+        let route = server.route;
+        let mut host = Panel::host(server);
+        host.frame().await;
+        for _ in 1..MAX_PEOPLE {
+            let (invitation, offer) = host.pending_offer(&relay.config).await;
+            let key = client::public(&offer.dial);
+            assert!(relay.hub.names_dial_key(route, &key));
+            assert!(!invitation.finish(false));
+            relay.wait_for_revocation(route, &key).await;
+        }
+        let (mut guest, _) = host.invite(&relay, "Ben").await;
+        assert_eq!(guest.frame().await.people.len(), 2);
+        host.frame().await;
+        drop(host.commands);
+        assert!(matches!(host.task.await.unwrap(), Err(Error::Closed)));
+        assert!(guest.task.await.unwrap().is_err());
+    })
+    .await
+    .expect("failed invitation remained registered");
+}
+
+#[tokio::test]
+async fn dropped_and_expired_copies_release_the_last_slot_and_reject_late_success() {
+    timeout(DEADLINE * 2, async {
+        let relay = LocalRelay::new();
+        let server = relay.server().await;
+        let route = server.route;
+        let mut host = Panel::host(server);
+        host.frame().await;
+        // Reserve all but one guest slot with confirmed, unused invitations.
+        for _ in 2..MAX_PEOPLE {
+            host.offer(&relay.config).await;
+        }
+
+        let (dropped, offer) = host.pending_offer(&relay.config).await;
+        let key = client::public(&offer.dial);
+        assert!(relay.hub.names_dial_key(route, &key));
+        drop(dropped);
+        relay.wait_for_revocation(route, &key).await;
+
+        let (mut expired, offer) = host.pending_offer(&relay.config).await;
+        let key = client::public(&offer.dial);
+        assert!(relay.hub.names_dial_key(route, &key));
+        // Wait for the actual gate to close under virtual time. Resume real
+        // time before waiting for the relay to process its network traffic.
+        tokio::time::pause();
+        timeout(DEADLINE + Duration::from_secs(1), expired.copied.closed())
+            .await
+            .expect("clipboard confirmation did not expire");
+        tokio::time::resume();
+        relay.wait_for_revocation(route, &key).await;
+        assert!(!expired.finish(true));
+
+        let (mut guest, _) = host.invite(&relay, "Ben").await;
+        assert_eq!(guest.frame().await.people.len(), 2);
+        host.frame().await;
+        assert!(!relay.hub.names_dial_key(route, &key));
+        drop(host.commands);
+        assert!(matches!(host.task.await.unwrap(), Err(Error::Closed)));
+        assert!(guest.task.await.unwrap().is_err());
+    })
+    .await
+    .expect("abandoned copy retained the last guest slot");
+}
+
+#[tokio::test]
 async fn encrypted_typing_presence_and_cursors_end_with_the_connection() {
     timeout(Duration::from_secs(12), async {
         let relay = LocalRelay::new();
         let server = relay.server().await;
         let route = server.route;
-        let (commands, rx) = mpsc::channel(16);
-        let (tx, events) = mpsc::channel(16);
-        let task = tokio::spawn(async move {
-            let result = owner(&server, "Anna".into(), rx, &|event| {
-                tx.try_send(event).unwrap()
-            })
-            .await;
-            server.finish().await.unwrap();
-            result
-        });
-        let mut host = Panel {
-            commands,
-            events,
-            task,
-        };
+        let mut host = Panel::host(server);
         assert_eq!(host.frame().await.people.len(), 1);
         host.input(edit("", "Ship Friday")).await;
         assert_eq!(host.frame().await.reply, Some(Reply::Applied));
@@ -333,9 +455,11 @@ fn departures(
     assert!(matches!(host.recv_timeout(wait), Ok(Event::Frame(_))));
     let join = |name| {
         owner.send(Command::Invite).unwrap();
-        let Event::Invitation(link) = host.recv_timeout(wait).unwrap() else {
+        let Event::Invitation(invitation) = host.recv_timeout(wait).unwrap() else {
             panic!("expected a one-use invitation")
         };
+        let link = invitation.link.clone();
+        assert!(invitation.finish(true));
         let (events, guest) = mpsc::channel();
         let session = start(name, Some(link), events);
         let Event::Frame(joined) = guest.recv_timeout(wait).unwrap() else {
@@ -364,7 +488,9 @@ fn departures(
     let (_cam, guest, joined) = join("Cam");
     assert_eq!(joined.text.as_deref(), Some("Friday"));
     let start = Instant::now();
-    drop(owner);
+    let done = owner.stop();
+    done.recv_timeout(PROMPT).expect("host cleanup");
+    assert!(matches!(host.try_recv(), Ok(Event::Ended)));
     assert!(matches!(guest.recv_timeout(PROMPT), Ok(Event::Ended)));
     eprintln!("Host ended the note in {:?}", start.elapsed());
 }
@@ -517,8 +643,8 @@ async fn unanswered_revocation_reports_timeout_before_session_ends() {
         "Anna".into(),
         move |event| match event {
             Event::Frame(_) => {},
-            Event::Invitation(link) => invited
-                .try_send((link, tokio::runtime::Handle::current()))
+            Event::Invitation(invitation) => invited
+                .try_send((invitation, tokio::runtime::Handle::current()))
                 .unwrap(),
             other => send.send(other).unwrap(),
         },
@@ -529,12 +655,13 @@ async fn unanswered_revocation_reports_timeout_before_session_ends() {
     )
     .unwrap();
     session.send(Command::Invite).unwrap();
-    let (link, host) = timeout(DEADLINE, invitations.recv())
+    let (invitation, host) = timeout(DEADLINE, invitations.recv())
         .await
         .unwrap()
         .unwrap();
     let trusted = std::slice::from_ref(&relay.config);
-    let (offer, _) = Offer::decode_for(link.expose_secret(), trusted, PREFIX).unwrap();
+    let (offer, _) = Offer::decode_for(invitation.link.expose_secret(), trusted, PREFIX).unwrap();
+    assert!(invitation.finish(true));
     let key = client::public(&offer.dial);
     assert!(relay.hub.names_dial_key(offer.route, &key));
 

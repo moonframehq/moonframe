@@ -26,6 +26,7 @@ mod git;
 mod install;
 mod linked_requires;
 mod manifest;
+pub mod needs;
 pub(crate) mod permissions;
 pub mod plugins;
 mod publish;

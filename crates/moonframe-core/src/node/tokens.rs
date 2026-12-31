@@ -21,6 +21,7 @@ tokens! {
         Cells = "cells",
         RevisionTimeline = "revision_timeline",
         Hatch = "hatch",
+        Progress = "progress",
         Map = "map",
         Terminal = "terminal",
         Browser = "browser",

@@ -10,8 +10,10 @@ moonframe --profile simple
 
 Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
 inside it; a linked one uses the one Sheprd installed. It needs an agent,
-such as Claude Code, signed in. New chats start with Claude, or while that is
-not installed, with the first agent that is.
+such as Claude Code, signed in. New chats use the last agent you picked under
+the message box on this computer, even after you quit Simple. Switching agents
+during a chat updates that choice too. Before your first pick, or while that
+agent is unavailable, Simple uses Claude or the first installed agent.
 
 Until you have a chat of your own, a new one says what Simple does and shows
 three examples to open: the agent factory, and two that turn to others, one
@@ -28,6 +30,10 @@ offers its sign-in, in the browser or with an API key. Where one can't be
 installed in a click, **Copy command** gives its maker's own. What you typed
 meanwhile stays in the box for you to send. A chat whose agent is signed out
 offers the same sign-in over its message box.
+
+For [Oh My Pi](https://github.com/can1357/oh-my-pi), use **Copy command** to
+install `omp`, run `omp login`, then choose **Look again**. Pick **OMP** under
+the message box. Its built-in server runs as `omp acp`.
 
 - The [Schedules plugin](../../examples/plugins/schedules) comes turned on.
   On macOS or Linux, choose **View → Schedules → Enable schedules**. In a
@@ -82,7 +88,7 @@ offers the same sign-in over its message box.
   icon in the menu bar at the top of the screen, or by a shortcut you press there.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
-  Favorites, your saved UIs, your folders and the examples. Drag a chat onto a folder, or use
+  Favorites and your folders. Drag a chat onto a folder, or use
   its `⋯` menu. To delete several, press the checklist button beside the search
   (or Cmd-click a chat, Shift-click for a range), tick them and press Delete.
   A dot marks a chat whose agent finished while you were not
@@ -128,7 +134,13 @@ offers the same sign-in over its message box.
   before that, by its own agent: see [Automatic window checks](#automatic-window-checks).
 - A saved UI stays as you saved it. When the window changes after that, the
   bookmark has a dot: update the saved UI, save another, or go back to it.
-- **Saved UIs**, under Favorites in Earlier Chats (Shift-Cmd-Y), shows them all.
+- **Apps**, in the activity bar, has two ways to begin, **Start a new app** and
+  **Improve an app**, then your apps and saved UIs, and the examples. An idea
+  you pick only fills a message box, a new chat's or that of the chat that made
+  the app: you edit it, and nothing is sent until you do. A new chat has the
+  same two over its box when the window is large enough
+  (`components/apps-page.luau`).
+- **Saved UIs**, on the Apps page (Shift-Cmd-Y), shows them all.
   A click opens one beside a new chat, where changes can be saved back to it;
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
@@ -463,9 +475,8 @@ offers the same sign-in over its message box.
 ## Build an app
 
 Try “Make a sales pipeline with a board and an editable table, plus an expenses
-tab.” Or open **Earlier Chats → Examples → App ideas** and search for a task
-or an app name. Pick a suggestion to put it in a new chat, edit it and send
-when ready. **Track sales and expenses** in Examples is a working version
+tab.” Or open **Apps → Start a new app** and search for a task or an app name.
+Pick a suggestion to put it in a new chat, edit it and send when ready. **Track sales and expenses** in Examples is a working version
 with sample records that you can try without starting an agent.
 
 On the first message of a new local chat, Simple looks up at most two related
@@ -621,8 +632,9 @@ nothing polls Sheprd and the agent is not told about machines.
 
 ## The activity bar
 
-The bar on the left holds apps: views for the whole app, not for one chat. It
-shows once there is one, and the top bar and status line join it as a frame.
+The bar on the left holds your chats, the Apps page, and apps: views for the
+whole app, not for one chat. It shows in every window past the launcher, and the
+top bar and status line join it as a frame.
 
 - A chat's agent makes one by saying so in its window (`app = true` in
   `tab.props`). It shows under the bar's line, the newest three, until you keep
@@ -665,7 +677,7 @@ Interface** picks which shows, for every window:
 
 | Navigation | What shows on the left |
 | --- | --- |
-| Icons | the activity bar, once there is an app |
+| Icons | the activity bar: chats, Apps and your apps |
 | None | nothing; an app then has a **Chats** button back |
 | a plugin's | what the plugin draws ([A navigation](#a-navigation)) |
 
@@ -712,6 +724,7 @@ its own with `region`:
 | `region` | Where it shows |
 | --- | --- |
 | `header` | the menu of the plugins button in the bar, and an icon beside it once pinned |
+| `header-start` | at the left of the bar: [Back and Forward](../../examples/plugins/back-forward), on from the start; another plugin needs `trail.show` |
 | `sidebar` | on the left, 240 wide |
 | `navigation` | all of the left, in place of the activity bar, once picked in Settings |
 | `layout` | nowhere: it says where each open chat goes, once picked ([A layout](#a-layout)) |
@@ -952,6 +965,7 @@ each counted; past that a column shows its strip, or nothing. A chat left out is
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |
+| Cmd-[ and Cmd-] | Back and forward through where you were. Hold a button at the top left for the last ten |
 | Cmd-, | Settings |
 | Shift-Cmd-Y | Saved UIs |
 | Cmd-\ | Only the chat |

@@ -133,6 +133,7 @@ impl Render for Gallery {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
+            .child(crate::render::hold::watch())
             .when(barred, |this| this.child(WindowBar::new("Components")))
             .child(div().flex_1().min_h_0().child(content))
     }

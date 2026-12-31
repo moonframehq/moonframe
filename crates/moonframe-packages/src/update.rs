@@ -33,6 +33,8 @@ mod notes;
 mod release;
 #[cfg(feature = "updates")]
 mod schedule;
+#[cfg(feature = "updates")]
+mod seen;
 // keep-sorted end
 
 #[cfg(feature = "updates")]
@@ -44,6 +46,7 @@ pub use {
     later::{keep_later, later, load as load_later, put_off},
     release::{Found, Release, check},
     schedule::{EVERY, Reach, checked, reach, wait},
+    seen::{keep_seen, load as load_seen, news_since, seen},
 };
 
 #[cfg(feature = "updates")]
@@ -86,6 +89,22 @@ pub struct Source {
     /// The installation this run can replace in place, when running from an
     /// installed copy of the app being updated.
     pub(crate) target: Option<Target>,
+}
+
+impl Source {
+    /// The GitHub repository, `owner/repo`.
+    pub fn repo(&self) -> &str {
+        &self.repo
+    }
+
+    /// What the tag of a release may start with, before its version: empty
+    /// where the tag may be the version alone.
+    pub fn tags(&self) -> Vec<&str> {
+        if self.tag_prefixes.is_empty() {
+            return vec!["v", ""];
+        }
+        self.tag_prefixes.iter().map(String::as_str).collect()
+    }
 }
 
 /// This run's source of updates, set once at launch.
@@ -259,6 +278,20 @@ mod tests {
         assert!(!valid_repo("moonframehq/moonframe/extra"));
         assert!(!valid_repo("../x"));
         assert!(!valid_repo("https://github.com/moonframehq/moonframe"));
+    }
+
+    #[test]
+    fn a_tag_without_a_prefix_may_leave_the_v_out() {
+        let source = |prefixes: &[&str]| Source {
+            repo: "o/r".to_owned(),
+            version: "1.2.3".to_owned(),
+            tag_prefixes: prefixes.iter().map(|&prefix| prefix.to_owned()).collect(),
+            asset_prefix: None,
+            target: None,
+        };
+        assert_eq!(source(&[]).tags(), ["v", ""]);
+        let shared = source(&["apps-v", "simple-v"]);
+        assert_eq!(shared.tags(), ["apps-v", "simple-v"]);
     }
 
     #[test]

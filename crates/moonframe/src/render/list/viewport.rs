@@ -150,7 +150,7 @@ pub(super) fn defer(
     for (offset, node) in list.rows.iter().enumerate() {
         if matches!(node, Node::Stack(_)) {
             let row = leaving::row_place(place, node, list.start + offset);
-            painter.motion.scroll_to(&row.path, None);
+            painter.motion.stack_scroll(&row.path, Scroll::No, None);
             ends::not_asked(painter, &row);
         }
     }

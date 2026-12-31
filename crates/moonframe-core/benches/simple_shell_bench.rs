@@ -106,6 +106,55 @@ fn service(chats: usize, words: usize) -> Data {
     ])
 }
 
+/// What four agents of a computer offer, four modes each.
+fn controls() -> Data {
+    let modes = ["default", "acceptEdits", "plan", "bypassPermissions"];
+    let choices = modes.map(|id| Data::map([("id", id.into()), ("name", id.into())]));
+    let mode = Data::map([
+        ("id", "mode".into()),
+        ("name", "Mode".into()),
+        ("send", "mode".into()),
+        ("kind", "select".into()),
+        ("current", "default".into()),
+        ("current_name", "default".into()),
+        ("choices", Data::List(choices.to_vec())),
+    ]);
+    let agents = ["claude", "codex", "gemini", "opencode"].map(|name| {
+        let offered = Data::map([
+            ("name", name.into()),
+            ("mode", mode.clone()),
+            ("settings", Data::List(vec![])),
+        ]);
+        (name, offered)
+    });
+    Data::map(agents)
+}
+
+/// Adds agents with modes to `app.chat`, here and on three other computers.
+fn add_computers(service: &mut Data) {
+    let Data::Map(fields) = service else {
+        return;
+    };
+    let agents = Data::List(vec![
+        "claude".into(),
+        "codex".into(),
+        "gemini".into(),
+        "opencode".into(),
+    ]);
+    let hosts = ["studio", "laptop", "server"].map(|id| {
+        Data::map([
+            ("id", id.into()),
+            ("name", id.into()),
+            ("state", "ready".into()),
+            ("agents", agents.clone()),
+            ("controls", controls()),
+        ])
+    });
+    fields.insert("agents".to_owned(), agents);
+    fields.insert("controls".to_owned(), controls());
+    fields.insert("hosts".to_owned(), Data::List(hosts.to_vec()));
+}
+
 /// `app.accounts`, which `grants` of the chats may use.
 fn accounts(grants: usize) -> Data {
     let service = Data::map([
@@ -139,14 +188,20 @@ const APPS: usize = 12;
 /// bar over the chats; `AppPanel` the same with its chat panel beside it
 /// (apps/simple's `app-chat`), which a checkout without one draws as
 /// `AppShown`. `HomeCrew` is Home with the Crew plugin, and all it takes.
+/// `Trail` has been in every chat, and is halfway back. `ComputersOpen` is
+/// the chat that streams, and `ComputersNew` a new one, with agents and their
+/// modes here and on three other computers.
 enum Scene {
     // keep-sorted start
     AppPanel,
     Apps,
     AppShown,
     Chat,
+    ComputersNew,
+    ComputersOpen,
     Home,
     HomeCrew,
+    Trail,
     Unread,
     // keep-sorted end
 }
@@ -226,6 +281,32 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
         workspace.set_host("chat", value);
         workspace.send(SHELL, SHELL, Data::map([("activity", "window-1".into())]));
     }
+    if matches!(scene, Scene::Trail) {
+        workspace.set_host("chat", service(chats, 1));
+        for number in 1..=chats {
+            let open = Data::map([
+                ("chat", format!("c{number}").as_str().into()),
+                ("window", i64::try_from(number)?.into()),
+            ]);
+            workspace.send(SHELL, SHELL, Data::map([("open", open)]));
+        }
+        for _ in 0..chats / 2 {
+            workspace.send(SHELL, SHELL, Data::map([("trail", Data::Integer(-1))]));
+        }
+    }
+    let computers = matches!(scene, Scene::ComputersNew | Scene::ComputersOpen);
+    if computers {
+        let mut value = service(chats, 1);
+        add_computers(&mut value);
+        workspace.set_host("chat", value);
+        let shown = if matches!(scene, Scene::ComputersNew) {
+            "new".into()
+        } else {
+            let open = Data::map([("chat", "c1".into()), ("window", Data::Integer(1))]);
+            Data::map([("open", open)])
+        };
+        workspace.send(SHELL, SHELL, shown);
+    }
     // A checkout without the panel has no one hearing its topic.
     if matches!(scene, Scene::AppPanel) && workspace.hears("simple/app-chat") {
         workspace.send(SHELL, "app-chat#app-chat", "side".into());
@@ -241,6 +322,9 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
                 "history".to_owned(),
                 Data::map([("unread", Data::Integer(2))]),
             );
+        }
+        if computers {
+            add_computers(&mut value);
         }
         if apps && let Data::Map(fields) = &mut value {
             let kept = (1..=APPS).map(|number| Data::from(format!("window-{number}").as_str()));
@@ -385,6 +469,13 @@ fn main() -> BenchResult {
         )?;
     }
     bench("50 chats, two unread", 50, None, Scene::Unread)?;
+    bench("50 chats, a full trail", 50, None, Scene::Trail)?;
+    for (label, scene) in [
+        ("50 chats, 4 computers, one open", Scene::ComputersOpen),
+        ("50 chats, 4 computers, a new one", Scene::ComputersNew),
+    ] {
+        bench(label, 50, None, scene)?;
+    }
     bench("50 chats, 12 apps in the bar", 50, None, Scene::Apps)?;
     bench("50 chats, an app shown", 50, None, Scene::AppShown)?;
     bench(
