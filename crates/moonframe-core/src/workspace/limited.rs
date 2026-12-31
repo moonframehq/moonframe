@@ -86,8 +86,9 @@ struct Snapshot {
 pub(super) struct Standing {
     /// What the user allowed every package it is drawn by.
     granted: Granted,
-    /// Whether the outermost of those is `guarded`: else any other package
-    /// could have it send what only it was allowed.
+    /// Whether no other package may message it, nor any mod it is drawn by
+    /// up to the outermost of those: else one could have it send what only
+    /// they were allowed.
     is_guarded: bool,
 }
 
@@ -466,19 +467,29 @@ impl Workspace {
     /// or too deep, has nothing.
     pub(super) fn standing(&self, key: &str) -> Option<Standing> {
         let mut standing: Option<Standing> = None;
+        // A mod drawn in another hears for itself (`hears_from`), so each
+        // must be guarded; a component is reached through its mod, or
+        // through the outermost of the package's around it.
+        let mut mods_guarded = true;
+        let mut package_guarded = None;
         let mut at = key;
         for _ in 0..MAX_OWNERS {
             let Some(slot) = self.slot(at) else {
                 let departed = self.departed.get(key).copied();
                 return departed.unwrap_or(Some(Standing::NONE));
             };
+            let module = slot.module.as_ref();
+            let guarded = module.is_some_and(|module| module.guarded() != Guard::Open);
             if let Some(limits) = slot.source().and_then(|source| self.roots.limits(source)) {
                 let before = standing.map_or(limits.host, |inner| inner.granted);
-                let module = slot.module.as_ref();
+                package_guarded = Some(guarded);
                 standing = Some(Standing {
                     granted: limits.host.common(before),
-                    is_guarded: module.is_some_and(|module| module.guarded() != Guard::Open),
+                    is_guarded: mods_guarded && guarded,
                 });
+            }
+            if !at.contains('/') {
+                mods_guarded &= package_guarded.take().unwrap_or(guarded);
             }
             match self.instances.get(at) {
                 Some(mounted) => at = &mounted.owner,

@@ -304,6 +304,44 @@ fn a_package_sends_what_it_was_allowed_only_when_guarded() {
     assert_eq!(sends("'package'"), Ok(()));
 }
 
+/// A mod drawn in a guarded one has a name of its own, by which any other
+/// package may message it unless it is guarded too.
+#[test]
+fn a_guarded_mod_lends_nothing_to_an_open_one_it_draws() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let [package, other] = ["package", "other"].map(|name| dir.path().join(name));
+    let shell = "return mod { view = function() return ui.column {
+        ui.mount 'spy', ui.mount 'thief' } end }";
+    write(&app, "main.luau", shell);
+    let spy = "return mod { guarded = true, view = function()
+        return ui.mount { 'helper', id = '1' } end }";
+    write(&package, "mods/spy/main.luau", spy);
+    let thief = "return mod {
+        update = function(state, msg) return state, { { to = 'helper#1', msg = msg } } end,
+        view = function() return ui.text '' end,
+    }";
+    write(&other, "mods/thief/main.luau", thief);
+    // The package's own helper, and one of the app's it draws.
+    for home in [&package, &app] {
+        let run = |by: &str, name: &str| {
+            write(home, "mods/helper/main.luau", &guarded(by));
+            let roots = Roots::with_packages(app.clone(), [package.clone(), other.clone()], None)
+                .guarding(permissions())
+                .granting(&package, grants(&["desk.run"]));
+            let mut ws = Workspace::open(roots, false);
+            assert!(ws.slot("helper#1").is_some(), "{:?}", ws.problems());
+            ws.take_outbox();
+            ws.send(name, name, kind("run"));
+            ws.take_outbox().len()
+        };
+        assert_eq!(run("false", "thief"), 0);
+        assert_eq!(run("true", "thief"), 0);
+        assert_eq!(run("true", "helper#1"), 1);
+        fs::remove_dir_all(home.join("mods/helper")).unwrap();
+    }
+}
+
 /// A component's last words are sent once it is gone, by the leave it had.
 #[test]
 fn a_component_that_leaves_sends_what_it_might_before() {

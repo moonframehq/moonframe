@@ -492,7 +492,12 @@ moonframe::Moonframe::new("notes")
 - A component runs for whoever drew it, so one of the app's gives a plugin
   nothing more. A refused message is the mod's error.
 - A plugin's mod must be `guarded` (`true` or `"package"`) to send what takes a
-  permission, so no other plugin can have it do so.
+  permission, so no other plugin can have it do so. So must each mod it draws
+  with `ui.mount` that sends such a thing.
+- What a plugin was allowed to read it can give away: to a website, or to
+  another plugin its mod answers. Moonframe shows it to no one else, but can't
+  hold what the plugin's own code passes on, so let `what` say so. A plugin
+  that reads should be `guarded` as well, so no other can ask it.
 - The app's own mods, those it ships turned on, and the user's need none, and
   are trusted with what they do for others. One that sends a guarded provider
   what another mod told it, or publishes what it read there, lends that mod its
