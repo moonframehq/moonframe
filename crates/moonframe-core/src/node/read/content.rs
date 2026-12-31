@@ -351,6 +351,24 @@ impl Build for Hatch {
     }
 }
 
+impl Build for Progress {
+    const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
+        "value", "busy", "tone", "width", "height", "grow",
+    ]];
+
+    fn build(_: Element, fields: &Fields, _: &mut Tree) -> Result<Self, Error> {
+        Ok(Self {
+            look: Look::from_fields(fields)?,
+            value: fields.number("value", 0.0..=1.0)?,
+            busy: fields.get("busy")?.unwrap_or(false),
+            tone: fields.get("tone")?,
+            width: fields.number("width", PIXELS)?,
+            height: fields.number("height", PIXELS)?,
+            grow: fields.get("grow")?.unwrap_or(false),
+        })
+    }
+}
+
 impl Build for Image {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, ATTACHED, &[
         "src", "width", "height", "fit", "zoom", "center", "measure", "overlay",

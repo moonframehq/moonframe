@@ -100,13 +100,19 @@ local function answer(service: any, id: string): any
 			return nil
 		end
 		local rows = view.rows or {}
+		local refused = false
 		for index = #rows, 1, -1 do
 			local row = rows[index]
 			if row.type == "answer" then
 				return if row.streaming then nil else row.text or ""
+			elseif row.type == "user" then
+				break
 			end
+			-- Signed out or over its limit, an agent answers nothing: only a
+			-- notice says why, and the chat is idle again.
+			refused = refused or (row.type == "notice" and row.level == "error")
 		end
-		return nil
+		return if refused then false else nil
 	end
 	return nil
 end

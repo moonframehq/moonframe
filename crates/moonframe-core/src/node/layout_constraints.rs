@@ -436,6 +436,15 @@ fn apply_element_constraints(
                 0.0
             });
         },
+        Node::Progress(progress) => {
+            out.requested_width = progress.width.or_else(|| style.and_then(|s| s.width));
+            out.requested_height = progress.height.or_else(|| style.and_then(|s| s.height));
+            out.flex = Some(if progress.grow {
+                1.0
+            } else {
+                0.0
+            });
+        },
         Node::Markdown(md) => {
             out.requested_width = md.width.or_else(|| style.and_then(|s| s.width));
             out.requested_height = md.height.or_else(|| style.and_then(|s| s.height));

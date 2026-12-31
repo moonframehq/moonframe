@@ -188,6 +188,11 @@ return component {
 		return state
 	end,
 
+	-- Nothing would hear its answer, nor end it.
+	leave = function(state: State): { any }?
+		return if state.run then { { to = "provider:chat", msg = { close = state.run } } } else nil
+	end,
+
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		if type(msg) ~= "table" then
 			return nil, nil
