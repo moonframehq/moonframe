@@ -124,6 +124,43 @@ fn revision_timeline_reveals_unchanged_endpoints(cx: &mut TestAppContext) {
     }
 }
 
+/// The pointer is checked against the last painted ticks before the shorter
+/// list is painted, here with the pointer still and the list cut by a key.
+#[gpui_kit::test]
+fn revision_timeline_list_cut_by_a_key_under_a_resting_pointer(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+local entries = {}
+for i = 1, 6 do
+    table.insert(entries, { id = `r{i}`, day = `Day {i}`, label = `Turn {i}` })
+end
+return mod {
+    init = function() return { log = '', entries = entries } end,
+    update = function(state, msg)
+        state.selected = msg.revision
+        if msg.revision == 'r6' then state.entries = { entries[1], entries[2] } end
+        logged(state, msg.revision)
+    end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            entries = state.entries, selected = state.selected, select = 'pick',
+            side = 'left', dates = true, preview = true, width = 160, height = 180,
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    window.click_at(point(bounds.left() + px(10.0), bounds.top() + px(22.0)));
+    assert_eq!(window.log(), "|r1");
+    window.keys("end");
+    window.settle();
+    assert_eq!(window.log(), "|r1|r6");
+    window.click_at(point(bounds.left() + px(10.0), bounds.bottom() - px(22.0)));
+    assert_eq!(window.log(), "|r1|r6|r2", "the new ticks are the targets");
+}
+
 #[gpui_kit::test]
 fn revision_timeline_multiline_labels_render_plain_and_in_cards(cx: &mut TestAppContext) {
     let mut window = open(

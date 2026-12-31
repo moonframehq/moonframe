@@ -4,6 +4,7 @@
 // keep-sorted start
 mod geometry;
 mod paint;
+mod painted;
 mod text;
 // keep-sorted end
 
@@ -14,9 +15,10 @@ use {
         styling::{LookExt as _, StyleExt as _},
     },
     crate::color::ThemeColor as _,
-    geometry::{Tick, capacity, margin, nearest, position, ticks},
+    geometry::{capacity, margin},
     gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *},
     moonframe_core::{Part, Resolved, RevisionTimeline, TimelineSide},
+    painted::{Lens, Painted},
     std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -64,24 +66,27 @@ struct TimelineElement {
 
 impl RenderOnce for TimelineElement {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let view = window.use_keyed_state(self.key.clone(), cx, |_, cx| TimelineView {
-            priority: self.priority,
-            model: Rc::new(self.model.clone()),
-            sender: self.sender.clone(),
-            focus: cx.focus_handle(),
-            bounds: Rc::new(Cell::new(Bounds::default())),
-            painted: Rc::new(RefCell::new(Vec::new())),
-            selected: self.model.selected.clone(),
-            start: 0,
-            reveal: true,
-            target: None,
-            pointer_y: None,
-            wheel: 0.0,
-            lens: 0.0,
-            strength: 0.0,
-            last: Instant::now(),
-            duration: self.duration,
-            accent: cx.theme().primary,
+        let view = window.use_keyed_state(self.key.clone(), cx, |_, cx| {
+            let model = Rc::new(self.model.clone());
+            TimelineView {
+                priority: self.priority,
+                painted: Rc::new(RefCell::new(Painted::nothing(model.clone()))),
+                model,
+                sender: self.sender.clone(),
+                focus: cx.focus_handle(),
+                bounds: Rc::new(Cell::new(Bounds::default())),
+                selected: self.model.selected.clone(),
+                start: 0,
+                reveal: true,
+                target: None,
+                pointer_y: None,
+                wheel: 0.0,
+                lens: 0.0,
+                strength: 0.0,
+                last: Instant::now(),
+                duration: self.duration,
+                accent: cx.theme().primary,
+            }
         });
         let theme = cx.theme();
         let accent = self
@@ -92,10 +97,6 @@ impl RenderOnce for TimelineElement {
         view.update(cx, |view, cx| {
             if view.model.as_ref() != &self.model {
                 let changed = view.model.entries != self.model.entries;
-                if changed {
-                    // The cursor check runs before paint replaces these indices.
-                    view.painted.borrow_mut().clear();
-                }
                 if changed || view.model.selected != self.model.selected {
                     view.selected = self.model.selected.clone();
                     view.reveal = true;
@@ -149,7 +150,8 @@ struct TimelineView {
     sender: Sender,
     focus: FocusHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    painted: Rc<RefCell<Vec<Tick>>>,
+    /// The last frame's ticks, which the pointer is checked against.
+    painted: Rc<RefCell<Painted>>,
     selected: Option<String>,
     start: usize,
     reveal: bool,
@@ -217,12 +219,10 @@ impl TimelineView {
         // Use its actual anchor so the preview never becomes a selection target.
         f32::from(distance)
             < 20.0
-                + paint::rail_width(
-                    &self.model,
-                    &self.painted.borrow(),
-                    self.selected_index(),
-                    f32::from(bounds.size.width),
-                )
+                + self
+                    .painted
+                    .borrow()
+                    .rail_width(f32::from(bounds.size.width))
     }
 
     fn point(&mut self, point: Point<Pixels>, cx: &mut Context<Self>) {
@@ -239,7 +239,7 @@ impl TimelineView {
         }
         let y = f32::from(point.y - self.bounds.get().origin.y);
         self.pointer_y = Some(y);
-        let target = position(&self.painted.borrow(), y);
+        let target = self.painted.borrow().position(y);
         if self.target != target {
             if self.target.is_none() {
                 self.last = Instant::now();
@@ -365,17 +365,13 @@ impl Render for TimelineView {
                         start = selected + 1 - count;
                     }
                 }
-                let ticks = ticks(
-                    model.entries.len(),
-                    start,
-                    height,
-                    lens,
+                let lens = Lens {
+                    focus: lens,
                     strength,
-                    &model.metrics,
-                );
-                let hover = pointer_y.and_then(|y| nearest(&ticks, y));
-                let preview =
-                    paint::ruler(&model, &ticks, selected, hover, area, accent, window, cx);
+                };
+                let ruler = Painted::new(model.clone(), selected, start, height, lens);
+                let hover = pointer_y.and_then(|y| ruler.nearest(y));
+                let preview = paint::ruler(&ruler, hover, area, accent, window, cx);
                 if let Some(card) = card {
                     // Only the width may escape a scrolling parent's clip.
                     let visible = area.intersect(&window.content_mask().bounds);
@@ -383,10 +379,17 @@ impl Render for TimelineView {
                 } else if let Some(preview) = preview {
                     paint::card(&model, preview, area, window, cx);
                 }
-                *painted.borrow_mut() = ticks;
-                // Keep the viewport chosen after layout, without another redraw.
-                let _ = weak_paint.update(cx, |view, _| view.start = start);
-                if moving {
+                *painted.borrow_mut() = ruler;
+                let mouse = window.mouse_position();
+                let stale_cursor = weak_paint
+                    .update(cx, |view, _| {
+                        // Keep the viewport chosen after layout, without another redraw.
+                        view.start = start;
+                        // The cursor was chosen from the ticks these replace.
+                        view.over_rail(mouse) != pointing
+                    })
+                    .unwrap_or(false);
+                if moving || stale_cursor {
                     window.on_next_frame(move |_, cx| {
                         let _ = weak.update(cx, |_, cx| cx.notify());
                     });
@@ -420,7 +423,7 @@ impl Render for TimelineView {
                     }
                     view.focus.focus(window, cx);
                     let y = f32::from(event.position.y - view.bounds.get().origin.y);
-                    let index = nearest(&view.painted.borrow(), y);
+                    let index = view.painted.borrow().nearest(y);
                     if let Some(index) = index {
                         view.select(index, window, cx);
                     }

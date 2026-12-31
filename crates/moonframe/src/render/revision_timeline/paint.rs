@@ -1,5 +1,5 @@
 use {
-    super::{geometry::Tick, text},
+    super::{geometry::Tick, painted::Painted, text},
     gpui_kit::{component::ActiveTheme as _, *},
     moonframe_core::{RevisionTimeline, TimelineLabels, TimelineSide},
 };
@@ -15,17 +15,15 @@ pub(super) struct Preview {
 }
 
 /// Paints the ticks and labels, and returns the card to paint over them.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn ruler(
-    model: &RevisionTimeline,
-    ticks: &[Tick],
-    selected: Option<usize>,
+    painted: &Painted,
     hovered: Option<usize>,
     area: Bounds<Pixels>,
     accent: Hsla,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Preview> {
+    let (model, ticks, selected) = (painted.model(), painted.ticks(), painted.selected());
     let muted = cx.theme().muted_foreground;
     let foreground = cx.theme().foreground;
     let alpha = if model.disabled {
@@ -109,7 +107,7 @@ pub(super) fn ruler(
         }
         // Both detail lines must clear the longest neighbouring tick.
         let label_width = if is_detail && model.preview {
-            rail_width(model, ticks, selected, available)
+            painted.rail_width(available)
         } else if is_detail {
             ticks
                 .iter()
@@ -227,27 +225,13 @@ pub(super) fn card(
     );
 }
 
-/// The longest painted tick: shared by preview placement and rail hit testing.
-pub(super) fn rail_width(
-    model: &RevisionTimeline,
-    ticks: &[Tick],
-    selected: Option<usize>,
-    available: f32,
-) -> f32 {
-    ticks
-        .iter()
-        .map(|tick| tick_width(model, tick, selected))
-        .fold(0.0, f32::max)
-        .min((available - 16.0).max(0.0))
-}
-
 fn major(model: &RevisionTimeline, index: usize) -> bool {
     model.dates
         && model.entries[index].day.is_some()
         && (index == 0 || model.entries[index - 1].day != model.entries[index].day)
 }
 
-fn tick_width(model: &RevisionTimeline, tick: &Tick, selected: Option<usize>) -> f32 {
+pub(super) fn tick_width(model: &RevisionTimeline, tick: &Tick, selected: Option<usize>) -> f32 {
     let scale = if selected == Some(tick.index) {
         8.0 / 3.0
     } else if major(model, tick.index) {
