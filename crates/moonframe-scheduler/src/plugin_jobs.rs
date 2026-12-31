@@ -577,7 +577,9 @@ impl Store<'_> {
         Ok(())
     }
 
-    /// The plugin says how a run went. Said again, it changes nothing.
+    /// The plugin says how a run went. Said again, it changes nothing. A run
+    /// done is done, whichever attempt did it; one that failed says which, as a
+    /// late word of the one before must not end the one that works on it now.
     fn end(&self, a: &V) -> Result<V> {
         let by = owner(a)?;
         let found = self
@@ -599,8 +601,11 @@ impl Store<'_> {
                 params![seq, self.now],
             )?;
         }
-        if a["ok"] != true && state == PluginRunState::Running {
-            self.failed(seq, attempt, text(a, "error"))?;
+        if a["ok"] != true {
+            let of = a["attempt"].as_i64().context("invalid")?;
+            if of == attempt && state == PluginRunState::Running {
+                self.failed(seq, attempt, text(a, "error"))?;
+            }
         }
         Ok(json!({}))
     }

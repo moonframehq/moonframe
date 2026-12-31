@@ -495,3 +495,26 @@ fn what_a_job_carries_can_be_told() {
     let deep = json!({ "schedule": "a", "every": 60, "data": nested(15) });
     assert!(plan::read(&deep, "UTC").unwrap_err().contains("data"));
 }
+
+/// Attempts share a run's name, so a late failure has to say whose it is.
+#[test]
+fn a_run_that_failed_says_which_attempt_did() {
+    let mut app = App::open(&["brief"]);
+    assert_eq!(app.plugin(daily())["ok"], true);
+    app.asked();
+    let answer = app.plugin(json!({ "failed": "r" }));
+    assert_eq!(
+        (&answer["jobs"], &answer["ok"]),
+        (&json!("failed"), &json!(false))
+    );
+    assert!(answer["error"].as_str().unwrap().contains("attempt"));
+    assert!(!app.asked().contains(&"jobs_end".to_owned()));
+    app.plugin(json!({ "failed": "r", "attempt": 1 }));
+    app.plugin(json!({ "done": "r" }));
+    let asked = app.asked();
+    assert_eq!(
+        asked.iter().filter(|one| *one == "jobs_end").count(),
+        2,
+        "{asked:?}"
+    );
+}

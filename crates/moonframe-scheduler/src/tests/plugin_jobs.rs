@@ -30,7 +30,8 @@ fn taken(db: &Connection, now: i64) -> Result<Vec<V>> {
 }
 
 fn end(run: &V, ok: bool) -> V {
-    json!({"plugin":run["plugin"],"mod":run["mod"],"run":run["run"],"ok":ok,"error":"offline"})
+    json!({"plugin":run["plugin"],"mod":run["mod"],"run":run["run"],"ok":ok,
+        "attempt":run["attempt"],"error":"offline"})
 }
 
 fn control(action: &str, name: &str) -> V {
@@ -199,6 +200,37 @@ fn a_failed_run_is_tried_again_later_each_time_then_given_up() -> Result<()> {
     // The job itself goes on.
     let next = taken(&db, NOW + 2 * 86400)?;
     assert_eq!((next.len(), &next[0]["attempt"]), (1, &json!(1)));
+    Ok(())
+}
+
+#[test]
+fn an_attempt_that_fails_late_does_not_end_the_next() -> Result<()> {
+    let db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 86400))?;
+    let first = taken(&db, NOW + 86400)?.remove(0);
+    // Too slow: another attempt comes, and works on it.
+    let late = NOW + 86400 + RUN_SECONDS;
+    assert!(taken(&db, late)?.is_empty());
+    let now = late + RETRY_AFTER[0];
+    let second = taken(&db, now)?.remove(0);
+    assert_eq!(
+        (&second["run"], &second["attempt"]),
+        (&first["run"], &json!(2))
+    );
+    let state = || -> Result<V> {
+        let mut jobs = ask(&db, now, "jobs_list", &json!({}))?;
+        Ok(jobs["jobs"][0]["runs"][0]["state"].take())
+    };
+    ask(&db, now, "jobs_end", &end(&first, false))?;
+    assert_eq!(state()?, "running");
+    let mut unsaid = end(&second, false);
+    unsaid["attempt"] = V::Null;
+    assert_eq!(code(ask(&db, now, "jobs_end", &unsaid)), "invalid");
+    ask(&db, now, "jobs_end", &end(&second, false))?;
+    assert_eq!(state()?, "waiting");
+    // Done late is done all the same.
+    ask(&db, now, "jobs_end", &end(&first, true))?;
+    assert_eq!(state()?, "done");
     Ok(())
 }
 

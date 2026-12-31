@@ -1742,7 +1742,7 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   closed: `{ schedule = "sync", every = 3600 }`, `daily = "09:00"` or `at =
   <unix seconds>`, from `init`; `{ cancel = "sync" }`. `update` hears `{ job =
   { name, run, due, attempt, late?, data? } }` and sends back `{ done = run }` or
-  `{ failed = run, error? }`, or it comes again. Only a mod of an installed
+  `{ failed = run, attempt, error? }`, or it comes again. Only a mod of an installed
   package that declares `jobs` and was allowed it: the app checks each message
   (docs/plugins.md, "Work at set times"). `examples/plugins/morning-brief`.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
