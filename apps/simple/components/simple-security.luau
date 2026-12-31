@@ -225,28 +225,74 @@ local function hosts(state: State, var: any): any
 	return ui.row(row)
 end
 
+-- Several may be pasted, apart by commas or spaces.
+local function each_host(typed: string): { string }
+	local all: { string } = {}
+	for one in string.gmatch(typed, "[^%s,]+") do
+		table.insert(all, one)
+	end
+	return all
+end
+
+-- `host` or `user@host` as one word of a shell's that `ssh` takes for no
+-- option. The provider has the last word on what is kept (`check_host`).
+local function is_plain(host: string): boolean
+	local name = string.match(host, "^[%w%._][%w%._%-]*@(.+)$") or host
+	local _, colons = string.gsub(name, ":", "")
+	-- One colon would be a port, more are an IPv6 address.
+	return colons ~= 1 and string.match(name, "^[%w%._:][%w%._:%-]*$") ~= nil
+end
+
+-- What the user runs to put the key on the hosts `typed`, with their own
+-- login; nil until each is one. It holds the key shown here: the file that
+-- `ssh-copy-id` would read, any program could have changed.
+local function install_command(public: string, typed: string): string?
+	local all = each_host(typed)
+	local blob = string.match(public, "^ssh%-ed25519 ([%w%+/=]+)")
+	if #all == 0 or not blob or not string.match(public, "^[%w%+/=@%._ %-]+$") then
+		return nil
+	end
+	local commands: { string } = {}
+	for _, host in all do
+		if not is_plain(host) then
+			return nil
+		end
+		-- Once, also when run again, and never at the end of another's line.
+		table.insert(commands, `ssh {host} 'umask 077; mkdir -p ~/.ssh; grep -qsF "{blob}" ~/.ssh/authorized_keys || printf "\\n%s\\n" "{public}" >> ~/.ssh/authorized_keys'`)
+	end
+	return table.concat(commands, "; ")
+end
+
+local function host_editor(state: State, var: any): any
+	local install = install_command(var.ssh.public, state.host)
+	return ui.column {
+		key = "add-host",
+		class = "key-card-editor",
+		gap = "small",
+		ui.input { id = "key-host", value = state.host, placeholder = "deploy@web1", mono = true, change = { field = "host" }, submit = "save-host" },
+		ui.text {
+			if install then "Run this in a terminal: it logs in as you do and puts the key there. Then add the host, so that chats know of it." else "Your host, as you give it to ssh. Pick a user that can do only what agents should.",
+			size = "small",
+			tone = "muted",
+			wrap = true,
+		},
+		install and code(install, install, "Copy command"),
+		ui.row {
+			gap = "small",
+			align = "center",
+			ui.row { grow = true },
+			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
+			ui.button { "Add", small = true, variant = "primary", disabled = state.request ~= nil or state.host == "", msg = "save-host" },
+		},
+	}
+end
+
 local function ssh_card(state: State, props: Props, var: any): any
 	local problem, told = outcome(state, var.id)
 	local content: { any } = { code(var.ssh.public, var.ssh.public, "Copy public key") }
-	table.insert(content, ui.text { "Run this in a terminal, with your host for user@host, or add the public key to its ~/.ssh/authorized_keys. Pick a user that can do only what agents should.", size = "small", tone = "muted", wrap = true })
-	if var.ssh.path then
-		-- -f: the private half is in the Keychain, in no file beside this one.
-		local install = `ssh-copy-id -f -i '{(string.gsub(var.ssh.path, "'", "'\\''"))}' user@host`
-		table.insert(content, code(install, install, "Copy command"))
-	end
 	table.insert(content, hosts(state, var))
 	if state.adding == var.id then
-		table.insert(
-			content,
-			ui.row {
-				key = "add-host",
-				gap = "small",
-				align = "center",
-				ui.input { id = "key-host", value = state.host, placeholder = "deploy@web1", mono = true, grow = true, change = { field = "host" }, submit = "save-host" },
-				ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
-				ui.button { "Add", small = true, variant = "primary", disabled = state.request ~= nil or state.host == "", msg = "save-host" },
-			}
-		)
+		table.insert(content, host_editor(state, var))
 	end
 	for at, host in var.ssh.waiting or {} do
 		table.insert(content, host_waiting(var.id, at, host))
@@ -294,7 +340,7 @@ local function no_ssh_card(state: State): any
 	local problem = outcome(state, "no-ssh")
 	local create = ui.button { "Create SSH key", small = true, variant = "outline", disabled = state.request ~= nil, msg = "make-ssh" }
 	local content: { any } = {
-		ui.text { "No key yet. Create one for agents and add its public half to your hosts, or Simple makes it when an agent first needs a host.", size = "small", tone = "muted", wrap = true },
+		ui.text { "No key yet. Create one for agents and put it on your hosts now, or Simple makes it when an agent first needs a host.", size = "small", tone = "muted", wrap = true },
 	}
 	if problem then
 		table.insert(content, problem)
@@ -425,8 +471,7 @@ return component {
 				return nil, nil
 			end
 			local all = table.clone(var.ssh.hosts)
-			-- Several may be pasted, apart by commas or spaces.
-			for one in string.gmatch(host, "[^%s,]+") do
+			for _, one in each_host(host) do
 				table.insert(all, one)
 			end
 			return state, save_hosts(state, var, all, "add-host")
@@ -448,6 +493,9 @@ return component {
 				state.at, state.problem, state.told = request.at, msg.error, nil
 			elseif request.kind == "key" then
 				state.draft = nil
+			elseif request.kind == "make-ssh" then
+				-- Next, the hosts it goes on.
+				state.adding, state.host = msg.saved, ""
 			elseif request.kind == "add-host" then
 				state.adding, state.host = nil, ""
 			end
@@ -528,7 +576,7 @@ return component {
 					id = "in-file",
 					tone = "warning",
 					title = "This development build can't use the Keychain",
-					text = "Agents can't get an SSH key or a GPG signing key here. Use a released version of Simple.",
+					text = "Agents can't get an SSH key or a GPG signing key here. Use a released version of Simple, or build one with `just signed-app`.",
 				}
 			)
 			return ui.column(page)

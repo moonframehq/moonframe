@@ -661,7 +661,7 @@ What is kept, and what you took off, is the same in every window of Simple.
 ## The navigation
 
 The activity bar is one way to have the left of the window. **Settings,
-Interface** picks which shows, for every window:
+Interface** picks which shows, for every window, under **Sidebar**:
 
 | Navigation | What shows on the left |
 | --- | --- |
@@ -689,11 +689,11 @@ you have open together, all of them live:
 | [Beside](../../examples/plugins/beside) | next to each other, as many as fit |
 | another plugin's | where the plugin puts each ([A layout](#a-layout)) |
 
-Turn one on in **Plugins…**, then pick it in **Settings, Interface** for every
-window, or for the chat shown with the layout button at the top right. The chats
-you open then have a tab each at the top: click one, or the chat itself, to make
-it the current one. A tab's × closes the chat there; it stays in Earlier Chats.
-Six are open at most, and four show whole at once.
+Turn one on in **Plugins…**, then pick it in **Settings, Interface**, under
+**Open chats**, for every window, or for the chat shown with the layout button
+at the top right. The chats you open then have a tab each at the top: click one,
+or the chat itself, to make it the current one. A tab's × closes the chat there;
+it stays in Earlier Chats. Six are open at most, and four show whole at once.
 
 - Two chats can have different layouts. The current one's holds: what you picked
   for it, else what its agent asked for, else the one you were in as you clicked

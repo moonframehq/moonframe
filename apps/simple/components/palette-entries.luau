@@ -53,7 +53,7 @@ local SETTINGS: { { id: string?, mod: string, open: string?, label: string, word
 	{ mod = "settings-chats", label = "Chats", words = "settings keep delete old shortcut menu bar" },
 	{ mod = "settings-connections", open = "settings/connections", label = "Connections", words = "settings accounts tools mcp servers" },
 	{ mod = "settings-environment", label = "Environment", words = "settings variables" },
-	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar layout stacked beside" },
+	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar sidebar layout open chats stacked beside" },
 	{ mod = "settings-plugins", label = "Plugins", words = "settings agent skill extensions" },
 	{ mod = "settings-security", label = "Security", words = "settings ssh gpg keys commit signing hosts" },
 }

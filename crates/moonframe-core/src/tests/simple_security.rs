@@ -406,4 +406,75 @@ fn an_ssh_key_is_created_from_the_page() {
     // One press, one key.
     tell(&mut ws, "make-ssh".into());
     assert!(ws.take_outbox().is_empty());
+    tell(
+        &mut ws,
+        answer(&sent, "error", "the keyring is locked".into()),
+    );
+    assert!(lines(&ws).contains("the keyring is locked"));
+
+    click(&mut ws, "Create SSH key");
+    let sent = asked(&mut ws);
+    show(&mut ws, vec![ssh_key(&[], &[])]);
+    tell(&mut ws, answer(&sent, "saved", Data::Integer(SSH)));
+    // Made, it asks for the host right away.
+    assert!(lines(&ws).contains("Your host, as you give it to ssh"));
+}
+
+#[test]
+fn a_typed_host_gives_the_command_that_puts_the_key_there() {
+    let (_dir, mut ws) = page(vec![ssh_key(&[], &[])]);
+    click(&mut ws, "Add host");
+    let mut offered = |typed: &str| {
+        tell(&mut ws, field("host", typed));
+        let shown = lines(&ws);
+        shown.contains("Copy command").then_some(shown)
+    };
+    let command = format!(
+        r#"ssh deploy@web1 'umask 077; mkdir -p ~/.ssh; grep -qsF "AAAA" ~/.ssh/authorized_keys || printf "\n%s\n" "{PUBLIC}" >> ~/.ssh/authorized_keys'"#
+    );
+    let one = offered("deploy@web1").unwrap();
+    // As the tree writes a text.
+    assert!(one.contains(&format!("{command:?}")), "{one}");
+    let two = offered("web1, me@fe80::1").unwrap();
+    assert!(
+        two.contains("ssh web1 '") && two.contains("; ssh me@fe80::1 '"),
+        "{two}"
+    );
+    // Nothing that a shell or ssh would take for more than a host.
+    for typed in [
+        "",
+        "-oProxyCommand=x",
+        "me@-x",
+        "web1;id",
+        "$(id)",
+        "a'b",
+        "web1:22",
+        "a@b@c",
+    ] {
+        assert!(offered(typed).is_none(), "{typed}");
+    }
+}
+
+#[test]
+fn cancelling_the_native_dialog_is_no_error_and_keeps_what_was_typed() {
+    let (_dir, mut ws) = page(vec![]);
+    click(&mut ws, "Set up signing");
+    tell(&mut ws, field("email", EMAIL));
+    tell(&mut ws, "acknowledge".into());
+    click(&mut ws, "Create signing key");
+    let sent = asked(&mut ws);
+    let before = lines(&ws);
+    tell(&mut ws, answer(&sent, "cancelled", true.into()));
+    assert!(
+        lines(&ws).contains(EMAIL) && !lines(&ws).to_lowercase().contains("cancelled"),
+        "{before}"
+    );
+    // It can be asked for again.
+    click(&mut ws, "Create signing key");
+    let sent = asked(&mut ws);
+    tell(
+        &mut ws,
+        answer(&sent, "error", "closed without an answer".into()),
+    );
+    assert!(lines(&ws).contains("closed without an answer"));
 }
