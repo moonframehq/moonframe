@@ -13,16 +13,18 @@ pub(crate) const PART: &str = "app:settings";
 
 impl Presence {
     /// Where to note the place of the row that opens the page `label`, in the
-    /// Settings window `home`: an agent points at it.
-    pub(crate) fn page_spot(&self, home: Home, label: &str) -> Option<Spot> {
+    /// Settings window `home`: one for each agent that points at it.
+    pub(crate) fn page_spots(&self, home: Home, label: &str) -> Vec<Spot> {
         let agents = self.agents.borrow();
-        let mut there = agents
+        let there = agents
             .iter()
             .filter(|agent| agent.home == home && agent.of == PART);
-        there.find_map(|agent| match &agent.target {
-            Some(target) => (target.reference == label).then(|| target.spot.clone()),
-            None => agent.points.as_ref()?.spot_of(label),
-        })
+        there
+            .filter_map(|agent| match &agent.target {
+                Some(target) => (target.reference == label).then(|| target.spot.clone()),
+                None => agent.points.as_ref()?.spot_of(label),
+            })
+            .collect()
     }
 }
 

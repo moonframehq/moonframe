@@ -27,8 +27,8 @@ impl Presence {
 
 #[cfg(feature = "connections")]
 impl Presence {
-    pub(crate) fn page_spot(&self, _: Home, _: &str) -> Option<crate::render::spots::Spot> {
-        None
+    pub(crate) fn page_spots(&self, _: Home, _: &str) -> Vec<crate::render::spots::Spot> {
+        Vec::new()
     }
 
     pub(crate) fn turned(&self, _: Home) {}

@@ -373,7 +373,8 @@ impl SettingsWindow {
                     *page == self.page || (*page == Page::Connections && self.page == Page::Add);
                 let selector = format!("settings-{label}");
                 let page = page.clone();
-                let spot = presence.and_then(|presence| presence.page_spot(Some(id), label));
+                let spots = presence.map(|presence| presence.page_spots(Some(id), label));
+                let spots = spots.filter(|spots| !spots.is_empty());
                 div()
                     .id(label.clone())
                     .debug_selector(move || selector)
@@ -392,10 +393,12 @@ impl SettingsWindow {
                             .text_color(theme.muted_foreground),
                     )
                     .child(label.clone())
-                    // An agent shows the way here.
-                    .children(spot.map(|spot| {
+                    // Agents show the way here.
+                    .children(spots.map(|spots| {
                         let place = move |bounds, _: &mut Window, _: &mut App| {
-                            spot.put(bounds, Corners::all(px(8.)));
+                            for spot in &spots {
+                                spot.put(bounds, Corners::all(px(8.)));
+                            }
                         };
                         canvas(place, |_, (), _, _| {}).absolute().inset_0()
                     }))

@@ -100,13 +100,11 @@ impl Agent {
             return Wanted::new();
         };
         let reaches = |owner: &str| points.reaches.contains(agent_mod(owner));
-        let named = workspace.spot_name(&self.of, &reaches, &points.reference);
-        if named.as_ref() != Ok(&points.name) {
-            return Wanted::new();
-        }
-        let found = workspace.view_spot(&self.of, &reaches, &points.reference);
-        let place = |(node, _)| (std::ptr::from_ref(node), points.spot.clone());
-        found.map(place).into_iter().collect()
+        let found = workspace.named_spot(&self.of, &reaches, &points.reference);
+        (found.into_iter())
+            .filter(|(_, name)| *name == points.name)
+            .map(|(node, _)| (std::ptr::from_ref(node), points.spot.clone()))
+            .collect()
     }
 
     /// Goes with the element it points at, to where the frame drew it.
@@ -192,7 +190,7 @@ impl MoonframeApp {
         super::still_may_act(who)?;
         let (name, may) = self.agent_view(asked)?;
         let reaches = |owner: &str| may.contains(agent_mod(owner));
-        let called = self.workspace.spot_name(&name, &reaches, reference)?;
+        let (_, called) = self.workspace.named_spot(&name, &reaches, reference)?;
         let home = self.home_of(&name, cx);
         let points = Points::new(says, (reference, may.clone()), called);
         Ok(self.agent_shows(who, (&name, home), (reference, may), points, cx))

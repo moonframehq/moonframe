@@ -108,18 +108,18 @@ impl Workspace {
         Ok((at.node, root.node))
     }
 
-    /// What the element [`Self::view_spot`] finds is called, to tell whether
-    /// a reference still means the same one.
-    pub fn spot_name(
-        &self,
-        name: &str,
+    /// The element [`Self::view_spot`] finds and what it is called, to tell
+    /// whether a reference still means the same one.
+    pub fn named_spot<'w>(
+        &'w self,
+        name: &'w str,
         reaches: &dyn Fn(&str) -> bool,
         reference: &str,
-    ) -> Result<String, String> {
+    ) -> Result<(&'w Node, String), String> {
         let reading = Reading::new(reaches);
         let root = self.view_root(name, &reading)?;
         let (at, _) = self.referred(&reading, root, name, reference)?;
-        Ok(self.name(&reading, at))
+        Ok((at.node, self.name(&reading, at)))
     }
 
     /// The question before any act on a view whose mod has the user asked

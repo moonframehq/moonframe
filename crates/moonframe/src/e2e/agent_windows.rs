@@ -332,3 +332,25 @@ fn an_agent_shows_the_way_to_a_page_of_settings(cx: &mut TestAppContext) {
     );
     assert!(!window.shows("agent-Pause"), "{SHELL} has nobody at work");
 }
+
+#[cfg(feature = "connections")]
+#[gpui_kit::test]
+fn agents_show_the_way_to_one_page_together(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let mut window = app(cx);
+    let args = json!({ "mod": "app:settings", "ref": "Prefs" });
+    let told = asks(&mut window, "point", args);
+    assert!(told["error"].is_null(), "{told}");
+    let handle = window.cx.update(|_, cx| cx.windows())[1];
+    let mut own = VisualTestContext::from_window(handle, window.cx);
+    let app = window.app.clone();
+    let seen = own.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.agent_points_at_page("another", "Prefs", None, cx)
+        })
+    });
+    settle(&mut own);
+    assert_eq!(seen.unwrap().unwrap().try_recv(), Ok(true));
+    let row = own.debug_bounds("settings-Prefs");
+    assert_eq!(glows(&mut window), [(row, None), (row, None)]);
+}
