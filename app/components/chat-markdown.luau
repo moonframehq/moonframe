@@ -79,8 +79,10 @@ end
 
 -- Where `text` has emphasis marks to take out, by position: only ones that
 -- pair up, so `__init__`, `*.rs` and `2 * 3` keep theirs. A `**` may close in
--- a later piece of the span, unless this one is its end (`closed`). Tells
--- too whether a `**` is still open after it.
+-- a later piece of the span, unless this one is its end (`closed`). One may
+-- close before a letter, as in `**12**ms`, but opens after one only when it
+-- closes in the same word, so `2**8` stays whole. Tells too whether a `**` is
+-- still open after it.
 local function emphasis(text: string, open: Open, closed: boolean): ({ [number]: string }, boolean)
 	local marks: { [number]: string } = {}
 	local bold = open.bold
@@ -102,19 +104,21 @@ local function emphasis(text: string, open: Open, closed: boolean): ({ [number]:
 		local before, after = string.sub(text, at - 1, at - 1), string.sub(text, i, i)
 		local letter = if c == "_" then "[%w\128-\255]" else "%w"
 		local opens = string.find(after, "%S") ~= nil and not string.find(before, letter)
-		local closes = string.find(before, "%S") ~= nil and not string.find(after, letter)
+		local ends = string.find(before, "%S") ~= nil
+		local closes = ends and not string.find(after, letter)
 		if c == "*" and (#run == 2 or #run == 3) then
 			-- What it opens or closes may be in the piece before or after.
-			if bold and (closes or (at == 1 and not string.find(after, letter))) then
+			if bold and (ends or (at == 1 and not string.find(after, letter))) then
 				marks[at] = run
 				bold, opener = false, nil
-			elseif not bold and (opens or (after == "" and not closed)) then
+			elseif not bold and (opens or string.find(text, "^[^%s*]+%*%*", i) or (after == "" and not closed)) then
 				marks[at] = run
 				bold, opener = true, at
 			end
 		elseif #run == (if c == "~" then 2 else 1) then
 			local from = waiting[c]
-			if from and closes then
+			local inside = from and ends and c ~= "_" and not string.find(string.sub(text, from, at), "%s")
+			if from and (closes or inside) then
 				marks[from], marks[at] = run, run
 				waiting[c] = nil
 			elseif opens then

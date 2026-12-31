@@ -340,6 +340,13 @@ fn a_colored_word_keeps_every_character_that_is_no_mark() {
             "all", "is", "not", "well",
         ]),
         ("***both***", vec!["both"]),
+        // Also before a letter, or inside one word.
+        ("**12**ms *12*ms ~~12~~ms", vec!["12ms", "12ms", "12ms"]),
+        ("**12 more**s", vec!["12", "mores"]),
+        ("un**believ**able", vec!["unbelievable"]),
+        ("2**8\nor 2**9", vec!["2**8", "or", "2**9"]),
+        ("*.rs or 2*3", vec!["*.rs", "or", "2*3"]),
+        ("_a_b", vec!["_a_b"]),
     ] {
         let source = chat_source(&format!(":blue[{text}]"));
         assert_eq!(pictured(&source), words, "{text}: {source}");
