@@ -7,7 +7,7 @@
 //! - `{ schedule = "<name>", every = <seconds> | daily = "09:00", days?,
 //!   zone? | at = <unix seconds>, data?, missed? = "once" | "skip" }`
 //! - `{ cancel = "<name>" }`
-//! - `{ done = "<run>" }` or `{ failed = "<run>", error? }`, for each
+//! - `{ done = "<run>" }` or `{ failed = "<run>", attempt, error? }`, for each
 //!   `{ job = { name, run, due, attempt, late?, data } }` it hears.
 //!
 //! Each is answered `{ jobs = "<action>", id?, ok, error? }`. The app itself

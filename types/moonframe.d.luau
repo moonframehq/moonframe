@@ -5825,7 +5825,7 @@ type ProviderJobsMessage =
 	| { cancel: string, read id: any? }
 	-- Ends a run. One that failed, or not ended in 10 minutes, comes again.
 	| { done: string, read id: any? }
-	| { failed: string, read error: string?, read id: any? }
+	| { failed: string, attempt: number, read error: string?, read id: any? }
 	-- Only from the app's own mods in `[settings] managers`.
 	| { show: boolean }
 	| { pause: ProviderJobsNamed }

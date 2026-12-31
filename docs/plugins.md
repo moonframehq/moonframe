@@ -782,7 +782,7 @@ Then send `provider:jobs` one of these:
 | `{ schedule = "brief", daily = "09:00", days?, zone? }` | At a time of day, on `days` (`{ "mon", "tue" }`) or all of them, where the user is or in `zone` (`"Europe/Paris"`). |
 | `{ schedule = "later", at = 1800000000 }` | Once, in unix seconds. |
 | `{ cancel = "sync" }` | Removes the job. |
-| `{ done = "<run>" }`, `{ failed = "<run>", error? }` | Ends a run. |
+| `{ done = "<run>" }`, `{ failed = "<run>", attempt, error? }` | Ends a run. `attempt` is the one you were told: a late failure does not end the next attempt. |
 
 ```lua
 init = function(previous)

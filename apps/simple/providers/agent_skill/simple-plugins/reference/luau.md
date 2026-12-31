@@ -205,7 +205,7 @@ permissions = ["chats.read", "chats.suggest"]
   From `init`, `{ to = "provider:jobs", msg = { schedule = "sync", every = 3600 } }`
   (seconds, 60 at least), or `daily = "09:00"`, or `at = <unix seconds>`; `cancel =
   "sync"` removes it. `update` hears `{ job = { name, run, due, attempt } }`: do the
-  work, then send `{ done = run }`, or `{ failed = run, error = "why" }` to have it
+  work, then send `{ done = run }`, or `{ failed = run, attempt = msg.job.attempt, error = "why" }` to have it
   again later. One not ended in 10 minutes comes again too. Asked for again
   unchanged, a job keeps its times. Refusals come as `{ jobs = "schedule", ok =
   false, error }`.

@@ -339,9 +339,14 @@ impl Jobs {
             _ => {
                 let run = text(message, action);
                 let done = action == "done";
+                let attempt = message["attempt"].as_i64();
+                if !done && attempt.is_none() {
+                    return Err("`failed` takes `attempt`, that of the job it was told".to_owned());
+                }
+                let error = text(message, "error");
                 (
                     "jobs_end",
-                    json!({ "run": run, "ok": done, "error": text(message, "error") }),
+                    json!({ "run": run, "ok": done, "attempt": attempt, "error": error }),
                 )
             },
         };
