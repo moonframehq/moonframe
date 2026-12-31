@@ -774,3 +774,26 @@ fn a_copy_that_opens_leaves_the_runs_of_one_still_there_alone() -> Result<()> {
     assert_eq!(taken(&db, NOW + 61)?[0]["attempt"], 3);
     Ok(())
 }
+
+/// Its only time is over as it begins, but it is not done with.
+#[test]
+fn a_job_for_once_that_was_cut_short_goes_on_a_month_later() -> Result<()> {
+    let db = memory()?;
+    allow(&db, NOW, &["weather"])?;
+    let mut once = every("once", 60);
+    once["trigger"] = json!({"kind":"at","at":timestamp(NOW)});
+    ask(&db, NOW, "jobs_schedule", &once)?;
+    assert_eq!(taken(&db, NOW)?[0]["attempt"], 1);
+
+    let back = NOW + 2 * store::RETAIN;
+    allow(&db, back, &["weather"])?;
+    let runs = taken(&db, back)?;
+    assert_eq!((runs.len(), &runs[0]["attempt"]), (1, &json!(2)));
+    ask(&db, back, "jobs_end", &end(&runs[0], true))?;
+
+    // Now it is.
+    allow(&db, back + store::RETAIN, &["weather"])?;
+    let left = ask(&db, back + store::RETAIN, "jobs_list", &json!({}))?;
+    assert_eq!(left["jobs"], json!([]));
+    Ok(())
+}
