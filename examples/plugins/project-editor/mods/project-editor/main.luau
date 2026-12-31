@@ -11,10 +11,6 @@
 -- What the agent writes shows by itself; if both changed the file, the user
 -- picks which one stays.
 
-local file_tree = use "file-tree"
-local code = use "code"
-local icon_button = use "icon-button"
-
 type Props = { path: string, file: string?, terminal: boolean? }
 
 -- What the user typed in a file and is not saved yet, and the version of the
@@ -213,6 +209,7 @@ local function editor(state: State, path: string, file: any): Element
 		}
 	else
 		-- Too large, or not plain UTF-8: only to read.
+		local code = use "code"
 		body = ui.column { grow = true, scroll = true, gap = "none", code { lines = file.lines, path = path, total = file.total } }
 	end
 	return ui.column { grow = true, gap = "none", bar(path, draft, conflict), body }
@@ -337,6 +334,8 @@ return mod<<State>> {
 			end
 		end
 		local terminal = props.terminal ~= false
+		local file_tree = use "file-tree"
+		local icon_button = use "icon-button"
 		return ui.hsplit {
 			id = "project",
 			ui.pane {

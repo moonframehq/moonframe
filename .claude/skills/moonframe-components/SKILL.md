@@ -1932,6 +1932,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `accessibility_label` | what it sets, for a screen reader and for agents, where its name is beside it, as in a `settings-row` |
 | `align` | "start" (default) or "end": which edge of the button the menu lines up with |
 | `chevron` | icon at the button's end (default "chevron-down"; "chevrons-up-down" for a select) |
 | `disabled` | greys the button out and ignores clicks |
@@ -2088,6 +2089,7 @@ A whole mod using it, with state: `app/components/demos/huddle-bar.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `active` | show it pressed, for a toggle that is on |
+| `asks` | what the app asks the user before an agent clicks it; false for nothing, in a mod that asks about the rest |
 | `badge` | a small count or dot text beside the icon |
 | `command` | an app command to run instead of `msg` |
 | `context` | message a right-click sends |
@@ -2397,6 +2399,7 @@ activity_timeline {
 | `cwd` | the folder a new chat starts in (default the provider's) |
 | `empty` | an element in place of the empty chat's title and suggestions, such as a welcome |
 | `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
+| `host_modes` | the same for each other computer, by its id; `modes` where one is left out |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
@@ -6693,6 +6696,7 @@ A whole mod using it, with state: `app/components/demos/settings-row.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `accessibility_label` | what it sets, for a screen reader and for agents, where its name is beside it, as in a `settings-row` |
 | `clearable` | show a × while it has a value |
 | `event` | key of its messages, default "shortcut": { shortcut = "record" } on a click, { shortcut = "set", keys = "cmd-shift-p" } for the chord pressed, { shortcut = "cancel" } on Escape or leaving the field, { shortcut = "clear" } from the × |
 | `id` | keeps the field apart from another (default "shortcut") |
@@ -6837,6 +6841,7 @@ A whole mod using it, with state: `app/components/demos/swatches.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `accessibility_label` | what it switches, for a screen reader and for agents, where its name is beside it and not in `label`, as in a `settings-row` |
 | `description` | muted line under the label |
 | `disabled` | greys it out and ignores clicks |
 | `label` | text beside the switch |

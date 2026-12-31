@@ -4,6 +4,7 @@ local agenda = use "planner-agenda"
 local calendar = use "planner-calendar"
 local editor = use "planner-editor"
 local habits = use "planner-habits"
+local presence = use "planner-presence"
 local segmented = use "segmented"
 
 local PROVIDER = "provider:planner"
@@ -246,16 +247,16 @@ return mod {
 		[".plan-frame"] = { padding = { 16, 20 }, gap = 16, background = "background", color = "foreground" },
 		[".plan-muted"] = { color = "muted-foreground" },
 	},
-	init = function(_, props: any): (State, { any })
+	init = function(): (State, { any })
 		local state: State = { planner = nil, draft = nil, page = "agenda", mode = "month", quick = "", habit = "", query = "" }
-		return state, if props and props.shown then { send({ watch = true }) } else {}
+		return state, {}
 	end,
 	update = function(state: State, msg)
 		if type(msg) == "table" and msg.topic == "app/turned-on" then
 			return state, { { to = "app:show", msg = { text = "Add tasks, events and notes here. Your planner stays on this computer." } } }
 		elseif msg == "retry" then
 			return state, { send({ retry = true }) }
-		elseif msg == "reload" then
+		elseif msg == "planner-shown" or msg == "reload" then
 			return state, { send({ watch = true }) }
 		elseif type(msg) == "table" and msg.planner then
 			state.planner, state.unsaved, state.problem = msg.planner, msg.unsaved, nil
@@ -320,18 +321,20 @@ return mod {
 		end
 	end,
 	view = function(state: State, app, props: any)
-		if not (props and props.shown) then
+		if not (props and props.shown) or app.window.hidden then
 			return ui.icon "calendar-days"
 		end
 		if not state.planner or state.problem then
 			local run = app.providers and (app.providers :: any).planner
 			return ui.column {
+				presence { id = "screen" },
 				grow = true, align = "center", justify = "center", class = "plan-frame",
 				ui.text { state.problem or (run and run.reason) or "Opening Planner…", class = "plan-muted" },
 				ui.button { "Reload", small = true, variant = "outline", msg = "reload" },
 			}
 		end
 		return ui.column {
+			presence { id = "screen" },
 			grow = true, class = "plan-frame",
 			state.unsaved and ui.row {
 				align = "center",

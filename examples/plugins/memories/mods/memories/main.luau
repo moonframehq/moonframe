@@ -3,8 +3,6 @@
 -- says on `simple/header/memories` whether there is something new, and draws
 -- the panel, the toolbox's `memories`.
 
-local memories = use "memories"
-
 local NAME = "memories"
 
 type State = {
@@ -131,6 +129,7 @@ return mod<<State>> {
 			return ui.row { width = 0 }
 		end
 		-- Nothing to learn from without an agent that has chats.
+		local memories = use "memories"
 		local past = app.past and app.past.apps
 		return memories { id = "panel", bare = true, memories = app.memories, titles = by_window(state, app), name = "Simple", closed = "closed", learn = if past and #past > 0 then "learn" else nil }
 	end,

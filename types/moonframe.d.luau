@@ -405,8 +405,9 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -692,8 +693,9 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -724,8 +726,9 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -4083,7 +4086,7 @@ export type AwakeState = {
 
 -- A newer release of the app, in `app.update`: offered by the check it makes
 -- by itself, or being installed.
-export type AppUpdate = {
+export type AppUpdateOffer = {
 	step: "offered" | "downloading" | "installing",
 	version: string,
 	-- The version running.
@@ -4097,6 +4100,25 @@ export type AppUpdate = {
 	-- How much is downloaded, once the server has said how large it is.
 	percent: number?,
 }
+
+-- With nothing to offer, in `app.update`: a newer version runs than the one
+-- whose news the user last saw.
+export type AppUpdateNews = {
+	step: "updated",
+	-- The version running, and the one last seen.
+	version: string,
+	since: string,
+	-- The page of all releases.
+	page: string,
+	-- The GitHub repository (`owner/repo`), and what the tag of a release may
+	-- start with, before its version; empty where it may be the version alone.
+	repo: string,
+	tags: { string },
+	installs: boolean,
+	notes: { string },
+}
+
+export type AppUpdate = AppUpdateOffer | AppUpdateNews
 
 -- The last run's panic, in `app.crash`.
 export type CrashReport = {
@@ -4901,7 +4923,7 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
-	-- Nil with nothing to offer. The shell answers it, or draws it in place
+	-- Nil with nothing to offer or tell. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,
 	-- Whether the user lets the app post notifications (`app:notify`);
@@ -6133,13 +6155,16 @@ export type AgentToolCall = {
 }
 
 -- What agents may do with a mod, through the app's own tools (`look`, `act`,
--- `run`). `view`: read and use what it draws, as a person would. `tells`
+-- `run`, `point`). `view`: read and use what it draws, as a person would;
+-- `"ask"`: see its controls and point at them, while the app asks the user
+-- before each act but a click on a control with `asks = false`; `"point"`:
+-- see its controls and point at them, and no more. `tells`
 -- returns what they should know, as data. `question` words what the user is
 -- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
 -- `plugins`, in main.luau only: turn the app's plugins on (the app asks the
 -- user first) and off, and change the installed ones.
 export type AgentAccess<State> = {
-	view: boolean?,
+	view: (boolean | "ask" | "point")?,
 	commands: { AgentCommand }?,
 	plugins: boolean?,
 	tools: { AgentTool }?,
@@ -6173,7 +6198,7 @@ export type Mod<State> = {
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers
-	-- commands only.
+	-- commands, and its view only as `"ask"` or `"point"`.
 	agents: (boolean | AgentAccess<State>)?,
 	-- Topics it hears in `update`: names, or prefixes ending in `*`.
 	-- `provider/<name>` carries a provider's data as it changes.
@@ -6423,7 +6448,7 @@ type UseAgentChatProps = {
 	read context: string?,
 	read brief: string?,
 	read recipes: boolean?,
-	read modes: { [string]: string }?,
+	read modes: { [string]: string }?, read host_modes: { [string]: { [string]: string } }?,
 	read compact: boolean?,
 	read machines: boolean?,
 	read remote_brief: string?,
@@ -7578,6 +7603,7 @@ type UseDotChartProps = {
 type UseDropdownProps = {
 	read open: boolean?,
 	read label: string?,
+	read accessibility_label: string?,
 	read value: string?,
 	read icon: string?,
 	read options: { any },
@@ -7994,6 +8020,7 @@ type UseIconButtonProps = {
 	read disabled: boolean?,
 	read tone: string?,
 	read to: string?,
+	read asks: (string | false)?,
 }
 type UseImageViewerProps = {
 	read src: string,
@@ -9347,6 +9374,7 @@ type UseShortcutFieldProps = {
 	read placeholder: string?,
 	read width: number?,
 	read to: string?,
+	read accessibility_label: string?,
 }
 type UseShortcutsItem = any
 type UseShortcutsGroup = any
@@ -9633,6 +9661,7 @@ type UseSwitchProps = {
 	read disabled: boolean?,
 	read small: boolean?,
 	read to: string?,
+	read accessibility_label: string?,
 }
 type UseSystemLoadProps = {
 	read cpu: number,

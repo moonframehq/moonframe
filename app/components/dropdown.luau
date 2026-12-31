@@ -7,6 +7,7 @@ local menu = use "menu"
 type Props = {
 	open: boolean?,
 	label: string?,
+	accessibility_label: string?,
 	value: string?,
 	icon: string?,
 	options: { any },
@@ -51,6 +52,7 @@ return component {
 	props = {
 		["open"] = "true while the menu shows",
 		["label"] = "muted text before the value (\"Shell\")",
+		["accessibility_label"] = "what it sets, for a screen reader and for agents, where its name is beside it, as in a `settings-row`",
 		["value"] = "text on the button; defaults to the selected option's label",
 		["icon"] = "icon before the text",
 		["options"] = "`menu` items: { id, label, icon?, shortcut?, detail?, danger?, disabled? }, \"separator\", { heading = ... }",
@@ -158,6 +160,7 @@ dropdown {
 			selected = props.open == true,
 			msg = if props.disabled then nil else props.toggle,
 			to = props.to,
+			accessibility_label = props.accessibility_label and `{props.accessibility_label}: {value or props.placeholder or "Choose…"}`,
 			props.icon and not plain and ui.icon { name = props.icon :: any, class = "dropdown-icon" },
 			props.label and ui.text { props.label, class = "dropdown-label" },
 			ui.text { value or props.placeholder or "Choose…", truncate = true, size = if plain then "small" else nil },

@@ -70,15 +70,22 @@ def build(plan, out):
                                 "--no-default-features", "--features", ",".join(selected)],
                                check=True, cwd=ROOT, stdout=subprocess.PIPE, text=True)
         artifacts = [json.loads(line) for line in built.stdout.splitlines()]
-        binaries = [Path(item["executable"]) for item in artifacts
-                    if item.get("reason") == "compiler-artifact" and item.get("executable")
-                    and item["target"]["name"] == "moonframe"]
-        if len(binaries) != 1:
-            raise ValueError("Cargo did not report the sealed executable")
-        binary = binaries[0]
+
+        def executable(name):
+            binaries = [Path(item["executable"]) for item in artifacts
+                        if item.get("reason") == "compiler-artifact" and item.get("executable")
+                        and item["target"]["name"] == name]
+            if len(binaries) != 1:
+                raise ValueError(f"Cargo did not report the sealed executable {name}")
+            return binaries[0]
+
+        binary = executable("moonframe")
+        helper = None
+        if sys.platform == "linux" and plan.metadata["name"] == "simple":
+            helper = executable("moonframe-mcp")
         report = plan.report()
         report["executable_bytes"] = binary.stat().st_size
-        report["resource_bytes"] = size(resources)
+        report["resource_bytes"] = size(resources) + (helper.stat().st_size if helper else 0)
         report["source_bytes_before_pruning"] = sum(size(layer) for layer in plan.layers)
         report["cargo_features"] = selected
         (resources / "sealed-build.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -98,6 +105,7 @@ def build(plan, out):
         paths.write_text("".join(f"{key}\t{value}\n" for key, value in values))
         env = dict(os.environ, MOONFRAME_BINARY=str(binary), MOONFRAME_BUNDLE_PATHS=str(paths),
                    MOONFRAME_STAGED_RESOURCES=str(resources))
+        env["MOONFRAME_MCP_BINARY"] = str(helper) if helper else ""
         run(["bash", "scripts/bundle-app.sh", out, metadata["name"]], env=env)
         print(f"sealed: executable {report['executable_bytes']:,} bytes; resources "
               f"{report['resource_bytes']:,} bytes; features: {', '.join(sorted(plan.chosen['features'])) or 'core only'}",

@@ -99,6 +99,21 @@ fn snapshots_are_private_and_other_windows_cannot_even_move_the_selection() {
 }
 
 #[test]
+fn closing_one_window_keeps_the_other_planner_subscription() {
+    let temp = tempdir().unwrap();
+    let (mut provider, ..) = start(&temp.path().join("planner.json"), settings());
+    let private = provider.private.as_mut().unwrap();
+    let first = Some(1).into();
+    let second = Some(2).into();
+    assert!(private.watch(first, SHOWN));
+    assert!(private.watch(second, SHOWN));
+    private.unwatch(first, "");
+    assert!(!private.idle());
+    private.unwatch(second, "planner#shown/planner-presence#screen");
+    assert!(private.idle());
+}
+
+#[test]
 fn partial_settings_never_fall_back_to_daybook_permissions() {
     for settings in [
         json!({"readers":[SHOWN]}),
@@ -247,6 +262,16 @@ fn opening_the_activity_starts_the_private_exchange() {
     let updated = exchange(&mut ws, &mut p);
     assert!(updated.contains("Private task"), "{updated}");
     assert!(fs::read_to_string(file).unwrap().contains("Private task"));
+    assert!(p.needs_tick());
+    ws.send("shell", "shell", message(json!({"activity":false})));
+    for (to, from, msg) in ws.take_outbox() {
+        if to == "planner" {
+            assert_eq!(from, "planner#shown/planner-presence#screen");
+            p.receive(&host, &from, msg);
+        }
+    }
+    assert!(!p.needs_tick());
+    assert_eq!(p.next_tick(), None);
 }
 
 #[test]
