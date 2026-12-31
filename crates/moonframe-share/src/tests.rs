@@ -74,7 +74,11 @@ fn seen(entries: &[EntryKind], before: usize, running: bool) -> Vec<String> {
                 kind: kind.clone(),
             })
             .collect(),
-        turn: running.then_some(herdr_chat_protocol::Turn { started_ms: 1 }),
+        turn: running.then_some(herdr_chat_protocol::Turn {
+            started_ms: 1,
+            automated: false,
+            answered: false,
+        }),
         ..Transcript::default()
     };
     let all = std::mem::take(&mut transcript.entries);
@@ -189,7 +193,11 @@ fn a_link_started_after_the_prompt_was_cut_hides_the_rest_of_that_turn() {
         ..Transcript::default()
     };
     transcript.entries = vec![said(1, "private so far")];
-    transcript.turn = Some(herdr_chat_protocol::Turn { started_ms: 1 });
+    transcript.turn = Some(herdr_chat_protocol::Turn {
+        started_ms: 1,
+        automated: false,
+        answered: false,
+    });
     let source = Source::capture(&chat, cursor, &transcript).unwrap();
     transcript.entries.push(said(2, "still private"));
     let hidden = source.collect(&chat, cursor, &transcript).unwrap().finish();

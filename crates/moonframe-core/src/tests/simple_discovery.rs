@@ -10,8 +10,8 @@ use {
 };
 
 const TALK: &str = "shell/agent-chat#talk-1";
-const HISTORY: &str = "shell/chat-history#list";
-const IDEAS: &str = "shell/chat-history#list/recipe-picker#ideas";
+const APPS: &str = "shell/apps-page#apps";
+const IDEAS: &str = "shell/apps-page#apps/recipe-picker#ideas";
 const PANEL: &str = "shell/app-chat#app-chat";
 const PANEL_TALK: &str = "shell/app-chat#app-chat/agent-chat#talk-app-in-activity";
 const GUIDE: &str = "# Related app layouts";
@@ -257,15 +257,15 @@ fn views_load_what_they_defer_only_once_shown() {
             .iter()
             .any(|name| name == component)
     };
-    assert!(!loaded(&ws, SHELL, "chat-history"));
+    assert!(!loaded(&ws, SHELL, "apps-page"));
     assert!(!loaded(&ws, PANEL, "simple-chat"));
     assert!(!loaded(&ws, TALK, "app-recipes"));
-    ws.send(SHELL, SHELL, "examples".into());
-    assert!(loaded(&ws, SHELL, "chat-history"));
-    assert!(!loaded(&ws, HISTORY, "app-recipes"));
-    press(&mut ws, HISTORY, "App ideas");
+    ws.send(SHELL, SHELL, "apps".into());
+    assert!(loaded(&ws, SHELL, "apps-page"));
+    assert!(!loaded(&ws, APPS, "app-recipes"));
+    press(&mut ws, APPS, "Start a new app");
     assert!(loaded(&ws, IDEAS, "app-recipes"));
-    assert!(!loaded(&ws, HISTORY, "app-recipes"));
+    assert!(!loaded(&ws, APPS, "app-recipes"));
     assert!(!loaded(&ws, SHELL, "app-recipes"));
 
     show_activity(&mut ws);
@@ -277,8 +277,8 @@ fn views_load_what_they_defer_only_once_shown() {
 #[test]
 fn a_recipe_is_an_editable_suggestion_not_an_automatic_send() {
     let (_user, mut ws) = simple();
-    ws.send(SHELL, SHELL, "examples".into());
-    press(&mut ws, HISTORY, "App ideas");
+    ws.send(SHELL, SHELL, "apps".into());
+    press(&mut ws, APPS, "Start a new app");
     ws.send(
         IDEAS,
         IDEAS,
@@ -308,8 +308,8 @@ fn searching_after_paging_resets_the_page_and_preserves_an_existing_draft() {
         TALK,
         Data::map([("msg", "draft".into()), ("value", draft.into())]),
     );
-    ws.send(SHELL, SHELL, "examples".into());
-    press(&mut ws, HISTORY, "App ideas");
+    ws.send(SHELL, SHELL, "apps".into());
+    press(&mut ws, APPS, "Start a new app");
     ws.send(IDEAS, IDEAS, Data::map([("page", Data::Integer(2))]));
     let on_page = |ws: &Workspace| {
         ws.view_tree(IDEAS, &|_| true, &|_, _| None)

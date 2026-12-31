@@ -1,4 +1,4 @@
--- Simple's activity bar: the chats, the apps the user keeps, a line, and what
+-- Simple's activity bar: the chats, the Apps page, the apps the user keeps, a line, and what
 -- chats just made (components/simple-apps). A click sends the shell
 -- `{ activity = id }` (false for the chats); a right click offers to keep an
 -- app, take it off, or open the chat that made it, as `{ keep = id }`,
@@ -11,6 +11,8 @@ type Props = {
 	apps: any,
 	-- The app shown; nil while the chats are.
 	selected: string?,
+	-- The Apps page shows (components/apps-page).
+	page: boolean?,
 	-- Those opened once, so the others get a dot.
 	seen: { [string]: boolean },
 }
@@ -18,12 +20,14 @@ type Props = {
 type State = { menu: string? }
 
 local WIDTH = 48
+-- The tile of the Apps page: no mod has such a name.
+local PAGE = ":apps"
 
 local function tile(props: Props, id: string?, icon: string, title: string, dot: boolean): Element
 	return ui.column {
-		key = `app-{id or "chats"}`,
+		key = if id == PAGE then "apps-page" else `app-{id or "chats"}`,
 		class = "app-tile",
-		selected = id == props.selected,
+		selected = id == (if props.page then PAGE else props.selected),
 		width = 36,
 		height = 36,
 		shrink = false,
@@ -88,11 +92,12 @@ return component {
 	title = "App Rail",
 	category = "Simple",
 	icon = "panel-left",
-	description = "Simple's activity bar: chats, kept apps, and those just made under a line.",
+	description = "Simple's activity bar: chats, the Apps page, kept apps, and those just made under a line.",
 	when = "Simple's shell only.",
 	props = {
 		["apps"] = "what `simple-apps` returned",
 		["selected"] = "the app shown, nil for the chats",
+		["page"] = "the Apps page shows",
 		["seen"] = "the apps opened once, by id",
 	},
 	styles = {
@@ -119,7 +124,7 @@ return component {
 			state.menu = msg.menu
 		elseif msg.pick ~= nil then
 			state.menu = nil
-			return state, { { to = "parent", msg = { activity = msg.pick } } }
+			return state, { { to = "parent", msg = if msg.pick == PAGE then "apps" else { activity = msg.pick } } }
 		elseif msg.act and state.menu then
 			local id = state.menu
 			state.menu = nil
@@ -144,6 +149,7 @@ return component {
 			shrink = false,
 			align = "center",
 			chats_tile(props, state),
+			tile(props, PAGE, "blocks", "Apps", false),
 		} :: { [any]: any }
 		-- The apps scroll under the chats, however many are kept.
 		local apps: { [any]: any } = { class = "app-list", grow = true, scroll = true, align = "center", width = WIDTH }

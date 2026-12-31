@@ -779,6 +779,7 @@ type IconNameA =
 	| "agent-kimi"
 	| "agent-kiro"
 	| "agent-muse"
+	| "agent-omp"
 	| "agent-opencode"
 	| "agent-pi"
 	| "agent-qwen"

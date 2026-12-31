@@ -578,6 +578,10 @@ impl PluginsWindow {
                         let first = in_short(&problem);
                         format!("{title}: {first}")
                     });
+                // What the app ships may have changed since it was listed.
+                if this.problem.is_some() {
+                    this.read_bundled(cx);
+                }
                 cx.notify();
             });
         })

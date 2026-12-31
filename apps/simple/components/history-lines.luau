@@ -43,28 +43,22 @@ local function id_of(item: any): string?
 end
 
 local function place_of(state: any, props: any): any
-	if state.place ~= nil then
-		return state.place
-	end
-	-- With no chat yet, there are the examples to see.
-	local none = props.history and props.history.total == 0 and #(props.copies or {}) == 0
-	local examples = props.examples
-	return if none and examples and not examples.hidden then "examples" else "recent"
+	return if state.place ~= nil then state.place else "recent"
 end
 
 -- Whether the provider has the chats of a place.
 local function paged(place: any): boolean
-	return place ~= "examples" and place ~= "received" and place ~= "saved"
+	return place ~= "received"
 end
 
 -- `sends`, and for the shell which place shows (`listed`) and which was asked
 -- for (`picked`: none while it shows the usual one), when that is another now.
 local function told(state: any, props: any, sends: { any }): { any }
-	local place, ideas = place_of(state, props), state.recipes == true
-	local now = `{place}\n{state.place ~= nil}\n{ideas}`
+	local place = place_of(state, props)
+	local now = `{place}\n{state.place ~= nil}`
 	if state.told ~= now then
 		state.told = now
-		table.insert(sends, { to = "parent", msg = { listed = place, picked = state.place, ideas = ideas } })
+		table.insert(sends, { to = "parent", msg = { listed = place, picked = state.place } })
 	end
 	return sends
 end
