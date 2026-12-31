@@ -105,6 +105,19 @@ impl MoonframeApp {
             .find(|name| workspace.package_of(name) == Some(folder))
     }
 
+    /// Whether the mod `name` draws the settings of an installed plugin.
+    fn is_plugin_settings(&self, name: &str) -> bool {
+        !cfg!(feature = "sealed")
+            && self.workspace.region("settings").contains(&name)
+            && self.workspace.package_of(name).is_some()
+    }
+
+    /// Has the app show the settings the plugin's mod `name` draws in its own
+    /// Settings; false when they are no plugin's, or it has no place for them.
+    pub(super) fn open_settings_in_host(&self, name: &str, cx: &mut App) -> bool {
+        self.is_plugin_settings(name) && crate::plugins_page::open_in_host(Some(name), cx)
+    }
+
     /// Whether the installed plugin in `folder` gives agents tools now.
     pub(crate) fn plugin_gives_tools(&self, folder: &Path) -> bool {
         self.workspace.gives_agents_tools(folder)
@@ -124,11 +137,8 @@ impl MoonframeApp {
         if self.settings_pages().iter().any(|page| page.name == name) {
             return Some(Page::App(name.to_owned().into()));
         }
-        let workspace = &self.workspace;
-        let plugins = !cfg!(feature = "sealed")
-            && workspace.region("settings").contains(&name)
-            && workspace.package_of(name).is_some();
-        plugins.then(|| Page::PluginSettings(name.to_owned().into()))
+        self.is_plugin_settings(name)
+            .then(|| Page::PluginSettings(name.to_owned().into()))
     }
 
     /// The pages the app brings to Settings: its own mods of the `settings`
@@ -162,13 +172,8 @@ impl MoonframeApp {
         page: crate::settings_window::Page,
         cx: &mut Context<Self>,
     ) {
-        use crate::{plugins_page::open_in_host, settings_window::Page};
-        let is_shown = match &page {
-            Page::Plugins => open_in_host(None, cx),
-            Page::PluginSettings(name) => open_in_host(Some(name), cx),
-            _ => false,
-        };
-        if is_shown {
+        use crate::settings_window::Page;
+        if matches!(page, Page::Plugins) && crate::plugins_page::open_in_host(None, cx) {
             return;
         }
         self.show_settings_with(page, packages::plugins::list_file(), cx);

@@ -802,6 +802,7 @@ impl Workspace {
             }
             keep
         });
+        self.release_snapshots(&limited);
     }
 
     /// Collects what the instances about to be dropped send as they leave,

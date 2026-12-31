@@ -9,6 +9,17 @@ use {
     gpui_kit::AppContext as _,
 };
 
+/// A plugin's mod that asks for its settings, as a button of its would.
+const ASKS: &str = r#"
+return mod {
+	region = "right",
+	update = function(state, msg)
+		return state, { { to = "app:window", msg = { open = "threads-page" } } }
+	end,
+	view = function() return ui.text "hi" end,
+}
+"#;
+
 /// Leaves no app's Settings for the tests after this one on the thread.
 struct Forgotten;
 
@@ -32,7 +43,9 @@ fn an_app_shows_the_plugins_in_its_own_settings(cx: &mut TestAppContext) {
     let plugins = tempfile::tempdir().unwrap();
     let threads = plugins.path().join("threads");
     package(&threads, "threads");
-    fs::write(threads.join("mods/threads/main.luau"), SETTINGS).unwrap();
+    package(&threads, "threads-page");
+    fs::write(threads.join("mods/threads/main.luau"), ASKS).unwrap();
+    fs::write(threads.join("mods/threads-page/main.luau"), SETTINGS).unwrap();
     packages::link(user.path(), threads.to_str().unwrap(), &|_| Ok(())).unwrap();
     let list = plugins.path().join("plugins.json");
     fs::write(&list, r#"{ "plugins": [] }"#).unwrap();
@@ -49,12 +62,9 @@ fn an_app_shows_the_plugins_in_its_own_settings(cx: &mut TestAppContext) {
 
     // The menu, and a plugin that asks for its settings, go to the app.
     cx.update(|cx| cx.dispatch_action(&ShowPlugins));
-    app.update(cx, |app, cx| {
-        let page = app.settings_page("threads").unwrap();
-        app.show_settings(page, cx);
-    });
+    app.update(cx, |app, cx| app.deliver("threads", "settings".into(), cx));
     cx.run_until_parked();
-    assert_eq!(*asked.borrow(), [None, Some("threads".to_owned())]);
+    assert_eq!(*asked.borrow(), [None, Some("threads-page".to_owned())]);
     assert_eq!(cx.windows().len(), 1);
 
     let made = Rc::new(RefCell::new(None));
@@ -81,7 +91,7 @@ fn an_app_shows_the_plugins_in_its_own_settings(cx: &mut TestAppContext) {
     until(cx, "the plugin", |cx| {
         cx.debug_bounds("plugin-settings-0").is_some()
     });
-    cx.update(|window, cx| page.update(cx, |page, cx| page.show(Some("threads"), window, cx)));
+    cx.update(|window, cx| page.update(cx, |page, cx| page.show(Some("threads-page"), window, cx)));
     until(cx, "its settings", |cx| cx.debug_bounds("page").is_some());
     cx.update(|_, cx| page.update(cx, |page, cx| page.hide(cx)));
     cx.run_until_parked();

@@ -96,6 +96,9 @@ pub(super) struct Limited {
     /// The app's own permissions.
     host: Option<Arc<HostPermissions>>,
     snapshots: BTreeMap<Cut, Snapshot>,
+    /// How many snapshots were ever made, so none counts from where one that
+    /// was let go did.
+    made: u64,
     /// Seen by a cut with no snapshot: nothing.
     nothing: Snapshot,
 }
@@ -106,16 +109,19 @@ impl Limited {
         if cut == Cut::NONE {
             return;
         }
-        let made = self.snapshots.len() as u64 + 1;
-        let snapshot = self.snapshots.entry(cut).or_insert_with(|| Snapshot {
-            // Counted from far above the whole's and each other's: a view
-            // drawn from one snapshot is never taken for current against the
-            // counts of another.
-            versions: Versions {
-                any: made << 40,
-                ..Versions::default()
-            },
-            ..Snapshot::default()
+        let made = &mut self.made;
+        let snapshot = self.snapshots.entry(cut).or_insert_with(|| {
+            *made += 1;
+            Snapshot {
+                // Counted from far above the whole's and each other's: a view
+                // drawn from one snapshot is never taken for current against
+                // the counts of another.
+                versions: Versions {
+                    any: *made << 40,
+                    ..Versions::default()
+                },
+                ..Snapshot::default()
+            }
         });
         if (snapshot.of.as_ref()).is_some_and(|of| Rc::ptr_eq(of, app)) {
             return;
@@ -340,6 +346,31 @@ impl Workspace {
             .filter(|(_, cut)| *cut != Cut::NONE)
             .map(|(name, cut)| (name.clone(), cut))
             .collect()
+    }
+
+    /// Lets go of the snapshots no module has the cut of any more, as grants
+    /// change and modules go, once `limited` holds those just drawn.
+    pub(super) fn release_snapshots(&mut self, limited: &BTreeMap<String, Cut>) {
+        let unused: Vec<Cut> = (self.limited.snapshots.keys().copied())
+            .filter(|cut| !limited.values().any(|used| used == cut))
+            // One asleep keeps its own, so it wakes without drawing again.
+            .filter(|cut| !self.instances.keys().any(|key| self.cut_of(key) == *cut))
+            .collect();
+        if unused.is_empty() {
+            return;
+        }
+        let limited = &mut self.limited;
+        limited.snapshots.retain(|cut, _| !unused.contains(cut));
+        // The chats' list is made for these alone.
+        if !(limited.snapshots.keys()).any(|cut| cut.covers(Cut::PRIVATE)) {
+            limited.list = None;
+        }
+    }
+
+    /// How many snapshots are held.
+    #[cfg(test)]
+    pub(crate) fn snapshots_held(&self) -> usize {
+        self.limited.snapshots.len()
     }
 
     /// What is kept from the instance at `key`, `limited` being the modules

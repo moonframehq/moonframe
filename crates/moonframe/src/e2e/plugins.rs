@@ -3,7 +3,7 @@
 
 // keep-sorted start
 mod frames;
-#[cfg(all(feature = "connections", not(feature = "sealed")))]
+#[cfg(not(feature = "sealed"))]
 mod in_settings;
 mod made;
 mod repositories;

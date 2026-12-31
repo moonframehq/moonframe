@@ -170,6 +170,28 @@ fn one_allowed_sees_and_hears_it_until_it_is_not() {
     assert!(drawn(&ws, "spy").contains(SECRET));
 }
 
+/// What was made for a package goes with the last that may read no more, and
+/// one made again is not taken for the one before it.
+#[test]
+fn a_snapshot_nobody_sees_is_let_go() {
+    let (dir, mut ws) = open(&[]);
+    assert_eq!(ws.snapshots_held(), 1);
+    let package = dir.path().join("package");
+    for _ in 0..2 {
+        let roots = (ws.roots().clone()).granting(&package, grants(&["desk.read"]));
+        ws.set_roots(roots);
+        assert_eq!(ws.snapshots_held(), 0);
+        assert!(drawn(&ws, "spy").contains(SECRET));
+        let roots = ws.roots().clone().granting(&package, Grants::default());
+        ws.set_roots(roots);
+        assert_eq!(ws.snapshots_held(), 1);
+        assert_eq!(drawn(&ws, "spy").lines().next(), Some("nil true"));
+    }
+    // Still followed: what is not kept from it reaches it.
+    ws.set_host("other", Data::Integer(1));
+    assert_eq!(ws.snapshots_held(), 1);
+}
+
 #[test]
 fn it_sends_only_what_it_was_allowed() {
     let (_dir, mut ws) = open(&["desk.read"]);
