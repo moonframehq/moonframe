@@ -599,6 +599,12 @@ impl Workspace {
         self.set_roots_using(roots, |_| None);
     }
 
+    /// Whether this workspace is a static private preview (`InertView`): no
+    /// scripts, providers, or repeating animations run in it.
+    pub fn is_inert(&self) -> bool {
+        self.inert
+    }
+
     fn set_roots_using(
         &mut self,
         roots: Roots,

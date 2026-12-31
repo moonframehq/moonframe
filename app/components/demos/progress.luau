@@ -1,5 +1,5 @@
--- Indexing a workspace: − and + move the progress, Busy shows the striped
--- bar for unknown size, and the tone follows the segmented control.
+-- Indexing a workspace: − and + move the progress, Busy shows the smooth
+-- sweeping bar for unknown size, and the tone follows the segmented control.
 local progress = use "progress"
 local stepper = use "stepper"
 local segmented = use "segmented"

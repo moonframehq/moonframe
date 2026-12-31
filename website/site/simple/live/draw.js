@@ -106,6 +106,7 @@ function patch(old, node, parent, icons, send) {
   if (node.dashed) names.push("mf-dashed");
   if (node.type === "row" && node.c.filter(child => child.width >= 200).length > 1) names.push("mf-wide");
   if (node.spin) names.push("mf-spin");
+  if (node.type === "progress" && (node.busy || node.value === undefined)) names.push("is-busy");
   if (node.variant) names.push("is-" + node.variant);
   el.className = names.join(" ");
   const css = [...layout(node, parent), ...look(node.style ?? {})].map(pair => pair.join(":")).join(";");
@@ -126,7 +127,16 @@ function patch(old, node, parent, icons, send) {
   else if (node.type === "button") el.textContent = node.label;
   else if (node.type === "icon") { if (el.dataset.icon !== node.name) { el.dataset.icon = node.name; el.innerHTML = icons[node.name] ?? ""; } }
   else if (node.type === "input") { set("aria-label", node.placeholder); if (el.value !== node.value) el.value = node.value; }
-  else {
+  else if (node.type === "progress") {
+    const busy = node.busy || node.value === undefined;
+    const fill = el.firstElementChild ?? el.appendChild(document.createElement("div"));
+    fill.className = "mf-progress-fill";
+    set("role", "progressbar");
+    set("aria-valuemin", 0);
+    set("aria-valuemax", 1);
+    set("aria-valuenow", busy ? undefined : Math.max(0, Math.min(1, node.value)));
+    fill.style.width = busy ? "" : `${Math.max(0, Math.min(1, node.value)) * 100}%`;
+  } else {
     node.c.forEach((child, index) => {
       const before = el.childNodes[index];
       const drawn = patch(before, child, node.type, icons, send);
