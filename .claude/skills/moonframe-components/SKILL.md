@@ -499,6 +499,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-connect`](#chat-connect) | Data | `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
+| [`chat-decided`](#chat-decided) | Data | `agent-chat` draws it once `app.chat.deciding` is over; use it in a composer of your own that holds prompts back so. |
 | [`chat-drops`](#chat-drops) | Data | Inside `agent-chat` only, or a composer of your own whose field takes dropped files (`ui.input`'s `drop`). |
 | [`chat-earlier`](#chat-earlier) | Data | Inside `agent-chat` only, or a transcript of your own look in an instance of its own. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
@@ -2392,6 +2393,7 @@ activity_timeline {
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
+| `deciding` | with no `agent`, a first prompt waits until this is over: `app.chat.deciding` |
 | `empty` | an element in place of the empty chat's title and suggestions, such as a welcome |
 | `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
 | `id` | the instance's id (one per chat drawn) |
@@ -2793,6 +2795,18 @@ chat_copy { key = row.key, text = row.text, mine = true, copied = state.copied =
 if msg.copied then
 	state.copied = if msg.on then msg.copied elseif state.copied == msg.copied then nil else state.copied
 end
+```
+
+#### `chat-decided`
+
+**Chat Decided.** Sends its parent `decided` as it is first drawn, so a prompt that waited for the agent to be known goes out; draws nothing.
+
+**When:** `agent-chat` draws it once `app.chat.deciding` is over; use it in a composer of your own that holds prompts back so.
+
+```lua
+local chat_decided = use "chat-decided"
+
+chat_decided {  }
 ```
 
 #### `chat-drops`

@@ -6419,6 +6419,7 @@ type UseAgentChatProps = {
 	read chat: string?,
 	read agent: string?,
 	read remember_agent: boolean?,
+	read deciding: boolean?,
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,
@@ -6914,6 +6915,7 @@ type UseChatCopyProps = {
 	read to: string?,
 	read [number]: any,
 }
+type UseChatDecidedProps = {}
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
 	read title: string?,
@@ -10284,6 +10286,7 @@ type UseProps = {
 	["chat-connect"]: UseChatConnectProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-copy"]: UseChatCopyProps,
+	["chat-decided"]: UseChatDecidedProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
 	["chat-machine"]: UseChatMachineProps,

@@ -18,6 +18,7 @@ type Props = {
 	chat: string?,
 	agent: string?,
 	remember_agent: boolean?,
+	deciding: boolean?,
 	cwd: string?,
 	context: string?,
 	brief: string?,
@@ -74,6 +75,7 @@ type State = {
 	error: string?,
 	-- A prompt was not sent, as there is no agent yet.
 	unsent: boolean?,
+	undecided: boolean?, -- a prompt was sent before the provider knew the agent: it goes out then
 	connecting: boolean?, -- the user asked for `setup`'s card, with nothing sent
 	-- The answer whose suggestions were sent or put away, with its chat.
 	put_away: string?,
@@ -119,6 +121,7 @@ local chat_shell = use "chat-shell"
 local chat_status = use "chat-status"
 local chat_suggested = use "chat-suggested"
 local chat_waiting = use "chat-waiting"
+local chat_decided = use "chat-decided"
 local chat_warm = use "chat-warm"
 local connect_card = use "connect-card"
 local dropdown = use "dropdown"
@@ -251,6 +254,11 @@ local function setup_of(props: Props, state: State): any
 	return if chat_id(props, state) == nil and host_of(props, state) == nil then props.setup else nil
 end
 
+-- Whether it is still being found which agent a new chat starts.
+local function undecided(props: Props, state: State): boolean
+	return props.deciding == true and new_agent(props, state) == "" and chat_id(props, state) == nil and host_of(props, state) == nil
+end
+
 -- Sends the draft: to the chat, or a new chat first. `typed` is what the
 -- user wrote and sent, which alone may run as a `!` command.
 local function send_prompt(props: Props, state: State, text: string, typed: boolean?): { any }
@@ -264,6 +272,12 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	local prompt = string.gsub(text, "%s+$", "")
 	-- A pasted text still being saved goes with what is sent, so it waits.
 	if state.saving or (prompt == "" and #state.files == 0) then
+		return {}
+	end
+	state.undecided = undecided(props, state) or nil
+	if state.undecided then
+		state.draft = text
+		state.borrowed = not typed or nil
 		return {}
 	end
 	local sends: { any } = {}
@@ -476,7 +490,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil,
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings, state.undecided and ui.text { "Finding your agent…", size = "small", tone = "muted" } or false }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil,
 			voice = props.voice,
 			typed = string.match(state.draft, "%S") ~= nil or #state.files > 0,
 			working = working,
@@ -521,6 +535,7 @@ return component {
 		["id"] = "the instance's id (one per chat drawn)",
 		["chat"] = "the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which",
 		["agent"] = "the agent a new chat starts (default `app.chat.default`); the composer offers the others",
+		["deciding"] = "with no `agent`, a first prompt waits until this is over: `app.chat.deciding`",
 		["remember_agent"] = "remember local picks and successful handoffs in `app.chat.preferred_agent`",
 		["cwd"] = "the folder a new chat starts in (default the provider's)",
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
@@ -592,7 +607,7 @@ end
 	init = function(previous: State?, props: any, restored: boolean)
 		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", pick = 1, seq = 0 }
 		if restored then
-			state.open, state.saving, state.connecting = "", nil, nil
+			state.open, state.saving, state.connecting, state.undecided = "", nil, nil, nil
 			-- The app quit before the chat started: its prompt is a draft again.
 			if state.waiting then
 				state.borrowed = not state.waiting.typed or nil
@@ -642,7 +657,7 @@ end
 			if state.open == "no-complete" then
 				state.open = ""
 			end
-		elseif kind == "send" or kind == "send-draft" then
+		elseif kind == "send" or kind == "send-draft" or (kind == "decided" and state.undecided) then
 			local text = if type(msg) == "table" then msg.value else nil
 			sends = send_prompt(props, state, text or state.draft, not (state.from or state.borrowed))
 		elseif kind == "connect" then
@@ -971,6 +986,7 @@ end
 			drop = { drop = true },
 			body,
 			ui.column { class = "agent-chat-bottom", table.unpack(bottom) },
+			state.undecided and not undecided(props, state) and chat_decided {},
 			ahead and chat_warm { id = chat_warm_id(props, state), agent = new_agent(props, state), start = start_of(props, state), to = props.to },
 		}
 	end,

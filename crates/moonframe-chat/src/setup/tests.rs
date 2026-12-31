@@ -31,6 +31,7 @@ fn tools(script: fn(Agent) -> Option<String>) -> Tools {
         signed_in: |_| false,
         login: |_, _, _, _| Err("no command".to_owned()),
         save_key: |_, _| Ok(()),
+        used: Vec::new,
     }
 }
 

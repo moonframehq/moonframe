@@ -4,6 +4,7 @@
 use {
     super::{App, Chat, Each, Found, Look, files},
     crate::text,
+    serde::Deserialize,
     serde_json::Value,
     std::path::Path,
 };
@@ -27,6 +28,25 @@ pub(super) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
             !is(line, "assistant") || each(false, &text())
         }
     });
+}
+
+/// What a line says of its chat, but for what was said.
+#[derive(Deserialize)]
+struct About {
+    cwd: String,
+    /// What Claude Code was started as.
+    entrypoint: Option<String>,
+    #[serde(rename = "isSidechain", default)]
+    side: bool,
+}
+
+pub(super) fn cwd(one: &Found) -> Option<String> {
+    let about = text::heads::<About>(&one.path)
+        .ok()?
+        .find(|about| !about.side)?;
+    // `claude -p` runs for a script. Apps that talk to it for the user, as
+    // Sheprd does, are `sdk-ts` and the like.
+    (about.entrypoint.as_deref() != Some("sdk-cli")).then_some(about.cwd)
 }
 
 pub(super) fn read(one: &Found) -> Option<Chat> {

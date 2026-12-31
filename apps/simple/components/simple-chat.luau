@@ -815,7 +815,9 @@ return component {
 			context = if blank or props.chat then together(notes) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
-			agent = service and (service.preferred_agent or service.default),
+			-- None while the provider still finds which: the prompt waits for it.
+			agent = service and (service.preferred_agent or (not service.deciding and service.default) or nil),
+			deciding = service ~= nil and service.deciding == true,
 			remember_agent = not remote,
 			modes = modes_of(app),
 			started = props.started,

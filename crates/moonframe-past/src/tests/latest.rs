@@ -42,6 +42,37 @@ fn only_chats_the_user_had_count() {
     assert!(latest(home).is_empty());
     codex("mine", "/notes", r#""cli""#, 4);
     assert_eq!(latest(home), ["codex"]);
+
+    // As many scripts' as are opened do not hide that the agent runs here.
+    let roots = apps::roots(home);
+    let root = roots.iter().find(|root| root.app.id() == "codex").unwrap();
+    let minutes = |at: i64| (chrono::Utc::now().timestamp_millis() - at) / 60_000;
+    assert_eq!(crate::latest::last(root, 4).map(minutes), Some(4));
+    assert_eq!(crate::latest::last(root, 2).map(minutes), Some(2));
+}
+
+#[test]
+fn a_claude_script_does_not_count_and_an_app_that_talks_to_it_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let claude = |name: &str, entry: &str| {
+        let text = format!(
+            r#"{{"type":"summary","summary":"Old"}}
+{{"type":"user","isSidechain":true,"cwd":"/notes","entrypoint":"cli","message":{{"content":"Look"}}}}
+{{"type":"user","cwd":"/notes","entrypoint":"{entry}","message":{{"content":"Fix it"}}}}
+"#
+        );
+        write(
+            home,
+            &format!(".claude/projects/-notes/{name}.jsonl"),
+            &text,
+            1,
+        );
+    };
+    claude("script", "sdk-cli");
+    assert!(latest(home).is_empty());
+    claude("app", "sdk-ts");
+    assert_eq!(latest(home), ["claude"]);
 }
 
 /// `cargo test --release -p moonframe-past latest_cost -- --ignored --nocapture`

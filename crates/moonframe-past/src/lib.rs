@@ -5,7 +5,8 @@
 //!
 //! Publishes `app.past = { apps = { { id, name } }, elsewhere }`: the agents that
 //! have chats here, and how many other computers could be asked for theirs. Finding that out opens none of them, so an app can ask the
-//! user before any title is read. `id` is the agent's name for the `chat`
+//! user before any title is read. [`latest`], which tells a new app the agents
+//! used last, opens some, and keeps no title nor anything said. `id` is the agent's name for the `chat`
 //! provider. It looks as it starts, at each `list`, and when sent `{ look =
 //! true }`, never on a timer.
 //!

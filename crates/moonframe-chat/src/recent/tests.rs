@@ -1,9 +1,12 @@
 use {
+    super::{DefaultAgent, Recent},
     crate::{
         Chat, Chats, lock,
-        tests::{Seen, chats, published},
+        tests::{Seen, host, published},
     },
+    herdr_chat_protocol::Agent,
     moonframe_providers::{Handle, Native as _},
+    serde_json::json,
     std::{
         fs,
         os::unix::fs::PermissionsExt as _,
@@ -13,26 +16,39 @@ use {
     },
 };
 
-/// An app whose chat program lists Claude, Codex and Pi.
-fn app(dir: &Path, agent: &str) -> (Chats, Handle, Seen) {
+type Used = fn() -> Vec<Agent>;
+
+/// For a launch that has no reason to look for the agents used.
+const NOT_ASKED: Used = || panic!("it looked for the agents used");
+
+/// Launches an app whose settings have `agent` and whose chat program lists
+/// `installed`, on a computer where `used` were.
+fn launch(dir: &Path, agent: &str, installed: &[&str], used: Used) -> (Chats, Handle, Seen) {
     let program = dir.join("sheprd-acp");
-    let agents = r#"{"agents":[{"agent":"claude"},{"agent":"codex"},{"agent":"pi"}]}"#;
-    fs::write(&program, format!("#!/bin/sh\necho '{agents}'\n")).unwrap();
+    let listed: Vec<_> = installed
+        .iter()
+        .map(|one| json!({ "agent": one }))
+        .collect();
+    let listed = json!({ "agents": listed });
+    fs::write(&program, format!("#!/bin/sh\necho '{listed}'\n")).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    let program = program.display();
-    chats(
-        dir,
-        &format!(r#"{{ "store": "STORE", "program": "{program}", "agent": "{agent}" }}"#),
-    )
+    let settings = json!({ "store": dir.join("chats.json"), "program": program, "agent": agent });
+    let (host, seen) = host(&settings.to_string(), dir);
+    let mut chats = Chats::default();
+    chats.isolated = true;
+    lock(&chats.state).setup.tools.used = used;
+    chats.start(&host).unwrap();
+    (chats, host, seen)
 }
 
-/// `app.chat.default`, once the agents are known.
-fn default(chats: &mut Chats, host: &Handle, seen: &Seen) -> String {
+/// `app.chat.default`, once the look for agents ended.
+fn default((chats, host, seen): &mut (Chats, Handle, Seen)) -> String {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         chats.tick(host);
         let shared = published(seen);
-        if !shared["agents"].as_array().unwrap().is_empty() {
+        if shared["setup"]["looking"] == false {
+            assert_eq!(shared["deciding"], false);
             return shared["default"].as_str().unwrap().to_owned();
         }
         assert!(Instant::now() < deadline, "{shared:#}");
@@ -40,51 +56,87 @@ fn default(chats: &mut Chats, host: &Handle, seen: &Seen) -> String {
     }
 }
 
-/// Looks again as if at the first launch, `used` being the agents used.
-fn look(chats: &mut Chats, host: &Handle, used: fn() -> Vec<&'static str>) {
-    {
-        let mut state = lock(&chats.state);
-        state.recent.on = true;
-        state.recent.used = used;
-        state.agents.clear();
-    }
-    chats.look_for_agents(host);
-}
+const ALL: &[&str] = &["claude", "codex", "pi"];
 
 #[test]
-fn the_first_chat_starts_with_the_agent_used_last_and_so_do_the_next_launches() {
+fn a_first_run_starts_with_the_agent_used_last_and_so_do_the_next_launches() {
     let dir = tempfile::tempdir().unwrap();
-    // Started with a name, so it reads nothing of this computer's.
-    let (mut first, host, seen) = app(dir.path(), "claude");
-    assert_eq!(default(&mut first, &host, &seen), "claude");
     // The one used last is not installed.
-    look(&mut first, &host, || vec!["gemini", "codex", "claude"]);
-    assert_eq!(default(&mut first, &host, &seen), "codex");
-    // It is kept, whatever is used since.
-    look(&mut first, &host, || vec!["pi"]);
-    assert_eq!(default(&mut first, &host, &seen), "codex");
+    let used: Used = || vec![Agent::Gemini, Agent::Codex, Agent::Claude];
+    let mut first = launch(dir.path(), "recent", ALL, used);
+    // Nothing is to be sent to an agent before it is known which.
+    assert_eq!(published(&first.2)["deciding"], true);
+    assert_eq!(default(&mut first), "codex");
     drop(first);
 
-    let (mut again, host, seen) = app(dir.path(), "recent");
-    assert_eq!(default(&mut again, &host, &seen), "codex");
-    lock(&again.state).agents.retain(|agent| agent != "codex");
-    assert_eq!(lock(&again.state).default_agent("claude"), "claude");
-    drop(again);
-
-    // An agent the user set in the provider's settings comes first.
-    let (mut set, host, seen) = app(dir.path(), "pi");
-    assert_eq!(default(&mut set, &host, &seen), "pi");
+    // It is kept, whatever is used since.
+    let mut again = launch(dir.path(), "recent", ALL, NOT_ASKED);
+    assert_eq!(published(&again.2)["deciding"], false);
+    assert_eq!(published(&again.2)["default"], "codex");
+    assert_eq!(default(&mut again), "codex");
+    lock(&again.0.state).agents.retain(|agent| agent != "codex");
+    assert_eq!(lock(&again.0.state).default_agent(), "claude");
 }
 
 #[test]
-fn an_app_with_chats_or_no_agent_used_keeps_its_own_default() {
+fn an_agent_set_by_name_is_not_looked_for() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut chats, host, seen) = app(dir.path(), "claude");
-    default(&mut chats, &host, &seen);
-    look(&mut chats, &host, Vec::new);
-    assert_eq!(default(&mut chats, &host, &seen), "claude");
+    let mut set = launch(dir.path(), "pi", ALL, NOT_ASKED);
+    assert_eq!(published(&set.2)["deciding"], false);
+    assert_eq!(default(&mut set), "pi");
+}
+
+#[test]
+fn the_agent_the_user_picked_comes_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = json!({ "preferred_agent": "pi" });
+    fs::write(dir.path().join("chats.json"), saved.to_string()).unwrap();
+    let mut app = launch(dir.path(), "recent", ALL, NOT_ASKED);
+    // It is told only once it is known to be installed.
+    assert_eq!(published(&app.2)["deciding"], true);
+    assert_eq!(default(&mut app), "claude");
+    assert_eq!(published(&app.2)["preferred_agent"], "pi");
+}
+
+#[test]
+fn an_app_with_chats_keeps_its_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let chat =
+        json!({ "id": "c1", "owner": "shell", "agent": "claude", "cwd": "/", "ended": true });
+    let saved = json!({ "chats": [chat] });
+    fs::write(dir.path().join("chats.json"), saved.to_string()).unwrap();
+    let mut app = launch(dir.path(), "recent", ALL, NOT_ASKED);
+    assert_eq!(default(&mut app), "claude");
+}
+
+#[test]
+fn the_agents_used_are_looked_for_once_and_matched_as_one_is_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = launch(dir.path(), "recent", &["claude"], || vec![Agent::Codex]);
+    assert_eq!(default(&mut app), "claude");
+    let mut state = lock(&app.0.state);
+    assert!(!state.wants_used());
+    let installed = ["claude".to_owned(), "codex".to_owned()];
+    // Not once there is a chat.
     let chat = Chat::starting("c1".into(), "shell".into(), "claude".into(), "/".into());
-    lock(&chats.state).chats.push(chat);
-    look(&mut chats, &host, || vec!["codex"]);
-    assert_eq!(default(&mut chats, &host, &seen), "claude");
+    state.chats.push(chat);
+    assert!(!state.settle_default(None, &installed));
+    state.chats.clear();
+    assert!(state.settle_default(None, &installed));
+    assert!(matches!(
+        state.default_agent,
+        DefaultAgent::Recent(Recent::Kept(Agent::Codex))
+    ));
+}
+
+#[test]
+fn a_look_that_fails_holds_nothing_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = launch(dir.path(), "recent", ALL, Vec::new);
+    default(&mut app);
+    let mut state = lock(&app.0.state);
+    state.default_agent = DefaultAgent::Recent(Recent::Unknown);
+    // Another look runs, after one that ended.
+    state.setup.look();
+    assert!(state.wants_used() && !state.deciding());
 }

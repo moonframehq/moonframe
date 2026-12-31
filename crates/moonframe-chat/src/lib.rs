@@ -111,7 +111,9 @@
 //! "looking" "failed" "ready"`. `default` is the agent a new
 //! chat starts with: `[settings] agent`, or while that is not installed here
 //! the first that is (see `missing`); `"recent"` is the one the user had a
-//! chat with last as the app first ran (see `recent`). `[settings] keep` is how many
+//! chat with last as the app first ran (see `recent`). `deciding` says that it,
+//! or `preferred_agent`, may still change as the first look for agents ends, so
+//! a prompt had better wait. `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
 //! When all of them are more than one publish holds, those not shown
 //! last share less, the oldest first: a `view` without `rows`, at worst none.
@@ -318,7 +320,8 @@ pub(crate) struct State {
     pub(crate) warm: Option<warm::Warm>,
     pub(crate) pending: HashMap<CommandId, Pending>,
     pub(crate) agents: Vec<String>,
-    pub(crate) recent: recent::Recent,
+    /// What `[settings] agent` asks new chats to start with.
+    default_agent: recent::DefaultAgent,
     preferred_agent: Option<String>,
     /// Local handoffs awaiting acceptance, in the order the user chose them.
     pending_preferences: Vec<(CommandId, herdr_chat_protocol::Agent)>,
@@ -502,7 +505,6 @@ pub struct Chats {
     cwd: PathBuf,
     /// Where the chats' records are saved, and their programs' logs go.
     store: Option<PathBuf>,
-    default_agent: String,
     serial: u64,
     output_cache: Option<output::Cached>,
 }
@@ -565,12 +567,6 @@ impl Native for Chats {
                 place::repository(host.dir()).unwrap_or_else(|| home.clone().unwrap_or_default())
             },
         };
-        self.default_agent = settings
-            .get("agent")
-            .and_then(Value::as_str)
-            .filter(|agent| *agent != recent::RECENT)
-            .unwrap_or("claude")
-            .to_owned();
         match recording::configure(&settings, host.dir(), self.program.as_deref()) {
             Ok(fixture) => self.fixture = fixture,
             Err(error) => self.fixture_error = Some(error),
@@ -584,7 +580,8 @@ impl Native for Chats {
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
         let saved = self.saved();
-        lock(&self.state).recent = recent::Recent::restore(&settings, &saved["recent_agent"]);
+        lock(&self.state).default_agent =
+            recent::DefaultAgent::restore(&settings["agent"], &saved["recent_agent"]);
         lock(&self.state).shown = shown::Shown::restore(&saved["shown"]);
         // Where the chats that are not loaded work, unless nobody can tell.
         let unloaded = if on("history") {
