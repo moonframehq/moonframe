@@ -712,6 +712,7 @@ its own with `region`:
 | `region` | Where it shows |
 | --- | --- |
 | `header` | the menu of the plugins button in the bar, and an icon beside it once pinned |
+| `header-start` | at the left of the bar: [Back and Forward](../../examples/plugins/back-forward), on from the start; another plugin needs `trail.show` |
 | `sidebar` | on the left, 240 wide |
 | `navigation` | all of the left, in place of the activity bar, once picked in Settings |
 | `layout` | nowhere: it says where each open chat goes, once picked ([A layout](#a-layout)) |
@@ -952,6 +953,7 @@ each counted; past that a column shows its strip, or nothing. A chat left out is
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |
+| Cmd-[ and Cmd-] | Back and forward through where you were. Hold a button at the top left for the last ten |
 | Cmd-, | Settings |
 | Shift-Cmd-Y | Saved UIs |
 | Cmd-\ | Only the chat |

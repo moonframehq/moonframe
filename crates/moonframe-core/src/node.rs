@@ -73,6 +73,7 @@ pub enum Node {
     Cells(Cells),
     RevisionTimeline(RevisionTimeline),
     Hatch(Hatch),
+    Progress(Progress),
     /// A street map from a tile provider, with pins and routes.
     Map(Map),
     Terminal(Terminal),
@@ -560,6 +561,24 @@ pub struct Hatch {
     pub look: Look,
     /// Pixels between stripes.
     pub gap: f32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub grow: bool,
+}
+
+/// A horizontal progress bar: filled smoothly to `value` (0 to 1), or a
+/// continuous sweeping bar when `busy` is true or `value` is unset. Styled by
+/// `progress`: `background` is the track, `color` (or `gradient`) the fill,
+/// `radius` the corner rounding, and `transition` the determinate easing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub look: Look,
+    /// Fraction done, 0 to 1; `None` draws an indeterminate sweep.
+    pub value: Option<f32>,
+    /// Indeterminate progress: overrides `value` with a continuous sweep.
+    pub busy: bool,
+    /// Theme role for the fill, under an explicit stylesheet `color`/`gradient`.
+    pub tone: Option<Tone>,
     pub width: Option<f32>,
     pub height: Option<f32>,
     pub grow: bool,

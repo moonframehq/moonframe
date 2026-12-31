@@ -20,7 +20,10 @@ pub(super) fn with_extras<'w, E: StatefulInteractiveElement + Styled>(
     if let Some(text) = &extras.copy {
         let text = text.clone();
         element = element.cursor_pointer().on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+            if super::hold::ends() {
+                return;
+            }
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         });
     }
     if let Some(action) = &extras.context {

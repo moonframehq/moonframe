@@ -197,6 +197,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
 | `right` | the right sidebar | a tab of the panel on the right |
 | `header` | | an icon in the header, or a line of its plugins menu |
+| `header-start` | | at the left of the header, where Back and Forward is; needs `trail.show` |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
@@ -256,6 +257,60 @@ return mod {
   `app/turned-on` never comes, and `app:show` is refused. Another app does by
   hearing `app/show`, `{ mod, region, title, text?, turned_on, by }`, in its
   `main.luau`.
+
+## Going back to a screen
+
+Simple's back and forward buttons go through chats, Home, apps and the places of
+Earlier Chats. A plugin that has screens of its own adds them: say so each time
+the user goes to one, with what you need to show it again.
+
+```lua
+return mod {
+	region = "activity",
+	subscribe = { "app/return" },
+	update = function(state, msg)
+		if msg.topic == "app/return" then
+			-- No data: the first screen, before any stop.
+			state.note = msg.value.data and msg.value.data.note
+		elseif msg.open then
+			state.note = msg.open.id
+			return state, { { to = "app:stop", msg = {
+				title = msg.open.title,
+				icon = "file-text", -- optional: else the plugin's own
+				data = { note = msg.open.id },
+			} } }
+		end
+		return state
+	end,
+	-- …
+}
+```
+
+- `data` is yours: anything a message can hold, up to 4 KB. Keep an id in it,
+  not what the screen shows, which may have changed by the time they come back.
+  If what it names is gone, show your first screen.
+- `app/return` brings the same `data` back, only to the mod that sent it, and only
+  the app can send it. Don't answer it with another stop.
+- Send the stop from the `update` the user's click or key set off. One from a
+  timer, a topic or a provider's answer adds no stop: it changes the title and the
+  data of the one they are on. The same `data` twice is one stop.
+- It counts while the mod fills the window: an app of the activity bar, a chat's
+  own window or a saved UI. From a panel or off screen it is ignored.
+- A screen is what the user would call one: a note, an issue, a folder. Not a
+  menu, a filter being typed or how far they scrolled.
+- A title shows on one line: line breaks become spaces, and what is past 120
+  characters is cut. One with nothing to see is refused.
+- Titles show in the buttons' menu, so the plugin that draws it reads them. No
+  other plugin gets the titles or the `data`.
+- To send stops needs no permission. In an app without such buttons, or with them turned
+  off, it does nothing.
+
+[Back and Forward](../examples/plugins/back-forward) draws the buttons, on from
+the start. To replace it, turn it off and install a mod with `region =
+"header-start"`, in a package with the permission `trail.show`: without it the
+mod is not drawn, as the titles say where the user has been. It gets `props.trail`, `{ back, forward }`, each up to ten of
+`{ n, title, icon, of? }`, the nearest first, and sends `app:go` with
+`{ by = -1 }`, `{ by = 1 }` or `{ n = <a stop's> }`.
 
 ## Its settings
 
@@ -380,6 +435,7 @@ said in them, unless you allow it as you install it:
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
 | `chats.poke` | Send a message to the agent of a chat you have, which goes to work on it by itself. The agent is told that you did not write it. | `app:poke-chat` |
+| `trail.show` | Read the titles of the chats, folders and screens you go through, and take you back to them. It could send them to a website. | the region `header-start`, `app:go` |
 | `pages.control` | Read, click and type in the web pages it opens, with the sign-ins made in them, and let agents do so. It could send what they show to a website. | `app:page` |
 
 The question lists each with an icon, a short name and these words, whether you

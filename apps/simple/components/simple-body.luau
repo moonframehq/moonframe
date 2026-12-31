@@ -107,6 +107,7 @@ return component {
 				opens = state.start,
 				width = width,
 				words = state.words,
+				ideas = state.ideas_open,
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
 			}
