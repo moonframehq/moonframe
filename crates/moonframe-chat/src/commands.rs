@@ -33,6 +33,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "send_now",
     "stop_activity",
     "agent",
+    "prefer_agent",
     "auto_accept",
     "auto",
     "resume",

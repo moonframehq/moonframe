@@ -564,6 +564,72 @@ fn a_chat_opened_asks_for_all_of_it_even_in_a_view_already_there() {
 }
 
 #[test]
+fn the_next_simple_chat_warms_and_starts_the_agent_picked_in_the_last_one() {
+    let (_user, mut ws) = simple(&[]);
+    let Data::Map(mut known) = service(&[]) else {
+        panic!("a map");
+    };
+    let pi = Data::from("pi");
+    known.insert(
+        "agents".into(),
+        Data::List(vec!["claude".into(), pi.clone()]),
+    );
+    ws.set_host("chat", Data::Map(known.clone()));
+    ws.take_outbox();
+    ws.send(TALK, TALK, Data::map([("pick_agent", pi.clone())]));
+    assert!(
+        ws.take_outbox()
+            .iter()
+            .any(|(to, _, msg)| { to == "chat" && msg.get("prefer_agent") == Some(&pi) })
+    );
+    known.insert("preferred_agent".into(), pi.clone());
+    ws.set_host("chat", Data::Map(known));
+    assert_eq!(start(&mut ws).get("start"), Some(&pi));
+    started(&mut ws, "c1", "/mods/window-7");
+    ws.take_outbox();
+
+    ws.send(SHELL, SHELL, "new".into());
+    let next = "shell/agent-chat#talk-2";
+    assert!(ws.take_outbox().iter().any(|(to, from, msg)| {
+        to == "chat" && from.starts_with(next) && msg.get("warm") == Some(&pi)
+    }));
+    let send = Data::map([("msg", "send".into()), ("value", "another idea".into())]);
+    ws.send(next, next, send);
+    assert!(
+        ws.take_outbox().iter().any(|(to, from, msg)| {
+            to == "chat" && from == next && msg.get("start") == Some(&pi)
+        })
+    );
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn only_a_successful_handoff_changes_the_preferred_agent() {
+    let (_user, mut ws) = simple(&[]);
+    start(&mut ws);
+    started(&mut ws, "c1", "/mods/window-7");
+    for ok in [false, true] {
+        ws.send(TALK, TALK, Data::map([("switch_agent", "pi".into())]));
+        let (_, _, switch) = ws
+            .take_outbox()
+            .into_iter()
+            .find(|(_, _, msg)| msg.get("agent") == Some(&"pi".into()))
+            .unwrap();
+        let reply = switch.get("id").unwrap().clone();
+        ws.send(
+            "provider:chat",
+            TALK,
+            Data::map([("reply", reply), ("ok", ok.into())]),
+        );
+        let saved = ws
+            .take_outbox()
+            .iter()
+            .any(|(to, _, msg)| to == "chat" && msg.get("prefer_agent") == Some(&"pi".into()));
+        assert_eq!(saved, ok);
+    }
+}
+
+#[test]
 fn an_empty_chat_has_started_ahead_just_what_its_first_prompt_asks_for() {
     let (_user, mut ws) = simple(&[]);
     let warmed = |ws: &mut Workspace| -> Vec<Data> {

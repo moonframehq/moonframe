@@ -1,6 +1,43 @@
 -- How `agent-chat` reads a picker's choice and keeps it for a new chat:
 -- `chat_picks {}` gives the functions.
 
+-- The agents with an icon of their own, `agent-<name>`.
+local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "kimi", "muse", "opencode", "pi", "qwen" }
+
+local function agent_icon(agent: string?): any
+	local name = string.lower(agent or "")
+	return if table.find(AGENTS, name) then `agent-{name}` else "bot"
+end
+
+-- The picker offers installed agents before the first prompt and the
+-- running chat's handoffs after it starts.
+local function agents(agent: string, choices: { string }?, offers: any, view: any): ({ any }, string, string?, string)
+	local options: { any } = {}
+	if choices then
+		for _, name in choices do
+			local offer = offers[name]
+			table.insert(options, { id = name, label = if offer then offer.name else name, icon = agent_icon(name) })
+		end
+		local offered = offers[agent]
+		return options, agent, offered and offered.name, "pick_agent"
+	end
+	if not view or #(view.agents or {}) <= 1 then
+		return options, agent, nil, "pick_agent"
+	end
+	local working = view.status == "working"
+	if working then
+		table.insert(options, { heading = "Once this turn ends" })
+	end
+	local label: string? = nil
+	for _, choice in view.agents do
+		table.insert(options, { id = choice.id, label = choice.name, icon = agent_icon(choice.id), disabled = working })
+		if choice.current then
+			agent, label = choice.id, choice.name
+		end
+	end
+	return options, agent, label, "switch_agent"
+end
+
 -- A picker's choice, `{ ["pick:<send>:<setting id>"] = choice }`: how it is
 -- sent ("mode" or "setting"), the setting's id and the choice.
 local function picked(msg: { [any]: any }): (string?, string?, any)
@@ -51,6 +88,8 @@ local function start(picks: any, mode: any): any
 end
 
 local all = {
+	agent_icon = agent_icon,
+	agents = agents,
 	start = start,
 	picked = picked,
 	pick = pick,
