@@ -34,14 +34,20 @@ certificate=$MACOS_CERTIFICATE_P12_BASE64
 passphrase=$MACOS_CERTIFICATE_PASSWORD
 unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
 
-# Before the keychain: it should not sit unlocked through a compile.
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+# A wrong passphrase shows now too. This only reads the certificate: no
+# keychain holds it while anything is built.
+(umask 077 && printf '%s' "$certificate" | base64 -D > "$tmp/certificate.p12")
+printf '%s\n' "$passphrase" |
+    /usr/bin/openssl pkcs12 -in "$tmp/certificate.p12" -passin stdin -noout
+rm "$tmp/certificate.p12"
+
 export MOONFRAME_SIGNED_BUILD=1
 cargo build --release --locked -p moonframe-app
 
-umask 077
-tmp=$(mktemp -d)
 keychain=$tmp/signing.keychain-db
-# The keychain search list is one for all of the user's programs, saved here
+# The keychain search list is one for all of the user's programs, saved below
 # and put back on exit: one signing run at a time, from any checkout. Held
 # until this script exits.
 exec 9>"$HOME/Library/Caches/moonframe-signed-app.lock"
@@ -49,10 +55,6 @@ if ! /usr/bin/lockf -s -t 0 9; then
     echo "waiting for another signed-app to finish" >&2
     /usr/bin/lockf 9
 fi
-original_keychains=()
-while IFS= read -r line; do
-    [[ $line =~ \"(.*)\" ]] && original_keychains+=("${BASH_REMATCH[1]}")
-done < <(security list-keychains -d user)
 listed=false
 # Beside target/signed, to be moved there whole.
 staging=target/signed.new
@@ -66,12 +68,30 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The certificate, before the app is put together: a wrong passphrase shows now.
+# As the release does, the app is found through a user folder of its own.
+folder=$(python3 -B scripts/profiles.py find "$profile")
+target/release/moonframe --user "$tmp/user" app link "$folder" --yes >/dev/null
+rm -rf -- "$staging"
+built=$(MOONFRAME_BINARY=target/release/moonframe MOONFRAME_USER=$tmp/user \
+    scripts/bundle-app.sh "$staging" "$profile" 9>&- | tail -1)
+# The program too goes by the app's name, not `moonframe`: it is what macOS
+# shows for the process, and in a Terminal.
+title=$(basename "$built" .app)
+mv "$built/Contents/MacOS/moonframe" "$built/Contents/MacOS/$title"
+plutil -replace CFBundleExecutable -string "$title" "$built/Contents/Info.plist"
+
+# Only now, with all that runs other people's code done: from here to the end
+# any program of yours could sign with this keychain.
+umask 077
 printf '%s' "$certificate" | base64 -D > "$tmp/certificate.p12"
 unset certificate
 password=$(/usr/bin/openssl rand -hex 32)
 security create-keychain -p "$password" "$keychain"
 # codesign looks identities up in the user search list.
+original_keychains=()
+while IFS= read -r line; do
+    [[ $line =~ \"(.*)\" ]] && original_keychains+=("${BASH_REMATCH[1]}")
+done < <(security list-keychains -d user)
 listed=true
 security list-keychains -d user -s "$keychain" "${original_keychains[@]}"
 security set-keychain-settings -lut 3600 "$keychain"
@@ -98,19 +118,8 @@ identity=$(security find-identity -v -p codesigning "$keychain" |
     awk '/"Developer ID Application: / && !found { print $2; found = 1 }')
 [[ -n $identity ]] || { echo "no Developer ID Application identity in that certificate" >&2; exit 1; }
 
-# As the release does, the app is found through a user folder of its own.
-folder=$(python3 -B scripts/profiles.py find "$profile")
-target/release/moonframe --user "$tmp/user" app link "$folder" --yes >/dev/null
-# The umask is for the secrets, not for the app's files.
+# The umask was for the secrets, not for the app's files.
 umask 022
-rm -rf -- "$staging"
-built=$(MOONFRAME_BINARY=target/release/moonframe MOONFRAME_USER=$tmp/user \
-    scripts/bundle-app.sh "$staging" "$profile" | tail -1)
-# The program too goes by the app's name, not `moonframe`: it is what macOS
-# shows for the process, and in a Terminal.
-title=$(basename "$built" .app)
-mv "$built/Contents/MacOS/moonframe" "$built/Contents/MacOS/$title"
-plutil -replace CFBundleExecutable -string "$title" "$built/Contents/Info.plist"
 scripts/sign-app.sh "$built" "$identity" >/dev/null
 
 app=target/signed/$title.app
