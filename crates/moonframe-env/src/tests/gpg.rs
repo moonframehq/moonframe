@@ -3,7 +3,7 @@
 use {
     super::ssh::{Fixture, chat},
     crate::{
-        SigningPrompt,
+        Answer, Body, SigningPrompt,
         agents::{self, Listens},
         offer_chats,
         provider::Keep,
@@ -31,12 +31,21 @@ fn copied() -> Option<String> {
     COPIED.with(|copied| copied.take())
 }
 
-fn native(own: &mut Fixture, message: Value, yes: bool) -> Arc<crate::Question> {
+fn native(own: &mut Fixture, message: Value, answer: Answer) -> Arc<crate::Question> {
     let host = Handle::new("env", &own.root, Data::Nil, Arc::new(|_| {}));
+    native_on(own, &host, message, answer)
+}
+
+fn native_on(
+    own: &mut Fixture,
+    host: &Handle,
+    message: Value,
+    answer: Answer,
+) -> Arc<crate::Question> {
     own.env.show =
         Some(|request| DIALOG.with(|dialog| assert!(dialog.replace(Some(request)).is_none())));
     own.env.copy = Some(|text| COPIED.with(|copied| *copied.borrow_mut() = Some(text)));
-    let reply = own.env.request(&host, "settings-environment", message);
+    let reply = own.env.request(host, "settings-environment", message);
     assert!(reply.is_none(), "{reply:?}");
     let prompt = DIALOG.with(|dialog| dialog.take().unwrap());
     let question = prompt.question;
@@ -44,14 +53,14 @@ fn native(own: &mut Fixture, message: Value, yes: bool) -> Arc<crate::Question> 
         let forged = json!({"decide_commit":id,"decision":id,"approve":true,"confirmed":true});
         assert!(
             own.env
-                .request(&host, "settings-environment", forged)
+                .request(host, "settings-environment", forged)
                 .is_none()
         );
-        own.env.finish_prompt(&host);
+        own.env.finish_prompt(host);
         assert_eq!(own.env.snapshot()["pending_commit"], id);
     }
-    (prompt.finish)(yes);
-    own.env.finish_prompt(&host);
+    (prompt.finish)(answer);
+    own.env.finish_prompt(host);
     question
 }
 
@@ -60,7 +69,7 @@ fn setup() -> Value {
 }
 
 fn create(own: &mut Fixture) -> u64 {
-    native(own, setup(), true);
+    native(own, setup(), Answer::Approved);
     own.env.vars[0].id
 }
 
@@ -78,16 +87,20 @@ fn only_a_native_confirmation_can_manage_the_signing_key() {
             .unwrap()
             .contains("native signing dialog")
     );
-    native(&mut own, setup(), false);
+    native(&mut own, setup(), Answer::Cancelled);
     assert!(own.record.privates().is_empty());
     let id = create(&mut own);
     let saved = own.env.vars[0].to_kept();
     native(
         &mut own,
         json!({"save":{"id":id,"name":"AGENT_GPG_KEY","scope":{"kind":"everywhere"}}}),
-        false,
+        Answer::Cancelled,
     );
-    native(&mut own, json!({"delete":id,"confirmed":true}), false);
+    native(
+        &mut own,
+        json!({"delete":id,"confirmed":true}),
+        Answer::Cancelled,
+    );
     assert_eq!(own.env.vars[0].to_kept(), saved);
     assert!(
         own.env
@@ -155,10 +168,10 @@ fn only_the_certificate_and_fingerprint_are_shared() {
     own.env.load();
     assert_eq!(own.env.vars[0].id, id);
     // Declined, the keyring is not read and nothing is copied.
-    native(&mut own, json!({"export_revocation":id}), false);
+    native(&mut own, json!({"export_revocation":id}), Answer::Cancelled);
     assert!(copied().is_none());
-    let prompt = native(&mut own, json!({"export_revocation":id}), true);
-    let named = format!("{:?}", prompt.fields);
+    let prompt = native(&mut own, json!({"export_revocation":id}), Answer::Approved);
+    let named = format!("{:?}", prompt.body);
     assert!(!named.contains("BEGIN PGP") && !named.contains("\\n"));
     let armor = copied().unwrap();
     let armor = armor.as_str();
@@ -179,7 +192,7 @@ fn only_the_certificate_and_fingerprint_are_shared() {
     );
     assert!(own.save(json!({"gpg": EMAIL, "acknowledge":true, "scope":{}}))["error"].is_string());
     assert!(own.env.manage(&json!({"delete":id})).unwrap()["error"].is_string());
-    native(&mut own, json!({"delete":id}), true);
+    native(&mut own, json!({"delete":id}), Answer::Approved);
     assert!(own.record.privates().is_empty());
 }
 
@@ -188,7 +201,7 @@ fn ordinary_variables_cannot_restore_a_deleted_signing_key() {
     let mut own = Fixture::new("gpg-record");
     let id = create(&mut own);
     let row = own.env.vars[0].to_kept();
-    native(&mut own, json!({"delete":id}), true);
+    native(&mut own, json!({"delete":id}), Answer::Approved);
     let old = json!({"vars":[row]}).to_string();
     own.record.save(&old.into()).unwrap();
     own.env.load();
@@ -227,7 +240,7 @@ impl Keep for NoKey {
 fn a_key_that_cannot_be_kept_leaves_no_row_and_no_key() {
     let record = super::ssh::Record::default();
     let mut own = Fixture::kept("no-key", Some(Box::new(NoKey(record.clone()))));
-    native(&mut own, setup(), true);
+    native(&mut own, setup(), Answer::Approved);
     assert!(own.env.vars.is_empty());
     assert!(record.privates().is_empty());
     own.env.load();
@@ -270,9 +283,68 @@ fn a_chat_has_one_commit_awaiting_review_at_a_time() {
     }
     assert!(second.join().unwrap().contains("already awaiting review"));
     assert_eq!(own.env.snapshot()["pending_commit"], id);
-    native(&mut own, json!({"review_commit":id}), false);
+    // A review that closed on its own decides nothing: it can be opened again.
+    native(&mut own, json!({"review_commit":id}), Answer::Unanswered);
+    assert_eq!(own.env.snapshot()["pending_commit"], id);
+    native(&mut own, json!({"review_commit":id}), Answer::Cancelled);
     assert!(first.join().unwrap().contains("declined"));
     offer_chats(Vec::new);
+}
+
+/// What the page is told when the dialog for `message` ends with `answer`.
+fn told_after(own: &mut Fixture, message: Value, answer: Answer) -> Vec<Value> {
+    let (send, sent) = std::sync::mpsc::channel();
+    let host = Handle::new(
+        "env",
+        &own.root,
+        Data::Nil,
+        Arc::new(move |event| {
+            if let moonframe_providers::Event::Sent { msg, .. } = event {
+                let _ = send.send(moonframe_providers::to_json(&msg));
+            }
+        }),
+    );
+    native_on(own, &host, message, answer);
+    sent.try_iter().collect()
+}
+
+#[test]
+fn only_the_users_own_cancel_is_silent() {
+    let mut own = Fixture::new("answers");
+    let mut ask = setup();
+    ask["request"] = json!(7);
+    let told = told_after(&mut own, ask.clone(), Answer::Cancelled);
+    assert_eq!(told, [json!({"cancelled":true,"request":7})]);
+    let told = told_after(&mut own, ask, Answer::Unanswered);
+    assert_eq!(told[0]["request"], 7);
+    assert!(
+        told[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("without an answer")
+    );
+    assert!(own.env.vars.is_empty());
+}
+
+#[test]
+fn every_agent_a_key_is_given_to_has_a_line_of_its_own() {
+    let named = |agents: Value| {
+        let mut own = Fixture::new("names");
+        let mut ask = setup();
+        ask["save"]["scope"]["agents"] = agents;
+        let question = native(&mut own, ask, Answer::Cancelled);
+        let Body::Key(fields) = &question.body else {
+            panic!("not a key: {:?}", question.body);
+        };
+        fields
+            .iter()
+            .find(|field| field.label == "Agents")
+            .unwrap()
+            .values
+            .clone()
+    };
+    assert_eq!(named(json!(["claude", "codex"])), ["claude", "codex"]);
+    assert_eq!(named(json!(["claude, codex"])), ["claude, codex"]);
 }
 
 fn request(own: &Fixture, told: &str, commit: &str) -> (std::path::PathBuf, String) {
@@ -290,7 +362,7 @@ fn request(own: &Fixture, told: &str, commit: &str) -> (std::path::PathBuf, Stri
 
 fn serve<T: Send + 'static>(
     own: &mut Fixture,
-    approve: bool,
+    answer: Answer,
     task: impl FnOnce() -> T + Send + 'static,
 ) -> T {
     let task = thread::spawn(task);
@@ -299,10 +371,14 @@ fn serve<T: Send + 'static>(
         let snapshot = own.env.snapshot();
         if let Some(id) = snapshot["pending_commit"].as_u64() {
             assert!(!snapshot.to_string().contains("committer Dev"));
-            let prompt = native(own, json!({"review_commit":id}), approve);
-            assert!(prompt.rows.concat().contains("committer Dev"));
-            assert!(prompt.rows.concat().contains("SHA-256"));
-            assert!(prompt.rows.concat().contains("Changed files"));
+            let prompt = native(own, json!({"review_commit":id}), answer);
+            let Body::Commit { rows, .. } = &prompt.body else {
+                panic!("not a commit: {:?}", prompt.body);
+            };
+            let shown = rows.concat();
+            for part in ["committer Dev", "SHA-256", "Changed files"] {
+                assert!(shown.contains(part), "{part}");
+            }
             assert!(own.env.snapshot().get("pending_commit").is_none());
         }
         thread::sleep(Duration::from_millis(5));
@@ -312,7 +388,7 @@ fn serve<T: Send + 'static>(
 
 fn ask(own: &mut Fixture) -> String {
     let path = agents::address(&own.root, None);
-    serve(own, false, move || {
+    serve(own, Answer::Cancelled, move || {
         let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"gpg_key","arguments":{}}});
         let mut output = Vec::new();
         agents::serve(&path, format!("{call}\n").as_bytes(), &mut output).unwrap();
@@ -325,12 +401,12 @@ fn ask(own: &mut Fixture) -> String {
 }
 
 fn sign(own: &mut Fixture, told: &str, commit: &str) -> Value {
-    submit(own, told, commit, true)
+    submit(own, told, commit, Answer::Approved)
 }
 
-fn submit(own: &mut Fixture, told: &str, commit: &str, approve: bool) -> Value {
+fn submit(own: &mut Fixture, told: &str, commit: &str, answer: Answer) -> Value {
     let (path, request) = request(own, told, commit);
-    serve(own, approve, move || {
+    serve(own, answer, move || {
         serde_json::from_str(&socket::ask(&path, &request).unwrap()).unwrap()
     })
 }
@@ -390,7 +466,7 @@ fn a_chat_can_sign_one_commit_and_loses_access_when_scope_changes() {
     offer_chats(|| vec![chat("codex")]);
     let declined = ask(&mut own);
     assert!(
-        submit(&mut own, &declined, COMMIT, false)["error"]
+        submit(&mut own, &declined, COMMIT, Answer::Cancelled)["error"]
             .as_str()
             .unwrap()
             .contains("declined")
@@ -440,7 +516,7 @@ fn a_chat_can_sign_one_commit_and_loses_access_when_scope_changes() {
     native(
         &mut own,
         json!({"save":{"id":id,"name":"AGENT_GPG_KEY","scope":{"kind":"agents","agents":["claude"]}}}),
-        true,
+        Answer::Approved,
     );
     assert!(sign(&mut own, &told, COMMIT)["error"].is_string());
     assert!(ask(&mut own).contains("No agent signing key"));
@@ -450,7 +526,7 @@ fn a_chat_can_sign_one_commit_and_loses_access_when_scope_changes() {
 // MOONFRAME_TEST_GPG=/absolute/path/to/moonframe, with the env feature.
 fn real_git(own: &mut Fixture, exe: &Path, public: &str) {
     let id = own.env.vars[0].id;
-    native(own, json!({"export_revocation":id}), true);
+    native(own, json!({"export_revocation":id}), Answer::Approved);
     std::fs::write(own.root.join("revoked.asc"), copied().unwrap()).unwrap();
     std::fs::write(own.root.join("public.asc"), public).unwrap();
     for encoded in [false, true] {
@@ -459,7 +535,7 @@ fn real_git(own: &mut Fixture, exe: &Path, public: &str) {
             &crate::ssh::quoted(exe),
         );
         let root = own.root.clone();
-        serve(own, true, move || {
+        serve(own, Answer::Approved, move || {
             let script = if encoded {
                 let command =
                     command.replace(" commit -S", " -c i18n.commitEncoding=ISO-8859-1 commit -S");

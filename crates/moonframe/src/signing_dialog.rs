@@ -23,7 +23,7 @@ use {
         prelude::FluentBuilder as _,
         *,
     },
-    moonframe_env::{Question, SigningPrompt},
+    moonframe_env::{Answer, Body, Field, Question, SigningPrompt},
     std::{
         ops::Range,
         sync::{Arc, OnceLock},
@@ -46,6 +46,11 @@ struct CopyRequest {
 
 /// How long the dialog shows before its approving button answers.
 const ARMS: Duration = Duration::from_millis(600);
+/// What the dialog answers its window with: the place of a button, or that it
+/// closed on its own.
+const CANCEL: usize = 0;
+const APPROVE: usize = 1;
+const EXPIRED: usize = 2;
 /// How long what was copied stays on the clipboard.
 const CLEARS: Duration = Duration::from_secs(60);
 
@@ -137,10 +142,10 @@ fn install_copies(cx: &mut App) {
 
 pub(crate) fn show(prompt: SigningPrompt) {
     let Some(sender) = PROMPTS.get() else {
-        return (prompt.finish)(false);
+        return (prompt.finish)(Answer::Unanswered);
     };
     if let Err(error) = sender.unbounded_send(prompt) {
-        (error.into_inner().finish)(false);
+        (error.into_inner().finish)(Answer::Unanswered);
     }
 }
 
@@ -165,11 +170,15 @@ pub(crate) fn install(cx: &mut App) {
                 .ok()
                 .flatten()
             });
-            let approved = match result {
-                Some(answer) => answer.await == Ok(1) && Instant::now() < deadline,
-                None => false,
-            };
-            finish(approved);
+            finish(match result {
+                Some(answer) => match answer.await {
+                    Ok(APPROVE) if Instant::now() < deadline => Answer::Approved,
+                    Ok(CANCEL) => Answer::Cancelled,
+                    _ => Answer::Unanswered,
+                },
+                // No window to ask in, or it is asking something else.
+                None => Answer::Unanswered,
+            });
         }
     })
     .detach();
@@ -201,11 +210,18 @@ fn put(
     Some(answer)
 }
 
+const MONO: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else {
+    "DejaVu Sans Mono"
+};
+
 struct Dialog {
     question: Arc<Question>,
     focus: FocusHandle,
-    scroll: UniformListScrollHandle,
-    /// The same for the fields of a question about a key.
+    /// Where a commit's rows are scrolled to.
+    rows: UniformListScrollHandle,
+    /// Where a key's fields are.
     fields: ScrollHandle,
     more: bool,
     armed: bool,
@@ -226,7 +242,7 @@ impl Dialog {
         Self {
             question,
             focus: cx.focus_handle(),
-            scroll: UniformListScrollHandle::new(),
+            rows: UniformListScrollHandle::new(),
             fields: ScrollHandle::new(),
             more: false,
             armed: false,
@@ -238,95 +254,67 @@ impl Dialog {
                 cx.background_executor()
                     .timer(deadline.saturating_duration_since(Instant::now()))
                     .await;
-                let _ = this.update(cx, |_, cx| cx.emit(PromptResponse(0)));
+                let _ = this.update(cx, |_, cx| cx.emit(PromptResponse(EXPIRED)));
             }),
         }
+    }
+
+    /// Whether all of what is approved could be seen: it shows, to its end.
+    fn read(&self) -> bool {
+        let (shown, ended) = match &self.question.body {
+            Body::Commit { .. } => (
+                self.rows.0.borrow().base_handle.bounds(),
+                self.rows.is_scrolled_to_end() != Some(false),
+            ),
+            Body::Key(_) => (
+                self.fields.bounds(),
+                self.fields.offset().y <= px(1.) - self.fields.max_offset().y,
+            ),
+        };
+        ended && shown.size.height >= px(20.)
     }
 
     fn confirm(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         if !self.armed {
             return;
         }
-        // Nothing is approved before all of it could be seen.
-        let (shown, unread) = if self.question.rows.is_empty() {
-            let end = self.fields.max_offset().y;
-            (&self.fields, self.fields.offset().y > px(1.) - end)
-        } else {
-            let list = self.scroll.0.borrow().base_handle.clone();
-            let unread = self.scroll.is_scrolled_to_end() == Some(false);
-            (&list.clone(), unread)
-        };
-        if shown.bounds().size.height < px(20.) || unread {
+        if !self.read() {
             self.more = true;
             cx.notify();
             return;
         }
-        cx.emit(PromptResponse(1));
+        cx.emit(PromptResponse(APPROVE));
     }
-}
 
-impl Render for Dialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A commit's `count` rows, of which only those in view are drawn.
+    fn commit(&self, count: usize, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let scroll = self.scroll.0.borrow().base_handle.clone();
-        let size = window.viewport_size();
-        let fits = size.width >= px(460.) && size.height >= px(360.);
+        let scroll = self.rows.0.borrow().base_handle.clone();
         let list = uniform_list(
             "signing-rows",
-            self.question.rows.len(),
+            count,
             cx.processor(|this, range: Range<usize>, _, _| {
-                range
-                    .map(|index| {
+                let Body::Commit { rows, .. } = &this.question.body else {
+                    return Vec::new();
+                };
+                rows[range]
+                    .iter()
+                    .map(|row| {
                         div()
                             .w(px(640.))
                             .h(px(20.))
                             .px_2()
                             .whitespace_nowrap()
-                            .child(this.question.rows[index].clone())
+                            .child(row.clone())
                     })
                     .collect()
             }),
         )
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-        .track_scroll(&self.scroll)
+        .track_scroll(&self.rows)
         .pb(px(16.))
         .size_full();
-        let review = !self.question.rows.is_empty();
-        let rows = div()
-            .id("signing-fields")
-            .max_h_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.fields)
-            .border_1()
-            .border_color(theme.border)
-            .rounded_lg()
-            .children(
-                self.question
-                    .fields
-                    .iter()
-                    .enumerate()
-                    .map(|(at, (label, value))| {
-                        div()
-                            .px_3()
-                            .py_2()
-                            .when(at > 0, |row| row.border_t_1().border_color(theme.border))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(*label),
-                            )
-                            .child(div().text_sm().child(value.clone()))
-                    }),
-            );
-        let fields = div()
-            .relative()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(rows)
-            .child(Scrollbar::vertical(&self.fields));
-        let body = div()
+        div()
             .relative()
             .flex_1()
             .min_h_0()
@@ -334,29 +322,103 @@ impl Render for Dialog {
             .border_color(theme.border)
             .bg(theme.muted.opacity(0.5))
             .rounded_md()
-            .font_family(if cfg!(target_os = "macos") {
-                "Menlo"
-            } else {
-                "DejaVu Sans Mono"
-            })
+            .font_family(MONO)
             .text_size(px(13.))
             .line_height(px(20.))
             .child(list)
             .child(Scrollbar::vertical(&scroll).mode(ScrollbarMode::Always))
-            .child(Scrollbar::horizontal(&scroll).mode(ScrollbarMode::Always));
+            .child(Scrollbar::horizontal(&scroll).mode(ScrollbarMode::Always))
+    }
+
+    /// What a question about a key names, as short as it is.
+    fn key(&self, fields: &[Field], cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let rows = fields.iter().enumerate().map(|(at, field)| {
+            div()
+                .px_3()
+                .py_2()
+                .when(at > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(field.label),
+                )
+                .children(
+                    field
+                        .values
+                        .iter()
+                        .map(|value| div().text_sm().child(value.clone())),
+                )
+        });
+        div()
+            .relative()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("signing-fields")
+                    .max_h_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.fields)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.muted.opacity(0.5))
+                    .rounded_lg()
+                    .children(rows),
+            )
+            .child(Scrollbar::vertical(&self.fields))
+    }
+
+    fn buttons(&self, fits: bool, cx: &Context<Self>) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("cancel-signing")
+                    .debug_selector(|| "cancel-signing".to_owned())
+                    .label("Cancel")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PromptResponse(CANCEL)))),
+            )
+            .when(fits, |bar| {
+                bar.child(
+                    Button::new("confirm-signing")
+                        .debug_selector(|| "confirm-signing".to_owned())
+                        .label(self.question.action)
+                        .primary()
+                        .on_click(cx.listener(Self::confirm)),
+                )
+            })
+    }
+}
+
+impl Render for Dialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = window.viewport_size();
+        let fits = size.width >= px(460.) && size.height >= px(360.);
+        let hint = match (fits, self.more) {
+            (false, _) => Some("Enlarge the window to review this request."),
+            (true, true) => Some("Scroll to the end to confirm."),
+            (true, false) => None,
+        };
+        let theme = cx.theme();
         let card = div()
             .id("agent-signing-dialog")
             .role(Role::AlertDialog)
             .aria_label(self.question.title)
             .w_full()
-            .when(review, |card| card.h_full().max_w(px(740.)))
-            .when(!review, |card| card.max_w(px(480.)))
             .max_h(px(680.).min(size.height - px(40.)))
             .p_5()
             .flex()
             .flex_col()
             .gap_3()
             .rounded_xl()
+            // Else it runs into the dimmed page where that is dark as well.
+            .border_1()
+            .border_color(theme.border)
             .bg(theme.background)
             .shadow_xl()
             .child(
@@ -366,43 +428,17 @@ impl Render for Dialog {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.question.title),
             )
-            .child(div().flex_none().text_sm().child(self.question.note))
-            .map(|card| {
-                if review {
-                    card.child(body)
-                } else {
-                    card.child(fields)
-                }
-            })
-            .when(!fits || self.more, |card| {
-                card.child(div().text_sm().child(if fits {
-                    "Scroll to the end to confirm."
-                } else {
-                    "Enlarge the window to review this request."
-                }))
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("cancel-signing")
-                            .debug_selector(|| "cancel-signing".to_owned())
-                            .label("Cancel")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(PromptResponse(0)))),
-                    )
-                    .when(fits, |bar| {
-                        bar.child(
-                            Button::new("confirm-signing")
-                                .debug_selector(|| "confirm-signing".to_owned())
-                                .label(self.question.action)
-                                .primary()
-                                .on_click(cx.listener(Self::confirm)),
-                        )
-                    }),
-            );
+            .child(div().flex_none().text_sm().child(self.question.note));
+        let card = match &self.question.body {
+            Body::Commit { rows, .. } => card
+                .h_full()
+                .max_w(px(740.))
+                .child(self.commit(rows.len(), cx)),
+            Body::Key(fields) => card.max_w(px(480.)).child(self.key(fields, cx)),
+        };
+        let card = card
+            .children(hint.map(|hint| div().flex_none().text_sm().child(hint)))
+            .child(self.buttons(fits, cx));
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -410,7 +446,7 @@ impl Render for Dialog {
             .cursor_default()
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    cx.emit(PromptResponse(0));
+                    cx.emit(PromptResponse(CANCEL));
                 }
                 cx.stop_propagation();
             }))
@@ -431,7 +467,7 @@ impl Render for Dialog {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{Question, put},
+        super::{APPROVE, Body, CANCEL, EXPIRED, Field, Question, put},
         gpui_kit::{
             Context, IntoElement, Modifiers, Render, ScrollDelta, ScrollEvent, Styled as _,
             TestAppContext, Window, div, point, px, size,
@@ -459,9 +495,10 @@ mod tests {
             title: "Agent signing key",
             note: "Check who gets it.",
             action: "Save permissions",
-            rows: Vec::new(),
-            fields: vec![("Agents", "codex, ".repeat(600))],
-            commit: None,
+            body: Body::Key(vec![Field {
+                label: "Agents",
+                values: vec!["codex".to_owned(); 100],
+            }]),
         });
         let mut answer = cx
             .update(|window, cx| {
@@ -485,7 +522,28 @@ mod tests {
         let at = cx.debug_bounds("confirm-signing").unwrap().center();
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
-        assert_eq!(answer.try_recv().unwrap(), Some(1));
+        assert_eq!(answer.try_recv().unwrap(), Some(APPROVE));
+    }
+
+    #[gpui_kit::test]
+    fn a_dialog_that_expires_is_not_a_cancel(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, cx) = cx.add_window_view(|_, _| Page);
+        let question = Arc::new(Question {
+            title: "Agent signing key",
+            note: "Check who gets it.",
+            action: "Save permissions",
+            body: Body::Key(Vec::new()),
+        });
+        let left = Duration::from_secs(180);
+        let mut answer = cx
+            .update(|window, cx| put(question, Instant::now() + left, window, cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(answer.try_recv().unwrap().is_none());
+        cx.executor().advance_clock(left);
+        cx.run_until_parked();
+        assert_eq!(answer.try_recv().unwrap(), Some(EXPIRED));
     }
 
     #[gpui_kit::test]
@@ -498,9 +556,10 @@ mod tests {
                 title: "Review Git commit",
                 note: "Check every byte.",
                 action: "Sign this commit",
-                rows: vec!["commit row".to_owned(); count],
-                fields: Vec::new(),
-                commit: Some(1),
+                body: Body::Commit {
+                    id: 1,
+                    rows: vec!["commit row".to_owned(); count],
+                },
             });
             let mut answer = cx
                 .update(|window, cx| {
@@ -530,7 +589,7 @@ mod tests {
                     let cancel = cx.debug_bounds("cancel-signing").unwrap().center();
                     cx.simulate_click(cancel, Modifiers::default());
                     cx.run_until_parked();
-                    assert_eq!(answer.try_recv().unwrap(), Some(0));
+                    assert_eq!(answer.try_recv().unwrap(), Some(CANCEL));
                     continue;
                 }
                 cx.simulate_event(ScrollEvent {
@@ -543,7 +602,7 @@ mod tests {
                 cx.simulate_click(confirm, Modifiers::default());
                 cx.run_until_parked();
             }
-            assert_eq!(answer.try_recv().unwrap(), Some(1));
+            assert_eq!(answer.try_recv().unwrap(), Some(APPROVE));
         }
     }
 }

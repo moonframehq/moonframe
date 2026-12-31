@@ -6,7 +6,7 @@ use {
         Chat, Env, Question, Value,
         changes::Changes,
         chats,
-        consent::{Gate, rows},
+        consent::{Body, Gate, rows},
         given_to, json, new_id,
     },
     crate::{GpgKey, agents::Tell, gpg, signer::IDLE},
@@ -73,9 +73,10 @@ impl Pending {
             title: "Review Git commit",
             action: "Sign this commit",
             note: "Any program in this chat can request a signature for any repository. Check the changed files, tree and parents. Line endings and non-ASCII bytes are escaped.",
-            rows: text,
-            fields: Vec::new(),
-            commit: Some(self.id),
+            body: Body::Commit {
+                id: self.id,
+                rows: text,
+            },
         }
     }
 }
@@ -191,13 +192,20 @@ impl Env {
         }
     }
 
-    pub(super) fn decide_commit(&mut self, id: u64, approve: bool) -> Option<Value> {
+    fn take_commit(&mut self, id: u64) -> Option<Pending> {
         let at = self.pending.iter().position(|p| p.id == id)?;
-        let pending = self.pending.remove(at);
-        if !approve {
+        Some(self.pending.remove(at))
+    }
+
+    pub(super) fn decline_commit(&mut self, id: u64) {
+        if let Some(pending) = self.take_commit(id) {
             let _ = pending.tell.send(Err("Commit declined".into()));
-            return None;
         }
+    }
+
+    /// Signs what the user approved; the error to show when it can't.
+    pub(super) fn sign_commit(&mut self, id: u64) -> Option<Value> {
+        let pending = self.take_commit(id)?;
         let result = self.approved(&pending);
         let failed = result.as_ref().err().map(|error| json!({"error":error}));
         let _ = pending.tell.send(result);

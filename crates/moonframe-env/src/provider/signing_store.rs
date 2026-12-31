@@ -5,7 +5,7 @@
 use {
     super::{
         Env, Keep, Question, Scope, SecretString, Value, Var,
-        consent::{Gate, field},
+        consent::{Body, Field, Gate},
         json, real_folder, share,
     },
     crate::{GpgKey, gpg},
@@ -79,17 +79,15 @@ impl Env {
         } else {
             "Create a dedicated key for agent commits? The public key will include this email address."
         };
-        gate.check(
-            Question {
-                title: "Agent signing key",
-                action: "Create signing key",
-                note,
-                rows: Vec::new(),
-                fields: vec![field("Email", email)],
-                commit: None,
-            }
-            .scope(name, &scope, within.as_deref()),
-        )?;
+        gate.check(Question {
+            title: "Agent signing key",
+            action: "Create signing key",
+            note,
+            body: Body::Key(vec![
+                Field::new("Email", [email]),
+                Field::given_to(&scope, within.as_deref()),
+            ]),
+        })?;
         let (key, secret) = GpgKey::generate(email, within)?;
         let kept_as = key.name();
         let before = self.vars.clone();
@@ -155,8 +153,11 @@ impl Env {
                 "Save permissions",
                 "Allow these chats to request signatures with this key?",
                 key,
-            )
-            .scope(&var.name, &var.scope, var.within());
+                [
+                    Field::new("Variable", [var.name.as_str()]),
+                    Field::given_to(&var.scope, var.within()),
+                ],
+            );
             if let Err(error) = gate.check(question).and_then(|()| self.persist_gpg(id)) {
                 self.vars = before;
                 return Err(error);
@@ -178,6 +179,7 @@ impl Env {
             "Copy certificate",
             "This copies a revocation certificate to the system clipboard. Anyone with it can revoke the key. Store it privately. It is cleared from the clipboard after one minute if it is still there.",
             key,
+            None,
         );
         // The keyring is read only once the user said so in the dialog.
         gate.check(question)?;
