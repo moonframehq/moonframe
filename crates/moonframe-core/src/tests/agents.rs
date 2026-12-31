@@ -148,23 +148,44 @@ fn the_user_is_asked_in_the_mods_words() {
 #[test]
 fn the_button_that_agrees_never_reads_as_a_no() {
     let says = |owner, label| crate::workspace::agents::yes_says(owner, label);
-    assert_eq!(says("shell", " Delete ").as_deref(), Some("Delete"));
-    assert_eq!(says("notes#2/row", "Note It").as_deref(), Some("Note It"));
+    for label in [
+        "Delete",
+        "Stop Sharing",
+        "Löschen",
+        "Add 3 \u{201c}notes\u{201d}\u{2026}",
+    ] {
+        assert_eq!(says("shell", label).as_deref(), Some(label));
+    }
+    assert_eq!(says("notes#2/row", " Note It ").as_deref(), Some("Note It"));
     for label in [
         "",
+        "...",
         "Cancel",
         "cancel it",
-        "Don't Allow",
-        "No",
+        "Cancel\u{2026}",
+        "\"No\", thanks",
+        "Don\u{2019}t Allow",
         "Not Now",
+        "Decline",
+        "Never",
+        "Keep",
+        "Can\u{200b}cel",
+        "\u{202e}lecnaC",
+        "Cancel\u{a0}it",
         "a\nb",
+        "Longer than any button is",
     ] {
-        assert_eq!(says("shell", label), None, "{label}");
+        assert_eq!(says("shell", label), None, "{label:?}");
     }
-    assert_eq!(says("shell", "Longer than any button is"), None);
-    // An agent wrote these.
-    for owner in ["window-3", "window-3#shown", "window-12#w12/card"] {
-        assert_eq!(says(owner, "Keep Everything"), None, "{owner}");
+    // An agent wrote these, wherever they are mounted.
+    for owner in [
+        "window-3",
+        "window-3#shown",
+        "window-12#w12/card",
+        "editor/window-7#shown",
+        "editor/window-7#shown/card",
+    ] {
+        assert_eq!(says(owner, "Delete"), None, "{owner}");
     }
 }
 

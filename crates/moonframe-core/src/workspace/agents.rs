@@ -32,19 +32,41 @@ pub struct AgentQuestion {
 /// The longest a button that agrees says.
 const MAX_YES: usize = 24;
 
+/// What a button that refuses starts with.
+const REFUSES: &[&str] = &[
+    "cancel", "decline", "deny", "dismiss", "don't", "never", "no", "not", "refuse", "reject",
+];
+/// What refuses when it is all a button says: "Stop Sharing" does something.
+const REFUSES_ALONE: &[&str] = &["back", "close", "keep", "stop"];
+
 /// `label` of the mod `owner` as what a button that agrees may say. Not one
-/// that reads as a no, nor any of a window an agent wrote: it could have the
-/// user agree to what they mean to refuse.
+/// that reads as a no, nor any of a window an agent wrote, wherever that is
+/// mounted: it could have the user agree to what they mean to refuse.
 pub(crate) fn yes_says(owner: &str, label: &str) -> Option<String> {
-    let mod_ = agent_mod(owner);
-    let written = chat_window(mod_.split('#').next().unwrap_or(mod_));
+    let mut parts = owner.split('/');
+    if parts.any(|part| chat_window(part.split('#').next().unwrap_or(part))) {
+        return None;
+    }
     let label = label.trim();
-    let first = label.split(' ').next().unwrap_or_default().to_lowercase();
-    let no = ["cancel", "deny", "don't", "don\u{2019}t", "no", "not"].contains(&first.as_str());
-    let fits = !label.is_empty()
-        && label.chars().count() <= MAX_YES
-        && !label.chars().any(char::is_control);
-    (!written && !no && fits).then(|| label.to_owned())
+    // Nothing that does not show, which could hide what a word is.
+    let plain = |one: char| {
+        one.is_alphanumeric()
+            || one == ' '
+            || one.is_ascii_punctuation()
+            || "\u{2019}\u{201c}\u{201d}\u{2026}".contains(one)
+    };
+    if label.chars().count() > MAX_YES || !label.chars().all(plain) {
+        return None;
+    }
+    let words = label.to_lowercase().replace('\u{2019}', "'");
+    let mut words = words
+        .split(|one: char| !one.is_alphanumeric() && one != '\'')
+        .map(|word| word.trim_matches('\''))
+        .filter(|word| !word.is_empty());
+    let first = words.next()?;
+    let alone = words.next().is_none();
+    let refuses = REFUSES.contains(&first) || (alone && REFUSES_ALONE.contains(&first));
+    (!refuses).then(|| label.to_owned())
 }
 
 /// The mod a view belongs to: a component's is the mod that drew it.
