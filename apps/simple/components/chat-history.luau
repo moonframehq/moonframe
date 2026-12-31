@@ -40,9 +40,9 @@ type Item = any
 type Pages = { place: any, items: { Item }, at: { [string]: number }, count: number, day: string?, next: any, want: number }
 
 type State = {
-	-- The place shown; until the user picks one, what `start` says.
+	-- The place asked for: by `start`, then by the user. None: the usual one.
 	place: any,
-	recipes: boolean?,
+	recipes: boolean?, told: string?, -- what of it the shell knows
 	query: string,
 	-- Numbers the searches, so an answer to an older one is dropped.
 	seq: number,
@@ -91,6 +91,7 @@ type Props = {
 	opens: string?,
 	width: number?,
 	words: string?,
+	ideas: boolean?,
 	narrow: boolean?,
 	mac: boolean?,
 }
@@ -423,14 +424,14 @@ local function close_menus(state: State)
 	state.menu, state.folder_menu, state.expanded = nil, nil, nil
 end
 
-local function go(state: State, props: Props, place: any): { any }
-	state.place = place
-	state.recipes = nil
+local function go(state: State, props: Props, place: any, ideas: boolean?): { any }
+	state.place = if place == "" then nil else place
+	state.recipes = ideas
 	state.rail = false
 	state.at = nil
 	state.query = ""
 	state.all, state.anchor = nil, nil
-	if not paged(place) then
+	if not paged(place_of(state, props)) then
 		state.picking = nil
 		pick_none(state)
 	end
@@ -697,7 +698,12 @@ local function step(state: State, msg: any, props: Props): { any }
 	elseif type(msg) ~= "table" then
 		return {}
 	elseif msg.go ~= nil then
-		return go(state, props, msg.go)
+		local sends = go(state, props, msg.go, msg.ideas)
+		if msg.words then
+			state.query = msg.words
+			table.insert(sends, search(state)[1])
+		end
+		return sends
 	elseif msg.open and (state.picking or msg.secondary or msg.shift) then
 		toggle(state, props, msg.open, msg.shift)
 	elseif msg.open then
@@ -774,6 +780,7 @@ return component<<Props>> {
 		["opens"] = "what Simple opens with, as `saved-uis` has it",
 		["width"] = "what it all has to fill",
 		["start"] = "the place to open on; Recent, or Examples while there is no chat",
+		["ideas"] = "open on App ideas",
 		["words"] = "what to open on a search for",
 		["narrow"] = "no room for the places beside the list: they fold away behind a button",
 		["mac"] = "name the search's shortcut as a Mac does",
@@ -798,7 +805,8 @@ return component<<Props>> {
 		local kept = previous or {}
 		picked, gone = picks.new(), {}
 		local state = {
-			place = nil,
+			place = props.start,
+			recipes = props.ideas,
 			query = props.words or "",
 			seq = kept.seq or 0,
 			asked = kept.asked or 0,
@@ -809,11 +817,11 @@ return component<<Props>> {
 			rail = false,
 			unoffered = kept.unoffered == true,
 		} :: State
-		return state, if state.query ~= "" then search(state) else nil
+		return state, lines.told(state, props, if state.query ~= "" then search(state) else {})
 	end,
 
 	update = function(state: State, msg: any, props: Props)
-		return state, step(state, msg, props)
+		return state, lines.told(state, props, step(state, msg, props))
 	end,
 
 	build = function(props: Props, state: State, app: any)

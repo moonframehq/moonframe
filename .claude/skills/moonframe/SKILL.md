@@ -1713,6 +1713,12 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   user turns it on, or by the user's click in it. The shell hears `app/show`
   with `{ mod, region, title, text?, turned_on, by }` (docs/plugins.md,
   "Showing itself").
+- `app:stop`, `msg` `{ title, icon?, data? }`: the user went to another screen
+  of the mod, a stop for the app's back and forward buttons. As they come back
+  the mod hears `app/return` with that `data` (docs/plugins.md, "Going back to a
+  screen"). `app:go`, `{ by = -1 }`, `{ by = 1 }` or `{ n }`, is for the mod of
+  the region `header-start` that draws the buttons; a package's needs the
+  permission `trail.show`, as they say where the user has been.
 - `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
   `text`. As `app:suggest`, with the permission `chats.start`, and only in the
   `update` a user's click in that mod, or Enter in its field, set off, once for
@@ -1807,6 +1813,9 @@ A row or column hears more than clicks:
   (`pressure`, 0 to 1), once per press. Nested, the smallest element over
   the place takes a gesture. Elsewhere they are never sent, so keep another
   way to do the same.
+- `hold = <msg>` is sent once a press has stayed 400 ms, with the button
+  still down; its release is then no click. Nothing shows that it is there, so
+  offer the same with `context` (a right-click).
 - `drop = <msg>` gets files dropped from other apps (`paths`); the mod's
   `ui.image` may show them from then on.
 - In the trusted Player root, gate a WAV target on

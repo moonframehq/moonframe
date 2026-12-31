@@ -139,6 +139,7 @@ const APPS: usize = 12;
 /// bar over the chats; `AppPanel` the same with its chat panel beside it
 /// (apps/simple's `app-chat`), which a checkout without one draws as
 /// `AppShown`. `HomeCrew` is Home with the Crew plugin, and all it takes.
+/// `Trail` has been in every chat, and is halfway back.
 enum Scene {
     // keep-sorted start
     AppPanel,
@@ -147,6 +148,7 @@ enum Scene {
     Chat,
     Home,
     HomeCrew,
+    Trail,
     Unread,
     // keep-sorted end
 }
@@ -225,6 +227,19 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
         }
         workspace.set_host("chat", value);
         workspace.send(SHELL, SHELL, Data::map([("activity", "window-1".into())]));
+    }
+    if matches!(scene, Scene::Trail) {
+        workspace.set_host("chat", service(chats, 1));
+        for number in 1..=chats {
+            let open = Data::map([
+                ("chat", format!("c{number}").as_str().into()),
+                ("window", i64::try_from(number)?.into()),
+            ]);
+            workspace.send(SHELL, SHELL, Data::map([("open", open)]));
+        }
+        for _ in 0..chats / 2 {
+            workspace.send(SHELL, SHELL, Data::map([("trail", Data::Integer(-1))]));
+        }
     }
     // A checkout without the panel has no one hearing its topic.
     if matches!(scene, Scene::AppPanel) && workspace.hears("simple/app-chat") {
@@ -385,6 +400,7 @@ fn main() -> BenchResult {
         )?;
     }
     bench("50 chats, two unread", 50, None, Scene::Unread)?;
+    bench("50 chats, a full trail", 50, None, Scene::Trail)?;
     bench("50 chats, 12 apps in the bar", 50, None, Scene::Apps)?;
     bench("50 chats, an app shown", 50, None, Scene::AppShown)?;
     bench(

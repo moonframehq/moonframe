@@ -228,6 +228,7 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   `start` `move` `end`), `smart_zoom = <msg>` a two-finger double tap,
   `swipe = <msg>` a finished swipe (`direction` `back` `forward` `up` `down`)
   and `force = <msg>` a force click (`pressure`), each with `x`, `y`;
+  `hold = <msg>` gets a long press, whose release is then no click;
   `drop = <msg>` gets files dropped from other
   apps (`paths`), which that mod's `ui.image` may then show; `cursor` sets the pointer's
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
