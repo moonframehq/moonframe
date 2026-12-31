@@ -69,15 +69,12 @@ fn fail(what: &str, problem: &str) -> Error {
 pub(super) fn stop(msg: &Data) -> Result<Trail, Error> {
     let fail = |problem: &str| fail("stop", problem);
     let fields = fields("stop", msg, &["title", "icon", "data"])?;
-    let title = match fields.get("title") {
-        Some(Data::String(title)) => title.trim(),
-        _ => return Err(fail("`title` says what the screen is called")),
+    let Some(Data::String(title)) = fields.get("title") else {
+        return Err(fail("`title` says what the screen is called"));
     };
+    let title = one_line(title);
     if title.is_empty() {
         return Err(fail("`title` is empty"));
-    }
-    if title.chars().any(|c| c == '\n' || unseen(c)) {
-        return Err(fail("`title` is one line, of characters the user sees"));
     }
     let icon = match fields.get("icon") {
         None => None,
@@ -92,12 +89,22 @@ pub(super) fn stop(msg: &Data) -> Result<Trail, Error> {
             "`data` can be {MAX_DATA} bytes at most; keep an id in it, not what the screen shows"
         )));
     }
-    Ok(Trail::Stop {
-        // A note's or a mail's own title may be longer than fits.
-        title: title.chars().take(MAX_TITLE).collect(),
-        icon,
-        data,
-    })
+    Ok(Trail::Stop { title, icon, data })
+}
+
+/// `title` as a menu's line shows it. It is often the user's own, of a note
+/// or a mail, so what doesn't fit goes rather than the stop. Empty when
+/// nothing of it shows.
+fn one_line(title: &str) -> String {
+    /// They join letters, as Persian and emoji need, but show nothing alone.
+    const JOINERS: [char; 2] = ['\u{200C}', '\u{200D}'];
+    let shown = |c: &char| c.is_whitespace() || JOINERS.contains(c) || !unseen(*c);
+    let line: String = title.chars().filter(shown).collect();
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().all(|c| c == ' ' || JOINERS.contains(&c)) {
+        return String::new();
+    }
+    line.chars().take(MAX_TITLE).collect()
 }
 
 /// About how many bytes `data` takes.
@@ -155,7 +162,7 @@ mod tests {
             panic!("expected a stop");
         };
         assert_eq!(title.chars().count(), MAX_TITLE);
-        for bad in ["", "  ", "two\nlines", "un\u{200B}seen"] {
+        for bad in ["", "  ", "\n", "\u{200B}", "\u{200D} \u{200D}"] {
             assert!(titled(bad).is_err(), "{bad:?}");
         }
         let with = |key: &'static str, value: Data| {
@@ -167,6 +174,22 @@ mod tests {
         assert!(with("data", "a".repeat(MAX_DATA).as_str().into()).is_err());
         assert!(with("by", "another".into()).is_err());
         assert!(stop(&"Groceries".into()).is_err());
+    }
+
+    #[test]
+    fn a_title_of_the_users_own_is_made_to_fit() {
+        for (title, shown) in [
+            ("two\nlines", "two lines"),
+            (" tab\tbed ", "tab bed"),
+            ("un\u{200B}seen \u{202E}back", "unseen back"),
+            ("👩\u{200D}💻 work", "👩\u{200D}💻 work"),
+            ("می\u{200C}خواهم", "می\u{200C}خواهم"),
+        ] {
+            let Trail::Stop { title, .. } = titled(title).unwrap() else {
+                panic!("expected a stop");
+            };
+            assert_eq!(title, shown);
+        }
     }
 
     #[test]

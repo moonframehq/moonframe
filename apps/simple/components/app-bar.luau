@@ -57,7 +57,7 @@ return component {
 			props.lights or false,
 			props.trail and simple_trail { trail = props.trail },
 			props.back and props.back.title and not props.trail and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
-			props.chats_button and not (props.back and props.back.title) and ui.button { "Chats", icon = "arrow-left", small = true, variant = "ghost", tooltip = "Back to the chats", msg = { activity = false } },
+			props.chats_button and (props.trail or not (props.back and props.back.title)) and ui.button { "Chats", icon = "arrow-left", small = true, variant = "ghost", tooltip = "Back to the chats", msg = { activity = false } },
 			ui.spacer(),
 			ui.text { found.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),

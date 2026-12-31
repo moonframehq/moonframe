@@ -298,6 +298,8 @@ return mod {
   own window or a saved UI. From a panel or off screen it is ignored.
 - A screen is what the user would call one: a note, an issue, a folder. Not a
   menu, a filter being typed or how far they scrolled.
+- A title shows on one line: line breaks become spaces, and what is past 120
+  characters is cut. One with nothing to see is refused.
 - Titles show in the buttons' menu, so the plugin that draws it reads them. No
   other plugin gets the titles or the `data`.
 - To send stops needs no permission. In an app without such buttons, or with them turned

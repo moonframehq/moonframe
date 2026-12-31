@@ -45,8 +45,6 @@ end
 local function place_of(state: any, props: any): any
 	if state.place ~= nil then
 		return state.place
-	elseif props.start then
-		return props.start
 	end
 	-- With no chat yet, there are the examples to see.
 	local none = props.history and props.history.total == 0 and #(props.copies or {}) == 0
@@ -59,12 +57,14 @@ local function paged(place: any): boolean
 	return place ~= "examples" and place ~= "received" and place ~= "saved"
 end
 
--- `sends`, and which place shows for the shell, when that is another now.
+-- `sends`, and for the shell which place shows (`listed`) and which was asked
+-- for (`picked`: none while it shows the usual one), when that is another now.
 local function told(state: any, props: any, sends: { any }): { any }
 	local place, ideas = place_of(state, props), state.recipes == true
-	if state.told_place ~= place or state.told_ideas ~= ideas then
-		state.told_place, state.told_ideas = place, ideas
-		table.insert(sends, { to = "parent", msg = { listed = place, ideas = ideas } })
+	local now = `{place}\n{state.place ~= nil}\n{ideas}`
+	if state.told ~= now then
+		state.told = now
+		table.insert(sends, { to = "parent", msg = { listed = place, picked = state.place, ideas = ideas } })
 	end
 	return sends
 end

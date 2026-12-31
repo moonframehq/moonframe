@@ -90,7 +90,7 @@ type State = {
 	-- How often ⌘F was pressed over an app.
 	finds: number?, reports: number?,
 	-- The place Earlier Chats opens on, when not the usual one.
-	place: string?, ideas_open: boolean?, -- and App ideas
+	place: string?, listed: string?, ideas_open: boolean?, -- the one it shows, and App ideas
 	words: string?, -- what it opens on a search for
 	palette: boolean?, picks: { [string]: number }?, -- the command palette shows, and what was chosen in it
 	-- The first favorites, offered over a new chat.
@@ -522,7 +522,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if msg.drop == state.app then state.app = nil end
 		return state, { { to = "provider:chat", msg = { keep_app = msg.keep, drop_app = msg.drop } } }
 	elseif msg.listed ~= nil then
-		state.place, state.ideas_open = msg.listed, msg.ideas or nil
+		state.listed, state.place, state.ideas_open = msg.listed, msg.picked, msg.ideas or nil
 	elseif msg.panel_chat ~= nil then
 		return state, { { to = "topic:shell/panel-chat", msg = msg.panel_chat } }
 	elseif msg.app_chat then

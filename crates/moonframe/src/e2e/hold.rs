@@ -12,8 +12,10 @@ return mod {
 			ui.row { class = "back", msg = "click", hold = "hold", width = 60, height = 30, ui.text "Back" },
 			ui.row { class = "outer", msg = "outer", hold = "outer-hold", width = 200, height = 60, align = "center",
 				ui.row { class = "inner", msg = "inner", hold = "inner-hold", width = 60, height = 30, ui.text "In" },
+				ui.row { class = "plain", msg = "plain", width = 40, height = 30, ui.text "Plain" },
 				ui.row { class = "beside", width = 60, height = 30, ui.text "Beside" },
 			},
+			not string.find(state.log, "goes") and ui.row { class = "goes", msg = "gone", hold = "goes", width = 60, height = 30, ui.text "Goes" },
 			ui.row { class = "other", msg = "other", width = 60, height = 30, ui.text "Other" },
 		})
 	end,
@@ -68,4 +70,23 @@ fn a_press_is_held_by_the_innermost_that_wants_it(cx: &mut TestAppContext) {
     assert_eq!(window.log(), "|inner-hold|outer-hold");
     press(&mut window, "inner", "inner", HOLD / 2);
     assert_eq!(window.log(), "|inner-hold|outer-hold|inner");
+}
+
+#[gpui_kit::test]
+fn a_long_press_clicks_nothing_inside_what_holds_it(cx: &mut TestAppContext) {
+    let mut window = open(cx, SHELL);
+    press(&mut window, "plain", "plain", HOLD * 2);
+    assert_eq!(window.log(), "|outer-hold");
+    press(&mut window, "plain", "plain", HOLD / 2);
+    assert_eq!(window.log(), "|outer-hold|plain");
+}
+
+/// Its element goes with the long press, so it hears of no release.
+#[gpui_kit::test]
+fn a_long_press_on_what_is_then_gone_takes_no_later_click(cx: &mut TestAppContext) {
+    let mut window = open(cx, SHELL);
+    press(&mut window, "goes", "goes", HOLD * 2);
+    assert_eq!(window.log(), "|goes");
+    press(&mut window, "other", "other", HOLD / 2);
+    assert_eq!(window.log(), "|goes|other");
 }

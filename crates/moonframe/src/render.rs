@@ -252,6 +252,9 @@ impl<'w> Place<'w> {
             // The innermost control takes the click: a tab's close button
             // does not also select the tab.
             cx.stop_propagation();
+            if hold::ends() {
+                return;
+            }
             let action = match &action {
                 Action::Send { to, msg } if held => Action::Send {
                     to: to.clone(),
@@ -566,6 +569,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             .size_full()
             .flex()
             .flex_col()
+            .child(hold::watch())
             .child(shell)
             .children(backdrops)
             .children(overlays)

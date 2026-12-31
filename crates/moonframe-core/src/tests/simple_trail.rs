@@ -13,6 +13,7 @@ use {
 
 const BUTTONS: &str = "back-forward#trail";
 const DESK: &str = "desk#shown";
+const LIST: &str = "shell/chat-history#list";
 
 /// An app of two kinds of screens: `{ open = note }` is the user's click, and
 /// what it hears of `app/return` shows as `back to`.
@@ -146,6 +147,17 @@ fn forward(ws: &mut Workspace) {
     press(ws, BUTTONS, json!({ "by": 1 }));
 }
 
+/// What the chat provider says next: no live chats, and this history.
+fn history(ws: &mut Workspace, total: u32, folders: Value) {
+    let history = json!({ "revision": 2, "total": total, "unread": 0, "folders": folders });
+    let examples = json!({ "list": [{ "id": "x", "title": "X" }] });
+    host(
+        ws,
+        "chat",
+        json!({ "available": true, "chats": [], "history": history, "examples": examples }),
+    );
+}
+
 /// The titles a long press lists, `way` being `back` or `forward`.
 fn listed(ws: &mut Workspace, way: &str) -> Vec<String> {
     press(ws, BUTTONS, json!({ "list": way }));
@@ -210,10 +222,9 @@ fn each_place_of_earlier_chats_is_a_stop() {
     let (_dir, mut ws) = simple(true);
     chat(&mut ws, "a", 1);
     send(&mut ws, json!("history"));
-    let list = "shell/chat-history#list";
-    press(&mut ws, list, json!({ "go": "favorites" }));
-    press(&mut ws, list, json!({ "go": "work" }));
-    press(&mut ws, list, json!("recipes"));
+    press(&mut ws, LIST, json!({ "go": "favorites" }));
+    press(&mut ws, LIST, json!({ "go": "work" }));
+    press(&mut ws, LIST, json!("recipes"));
     let all = ["Work", "Favorites", "Recent", "Lisbon", "New chat"];
     assert_eq!(listed(&mut ws, "back"), all);
     back(&mut ws);
@@ -379,4 +390,123 @@ fn with_the_plugin_off_there_is_none() {
     send(&mut ws, json!({ "trail": -1 }));
     assert_eq!(state(&ws, "app"), Some("desk".into()));
     assert!(ws.slot(BUTTONS).is_none());
+}
+
+#[test]
+fn two_alike_with_nothing_between_them_are_one() {
+    let (_dir, mut ws) = simple(true);
+    chat(&mut ws, "a", 1);
+    chat(&mut ws, "b", 2);
+    chat(&mut ws, "a", 1);
+    send(&mut ws, json!({ "forget": "b", "cwd": "/mods/window-2" }));
+    assert_eq!(listed(&mut ws, "back"), ["New chat"]);
+    back(&mut ws);
+    assert_eq!(current(&ws), None);
+    assert_eq!(listed(&mut ws, "forward"), ["Lisbon"]);
+}
+
+#[test]
+fn a_deleted_folder_is_gone_from_it() {
+    let (_dir, mut ws) = simple(true);
+    send(&mut ws, json!("history"));
+    press(&mut ws, LIST, json!({ "go": "favorites" }));
+    press(&mut ws, LIST, json!({ "go": "work" }));
+    press(&mut ws, LIST, json!({ "go": "saved" }));
+    history(&mut ws, 3, json!([]));
+    assert_eq!(listed(&mut ws, "back"), ["Favorites", "Recent", "New chat"]);
+    back(&mut ws);
+    assert_eq!(state(&ws, "place"), Some("favorites".into()));
+}
+
+#[test]
+fn earlier_chats_shows_the_usual_place_until_one_is_picked() {
+    let (_dir, mut ws) = simple(true);
+    history(&mut ws, 0, json!([]));
+    send(&mut ws, json!("history"));
+    assert_eq!(state(&ws, "listed"), Some("examples".into()));
+    // The first chats arrive.
+    history(&mut ws, 3, json!([]));
+    press(&mut ws, LIST, json!("find"));
+    assert_eq!(state(&ws, "listed"), Some("recent".into()));
+    assert_eq!(state(&ws, "place"), None);
+    // Picking the one it is on already goes nowhere.
+    press(&mut ws, LIST, json!({ "go": "recent" }));
+    assert_eq!(state(&ws, "place"), Some("recent".into()));
+    assert_eq!(listed(&mut ws, "back"), ["New chat"]);
+}
+
+#[test]
+fn the_list_comes_back_with_the_search_it_opened_on() {
+    let query = |ws: &Workspace| {
+        let state = ws.slot(LIST).unwrap().state().unwrap().unwrap();
+        state
+            .get("query")
+            .and_then(Data::as_str)
+            .unwrap()
+            .to_owned()
+    };
+    let (_dir, mut ws) = simple(true);
+    send(&mut ws, json!("history"));
+    chat(&mut ws, "a", 1);
+    send(&mut ws, json!({ "palette": { "search": "foo" } }));
+    chat(&mut ws, "b", 2);
+    back(&mut ws);
+    assert_eq!(query(&ws), "foo");
+    back(&mut ws);
+    back(&mut ws);
+    assert_eq!(state(&ws, "history"), Some(true.into()));
+    assert_eq!(query(&ws), "");
+}
+
+#[test]
+fn it_goes_over_the_palette_and_away_from_a_problem() {
+    let (_dir, mut ws) = simple(true);
+    chat(&mut ws, "a", 1);
+    chat(&mut ws, "b", 2);
+    send(
+        &mut ws,
+        json!({ "action": "favorite", "ok": false, "error": "No." }),
+    );
+    send(&mut ws, json!("palette"));
+    assert_eq!(state(&ws, "palette"), Some(true.into()));
+    send(&mut ws, json!({ "trail": -1 }));
+    assert_eq!(current(&ws).as_deref(), Some("a"));
+    assert_eq!(state(&ws, "palette"), None);
+    assert_eq!(state(&ws, "refused"), None);
+}
+
+#[test]
+fn a_stop_that_was_never_drawn_has_its_title() {
+    let (_dir, mut ws) = simple(true);
+    ws.send_shell_together([
+        data(json!({ "activity": "desk" })),
+        data(json!({ "open": { "chat": "a", "window": 1 } })),
+        data(json!("home")),
+    ]);
+    fine(&ws);
+    assert_eq!(listed(&mut ws, "back"), ["Lisbon", "Desk", "New chat"]);
+}
+
+#[test]
+fn an_app_opened_from_another_keeps_a_way_to_the_chats() {
+    let shown = |trail: bool| {
+        let bar = format!(
+            "use('app-bar') {{ app = {{ id = 'desk', title = 'Desk' }}, back = {{ title = 'Hub' }}, chats_button = true, trail = {} }}",
+            if trail {
+                "{ mods = {}, trail = { back = {}, forward = {} } }"
+            } else {
+                "nil"
+            }
+        );
+        let main =
+            format!("return mod {{ region = 'status', view = function() return {bar} end }}");
+        let (_dir, ws) = simple_with(true, |roots, rival| {
+            write(rival, "mods/bar/main.luau", &main);
+            roots
+        });
+        format!("{:?}", ws.slot("bar").unwrap().view().unwrap())
+    };
+    let (with, without) = (shown(true), shown(false));
+    assert!(with.contains("Back to the chats") && !with.contains("Back to Hub"));
+    assert!(without.contains("Back to Hub") && !without.contains("Back to the chats"));
 }

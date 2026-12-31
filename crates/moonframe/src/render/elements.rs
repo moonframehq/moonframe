@@ -193,16 +193,10 @@ impl<'w> Draw<'w> for Stack {
             },
             _ => element,
         };
-        let holds = (self.pointer.as_ref()).is_some_and(|pointer| pointer.gestures.hold.is_some());
         let element = match &self.action {
-            Some(action) => {
-                covering(element, in_drag)
-                    .cursor_pointer()
-                    .on_click(super::hold::unless_held(
-                        holds,
-                        place.click(action, self.extras.held, cx),
-                    ))
-            },
+            Some(action) => covering(element, in_drag)
+                .cursor_pointer()
+                .on_click(place.click(action, self.extras.held, cx)),
             None => element,
         };
         let element = painter.at_root(element, place);
@@ -499,7 +493,7 @@ impl<'w> Draw<'w> for Button {
         let copy = self.extras.copy.clone();
         if send.is_some() || copy.is_some() {
             element = element.on_click(move |event, window, cx| {
-                if let Some(text) = &copy {
+                if let Some(text) = copy.as_ref().filter(|_| !super::hold::ends()) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 }
                 if let Some(send) = &send {

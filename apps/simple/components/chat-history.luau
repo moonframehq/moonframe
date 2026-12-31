@@ -40,9 +40,9 @@ type Item = any
 type Pages = { place: any, items: { Item }, at: { [string]: number }, count: number, day: string?, next: any, want: number }
 
 type State = {
-	-- The place shown; until the user picks one, what `start` says.
+	-- The place asked for: by `start`, then by the user. None: the usual one.
 	place: any,
-	recipes: boolean?, told_place: any, told_ideas: boolean?, -- what of it the shell knows
+	recipes: boolean?, told: string?, -- what of it the shell knows
 	query: string,
 	-- Numbers the searches, so an answer to an older one is dropped.
 	seq: number,
@@ -425,13 +425,13 @@ local function close_menus(state: State)
 end
 
 local function go(state: State, props: Props, place: any, ideas: boolean?): { any }
-	state.place = place
+	state.place = if place == "" then nil else place
 	state.recipes = ideas
 	state.rail = false
 	state.at = nil
 	state.query = ""
 	state.all, state.anchor = nil, nil
-	if not paged(place) then
+	if not paged(place_of(state, props)) then
 		state.picking = nil
 		pick_none(state)
 	end
@@ -800,7 +800,7 @@ return component<<Props>> {
 		local kept = previous or {}
 		picked, gone = picks.new(), {}
 		local state = {
-			place = nil,
+			place = props.start,
 			recipes = props.ideas,
 			query = props.words or "",
 			seq = kept.seq or 0,

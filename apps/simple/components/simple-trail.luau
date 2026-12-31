@@ -9,24 +9,35 @@
 -- What a plugin keeps in a stop (`data`) goes back to that plugin alone
 -- (`app:return`); the mod that draws the buttons gets only titles and icons.
 
+local chat_lookup = use "chat-lookup"
 local plugin_show = use "plugin-show"
+local look: any = chat_lookup {}
 local shows: any = plugin_show { data = true }
+
+-- Simple's places. `list` is Earlier Chats, `ideas` its App ideas.
+type Kind = "app" | "chat" | "copy" | "example" | "home" | "ideas" | "list" | "new" | "saved"
 
 type Stop = {
 	n: number,
-	-- Which of Simple's places it is in, and what of the state shows it.
-	key: string,
+	kind: Kind,
+	-- Which of those; for `list`, the place picked in it, if one was.
+	id: string?,
+	-- The place the list opened on by itself, while none was picked.
+	usual: string?,
+	-- What of the shell's state shows it, and what the list was to search for.
 	was: any,
+	words: string?,
 	title: string,
 	icon: string,
 	-- What it is part of, beside its title.
 	of: string?,
+	-- It has its title: from being drawn, or looked up since.
+	named: boolean?,
+	gone: boolean?,
 	-- Who said so, and what for, when a plugin did.
 	from: string?,
 	data: any,
-	named: boolean?,
-	gone: boolean?,
-	given: string?, -- the icon it gave
+	said: { title: string, icon: string? }?,
 }
 
 -- The most kept, and the most listed each way.
@@ -41,13 +52,14 @@ local PLACES: { [string]: { title: string, icon: string } } = {
 	saved = { title = "Saved UIs", icon = "bookmark" },
 	-- keep-sorted end
 }
-local LIST, IDEAS = "history", "history:ideas"
 
 local stops: { Stop } = {}
 local at, last = 0, 0
--- The mods that draw it, and all there are, as last told by the shell's view.
+-- As last told by the shell's view: the mods that draw it, all there are, and
+-- the folders of Earlier Chats, once the provider said.
 local drawn: { string } = {}
 local mods: { string } = {}
+local folders: { any }? = nil
 
 local function same(one: any, other: any): boolean
 	if type(one) ~= "table" or type(other) ~= "table" then
@@ -66,61 +78,89 @@ local function same(one: any, other: any): boolean
 	return true
 end
 
-local function current(state: any): any
-	for _, chat in if state.current then state.chats else {} do
-		if chat.n == state.current then
-			return chat
-		end
-	end
-	return nil
-end
-
-local function key_of(state: any): string
-	local chat = current(state)
+local function showing_now(state: any): (Kind, string?)
+	local chat = look.current(state)
 	if state.app then
-		return `app:{state.app}`
+		return "app", state.app
 	elseif state.history then
-		return if state.ideas_open then IDEAS elseif state.place ~= nil then `{LIST}:{state.place}` else LIST
-	elseif state.home then
-		return "home"
-	elseif chat then
-		return `chat:{chat.chat}`
-	elseif state.copy then
-		return `copy:{state.copy}`
-	elseif state.example then
-		return `example:{state.example}`
-	end
-	return if state.opened then `saved:{state.opened}` else "new"
-end
-
--- Whether there is still something to go to.
-local function there(state: any, stop: Stop): boolean
-	local kind, id = string.match(stop.key, "^(%l+):(.*)$")
-	if stop.gone then
-		return false
-	elseif kind == "app" or kind == "saved" then
-		return table.find(mods, id :: string) ~= nil
-	elseif kind == "chat" then
-		for _, chat in state.chats do
-			if chat.chat == id then
-				return true
-			end
+		if state.ideas_open then
+			return "ideas", nil
 		end
-		return false
+		return "list", state.place
+	elseif state.home then
+		return "home", nil
+	elseif chat then
+		return "chat", chat.chat
+	elseif state.copy then
+		return "copy", state.copy
+	elseif state.example then
+		return "example", state.example
+	elseif state.opened then
+		return "saved", state.opened
 	end
-	return true
+	return "new", nil
 end
 
-local function add(state: any, key: string, more: any?)
+local function set_of(list: { any }, key: string?): { [string]: boolean }
+	local found = {}
+	for _, one in list do
+		found[if key then one[key] else one] = true
+	end
+	return found
+end
+
+-- Drops the stops there is nothing left of, and then one of two alike that
+-- come next to each other, as a step between them would lead nowhere. Never
+-- the current one: the shell moves on from it by itself.
+local function prune(state: any)
+	local chats, apps = set_of(state.chats, "chat"), set_of(mods)
+	local places = folders and set_of(folders, "id")
+	local function there(stop: Stop): boolean
+		local kind, id = stop.kind, stop.id
+		if stop.gone then
+			return false
+		elseif kind == "app" or kind == "saved" then
+			return apps[id :: string] == true
+		elseif kind == "chat" then
+			return chats[id :: string] == true
+		elseif kind == "list" and id and places then
+			return PLACES[id] ~= nil or places[id] == true
+		end
+		return true
+	end
+	local here, kept = stops[at], {}
+	for _, stop in stops do
+		if stop == here or there(stop) then
+			table.insert(kept, stop)
+		end
+	end
+	if #kept == #stops then
+		return
+	end
+	stops, at = {}, 0
+	for _, stop in kept do
+		local before = stops[#stops]
+		if before and before.kind == stop.kind and before.id == stop.id and before.from == stop.from and same(before.data, stop.data) then
+			if stop == here then
+				stops[#stops] = stop
+			end
+		else
+			table.insert(stops, stop)
+		end
+		if stop == here then
+			at = #stops
+		end
+	end
+end
+
+local function add(state: any, kind: Kind, id: string?)
 	for index = #stops, at + 1, -1 do
 		table.remove(stops, index)
 	end
 	last += 1
-	local stop: any = { n = last, key = key, was = shows.place(state), title = "", icon = "app-window" }
-	for name, value in more or {} do
-		stop[name] = value
-	end
-	table.insert(stops, stop)
+	local usual = if kind == "list" and not id then state.listed else nil
+	local words = if state.history then state.words else nil
+	table.insert(stops, { n = last, kind = kind, id = id, usual = usual, was = shows.place(state), words = words, title = "", icon = "app-window" })
 	if #stops > KEPT then
 		table.remove(stops, 1)
 	end
@@ -135,20 +175,25 @@ local function follow(state: any, msg: any)
 	end
 	local deleted = type(msg) == "table" and msg.delete_copy
 	for _, stop in if deleted then stops else {} do
-		stop.gone = stop.gone or stop.key == `copy:{deleted}`
+		stop.gone = stop.gone or stop.kind == "copy" and stop.id == deleted
 	end
-	local key, here = key_of(state), stops[at]
-	if here and here.key == key then
+	local kind, id = showing_now(state)
+	local here = stops[at]
+	if here and here.kind == kind and here.id == id then
+		if kind == "list" and not id then
+			here.usual = state.listed
+		end
 		return
 	end
-	-- What a new chat becomes, and where Earlier Chats opened, are no move.
-	local started = type(msg) == "table" and msg.started and here and here.key == "new"
-	local placed = here and here.key == LIST and string.sub(key, 1, #LIST) == LIST
-	if started or placed then
-		here.key, here.was = key, shows.place(state)
-	else
-		add(state, key)
+	-- What a new chat becomes, and picking the place the list is on already,
+	-- are no move.
+	local started = type(msg) == "table" and msg.started and here and here.kind == "new"
+	local picked = here and kind == "list" and here.kind == "list" and not here.id and here.usual == id
+	if started or picked then
+		here.kind, here.id, here.was = kind, id, shows.place(state)
+		return
 	end
+	add(state, kind, id)
 end
 
 -- Whether the mod that says so is what fills the window, not a panel, nor one
@@ -164,7 +209,7 @@ local function showing(state: any, said: any): boolean
 	elseif state.home then
 		return state.start == said.mod
 	end
-	local chat = current(state)
+	local chat = look.current(state)
 	return if chat then said.mod == `window-{chat.window}` else said.mod == state.opened
 end
 
@@ -183,29 +228,25 @@ local function stopped(state: any, msg: any): boolean
 	if said.acted and not (here.from == said.from and same(here.data, said.data)) then
 		-- Its first screen may have said nothing of itself.
 		here.from = here.from or said.from
-		add(state, here.key, { of = here.of })
+		add(state, here.kind, here.id)
 		here = stops[at]
 	end
 	here.from, here.data = said.from, said.data
-	here.title, here.given, here.named = said.title, said.icon, true
+	here.said, here.named = { title = said.title, icon = said.icon }, nil
 	return true
 end
 
--- Where `msg` asks to go, if it does and there is such a stop.
-local function target(state: any, msg: any): number?
+-- Where `msg` asks to go, if there is such a stop.
+local function target(msg: any): number?
 	if msg.n then
 		for index, stop in stops do
-			if stop.n == msg.n and index ~= at and there(state, stop) then
+			if stop.n == msg.n and index ~= at then
 				return index
 			end
 		end
 		return nil
 	end
-	local by = if msg.by == 1 then 1 else -1
-	local index = at + by
-	while stops[index] and not there(state, stops[index]) do
-		index += by
-	end
+	local index = at + (if msg.by == 1 then 1 else -1)
 	return if stops[index] then index else nil
 end
 
@@ -216,9 +257,16 @@ local function hear(state: any, msg: any, shell: any): (boolean, { any }?)
 	if not ask then
 		return false, nil
 	end
-	local index = target(state, ask)
+	-- As what the shell itself does: over the palette, which it closes, and
+	-- away from what went wrong before.
+	local over = state.palette
+	state.palette, state.refused = nil, nil
+	if #drawn > 0 then
+		prune(state)
+	end
+	local index = if #drawn > 0 then target(ask) else nil
 	if not index then
-		return true, nil
+		return true, if over then shell.give_back(state) else nil
 	end
 	local stop, listed = stops[index], state.history and not state.app
 	-- What is beside a chat stays as it is.
@@ -227,12 +275,13 @@ local function hear(state: any, msg: any, shell: any): (boolean, { any }?)
 		was[key] = state[key]
 	end
 	local sends = shows.back(state, was, shell)
+	state.words = stop.words
 	if state.app then
 		table.insert(sends, { to = "app:grow", msg = { width = shell.chat.width + shell.rail, height = shell.chat.height } })
 	elseif state.history then
 		table.insert(sends, { to = "app:grow", msg = shell.list })
 		if listed then
-			table.insert(sends, { to = "chat-history#list", msg = { go = state.place or "recent", ideas = state.ideas_open } })
+			table.insert(sends, { to = "chat-history#list", msg = { go = state.place or "", ideas = state.ideas_open } })
 		end
 	elseif state.home then
 		table.insert(sends, { to = "app:grow", msg = shell.home })
@@ -242,60 +291,90 @@ local function hear(state: any, msg: any, shell: any): (boolean, { any }?)
 		end
 	end
 	at = index
-	stop.key = key_of(state)
+	stop.kind, stop.id = showing_now(state)
 	if stop.from then
 		table.insert(sends, { to = "app:return", msg = { to = stop.from, data = stop.data } })
 	end
 	return true, sends
 end
 
--- The title and the icon of the place that shows. `shown`: what the shell
--- draws there, `{ title?, icon? }`.
-local function name(state: any, app: any, stop: Stop, shown: any)
-	local kind = string.match(stop.key, "^%l+") or ""
-	if stop.named then
-		stop.of, stop.icon = shown.title, stop.given or shown.icon or "app-window"
-	elseif stop.key == IDEAS then
+-- What the shell would draw `stop` with, for one that never was: several
+-- moves may come before the window draws again.
+local function looked_up(state: any, app: any, stop: Stop): any
+	local kind, id, service = stop.kind, stop.id, app.chat
+	if kind == "app" or kind == "saved" then
+		return look.kind_of(app, id) or {}
+	elseif kind == "copy" then
+		return look.entry(service and service.copies, id) or {}
+	elseif kind == "example" then
+		return look.entry((look.examples(service, app) or {}).list, id) or {}
+	elseif kind == "chat" then
+		for _, chat in state.chats do
+			if chat.chat == id then
+				local window = look.window_of(app, chat.window)
+				return { title = look.title_of(look.record(app, id), chat), icon = window and window.icon }
+			end
+		end
+	end
+	return {}
+end
+
+-- The title and the icon of a stop. `shown`: what the shell draws there,
+-- `{ title?, icon? }`.
+local function name(stop: Stop, shown: any)
+	local kind, said = stop.kind, stop.said
+	stop.named, stop.of = true, nil
+	if said then
+		stop.title, stop.icon, stop.of = said.title, said.icon or shown.icon or "app-window", shown.title
+	elseif kind == "ideas" then
 		stop.title, stop.icon, stop.of = "App ideas", "layout-template", "Earlier Chats"
-	elseif kind == LIST then
-		local place: any = state.place
-		local known = PLACES[place]
-		if not known and place ~= nil then
-			for _, folder in (app.chat and app.chat.history and app.chat.history.folders) or {} do
-				if folder.id == place then
-					known = { title = folder.name, icon = "folder" }
-				end
+	elseif kind == "list" then
+		local place = stop.id or stop.usual
+		local known = place and PLACES[place]
+		for _, folder in if known then {} else folders or {} do
+			if folder.id == place then
+				known = { title = folder.name, icon = "folder" }
 			end
 		end
 		stop.title, stop.icon = if known then known.title else "Earlier Chats", if known then known.icon else "history"
 		stop.of = if known then "Earlier Chats" else nil
 	elseif kind == "home" then
 		stop.title, stop.icon = "Home", "house"
+	elseif kind == "app" or kind == "saved" then
+		stop.title, stop.icon = shown.title or stop.id or "", shown.icon or "app-window"
 	else
 		stop.title = shown.title or "New chat"
 		stop.icon = shown.icon or (if kind == "new" then "square-pen" else "message-circle")
 	end
 end
 
--- What the mods of the region draw, or nil without one. The titles are read
--- only of the place that shows, so an answer that streams costs no look-ups.
+-- What the mods of the region draw, or nil without one. A title is read as
+-- its place shows, and looked up only for a stop that never did.
 local function told(state: any, app: any, shown: any): any
+	local history = app.chat and app.chat.history
 	drawn, mods = (app.regions and app.regions["header-start"]) or {}, app.mods or {}
+	folders = history and history.folders
 	if #drawn == 0 then
 		return nil
 	elseif #stops == 0 then
-		add(state, key_of(state))
+		add(state, showing_now(state))
 	end
-	name(state, app, stops[at], shown)
+	prune(state)
+	for index, stop in stops do
+		if index == at then
+			name(stop, shown)
+		elseif not stop.named then
+			name(stop, looked_up(state, app, stop))
+		end
+	end
 	local function list(by: number): { any }
 		local found: { any } = {}
-		local index = at + by
-		while stops[index] and #found < LISTED do
+		for index = at + by, at + by * LISTED, by do
 			local stop = stops[index]
-			if there(state, stop) then
-				table.insert(found, { n = stop.n, title = stop.title, icon = stop.icon, of = stop.of })
+			if not stop then
+				break
 			end
-			index += by
+			table.insert(found, { n = stop.n, title = stop.title, icon = stop.icon, of = stop.of })
 		end
 		return found
 	end

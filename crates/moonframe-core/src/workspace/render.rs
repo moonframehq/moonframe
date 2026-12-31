@@ -117,6 +117,14 @@ impl Workspace {
         app.into_iter().chain(demos.into_values()).collect()
     }
 
+    /// Several messages of the shell's before it draws again, for tests.
+    #[cfg(test)]
+    pub(crate) fn send_shell_together(&mut self, messages: impl IntoIterator<Item = Data>) {
+        let to = |msg| (SHELL.to_owned(), SHELL.to_owned(), msg);
+        self.process(messages.into_iter().map(to).collect());
+        self.settle();
+    }
+
     /// What views get as `app`, for tests.
     #[cfg(test)]
     pub(crate) fn app_data(&self) -> AppData {
