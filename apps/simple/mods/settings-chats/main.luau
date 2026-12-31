@@ -4,9 +4,6 @@
 -- it is `guarded`.
 
 local chat_settings = use "chat-settings"
-local settings_row = use "settings-row"
-local shortcut_field = use "shortcut-field"
-local switch = use "switch"
 
 type State = { recording: boolean, problem: string? }
 
@@ -118,28 +115,27 @@ return mod<<State>> {
 	view = function(state, app)
 		local chat: any = app.chat
 		local history = chat and chat.history
-		local macos = app.window.platform == "macos"
 		local keys = chat and chat.new_chat_keys or nil
-		local on = chat ~= nil and chat.menu_bar == true
-		local taken = macos and keys and app.hotkeys and app.hotkeys[keys] == "taken"
+		local quick = if app.window.platform == "macos" then {
+			available = chat ~= nil,
+			on = chat ~= nil and chat.menu_bar == true,
+			keys = keys,
+			taken = keys ~= nil and app.hotkeys ~= nil and app.hotkeys[keys] == "taken",
+			recording = state.recording,
+		} else nil
 		return ui.column {
 			class = "settings-body",
 			grow = true,
 			scroll = true,
 			gap = "none",
-			macos and settings_row {
-				title = "Show in menu bar",
-				description = "Open a new chat window from any app.",
-				switch { on = on, disabled = chat == nil, msg = { menu_bar = not on } },
+			chat_settings {
+				id = "page",
+				quick = quick,
+				problem = state.problem,
+				keep = history and history.keep,
+				examples = chat and chat.examples,
+				mends = chat and chat.mends,
 			},
-			macos and settings_row {
-				title = "New chat shortcut",
-				description = "Opens a new chat window from any app, while Simple is open.",
-				shortcut_field { id = "new-chat-keys", event = "keys_field", value = keys, recording = state.recording, clearable = true, width = 180 },
-			},
-			taken and ui.text { "Another app has this shortcut. Pick another one.", size = "small", tone = "warning", wrap = true },
-			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
-			chat_settings { id = "page", keep = history and history.keep, examples = chat and chat.examples, mends = chat and chat.mends },
 		}
 	end,
 }
