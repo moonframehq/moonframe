@@ -170,7 +170,7 @@ local function editor(state: State, props: Props, about: string): any
 			ui.row { grow = true },
 			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
 			ui.button {
-				if new then "Create signing key" else "Save",
+				if new then "Create GPG key" else "Save",
 				small = true,
 				variant = "primary",
 				disabled = state.request ~= nil or draft.name == "" or needs_consent(draft, props.env),
@@ -311,17 +311,27 @@ end
 
 local SIGNS = "You approve each commit here. Programs in allowed chats can request signatures for any repository."
 
+-- In fours, as `gpg --fingerprint` prints it.
+local function fingerprint(hex: string): string
+	local fours = string.gsub(hex, "%x%x%x%x", "%0 ")
+	return (string.gsub(fours, " $", ""))
+end
+
 local function signing_card(state: State, props: Props, var: any): any
 	local problem, told = outcome(state, var.id)
 	local content: { any } = {
-		code(var.gpg.fingerprint, var.gpg.public, "Copy public key"),
+		ui.column {
+			gap = "small",
+			ui.text { "Fingerprint", size = "small", tone = "muted" },
+			code(fingerprint(var.gpg.fingerprint), var.gpg.public, "Copy GPG public key"),
+		},
 		ui.row {
 			gap = "small",
 			align = "center",
 			ui.row { grow = true, ui.text { `{var.gpg.email} · you approve each commit`, size = "small", tone = "muted", truncate = true } },
 			ui.button { "Back up revocation certificate", small = true, variant = "outline", msg = { backup = var.id } },
 		},
-		ui.text { "Add the public key to your Git host. Without a private copy of the certificate, a lost key can't be revoked.", size = "small", tone = "muted", wrap = true },
+		ui.text { "Add the public key to your Git host as a GPG key. Without a private copy of the certificate, a lost key can't be revoked.", size = "small", tone = "muted", wrap = true },
 	}
 	if state.draft and state.draft.id == var.id then
 		table.insert(content, editor(state, props, SIGNS))
@@ -332,7 +342,7 @@ local function signing_card(state: State, props: Props, var: any): any
 	if told then
 		table.insert(content, told)
 	end
-	return card(`key-{var.id}`, "signature", "Commit signing", { given_to_pill { scope = var.scope }, more(state, var) }, content)
+	return card(`key-{var.id}`, "signature", "GPG signing key", { given_to_pill { scope = var.scope }, more(state, var) }, content)
 end
 
 -- Where there is no key yet: what makes one.
@@ -354,7 +364,7 @@ local function no_signing_card(state: State, props: Props): any
 	local creating = state.draft ~= nil and state.draft.id == nil
 	local content: { any } = {
 		ui.text {
-			if can then "Sign agents' commits with a GPG key of their own, not yours. The public key includes the email you give it." else "Agents' commits can't be signed on this computer.",
+			if can then "Create a GPG key that signs agents' commits, separate from your own. The public key includes the email you give it." else "Agents' commits can't be signed on this computer.",
 			size = "small",
 			tone = "muted",
 			wrap = true,
@@ -366,7 +376,7 @@ local function no_signing_card(state: State, props: Props): any
 	if problem then
 		table.insert(content, problem)
 	end
-	return card("no-signing", "signature", "Commit signing", { can and not creating and ui.button { "Set up signing", small = true, variant = "outline", msg = "set-up" } }, content)
+	return card("no-signing", "signature", "GPG signing key", { can and not creating and ui.button { "Set up signing", small = true, variant = "outline", msg = "set-up" } }, content)
 end
 
 -- It can open the native dialog, but never receives the commit, and has no

@@ -401,7 +401,7 @@ impl Env {
             let at = self.vars.iter().position(|var| var.id == id)?;
             if let Some(key) = &self.vars[at].gpg {
                 let question = Question::key(
-                    "Delete signing key",
+                    "Delete GPG key",
                     "This permanently deletes the private key and its revocation certificate. Save a backup first and remove the public key from your Git host.",
                     key,
                     None,

@@ -75,13 +75,13 @@ impl Env {
             return Err("Enter the email address Git uses for commits".into());
         }
         let note = if cfg!(target_os = "linux") {
-            "On Linux, any program running as you can copy the key from the unlocked keyring and sign without approval. Create a dedicated agent key?"
+            "On Linux, any program running as you can copy the key from the unlocked keyring and sign without approval. Create a GPG key for agents?"
         } else {
-            "Create a dedicated key for agent commits? The public key will include this email address."
+            "Create a GPG key that signs agent commits? The public key will include this email address."
         };
         gate.check(Question {
-            title: "Agent signing key",
-            action: "Create signing key",
+            title: "GPG key for agents",
+            action: "Create GPG key",
             note,
             body: Body::Key(vec![
                 Field::new("Email", [email]),

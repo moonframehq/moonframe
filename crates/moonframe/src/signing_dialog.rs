@@ -492,7 +492,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, _| Page);
         cx.simulate_resize(size(px(820.), px(500.)));
         let question = Arc::new(Question {
-            title: "Agent signing key",
+            title: "GPG key for agents",
             note: "Check who gets it.",
             action: "Save permissions",
             body: Body::Key(vec![Field {
@@ -530,7 +530,7 @@ mod tests {
         cx.update(gpui_kit::init);
         let (_, cx) = cx.add_window_view(|_, _| Page);
         let question = Arc::new(Question {
-            title: "Agent signing key",
+            title: "GPG key for agents",
             note: "Check who gets it.",
             action: "Save permissions",
             body: Body::Key(Vec::new()),

@@ -71,13 +71,13 @@ impl Question {
         more: impl IntoIterator<Item = Field>,
     ) -> Self {
         Self {
-            title: "Agent signing key",
+            title: "GPG key for agents",
             action,
             note,
             body: Body::Key(
                 [
                     Field::new("Email", [key.email.as_str()]),
-                    Field::new("Key", [key.fingerprint.as_str()]),
+                    Field::new("Fingerprint", [key.fingerprint.as_str()]),
                 ]
                 .into_iter()
                 .chain(more)

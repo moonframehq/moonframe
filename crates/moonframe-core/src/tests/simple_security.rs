@@ -40,14 +40,17 @@ fn ssh_key(hosts: &[&str], waiting: &[&str]) -> Data {
 fn gpg_key() -> Data {
     let gpg = Data::map([
         ("public", "certificate".into()),
-        ("fingerprint", "ABCDEF".into()),
+        (
+            "fingerprint",
+            "7F3A91C25D0E48B6A1F42C9D6E07B3580D1A94EF".into(),
+        ),
         ("email", EMAIL.into()),
     ]);
     Data::map([
         ("id", Data::Integer(GPG)),
         ("name", "AGENT_GPG_KEY".into()),
         ("secret", false.into()),
-        ("shown", "ABCDEF".into()),
+        ("shown", "7F3A91C25D0E48B6A1F42C9D6E07B3580D1A94EF".into()),
         ("scope", everywhere()),
         ("gpg", gpg),
     ])
@@ -135,7 +138,7 @@ fn before_any_key_each_card_says_what_makes_one() {
     ws.set_host("env", Data::map(unread));
     let shown = lines(&ws);
     assert!(shown.contains("can't be read: locked") && shown.contains("Try again"));
-    assert!(!shown.contains("No key yet") && !shown.contains("Commit signing"));
+    assert!(!shown.contains("No key yet") && !shown.contains("GPG signing key"));
 }
 
 #[test]
@@ -144,7 +147,7 @@ fn windows_omits_the_empty_ssh_card_and_follows_signing_capability() {
     ws.set_host("env", Data::map([("vars", list(&[]))]));
     let shown = lines(&ws);
     assert!(!shown.contains("SSH key") && !shown.contains("No key yet"));
-    assert!(shown.contains("Commit signing") && shown.contains("can't be signed"));
+    assert!(shown.contains("GPG signing key") && shown.contains("can't be signed"));
     assert!(!shown.contains("Set up signing"));
 
     // The provider controls signing availability independently of the SSH card.
@@ -254,7 +257,7 @@ fn signing_is_opt_in_and_asks_first_where_the_keyring_is_open() {
     tell(&mut ws, "save".into());
     assert!(ws.take_outbox().is_empty());
     tell(&mut ws, "acknowledge".into());
-    click(&mut ws, "Create signing key");
+    click(&mut ws, "Create GPG key");
     let sent = asked(&mut ws);
     let save = sent.get("save").unwrap();
     assert!(save.get("id").is_none());
@@ -268,8 +271,10 @@ fn signing_is_opt_in_and_asks_first_where_the_keyring_is_open() {
     show(&mut ws, vec![gpg_key()]);
     tell(&mut ws, answer(&sent, "saved", Data::Integer(GPG)));
     let shown = lines(&ws);
-    assert!(shown.contains("ABCDEF") && shown.contains(EMAIL));
-    assert!(!shown.contains("Set up signing") && !shown.contains("Create signing key"));
+    assert!(shown.contains("GPG signing key") && shown.contains(EMAIL));
+    // As `gpg --fingerprint` groups it.
+    assert!(shown.contains("7F3A 91C2 5D0E 48B6 A1F4 2C9D 6E07 B358 0D1A 94EF"));
+    assert!(!shown.contains("Set up signing") && !shown.contains("Create GPG key"));
 }
 
 #[test]
@@ -333,7 +338,7 @@ fn an_unrelated_error_does_not_finish_a_signing_save() {
     click(&mut ws, "Set up signing");
     tell(&mut ws, field("email", EMAIL));
     tell(&mut ws, "acknowledge".into());
-    click(&mut ws, "Create signing key");
+    click(&mut ws, "Create GPG key");
     let sent = asked(&mut ws);
     click(&mut ws, "Confirm");
     assert!(asked(&mut ws).get("host").is_some());
@@ -345,13 +350,13 @@ fn an_unrelated_error_does_not_finish_a_signing_save() {
     let shown = lines(&ws);
     assert!(
         shown
-            .split_once("Commit signing")
+            .split_once("GPG signing key")
             .unwrap()
             .1
             .contains("creation failed")
     );
     assert!(shown.contains(EMAIL));
-    click(&mut ws, "Create signing key");
+    click(&mut ws, "Create GPG key");
     assert!(asked(&mut ws).get("save").is_some());
 }
 
@@ -461,7 +466,7 @@ fn cancelling_the_native_dialog_is_no_error_and_keeps_what_was_typed() {
     click(&mut ws, "Set up signing");
     tell(&mut ws, field("email", EMAIL));
     tell(&mut ws, "acknowledge".into());
-    click(&mut ws, "Create signing key");
+    click(&mut ws, "Create GPG key");
     let sent = asked(&mut ws);
     let before = lines(&ws);
     tell(&mut ws, answer(&sent, "cancelled", true.into()));
@@ -470,7 +475,7 @@ fn cancelling_the_native_dialog_is_no_error_and_keeps_what_was_typed() {
         "{before}"
     );
     // It can be asked for again.
-    click(&mut ws, "Create signing key");
+    click(&mut ws, "Create GPG key");
     let sent = asked(&mut ws);
     tell(
         &mut ws,
