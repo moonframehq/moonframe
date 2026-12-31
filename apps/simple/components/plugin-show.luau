@@ -8,6 +8,7 @@
 -- `note` is what the note says, `front` the plugin whose tab was asked for (and
 -- `at`, the chat it was asked in: others keep the tab they show),
 -- and `plain` has Home show the plugins though a saved UI is the user's Home.
+-- `place` and `back` are for components/simple-trail too.
 
 -- What the shell lends: its own ways to leave what shows, and to open a chat.
 type Shell = {
@@ -20,7 +21,7 @@ type Shell = {
 }
 
 -- What of the shell's state says which chat, app or page the user is in.
-local PLACE = { "app", "from", "home", "plain", "history", "place", "current", "copy", "example", "opened", "seed", "folder" }
+local PLACE = { "app", "from", "home", "plain", "history", "place", "ideas_open", "current", "copy", "example", "opened", "seed", "folder" }
 -- And what shows beside it. `fronted` is which request brought a tab forward.
 local BESIDE = { "sidebar", "panel", "front", "fronted" }
 
@@ -147,6 +148,10 @@ local function back(state: any, was: any, shell: Shell): { any }
 			state[key] = was[key]
 		end
 	end
+	-- The app before it holds no key that works for this one (app-chat).
+	if state.app then
+		table.insert(sends, { to = "app-chat#app-chat", msg = "rekey" })
+	end
 	if was.copy or was.example then
 		local kind = if was.copy then "copy" else "example"
 		table.insert(sends, { to = "provider:chat", msg = { [`show_{kind}`] = was[kind] } })
@@ -179,7 +184,7 @@ local function yield(state: any)
 	state.front, state.fronted = nil, nil
 end
 
-local all = { show = show, heard = heard, tidy = tidy, yield = yield }
+local all = { BESIDE = BESIDE, place = place, back = back, show = show, heard = heard, tidy = tidy, yield = yield }
 
 return component {
 	title = "Plugin Show",

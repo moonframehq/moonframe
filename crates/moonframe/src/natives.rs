@@ -657,6 +657,46 @@ mod tests {
         std::sync::{Arc, Mutex},
     };
 
+    #[cfg(feature = "chat")]
+    #[test]
+    fn desktop_advertises_shared_notes_only_with_clipboard_and_shell_access() {
+        let app = crate::Moonframe::new("simple");
+        for starter in ["shell", "other"] {
+            let mut chat = app.natives["chat"]();
+            let dir = tempfile::tempdir().unwrap();
+            let settings = moonframe_providers::from_json(&serde_json::json!({
+                "helpers": true, "starters": [starter], "store": dir.path().join("chats.json")
+            }))
+            .unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let host = Handle::new(
+                "chat",
+                dir.path(),
+                settings,
+                Arc::new(move |event| {
+                    if let Event::Published { data, .. } = event {
+                        let _ = tx.send(moonframe_providers::to_json(&data));
+                    }
+                }),
+            );
+            chat.start(&host).unwrap();
+            // With no chats the bound bridge reaches State::parent and refuses
+            // the request. An unattached bridge would report disabled helpers.
+            assert_eq!(
+                app.windows
+                    .helpers
+                    .propose("missing", String::new(), Vec::new())
+                    .unwrap_err(),
+                "Only a local Simple chat can ask for helpers"
+            );
+            let published = rx.try_iter().last().expect("initial chat state");
+            assert_eq!(
+                published["shared_notes"] == true,
+                cfg!(feature = "env") && starter == "shell"
+            );
+        }
+    }
+
     #[test]
     fn a_left_out_provider_stays_quiet_until_asked() {
         let seen = Arc::new(Mutex::new(Vec::new()));

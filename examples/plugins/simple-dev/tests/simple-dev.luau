@@ -150,7 +150,7 @@ return {
 		app.host("projects", PROJECTS)
 		app.sent "simple-dev"
 
-		local ok, problem = pcall(app.send, "simple-dev", { launch_dev = WORKTREE_B }, "settings-general")
+		local ok, problem = pcall(app.send, "simple-dev", { launch_dev = WORKTREE_B }, "settings-chats")
 		test.equal(ok, false)
 		test.has(tostring(problem), "guarded")
 		test.equal(app.sent "simple-dev", {})

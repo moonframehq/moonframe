@@ -197,6 +197,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
 | `right` | the right sidebar | a tab of the panel on the right |
 | `header` | | an icon in the header, or a line of its plugins menu |
+| `header-start` | | at the left of the header, where Back and Forward is; needs `trail.show` |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
@@ -257,6 +258,60 @@ return mod {
   hearing `app/show`, `{ mod, region, title, text?, turned_on, by }`, in its
   `main.luau`.
 
+## Going back to a screen
+
+Simple's back and forward buttons go through chats, Home, apps and the places of
+Earlier Chats. A plugin that has screens of its own adds them: say so each time
+the user goes to one, with what you need to show it again.
+
+```lua
+return mod {
+	region = "activity",
+	subscribe = { "app/return" },
+	update = function(state, msg)
+		if msg.topic == "app/return" then
+			-- No data: the first screen, before any stop.
+			state.note = msg.value.data and msg.value.data.note
+		elseif msg.open then
+			state.note = msg.open.id
+			return state, { { to = "app:stop", msg = {
+				title = msg.open.title,
+				icon = "file-text", -- optional: else the plugin's own
+				data = { note = msg.open.id },
+			} } }
+		end
+		return state
+	end,
+	-- …
+}
+```
+
+- `data` is yours: anything a message can hold, up to 4 KB. Keep an id in it,
+  not what the screen shows, which may have changed by the time they come back.
+  If what it names is gone, show your first screen.
+- `app/return` brings the same `data` back, only to the mod that sent it, and only
+  the app can send it. Don't answer it with another stop.
+- Send the stop from the `update` the user's click or key set off. One from a
+  timer, a topic or a provider's answer adds no stop: it changes the title and the
+  data of the one they are on. The same `data` twice is one stop.
+- It counts while the mod fills the window: an app of the activity bar, a chat's
+  own window or a saved UI. From a panel or off screen it is ignored.
+- A screen is what the user would call one: a note, an issue, a folder. Not a
+  menu, a filter being typed or how far they scrolled.
+- A title shows on one line: line breaks become spaces, and what is past 120
+  characters is cut. One with nothing to see is refused.
+- Titles show in the buttons' menu, so the plugin that draws it reads them. No
+  other plugin gets the titles or the `data`.
+- To send stops needs no permission. In an app without such buttons, or with them turned
+  off, it does nothing.
+
+[Back and Forward](../examples/plugins/back-forward) draws the buttons, on from
+the start. To replace it, turn it off and install a mod with `region =
+"header-start"`, in a package with the permission `trail.show`: without it the
+mod is not drawn, as the titles say where the user has been. It gets `props.trail`, `{ back, forward }`, each up to ten of
+`{ n, title, icon, of? }`, the nearest first, and sends `app:go` with
+`{ by = -1 }`, `{ by = 1 }` or `{ n = <a stop's> }`.
+
 ## Its settings
 
 A plugin with more to set than fits its panel brings a page of settings: one more
@@ -313,7 +368,7 @@ line, and **Remove from Activity Bar** takes it off without removing the
 plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe), and
 [Commonplace](../examples/plugins/commonplace) for one with a provider.
 
-An agent can build one for you: Simple's Settings, under General, installs a skill that
+An agent can build one for you: Simple's Settings, under Plugins, installs a skill that
 teaches Claude Code, Codex and others how.
 
 ## An icon in Simple's header
@@ -380,6 +435,7 @@ said in them, unless you allow it as you install it:
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
 | `chats.poke` | Send a message to the agent of a chat you have, which goes to work on it by itself. The agent is told that you did not write it. | `app:poke-chat` |
+| `trail.show` | Read the titles of the chats, folders and screens you go through, and take you back to them. It could send them to a website. | the region `header-start`, `app:go` |
 | `pages.control` | Read, click and type in the web pages it opens, with the sign-ins made in them, and let agents do so. It could send what they show to a website. | `app:page` |
 
 The question lists each with an icon, a short name and these words, whether you
@@ -705,10 +761,70 @@ For a plugin in this repository, `just test-plugins <name>` also checks its type
 One with a `tests/` folder that no Rust code reads has only those run in CI, not
 Moonframe's whole suite.
 
+## Publishing a linked plugin
+
+Publish a local plugin as a standalone public GitHub repository. Use Git
+and a signed-in GitHub CLI (`gh`). The plugin folder can be a plain folder
+or part of a private repository. Its local link and Git history stay as they are.
+In Simple, you can ask the chat that built it to publish it for you.
+
+```sh
+simple mod list
+simple mod publish local/next-train owner/next-train
+```
+
+The preview lists the files and prints a review code. Check their contents
+for secrets and personal information. Use the plugin's own `.gitignore` to
+exclude private files. The preview includes the root mod, style, manifest,
+README, license and changelog, plus files in `mods/`, `components/`,
+`providers/`, `tests/`, `assets/` and `web/`. Hidden files and common build
+outputs are skipped. Put a `ui.web_view` page and its runtime files in
+`web/`. Review its `index.html`, scripts, styles, licenses and assets in
+the preview. The preview lists pages outside the published folders separately
+and stops if it would leave every page out. Check that the excluded pages
+are build inputs or private files.
+The repository name becomes the installed name of a single root mod.
+
+**To let people install without Rust**, build your Wasm provider for
+`wasm32-wasip2` and ship the component as `providers/next-train/provider.wasm`
+beside `provider.toml` with `kind = "wasm"`. Keep the crate in a `source/`
+subfolder if you want to publish it too. A sibling `Cargo.toml` would select
+a source build, so the package cannot have both files side by side.
+Check that the preview lists `provider.wasm`. Simple validates the component
+and its provider interface on publication, installation and update. It runs
+in the Wasm sandbox. Simple asks before running third-party bytecode, even
+when it needs no capabilities. Approve only publishers you trust. Simple
+cannot verify that the binary matches the source. Capabilities still
+require separate approval.
+
+For source builds, ship the crate and lockfile directly beside the manifest
+and leave out `provider.wasm`. Simple builds it after approval on install and
+update. This requires Cargo and the Rust target `wasm32-wasip2` on each
+computer. Cargo runs with the user's access. Failed builds and invalid
+components leave the previous version in place.
+
+To create the public repository and upload those files, replace `CODE`
+with the code from the preview.
+
+```sh
+simple mod publish local/next-train owner/next-train --public CODE
+```
+
+Anyone can now run `simple mod install github.com/owner/next-train` or use
+**Plugins… → Add from Git…**. The reviewed list is a separate step below.
+
+To publish another version, append `--existing` to the preview command.
+Review changes including deletions, then append `--public CODE` to that
+same command. The code changes if the files, destination or previous
+commit change. This works for an empty public repository or one whose latest
+commit was published from that plugin. If someone edited the repository
+directly, reconcile their edits in Git. Simple never changes a private
+repository's visibility.
+
 ## Getting yours listed
 
 1. Make it with `moonframe mod new`, try it in the app with `moonframe
-   --profile <app> mod link <folder>`, and push it to GitHub.
+   --profile <app> mod link <folder>`, and [publish it](#publishing-a-linked-plugin).
 2. Add an entry to
    [`website/site/plugins.json`](../website/site/plugins.json):
 

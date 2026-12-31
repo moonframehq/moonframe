@@ -63,6 +63,28 @@ draws only the panel, while it is open:
   marks the icon and says how it stands in the menu, in 24 characters. A new
   number as `close` closes the panel.
 
+## Inbox alerts
+
+Simple's Agent Inbox keeps alerts behind the inbox icon. From a plugin's
+`update`, send one message when something changes, with a stable event id
+prefixed by your plugin name. Repeated ids are ignored. For example,
+
+```lua
+return state, { {
+    to = "topic:simple/inbox",
+    msg = { id = `train:{trip.id}:{trip.departure}`, title = "Departure changed", body = trip.time },
+} }
+```
+
+Keep the id, title and body within 160, 80 and 500 characters respectively.
+Topics are shared with other mods and the last value is saved. Send only
+non-sensitive text. Delivery needs Agent Inbox turned on and room in it.
+An agent itself can use the inbox's `notify` tool with just `title` and `body`.
+
+For plan usage, subscribe to `provider/usage`. See [reset-watch](reset-watch/main.luau)
+for checking fresh reports at intervals while Simple runs. Compare
+`resets_at` (Unix seconds), since `resets_in` changes even for the same reset.
+
 ## Elements
 
 `ui.row` and `ui.column` (`gap`, `padding`: `"none"` `"small"` `"normal"`
@@ -123,6 +145,15 @@ way back. `text` is one line of up to 160 characters: what to do first, not that
 it is on, which the app says. It also works in the `update` a click on what the
 mod drew set off, with `mod = "<name>"` for another mod of the plugin; anywhere
 else it is refused.
+
+## Back and forward
+
+If the plugin has screens (a list, then an item), make the app's back and forward
+buttons go through them. In the `update` a click set off, send
+`{ to = "app:stop", msg = { title = "Groceries", icon = "file-text", data = { note = id } } }`
+as the user goes to a screen. With `subscribe = { "app/return" }`, `update` hears
+`{ topic = "app/return", value = { data } }` as they come back: show that screen, and
+the first one when there is no `data`. Keep an id in `data`, 4 KB at most.
 
 ## Permissions
 

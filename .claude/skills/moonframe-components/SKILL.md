@@ -75,6 +75,7 @@ for the API, limits, caller identity and build policies.
 | `ui.icon "name"` | a bundled icon at the text's size and color; `spin = true` turns it (loaders). Lucide glyphs (git: `git-branch` `git-commit-horizontal` `git-merge` `git-pull-request` `git-pull-request-draft` `git-pull-request-closed` `git-compare` `circle-dot`), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-pi`, brands `brand-github` `brand-gitlab` `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`; the full list is `IconName` in types/moonframe.d.luau. An app adds its own as `app-NAME` (lowercase words joined by hyphens): `icons/app-NAME.svg` in the host's assets or in one of the app's folders beside its Luau (a single-colour 24x24 SVG drawn in `currentColor`), or `circle-dashed`, a placeholder, where the app lacks it, which `--check` names | `name`, `tone`, `size`, `spin`, extras |
 | `ui.image "avatar.png"` | a picture from a file inside the app's folders or `~/.cache/moonframe/images` (relative to the mod, `~/`, or absolute; no URLs: a provider downloads into that cache); `radius` rounds it into an avatar | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), `zoom` (screen pixels per picture pixel, 1 is 100 %: a viewer that fills its parent unless sized) panned to `center = { x, y }` (fractions of the picture), `overlay = { elements }` drawn over the picture wherever it lands (their `area` is in fractions of the picture: a crop frame, spots), `measure` (sent with the picture's `width`, `height`, `box_width`, `box_height` and the `fit` zoom when they, `measure`, or `to` change), extras |
 | `ui.badge "..."` | a small pill: counts, tags, states | `text`, `tone`, extras |
+| `ui.progress { value = 0.64 }` | a horizontal progress bar: filled smoothly to `value` (0 to 1), or a continuous sweeping bar when `busy = true` or `value` is unset. Styled by `progress`: `background` is the track, `color` (or `gradient`) the fill, `radius` the pill rounding, and `transition` the determinate easing; respects `animation_speed` and Reduce Motion | `value`, `busy`, `tone`, `width`, `height`, `grow`, `class`, `style` |
 | `ui.terminal { id = "main" }` | a live shell that fills its space | `id`, `cwd`, `draft` (a command typed at the prompt for the user to run with Return, never run by itself: only one a native provider offers, such as `app.media.install.command`, and another starts no shell; keys count once it has been in sight for a moment with nobody typing), `engine` (`alacritty`, `ghostty`), `exit` (sent once, with `exited = true` added, as the shell exits; without it Enter starts another) |
 | `ui.browser { id = "docs", url = "https://..." }` | a web page in a native view that fills its space (macOS, Windows; Linux offers the system browser); drive it with `command = "browser-back"` (`-forward`, `-reload`, `-stop`) and `browser = "<id>"` on a control | `id`, `url` (http, https, file), `zoom`, `navigate` (sent with `url`, `title`, `loading`, `back`, `forward` added) and `loading` (with `loading`, `url`); a `ui.input { browser = "<id>" }` is its address bar; `folder = "/abs/path"` (with `storage = "<key>"` to keep its localStorage) shows a local folder's `index.html` as a folder app, in an opaque origin with no network; `profile = "<name>"` keeps a web page's cookies and storage apart from the app's other pages, for the mod; `popups = { "login.example" }` lets its pages open sized sign-in popups onto those hosts (macOS); a web page's content blocking (macOS): `block` (hosts refused with their subdomains where they are a third party to the page, an empty success to it), `hide` (CSS selectors by site, `"*"` for all, each its own rule) and `blocking` (false turns both off; a change reloads) |
 | `ui.document { html = state.html }` | HTML shown sealed in a native view that fills its space (macOS, Windows): no script runs and nothing loads but the document (pictures and fonts inline as `data:`), in the app's light or dark look, for a briefing, a shared file's preview or a note; `editable = true` edits it in place | `id`, `html` or `src` (a file, named as `ui.image` names pictures: in the app's folders or the image cache, where a provider writes a page too large to publish), `held = true` (with `link`: its click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `link` (sent with `url`, `text`: links are never followed, `#part` scrolls), `scroll` (with `y`, `height`, `content_height`), `scroll_to` (a `y`, an element `id`, or `{ y \| id, seq }`), `select` (with `text`, `x`, `y`, `width`, `height`), `editable`, `change` and `done` (with `html`, the whole document; `done` also with `edited`, typed into since the last `done` or the load), `app_keys` (keys handed back to the app while the document has the keyboard, named as a menu's `shortcut`: `{ "/", "?", "escape", "alt-down" }`; each reaches the window as if typed with nothing focused, never while typing in the document, and Escape not while a popover or modal dialog in it is open; no `ctrl`, `cmd` or `secondary`), `find`, `find_index` and `found` (with `count`) as `ui.markdown`'s |
@@ -242,6 +243,7 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   `start` `move` `end`), `smart_zoom = <msg>` a two-finger double tap,
   `swipe = <msg>` a finished swipe (`direction` `back` `forward` `up` `down`)
   and `force = <msg>` a force click (`pressure`), each with `x`, `y`;
+  `hold = <msg>` gets a long press, whose release is then no click;
   `drop = <msg>` gets files dropped from other
   apps (`paths`), which that mod's `ui.image` may then show; `cursor` sets the pointer's
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
@@ -494,6 +496,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
+| [`chat-connect`](#chat-connect) | Data | `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
 | [`chat-drops`](#chat-drops) | Data | Inside `agent-chat` only, or a composer of your own whose field takes dropped files (`ui.input`'s `drop`). |
@@ -2084,7 +2087,9 @@ A whole mod using it, with state: `app/components/demos/huddle-bar.luau`.
 | `active` | show it pressed, for a toggle that is on |
 | `badge` | a small count or dot text beside the icon |
 | `command` | an app command to run instead of `msg` |
+| `context` | message a right-click sends |
 | `disabled` | greys it out and ignores clicks |
+| `hold` | message a long press sends, which is then no click |
 | `icon` | icon name |
 | `msg` | message a click sends |
 | `size` | "normal" (32px, default) or "small" (26px) |
@@ -2387,6 +2392,7 @@ activity_timeline {
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
+| `empty` | an element in place of the empty chat's title and suggestions, such as a welcome |
 | `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
@@ -2398,7 +2404,7 @@ activity_timeline {
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
-| `setup` | { card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays |
+| `setup` | { card, waits?, later? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays; with `later`, the card waits until a prompt was held back so, or its button under the field is pressed |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
@@ -2716,6 +2722,23 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 local chat_commands = use "chat-commands"
 
 chat_commands { shows = true }
+```
+
+#### `chat-connect`
+
+**Chat Connect.** The button under a chat's field that opens the setup of an agent, and puts it away again.
+
+**When:** `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there.
+
+| Prop | Meaning |
+| --- | --- |
+| `open` | the card shows: the button puts it away |
+| `setup` | `agent-chat`'s: without its `later` the card shows already, so this only says there is no agent yet |
+
+```lua
+local chat_connect = use "chat-connect"
+
+chat_connect { setup = { later = true } }
 ```
 
 #### `chat-controls`
@@ -4553,22 +4576,24 @@ A whole mod using it, with state: `app/components/demos/profile-card.luau`.
 
 #### `progress`
 
-**Progress.** A thin rounded progress bar filled to a fraction, or a striped busy bar with a spinner, with an optional label and percentage.
+**Progress.** A thin rounded progress bar filled smoothly to a fraction, or a sweeping indeterminate bar, with an optional label and percentage.
 
 **When:** Progress of a task: a download, an index, a build step. Use `busy = true` when the size is unknown. For a reading such as memory use `meter`; for a quota with a reset use `usage-bar`; for a spinner alone use `ui.icon { name = "loader-circle", spin = true }`.
 
 | Prop | Meaning |
 | --- | --- |
-| `busy` | unknown size: a striped track and a spinning loader |
+| `busy` | unknown size: a smooth sweeping indeterminate bar |
+| `class` | extra class for the bar (`background` is the track, `color` or `gradient` the fill) |
 | `detail` | text above the bar, right (default the percentage) |
 | `height` | bar thickness in pixels (default 4) |
 | `label` | text above the bar, left |
 | `percent` | false hides the percentage |
+| `style` | inline style for the bar |
 | `tone` | accent (default) \| success \| warning \| danger \| muted |
 | `value` | 0 to 1 |
 | `width` | bar width in pixels (default 240) |
 
-**Styles:** `.progress` `.progress-danger` `.progress-detail` `.progress-fill` `.progress-label` `.progress-muted` `.progress-spin` `.progress-stripe` `.progress-success` `.progress-track` `.progress-warning`
+**Styles:** `.progress` `.progress-bar` `.progress-detail` `.progress-label`
 
 ```lua
 local progress = use "progress"
