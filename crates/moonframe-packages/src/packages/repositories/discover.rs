@@ -4,7 +4,7 @@
 
 use {
     super::{
-        super::{App, manifest},
+        super::manifest,
         MANIFEST, clone,
         index::{DEEPEST, Entry, Index, LARGEST as LARGEST_LIST, MARKS, valid_folder},
     },
@@ -112,7 +112,7 @@ fn is_plugin(own: &Path) -> Result<bool, String> {
     if size.len() > LARGEST {
         return Err(format!("{MANIFEST} is over {} KB", LARGEST / 1024));
     }
-    Ok(App::read(own)?.is_none() && manifest::plugin(own)?.is_some())
+    Ok(manifest::listed(own)?.is_some())
 }
 
 /// The folders with a manifest, none inside another; `None` if the root is a

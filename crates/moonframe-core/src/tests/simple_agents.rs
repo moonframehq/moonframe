@@ -79,7 +79,6 @@ fn open() -> (tempfile::TempDir, Workspace) {
     ws.take_outbox();
     ws.set_host("runs", map(&[("available", true.into())]));
     sized(&mut ws, 1280, 800);
-    assert!(ws.slot(RAIL).is_none(), "no app, no bar");
     tell(&mut ws, SHELL, &[("activity", "agents".into())]);
     ws.take_outbox();
     (dir, ws)

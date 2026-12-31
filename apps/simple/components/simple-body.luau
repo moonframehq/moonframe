@@ -1,6 +1,7 @@
 -- What fills Simple under its bar: Earlier Chats, or a chat with its window
 -- beside it, be it the user's own, a new one, one someone sent or an example.
 
+local apps_asks = use "apps-asks"
 local chat_lookup = use "chat-lookup"
 local chat_sheets = use "chat-sheets"
 local chat_stage = use "chat-stage"
@@ -10,11 +11,13 @@ local side_panel = use "side-panel"
 local simple_chat = use "simple-chat"
 local simple_home = use "simple-home"
 local look: any = chat_lookup {}
+local pages: any = apps_asks { data = true }
 
 type Size = { width: number, height: number }
 type Props = {
 	progress: any?,
 	app: any,
+	apps: any?,
 	state: any,
 	custom: any,
 	n: number,
@@ -43,6 +46,22 @@ type Props = {
 
 -- Earlier Chats folds its folders away in less than this.
 local NARROW = 600
+-- A new chat with this much room offers to start or improve an app.
+local DOORS = { width = 720, height = 560 }
+
+-- The room of the current chat, of what all have: beside others it gets what
+-- they leave, and those in one column share its height.
+local function seat_room(columns: { any }?, width: number, height: number): (number, number)
+	for _, column in columns or {} do
+		if column.current then
+			width -= column.strip or 0
+			height /= #column.chats
+		else
+			width -= column.width
+		end
+	end
+	return width, height
+end
 
 return component {
 	title = "Simple Body",
@@ -53,6 +72,7 @@ return component {
 	props = {
 		["progress"] = "the current chat’s progress and outstanding questions",
 		["app"] = "the shell's `app`",
+		["apps"] = "what `simple-apps` returned, for the Apps page",
 		["custom"] = "the saved UI to show full width on Home",
 		["state"] = "the shell's state",
 		["n"] = "the place of the chat shown in the shell's list, or a new one's",
@@ -94,20 +114,29 @@ return component {
 		local chat, copy, example, seed = props.chat, props.copy, props.example, props.seed
 		local service = app.chat
 		local width = (app.window.width or props.roomy.width) - props.taken.width
-		if state.history then
+		if pages.shown(state) then
+			local apps_page = use "apps-page"
+			return apps_page {
+				id = "apps",
+				start = state.place,
+				apps = props.apps,
+				saved = service and service.saved,
+				examples = look.examples(service, app),
+				kinds = app.kinds,
+				opens = state.start,
+				width = width,
+				narrow = width < NARROW,
+				mac = app.window.platform == "macos",
+			}
+		elseif state.history then
 			local chat_history = use "chat-history"
 			return chat_history {
 				id = "list",
 				history = service and service.history,
-				examples = look.examples(service, app),
 				copies = service and service.copies,
 				shown = if chat then chat.chat elseif copy then copy.id else nil,
 				start = state.place,
-				saved = service and service.saved,
-				opens = state.start,
-				width = width,
 				words = state.words,
-				ideas = state.ideas_open,
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
 			}
@@ -121,6 +150,7 @@ return component {
 		end
 		local layout = props.layout
 		local columns: { any }? = layout and layout.columns
+		local seat_width, seat_height = seat_room(columns, width, (app.window.height or 0) - props.taken.height)
 		local seat: number | string, room: number?, talk: any = n, nil, nil
 		if copy then
 			-- A shared UI has no conversation. Keep the received sandbox and
@@ -148,6 +178,7 @@ return component {
 				chat = chat and chat.chat,
 				started = { started = n },
 				link = "link",
+				doors = if not chat and seat_width >= DOORS.width and seat_height >= DOORS.height then seat_width else nil,
 				tools = state.tools == n,
 				ideas = state.ideas,
 				launches = state.launches,

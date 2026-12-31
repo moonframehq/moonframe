@@ -183,6 +183,10 @@ In `moonframe.toml` at the root of the package:
 permissions = ["chats.read", "chats.suggest"]
 ```
 
+A plugin to share that needs something new in Simple also says the oldest
+version it works with, as About Simple shows it: `needs = { simple = "1.12.0" }`.
+An older Simple then says so instead of installing it.
+
 - `chats.read`: what is said in the chats, and their tools' output.
 - `chats.suggest`: put words in the message box, for the user to send:
   `{ to = "app:suggest", msg = { text = "Review pull request 12" } }`, up to 500

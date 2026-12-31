@@ -118,6 +118,7 @@ fn the_agents_show_only_once_none_was_found() {
         "OpenCode",
         "Copilot",
         "Kimi Code",
+        "OMP",
         "Pi",
         "Gemini",
         "Muse Code",
@@ -209,6 +210,7 @@ fn what_can_be_installed_here_is_and_the_rest_is_a_command() {
     press(&mut ws, SETUP, "Install it myself");
     assert_eq!(count(&ws, "Install"), 0);
     assert!(drawn(&ws, SETUP).contains("https://claude.ai/install.sh"));
+    assert!(drawn(&ws, SETUP).contains("https://omp.sh/install"));
     press(&mut ws, SETUP, "Install it for me");
     assert_eq!(count(&ws, "Install"), 2);
     // The look that finds what they ran.
