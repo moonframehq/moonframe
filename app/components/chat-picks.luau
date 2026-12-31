@@ -103,9 +103,15 @@ local function start(picks: any, mode: any): any
 	return picks
 end
 
+-- The modes new chats start in on the computer `host`, or on this one.
+local function modes(props: any, host: string?): { [string]: string }
+	return (host and props.host_modes and props.host_modes[host]) or props.modes or {}
+end
+
 local all = {
 	agent_icon = agent_icon,
 	agents = agents,
+	modes = modes,
 	start = start,
 	picked = picked,
 	pick = pick,
