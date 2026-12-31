@@ -5,7 +5,10 @@
 
 use {
     super::{styling::*, *},
-    gpui_kit::component::button::{Button, ButtonVariants as _},
+    gpui_kit::component::{
+        Sizable as _,
+        button::{Button, ButtonVariants as _},
+    },
     moonframe_core::{LuauMount, luau_mount::Shown},
 };
 

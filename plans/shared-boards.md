@@ -264,13 +264,30 @@ where the element is drawn, and `agent_access.rs` paces the acts.
   after a press in it. Keys that go elsewhere do not.
 - **A list's rows are named by their index**, not their place among the rows
   built, so scrolling one into view keeps its `ref`.
-- **A mod in a window of its own** is used without a pointer yet, as only the
-  main window draws them.
+- **Every window that draws a mod** has them: the main one, a mod's own, and
+  Settings, whose pages are mods. An agent's pointer and pill are in the window
+  its element is in, the act runs in that window, and a question about it is
+  asked over it (`Presence`'s `Home`).
 - **Cost** of a frame of 500 rows with a button each, in release: 14.5 ms before
   and 14.3 ms after with no agent, 14.3 ms with one on its way, 15.9 ms with
   twenty (`e2e::agent_presence_bench`).
 - **Providers that use a view** (`moonframe.view`) are refused a control with
   `asks`: nobody is there to ask.
+
+### The shell, and pointing
+
+- **`point`** sends an agent's pointer to an element, which glows, with a line
+  of the agent's beside it. It does nothing to the element, so it never asks,
+  and the user's next press anywhere takes it away without pausing the agent.
+  The glow breathes four times, then stands still: no frames are drawn for it.
+  It is the first part of `show`; nothing dims yet, and there is no Back or Next.
+- **Simple's shell offers its view as `"ask"`**: agents see its controls and
+  point at them. The shell holds the message box and the answers to agents' own
+  questions, so the app asks the user before each act there, but a click on a
+  control marked `asks = false` (the activity bar, Home, New chat, the panel).
+  A new control asks until someone marks it.
+- **What is said stays unread**: looking at the shell lists what there is to
+  use, and neither texts nor what the user typed.
 
 ### Built in step 3
 

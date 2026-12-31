@@ -9,6 +9,7 @@ type Props = {
 	disabled: boolean?,
 	small: boolean?,
 	to: string?,
+	accessibility_label: string?,
 }
 
 return component {
@@ -25,6 +26,7 @@ return component {
 		["disabled"] = "greys it out and ignores clicks",
 		["small"] = "a smaller track",
 		["to"] = "mod to send `msg` to, if not the drawing one",
+		["accessibility_label"] = "what it switches, for a screen reader and for agents, where its name is beside it and not in `label`, as in a `settings-row`",
 	},
 	styles = {
 		[".switch"] = { gap = 12, padding = { 2, 0 } },
@@ -73,6 +75,7 @@ return component {
 			align = "center",
 			msg = if props.disabled then nil else props.msg,
 			to = props.to,
+			accessibility_label = props.accessibility_label,
 			text,
 			track,
 		}

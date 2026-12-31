@@ -11,6 +11,7 @@ fn markdown_reads_as_words() {
         "Run this: Then just ci."
     );
     assert_eq!(speakable("Tests :big[pass].\n::confetti"), "Tests pass.");
+    assert_eq!(speakable("Tests :green[**pass**]."), "Tests pass.");
     assert_eq!(
         speakable("Tests pass.\n::next Commit and open a PR"),
         "Tests pass."
