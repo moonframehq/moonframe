@@ -2,7 +2,10 @@
 //! heard of, and what was said before that its agent does not tell again.
 
 use {
-    super::said::{self, Said},
+    super::{
+        names::Title,
+        said::{self, Said},
+    },
     crate::{Chat, Phase, export::session},
     herdr_chat_protocol::{Agent, EntryId, EntryKind, SessionInfo, Status, Transcript},
     std::sync::OnceLock,
@@ -62,13 +65,15 @@ impl Chat {
         Some(self.past.drawn.get_or_init(|| self.join()))
     }
 
-    /// The user calls it `name`, or no longer calls it anything, and then it
-    /// is `title` again until its agent says another.
-    pub(super) fn call(&mut self, name: Option<&str>, title: &str) {
-        self.past.name = name.map(str::to_owned);
-        if name.is_none() {
-            self.past.title = Some(title.to_owned());
-            self.past.drawn = OnceLock::new();
+    /// It is called `title` now; its agent's holds until that says another.
+    pub(super) fn call(&mut self, title: Title) {
+        match title {
+            Title::Given(name) => self.past.name = Some(name),
+            Title::Agents(title) => {
+                self.past.name = None;
+                self.past.title = Some(title);
+                self.past.drawn = OnceLock::new();
+            },
         }
     }
 

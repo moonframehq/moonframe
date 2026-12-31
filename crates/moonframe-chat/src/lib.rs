@@ -97,9 +97,10 @@
 //! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id,
 //! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
-//! asks?, unread, view?, host?, sign_in?, sheprds? }`, with `status` `"starting" "live" "reconnecting" "ended"
+//! name?, asks?, unread, view?, host?, sign_in?, sheprds? }`, with `status` `"starting" "live" "reconnecting" "ended"
 //! "failed"`, `waiting` while its agent asks something, `asks` what kind of
-//! thing (`"question"`, one with choices, or `"permission"`), `unread` once
+//! thing (`"question"`, one with choices, or `"permission"`), `name` what the
+//! user calls it, also its `view`'s title, `unread` once
 //! a turn ended while no window showed it, until one does (only in an app
 //! that keeps a history), and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last

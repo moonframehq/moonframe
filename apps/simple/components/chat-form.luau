@@ -4,13 +4,15 @@
 local checkbox = use "checkbox"
 local dropdown = use "dropdown"
 
+type Folder = { id: string, name: string }
+
 type Props = {
 	name: string,
 	-- What of the name is selected as the form shows, in bytes.
 	select: { number }?,
 	named: boolean?,
 	favorite: boolean?,
-	folders: { any }?,
+	folders: { Folder }?,
 	folder: string?,
 	picking: boolean?,
 	filing: string?,
@@ -39,7 +41,6 @@ local function folder(props: Props): Element
 			placeholder = "Folder name",
 			change = "filing",
 			submit = "file",
-			keys = { escape = "not-filed" },
 		}
 	end
 	local options: { any } = { { id = "none", label = "No Folder" } }
@@ -67,7 +68,7 @@ return component {
 	category = "Simple",
 	icon = "square-pen",
 	description = "A chat's name, its folder and whether it is a favorite, to change.",
-	when = "Simple's `ui-bookmark` only: it hears `called`, `rename`, `cancel`, `folders`, `{ pick = id }`, `filing`, `file`, `not-filed` and `star`.",
+	when = "Simple's `ui-bookmark` only: it hears `called`, `rename`, `cancel`, `folders`, `{ pick = id }`, `filing`, `file` and `star`, and takes Escape for `not-filed` while there is a folder to name.",
 	props = {
 		["name"] = "what is typed as its name",
 		["select"] = "what of it is selected as it shows, { start, end } in bytes",

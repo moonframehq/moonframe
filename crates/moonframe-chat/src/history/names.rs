@@ -20,6 +20,25 @@ use {
 /// The longest name, in characters.
 const MAX_NAME: usize = 120;
 
+/// What a chat is called now, by whom.
+pub(super) enum Title {
+    /// The user's name for it.
+    Given(String),
+    /// Its agent's, or how it began.
+    Agents(String),
+}
+
+impl Title {
+    pub(super) fn text(&self) -> &str {
+        let (Self::Given(text) | Self::Agents(text)) = self;
+        text
+    }
+
+    pub(super) fn is_given(&self) -> bool {
+        matches!(self, Self::Given(_))
+    }
+}
+
 impl Db {
     /// Each chat the user named, by its id.
     pub(super) fn names(&self) -> Result<HashMap<String, String>> {
@@ -47,15 +66,9 @@ impl Db {
         Ok(())
     }
 
-    /// Calls `owner`'s `chat` `name`, or as its agent does when that is empty:
-    /// its title now, and the name it has from the user.
-    pub(super) fn rename(
-        &self,
-        owner: &str,
-        chat: &str,
-        name: &str,
-    ) -> Result<(String, Option<String>)> {
-        let name = clean(name);
+    /// Calls `owner`'s `chat` `name`, or as its agent does when that is empty.
+    pub(super) fn rename(&self, owner: &str, chat: &str, name: &str) -> Result<Title> {
+        let name = one_line(name, MAX_NAME);
         self.whole(|db| {
             let found = db.one(
                 "SELECT n, title, names.was FROM chats LEFT JOIN names ON names.chat = n
@@ -67,26 +80,29 @@ impl Db {
             let was = was.unwrap_or(title);
             let said = db.messages(n)?;
             let all: Vec<&Said> = said.iter().collect();
-            let title = match &name {
+            let title = match name {
                 Some(name) => {
                     db.run(
                         "INSERT INTO names (chat, name, was) VALUES (?1, ?2, ?3)
                          ON CONFLICT (chat) DO UPDATE SET name = ?2",
                         params![n, name, was],
                     )?;
-                    name.clone()
+                    Title::Given(name)
                 },
                 None => {
                     db.run("DELETE FROM names WHERE chat = ?", [n])?;
-                    match was.is_empty() {
+                    Title::Agents(match was.is_empty() {
                         true => first_line(&all).unwrap_or_default(),
                         false => was,
-                    }
+                    })
                 },
             };
-            db.run("UPDATE chats SET title = ? WHERE n = ?", params![title, n])?;
-            db.index(n, &title, &all)?;
-            Ok((title, name))
+            db.run("UPDATE chats SET title = ? WHERE n = ?", params![
+                title.text(),
+                n
+            ])?;
+            db.index(n, title.text(), &all)?;
+            Ok(title)
         })
     }
 
@@ -109,11 +125,16 @@ impl Db {
     }
 }
 
-/// `name` on one line, or none when nothing is left of it.
-fn clean(name: &str) -> Option<String> {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    let line = words.join(" ");
-    let line: String = line.chars().filter(|c| !c.is_control()).collect();
-    let name: String = line.trim().chars().take(MAX_NAME).collect();
-    (!name.trim().is_empty()).then(|| name.trim_end().to_owned())
+/// `text` on one line, of at most `most` characters, or none when nothing is
+/// left of it.
+pub(super) fn one_line(text: &str, most: usize) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let line: String = words
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(most)
+        .collect();
+    let line = line.trim();
+    (!line.is_empty()).then(|| line.to_owned())
 }

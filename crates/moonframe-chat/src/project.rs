@@ -37,6 +37,10 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "waiting": waiting(chat),
         "view": null,
     });
+    // Also of a chat whose `view`, which has it as its title, is not loaded.
+    if let Some(name) = &chat.past.name {
+        record["name"] = json!(name);
+    }
     // Only while it waits: the list's room is counted in values.
     if let Some(asks) = asks(chat) {
         record["asks"] = json!(asks);

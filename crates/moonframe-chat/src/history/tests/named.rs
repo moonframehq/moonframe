@@ -109,3 +109,12 @@ fn only_a_chat_there_is_takes_a_name() {
     app.ask(json!({ "rename_chat": ids[0], "name": "" }));
     assert_eq!(app.row(&ids[0])["title"], first);
 }
+
+#[test]
+fn a_loaded_chat_says_its_name_before_its_words_are_there() {
+    let mut chat = Chat::starting("a".into(), "shell".into(), "claude".into(), "/".into());
+    assert!(crate::project::record(&chat).get("name").is_none());
+    chat.past.name = Some("Mine".into());
+    assert!(chat.told().is_none());
+    assert_eq!(crate::project::record(&chat)["name"], "Mine");
+}

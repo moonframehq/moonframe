@@ -303,8 +303,9 @@ fn favorites_are_a_click_away_over_a_new_chat() {
     assert!(rows(&ws, "favorite").is_empty());
     let mark = Data::map([("favorite", "c".into()), ("on", true.into())]);
     ws.take_outbox();
-    // The star in the bar, and an agent, mark one the same way.
-    ws.send(SHELL, SHELL, mark.clone());
+    // The star under the title, and an agent, mark one the same way.
+    let title = "shell/ui-bookmark#versions-1";
+    ws.send(title, title, "star".into());
     let (to, msg) = ws
         .agent_command(SHELL, "add_favorite", Some("3:c"), false)
         .unwrap();

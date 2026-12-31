@@ -3,6 +3,7 @@
 use {
     super::{
         db::{Db, Fault, Result},
+        names::one_line,
         pages::folder_name,
         words,
     },
@@ -90,17 +91,7 @@ impl Db {
 
     /// `name` as a folder may have it: some words that no other has.
     fn name(&self, name: &str, own: Option<i64>) -> Result<String> {
-        let words: Vec<&str> = name.split_whitespace().collect();
-        let name: String = words
-            .join(" ")
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(MAX_NAME)
-            .collect();
-        let name = name.trim().to_owned();
-        if name.is_empty() {
-            return Err("A folder needs a name.".into());
-        }
+        let name = one_line(name, MAX_NAME).ok_or("A folder needs a name.")?;
         let taken = self
             .folders()?
             .into_iter()

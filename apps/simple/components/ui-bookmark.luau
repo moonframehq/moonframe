@@ -11,18 +11,25 @@ local icon_button = use "icon-button"
 local relative_time = use "relative-time"
 local ui_sketch = use "ui-sketch"
 
+-- `app.chat.versions[mod]`.
+type Window = { current: string?, count: number?, saved: string?, changed: boolean? }
+-- One of the answer to `versions_of`, and the UI the window is saved as.
+type Version = { id: string, title: string, ago: number, sketch: any, saved: string?, current: boolean }
+type Saved = { id: string, name: string, ago: number, sketch: any, changed: boolean? }
+type Folder = { id: string, name: string }
+
 type Props = {
 	chat: string,
 	title: string?,
 	mod: string?,
-	version: any,
+	version: Window?,
 	busy: boolean?,
 	icon: string?,
 	hidden: boolean?,
 	compact: boolean?,
 	width: number?,
 	favorite: boolean?,
-	folders: { any }?,
+	folders: { Folder }?,
 }
 
 type State = {
@@ -32,8 +39,8 @@ type State = {
 	home: boolean?,
 	name: string,
 	-- The versions, the newest first, and the UI it is saved as.
-	list: { any },
-	saved: any,
+	list: { Version },
+	saved: Saved?,
 	-- How the window looks now.
 	now: any,
 	waiting: boolean,
@@ -49,6 +56,8 @@ type State = {
 	picking: boolean?,
 	-- The name of a new folder to put it in.
 	filing: string?,
+	-- The one sent, until it is answered.
+	making: string?,
 	-- Every version shows, not only the newest.
 	all: boolean?,
 }
@@ -91,7 +100,9 @@ end
 local function close(state: State, props: Props): { any }?
 	state.open, state.picking, state.filing = false, false, nil
 	local name = trimmed(state.called)
-	if name == trimmed(state.was) or (name == "" and not (state.about and state.about.named)) then
+	-- Not known yet, the provider tells: there may be a name to take back.
+	local unnamed = state.about ~= nil and not state.about.named
+	if name == trimmed(state.was) or (name == "" and unnamed) then
 		return nil
 	end
 	state.before, state.was = state.was, state.called
@@ -111,8 +122,15 @@ local function form(state: State, msg: any, props: Props): { any }?
 		return { chat { favorite = props.chat, on = not props.favorite } }
 	elseif msg == "file" or (type(msg) == "table" and msg.msg == "file") then
 		local name = trimmed(state.filing or "")
-		state.filing = nil
-		return if name ~= "" then { chat { new_folder = name } } else {}
+		if name == "" then
+			state.filing = nil
+			return {}
+		elseif state.making then
+			return {}
+		end
+		-- The field stays until there is one, for a name that is refused.
+		state.making, state.problem = name, nil
+		return { chat { new_folder = name } }
 	elseif type(msg) ~= "table" then
 		return nil
 	elseif msg.msg == "called" then
@@ -129,17 +147,25 @@ local function form(state: State, msg: any, props: Props): { any }?
 	elseif msg.action == "about_chat" then
 		state.about = if msg.ok then { named = msg.named, folder = msg.folder } else nil
 	elseif msg.action == "rename_chat" or msg.action == "favorite" or msg.action == "move" or msg.action == "new_folder" then
+		local making = state.making
+		if msg.action == "new_folder" then
+			state.making = nil
+		end
 		if not msg.ok then
 			state.open = true
 			state.problem = msg.error or "It could not be done."
 			if msg.action == "rename_chat" then
 				-- The same name can be sent again.
 				state.was = state.before or state.was
+			elseif msg.action == "new_folder" then
+				-- The panel may have closed since.
+				state.filing = state.filing or making
 			end
 			return {}
 		end
 		state.problem = nil
 		if msg.action == "new_folder" then
+			state.filing = nil
 			return { chat { move = props.chat, folder = msg.folder } }
 		end
 		return { chat { about_chat = props.chat } }
@@ -149,10 +175,27 @@ local function form(state: State, msg: any, props: Props): { any }?
 	return {}
 end
 
+-- Those that show: all, or the newest, the last of these giving way to how the
+-- window is now when that is older.
+local function listed(state: State): { Version }
+	if state.all or #state.list <= FEW then
+		return state.list
+	end
+	local few = table.move(state.list, 1, FEW, 1, {} :: { Version })
+	for index = FEW + 1, #state.list do
+		if state.list[index].current then
+			few[FEW] = state.list[index]
+			break
+		end
+	end
+	return few
+end
+
 -- Only the rows that show are drawn: each has a picture.
 local function versions(props: Props, state: State, still: boolean): Element
+	local rows = listed(state)
 	local function row(index: number): Element
-		local version = state.list[index]
+		local version = rows[index]
 		return ui.row {
 			key = `version-{version.id}`,
 			class = "ui-version",
@@ -172,7 +215,7 @@ local function versions(props: Props, state: State, still: boolean): Element
 			version.current and small "Now",
 		}
 	end
-	local count = if state.all then #state.list else math.min(#state.list, FEW)
+	local count = #rows
 	return ui.list { id = "versions", count = count, row_height = ROW, row = row, height = math.min(count, 5) * ROW, shrink = false }
 end
 
@@ -311,7 +354,7 @@ return component {
 			local title = props.title or ""
 			state.open, state.problem, state.about = true, nil, nil
 			state.called, state.was, state.select = title, title, { 0, #title }
-			state.picking, state.filing, state.all = false, nil, false
+			state.picking, state.filing, state.making, state.all = false, nil, nil, false
 			state.naming, state.name, state.home = false, "", false
 			local sends: { any } = { chat { about_chat = props.chat } }
 			if props.version then
@@ -360,7 +403,7 @@ return component {
 		if props.hidden then
 			return ui.row { float = "top-left", width = 0, shrink = false }
 		end
-		local version = props.version or {}
+		local version: Window = props.version or {}
 		local still = props.busy ~= true
 		local content: { any } = {}
 		if state.naming then
@@ -406,7 +449,9 @@ return component {
 			align = "start",
 			gap = 6,
 			width = 350,
-			keys = { escape = "cancel" },
+			-- Taken before the field's own: with a folder being named, only that
+			-- is let go.
+			keys = { escape = if state.filing then "not-filed" else "cancel" },
 			content = ui.column { class = "ui-bookmark", table.unpack(content) },
 			if props.compact
 				then ui.row { gap = "none", shrink = false, icon_button { icon = "chevron-down", size = "small", tooltip = tooltip, active = state.open, msg = "toggle" }, dot }

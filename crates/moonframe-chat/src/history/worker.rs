@@ -531,15 +531,17 @@ impl Worker {
                 let id = named()?;
                 let name = message.get("name").and_then(Value::as_str);
                 let name = name.ok_or("`name` is a string, empty for none")?;
-                let (title, name) = self.db.rename(&ask.owner, id, name)?;
+                let title = self.db.rename(&ask.owner, id, name)?;
+                let answer =
+                    json!({ "chat": id, "title": title.text(), "named": title.is_given() });
                 let mut state = lock(&self.shared);
                 if let Some(chat) = state.chat_mut(id) {
-                    chat.call(name.as_deref(), &title);
+                    chat.call(title);
                     state.dirty = true;
                 }
                 drop(state);
                 self.changed = true;
-                json!({ "chat": id, "title": title, "named": name.is_some() })
+                answer
             },
             "new_folder" => {
                 let id = self.db.new_folder(named()?)?;

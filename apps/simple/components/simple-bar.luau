@@ -24,6 +24,7 @@ local BUTTONS = 540
 
 type Props = {
 	app: any,
+	width: number,
 	left: any,
 	-- A saved UI opened from an app (components/app-go): the way back to it.
 	back: any?,
@@ -129,9 +130,10 @@ return component {
 	category = "Simple",
 	icon = "panel-top",
 	description = "The title of what shows, and the buttons for its window, sharing, tools, Earlier Chats, a new chat and the panel.",
-	when = "Simple's shell only: it hears `alone`, `history`, `learn-myself`, `new`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
+	when = "Simple's shell only: it hears `alone`, `history`, `learn-myself`, `new`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
 	props = {
 		["app"] = "the shell's `app`",
+		["width"] = "its own, in pixels: what the title and the open chats may take of it",
 		["home"] = "Home is showing",
 		["custom"] = "the saved UI filling Home, to edit beside a chat",
 		["left"] = "what comes before the title: room for the window's buttons, the sidebar's",
@@ -196,14 +198,14 @@ return component {
 				then ui.button { "Home", icon = "house", small = true, variant = "ghost", msg = "home" }
 				else icon_button { icon = "house", size = "small", tooltip = "Home", active = props.home, msg = "home" },
 			#pills > 0 and favorite_pills { pills = pills },
-			open and open_chats(open, (app.window and app.window.width) or 0),
+			open and open_chats(open, props.width),
 			ui.spacer(),
 			props.listed and ui.text { if props.apps then "Apps" else "Earlier Chats", size = "small", tone = "muted" },
 			chat and not props.custom and ui_bookmark {
 				id = `versions-{chat.n}`,
 				hidden = props.listed,
 				compact = open ~= nil,
-				width = math.max(90, ((app.window and app.window.width) or 0) - BUTTONS),
+				width = math.max(90, props.width - BUTTONS),
 				chat = chat.id,
 				title = chat.title,
 				mod = chat.mod,

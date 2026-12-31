@@ -693,8 +693,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.action == "favorite" or msg.action == "close" or msg.action == "start" then
 		state.refused = if msg.ok then nil else msg.error
 		return state, if msg.ok and msg.action == "start" then open(state, { window = 0, chat = msg.chat, title = msg.reply }, false) else nil
-	elseif msg.favorite then
-		return state, { { to = "provider:chat", msg = { favorite = msg.favorite, on = msg.on == true } } }
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
 		local number = look.window_number(msg.cwd)
@@ -944,6 +942,8 @@ return mod<<State>> {
 			then app_bar { app = open, trail = trail, back = state.from, chats_button = left_side.id ~= "icons", lights = ui.row { align = "center", lights, swap }, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats, update = app.update }
 			else simple_bar {
 				app = app, trail = trail, back = state.opened and state.from,
+				-- Without the frame, it is beside the sidebar.
+				width = (app.window.width or CHAT.width) - (if framed then 0 else side),
 				left = if framed or not sidebar then ui.row { align = "center", lights, toggle, swap } else swap,
 				favorites = if empty and not state.history then state.favorites else nil,
 				title = if custom then custom.name else title,
