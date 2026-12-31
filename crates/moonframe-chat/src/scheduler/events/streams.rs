@@ -6,7 +6,10 @@ use {
     moonframe_events::{Event as Published, News},
     std::{
         collections::{BTreeMap, BTreeSet},
-        sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+        sync::{
+            Arc, Mutex, MutexGuard, PoisonError, Weak,
+            atomic::{AtomicBool, Ordering},
+        },
     },
 };
 
@@ -14,6 +17,10 @@ use {
 const MAX_DATA: usize = 24 * 1024;
 /// How often the streams are read again when they change meanwhile.
 const TRIES: usize = 3;
+/// How soon what could not be handed over is tried again, twice as late each
+/// time, up to the last.
+const AGAIN: Duration = Duration::from_secs(1);
+const LATEST_AGAIN: Duration = Duration::from_secs(60);
 
 /// Where events come from: the app's store, or a test's.
 pub(super) trait Source: Send + Sync {
@@ -57,26 +64,38 @@ struct Shared {
     /// Nothing before the service was reached once. Held while telling it, so
     /// that an older event can't follow a newer one.
     known: Mutex<Option<Known>>,
+    /// Whether the user has schedules on: else nothing is tried again.
+    on: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Something was not handed over, and a thread waits to try again.
+    behind: AtomicBool,
 }
 
 pub(in super::super) struct Streams(Arc<Shared>);
 
 impl Streams {
     pub(in super::super) fn start(home: &Home) -> Self {
-        let home = home.clone();
+        let (home, enabled) = (home.clone(), home.dir.join("enabled"));
         Self::with(
             Box::new(Stored),
             Box::new(move |op, args| home.tell_streams(op, &args)),
+            Box::new(move || enabled.is_file()),
             moonframe_events::watch(),
         )
     }
 
     /// Listens from here on. What was published before comes with `sync`.
-    pub(super) fn with(source: Box<dyn Source>, tell: Tell, news: mpsc::Receiver<News>) -> Self {
+    pub(super) fn with(
+        source: Box<dyn Source>,
+        tell: Tell,
+        on: Box<dyn Fn() -> bool + Send + Sync>,
+        news: mpsc::Receiver<News>,
+    ) -> Self {
         let shared = Arc::new(Shared {
             source,
             tell,
             known: Mutex::new(None),
+            on,
+            behind: AtomicBool::new(false),
         });
         let weak = Arc::downgrade(&shared);
         if let Err(e) = thread::Builder::new()
@@ -89,9 +108,13 @@ impl Streams {
     }
 
     /// Tells the service of the streams there are, and brings those it says
-    /// are watched up to date.
+    /// are watched up to date. What fails is tried again by itself.
     pub(in super::super) fn sync(&self) -> Result<()> {
-        self.0.sync(&mut held(&self.0.known))
+        let done = self.0.sync(&mut held(&self.0.known));
+        if done.is_err() {
+            try_again(&self.0);
+        }
+        done
     }
 }
 
@@ -113,8 +136,43 @@ fn listen(shared: &Weak<Shared>, news: &mpsc::Receiver<News>) {
             return;
         };
         if let Err(e) = shared.hear(&streams, packages, elsewhere) {
-            tracing::warn!("scheduler: events not handed over: {e}")
+            tracing::warn!("scheduler: events not handed over: {e}");
+            try_again(&shared);
         }
+    }
+}
+
+/// Brings the service up to date a little later: a stream may be quiet for days
+/// after the event that did not reach it. One thread at a time, while something
+/// is behind.
+fn try_again(shared: &Arc<Shared>) {
+    if shared.behind.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let weak = Arc::downgrade(shared);
+    let started = thread::Builder::new()
+        .name("schedule-streams-again".into())
+        .spawn(move || {
+            let mut delay = AGAIN;
+            loop {
+                thread::sleep(delay);
+                let Some(shared) = weak.upgrade() else {
+                    return;
+                };
+                // Let go of while it is held: one that fails after this starts
+                // another.
+                let mut known = held(&shared.known);
+                // Turned on again, it is brought up to date by that.
+                if !(shared.on)() || shared.sync(&mut known).is_ok() {
+                    shared.behind.store(false, Ordering::Release);
+                    return;
+                }
+                delay = (delay * 2).min(LATEST_AGAIN);
+            }
+        });
+    if let Err(e) = started {
+        shared.behind.store(false, Ordering::Release);
+        tracing::warn!("scheduler: cannot try the events again: {e}")
     }
 }
 
