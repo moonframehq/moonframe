@@ -781,12 +781,7 @@ end
 			end
 		elseif type(msg) == "table" and msg.switch_agent then
 			state.open = ""
-			chat_msg({ agent = msg.switch_agent, id = if props.remember_agent then { prefer_agent = msg.switch_agent } else "agent-chat" })
-		elseif type(msg) == "table" and type(msg.reply) == "table" and msg.reply.prefer_agent then
-			state.error = if msg.ok then nil else msg.error
-			if msg.ok and props.remember_agent then
-				table.insert(sends, tell(props, { prefer_agent = msg.reply.prefer_agent }))
-			end
+			chat_msg({ agent = msg.switch_agent, remember_agent = props.remember_agent, id = "agent-chat" })
 		elseif type(msg) == "table" and msg.answer_question then
 			if id then
 				table.insert(sends, tell(props, { answer = id, permission = msg.answer_question, answers = msg.answers, id = "agent-chat" }))

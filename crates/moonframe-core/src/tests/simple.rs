@@ -604,29 +604,21 @@ fn the_next_simple_chat_warms_and_starts_the_agent_picked_in_the_last_one() {
 }
 
 #[test]
-fn only_a_successful_handoff_changes_the_preferred_agent() {
+fn a_handoff_asks_the_provider_to_remember_it_before_leaving_for_earlier_chats() {
     let (_user, mut ws) = simple(&[]);
     start(&mut ws);
     started(&mut ws, "c1", "/mods/window-7");
-    for ok in [false, true] {
-        ws.send(TALK, TALK, Data::map([("switch_agent", "pi".into())]));
-        let (_, _, switch) = ws
-            .take_outbox()
-            .into_iter()
-            .find(|(_, _, msg)| msg.get("agent") == Some(&"pi".into()))
-            .unwrap();
-        let reply = switch.get("id").unwrap().clone();
-        ws.send(
-            "provider:chat",
-            TALK,
-            Data::map([("reply", reply), ("ok", ok.into())]),
-        );
-        let saved = ws
-            .take_outbox()
-            .iter()
-            .any(|(to, _, msg)| to == "chat" && msg.get("prefer_agent") == Some(&"pi".into()));
-        assert_eq!(saved, ok);
-    }
+    ws.send(TALK, TALK, Data::map([("switch_agent", "pi".into())]));
+    ws.send(SHELL, SHELL, "history".into());
+    let (_, _, switch) = ws
+        .take_outbox()
+        .into_iter()
+        .find(|(to, _, msg)| to == "chat" && msg.get("agent") == Some(&"pi".into()))
+        .unwrap();
+    assert_eq!(switch.get("chat"), Some(&"c1".into()));
+    assert_eq!(switch.get("remember_agent"), Some(&true.into()));
+    assert_eq!(switch.get("id"), Some(&"agent-chat".into()));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
 #[test]
