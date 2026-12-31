@@ -10,8 +10,8 @@ type Props = {
 
 local chat_picks: any = use "chat-picks" {}
 
--- Kept across launches, and heard by every chat: the user met a question, so
--- no note shows any more.
+-- Kept across launches, and heard by every chat: the user met a request that
+-- the asking could be turned off for, so no note shows any more.
 local TOPIC = "chat/bypass-known"
 
 -- What turns the asking off in the chat that `view` shows, `{ msg, name? }`:
@@ -63,9 +63,11 @@ local function notes(view: any, known: boolean?): boolean
 	return not known and view ~= nil and beside(view, (view.permissions or {})[1]) ~= nil
 end
 
--- Notes in `state.bypass_known` that the user answered an agent, changed
--- whether it asks or closed the note, and tells the other chats. True for
--- their news and the note's ×.
+-- Notes in `state.bypass_known` that the user answered a request with an
+-- `offered` bypass, changed whether the agent asks or closed the note, and
+-- tells the other chats. Any other answer, as to a question with choices or a
+-- plan, says nothing: the note never showed there, and is still to come. True
+-- for the other chats' news and the note's ×.
 local function hears(state: any, msg: any, sends: { any }): boolean
 	if type(msg) ~= "table" then
 		return false
@@ -73,7 +75,7 @@ local function hears(state: any, msg: any, sends: { any }): boolean
 		state.bypass_known = msg.value == true
 		return true
 	end
-	local met = (msg.answer ~= nil and not msg.guest) or msg.auto_accept ~= nil or msg.bypass_known == true or chat_picks.picks_mode(msg)
+	local met = (msg.answer ~= nil and msg.offered == true) or msg.auto_accept ~= nil or msg.bypass_known == true or chat_picks.picks_mode(msg)
 	if met and not state.bypass_known then
 		state.bypass_known = true
 		table.insert(sends, { to = `topic:{TOPIC}`, msg = true })

@@ -10,7 +10,7 @@ const LABEL: &str = "Bypass permissions in this chat";
 fn asking(view: &str) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let main = r#"local chat = use "agent-chat"
-local function talk(id)
+local function talk(id, app)
     local view = {
         status = "working", accepts = true, rows = {},
         mode = { id = "mode", name = "Mode", send = "mode", kind = "select", current = "default", current_name = "Ask first", choices = {
@@ -22,7 +22,7 @@ local function talk(id)
     for key, value in (VIEW) :: any do view[key] = value or nil end
     return chat { id = id, view = { id = id, status = "live", view = view } }
 end
-return mod { view = function(_, app) return ui.row { talk "a", talk "b", app.late and talk "c" } end }"#;
+return mod { view = function(_, app) return ui.row { talk("a", app), talk("b", app), app.late and talk("c", app) } end }"#;
     write(dir.path(), "main.luau", &main.replace("VIEW", view));
     let workspace = launch(dir.path(), &Memory::default());
     (dir, workspace)
@@ -158,17 +158,7 @@ fn the_note_shows_until_the_first_question_is_answered() {
     let other = "shell/agent-chat#b";
     assert!(note(&ws, CHAT).is_some());
     assert!(note(&ws, other).is_some());
-    // A guest's prompt is no agent's question.
-    let answer = |guest: bool| {
-        Data::map([
-            ("answer", Data::Integer(7)),
-            ("option", "y".into()),
-            ("guest", guest.into()),
-        ])
-    };
-    ws.send(CHAT, CHAT, answer(true));
-    assert!(note(&ws, CHAT).is_some());
-    ws.send(CHAT, CHAT, answer(false));
+    answer(&mut ws);
     assert!(note(&ws, CHAT).is_none());
     // The other chat heard.
     assert!(note(&ws, other).is_none());
@@ -214,7 +204,7 @@ fn closing_the_note_closes_it_in_every_chat() {
     assert!(offered(&ws).is_some(), "it still asks");
 }
 
-/// The first row of an open menu that sends `key`.
+/// The first row or button that sends `key`.
 fn choice(node: &Node, key: &str) -> Option<Action> {
     match node {
         Node::Popover(popover) => popover
@@ -228,8 +218,50 @@ fn choice(node: &Node, key: &str) -> Option<Action> {
             .filter(|action| matches!(action, Action::Send { msg, .. } if msg.get(key).is_some()))
             .cloned()
             .or_else(|| stack.children.iter().find_map(|node| choice(node, key))),
+        Node::Button(button) => button
+            .action
+            .as_ref()
+            .filter(|action| matches!(action, Action::Send { msg, .. } if msg.get(key).is_some()))
+            .cloned(),
         _ => None,
     }
+}
+
+/// Clicks the first answer to what the agent asks.
+fn answer(ws: &mut Workspace) {
+    let first = choice(ws.slot(CHAT).unwrap().view().unwrap(), "answer").unwrap();
+    ws.dispatch(CHAT, &first);
+}
+
+#[test]
+fn an_answer_the_note_never_showed_for_keeps_it_to_come() {
+    let allow = r#"{ id = "y", name = "Yes", kind = "allow_once", allows = true }"#;
+    for (what, more) in [
+        ("a guest's prompt", r#"guest = "Ada", guest_text = "Hi""#),
+        ("a plan", "picks_mode = true"),
+    ] {
+        let (_dir, mut ws) = asking(&format!(
+            "{{ permissions = app.late and {{ {{ id = 8, title = \"Go\", options = {{ {allow} }} }} }} or {{ {{ id = 7, title = \"Go\", options = {{ {allow} }}, {more} }} }} }}"
+        ));
+        assert!(note(&ws, CHAT).is_none(), "{what}");
+        ws.take_outbox();
+        answer(&mut ws);
+        assert_eq!(told(&mut ws, "permission"), [Data::Integer(7)], "{what}");
+        // The next request is the first one it is for.
+        ws.set_host("late", true.into());
+        assert!(note(&ws, CHAT).is_some(), "{what}");
+    }
+}
+
+#[test]
+fn a_question_with_choices_keeps_the_note_to_come() {
+    let (_dir, mut ws) = asking("{}");
+    let answered = Data::map([
+        ("answer_question", Data::Integer(7)),
+        ("answers", Data::List(vec![])),
+    ]);
+    ws.send(CHAT, CHAT, answered);
+    assert!(note(&ws, CHAT).is_some());
 }
 
 /// An agent whose mode is a setting, with an id of its own.

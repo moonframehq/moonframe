@@ -87,7 +87,7 @@ type State = {
 	offer: any,
 	-- Long pastes still being saved, which what is sent waits for.
 	saving: number?,
-	bypass_known: boolean?, -- the user met an agent's question: `chat-bypass`
+	bypass_known: boolean?, -- no first-time note any more: `chat-bypass`
 }
 
 -- About how tall a row of the conversation is, until it is drawn.

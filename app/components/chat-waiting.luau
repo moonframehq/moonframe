@@ -138,6 +138,7 @@ local function permission_card(permission: any, more: number, props: Props): any
 	local whole = props.whole ~= nil and props.whole[key] == true
 	local cut = not guest and detail ~= nil and #detail > SHORT
 	local unseen = cut and not whole
+	local offered = chat_bypass.beside(props.view, permission)
 	-- The short answers share a row; a long one takes a line of its own.
 	local buttons: { any } = {}
 	local long: { any } = {}
@@ -148,7 +149,7 @@ local function permission_card(permission: any, more: number, props: Props): any
 		if unseen and not string.find(option.kind or "", "^reject") then
 			continue
 		end
-		local msg = { answer = permission.id, option = option.id, guest = if guest then true else nil }
+		local msg = { answer = permission.id, option = option.id, offered = offered ~= nil or nil }
 		local label, covers = scoped(option.name)
 		if covers == permission.title or covers == heading then
 			covers = nil
@@ -174,7 +175,7 @@ local function permission_card(permission: any, more: number, props: Props): any
 		end
 	end
 	-- It allows this one too, so only once all of it shows.
-	local bypass = if unseen then nil else chat_bypass.beside(props.view, permission)
+	local bypass = if unseen then nil else offered
 	local skip = bypass and ui.button {
 		"Bypass permissions in this chat",
 		icon = "zap",
