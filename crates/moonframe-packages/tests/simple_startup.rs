@@ -1,7 +1,10 @@
 //! Exercise Simple's actual profile, including default plugins and on_mount.
 
 use {
-    moonframe_core::{DEVTOOLS, DEVTOOLS_ACTIVITY, Data, Devtools, Request, Workspace},
+    moonframe_core::{
+        Acting, DEVTOOLS, DEVTOOLS_ACTIVITY, Data, Devtools, Platform, Request, ViewAct,
+        WindowState, Workspace,
+    },
     moonframe_packages::{packages, paths::Folders},
     std::{fs, path::Path},
 };
@@ -69,6 +72,46 @@ fn simple_keeps_hidden_views_out_of_startup() -> Result<(), Box<dyn std::error::
             && from.starts_with("git-workspace#")
             && msg.get("git") == Some(&"status".into())
     }));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    macos_chat_settings(&mut ws)
+}
+
+/// Exercise the macOS-only shortcut controls on every CI host.
+fn macos_chat_settings(ws: &mut Workspace) -> Result<(), Box<dyn std::error::Error>> {
+    ws.set_window(WindowState {
+        platform: Platform::Macos,
+        ..WindowState::default()
+    });
+    let loaded = ws
+        .slot("settings-chats")
+        .ok_or("settings-chats")?
+        .loaded_components()?;
+    for control in ["dropdown", "shortcut-field", "settings-row"] {
+        assert!(!loaded.iter().any(|name| name == control), "{loaded:?}");
+    }
+    let page = ws.view_tree("settings-chats", &|_| true, &|_, _| None)?;
+    let lines = page.lines();
+    assert!(lines.contains("New chat shortcut"), "{lines}");
+    assert!(lines.contains("Show in menu bar"), "{lines}");
+    let shortcut = page
+        .nodes
+        .iter()
+        .find(|node| node.name == "Not set")
+        .ok_or("missing shortcut control")?;
+    let Acting::Send { owner, action } = ws.view_act(
+        "settings-chats",
+        &|_| true,
+        &shortcut.reference,
+        &ViewAct::Click,
+    )?
+    else {
+        panic!("expected the shortcut control to start recording");
+    };
+    ws.dispatch(&owner, &action);
+    let recording = ws
+        .view_tree("settings-chats", &|_| true, &|_, _| None)?
+        .lines();
+    assert!(recording.contains("Press keys"), "{recording}");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     Ok(())
 }
