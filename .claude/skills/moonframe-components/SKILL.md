@@ -496,6 +496,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`board-threads`](#board-threads) | Data | Inside `diagram-board` only, or a view of your own of a board. |
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
+| [`chat-colors`](#chat-colors) | Data | In the instructions of an agent whose answers `chat-markdown` (or `agent-chat`) draws: `INSTRUCTIONS .. "\n\n" .. chat_colors {}`. Not where the answer is kept as a file or drawn by `ui.markdown`, which shows the marks as written; `chat_markdown { plain = answer }` takes them out of one you save. |
 | [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
 | [`chat-connect`](#chat-connect) | Data | `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
@@ -1498,7 +1499,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 
 #### `chat-markdown`
 
-**Chat Markdown.** Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, source chips, and words set larger with `:big[…]` (or `small`, `huge`, `giant`).
+**Chat Markdown.** Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, source chips, words set larger with `:big[…]` (or `small`, `huge`, `giant`), and words in the theme's colors with `:green[…]` (or `red`, `orange`, `yellow`, `blue`, `purple`, `accent`).
 
 **When:** A chat answer in markdown, including one still streaming in (pass `cursor` while it grows) or citing its sources with `[label](cite:source)` chips. For a whole document, a note or a README use `markdown` (drawn by the host, with links the mod handles); for a file to edit use `markdown-editor`; for plain text use `ui.text`; for a file's source use `code-view`; for ordered steps alone use `numbered-list`.
 
@@ -1507,6 +1508,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 | `cursor` | the text is still being written: new words fade in, open marks style what follows them, and a dot follows the last word |
 | `id` | the answer's own id, unique in the mod (a message's): with it, a line that is only `[label](machine:NAME)` shows that machine's screen; without, it stays a link |
 | `link` | message a link click sends, with `url` added, as `markdown` sends it |
+| `plain` | an answer to give back as a string instead, without the marks only this component draws, code untouched: for one saved as a file |
 | `text` | the markdown; a `[label](cite:source)` link draws a source chip, and a line that is only `[label](machine:NAME)` that Sheprd virtual machine's screen, live |
 | `to` | mod to send `link` to, if not the drawing one |
 | `tooltips` | what a link to each address shows on hover, `{ [url] = text }`, over the link's own title (`[text](url "title")`): where a wrapped address leads |
@@ -1516,7 +1518,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 ```lua
 local chat_markdown = use "chat-markdown"
 
-chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).\n\n| Term | Emphasis |\n|---|---|\n| Clay Software | Software that keeps taking the shape of your needs |\n| Live Software | Changes land at once, with no redeploy |\n\n- **Clay Software** — the most memorable.\n- **Self-Rewriting Software** — the most literal.\n\n```lua\nlocal markdown = use \"chat-markdown\"\n```" }
+chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, one in :green[**color**], a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).\n\n| Term | Emphasis |\n|---|---|\n| Clay Software | Software that keeps taking the shape of your needs |\n| Live Software | Changes land at once, with no redeploy |\n\n- **Clay Software** — the most memorable.\n- **Self-Rewriting Software** — the most literal.\n\n```lua\nlocal markdown = use \"chat-markdown\"\n```" }
 ```
 
 A whole mod using it, with state: `app/components/demos/chat-markdown.luau`.
@@ -2731,6 +2733,22 @@ chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, w
 local chat_box = use "chat-box"
 
 chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" } }
+```
+
+#### `chat-colors`
+
+**Chat Colors.** What to tell an agent of the colors its answers may use, as a string; with `names`, the colors.
+
+**When:** In the instructions of an agent whose answers `chat-markdown` (or `agent-chat`) draws: `INSTRUCTIONS .. "\n\n" .. chat_colors {}`. Not where the answer is kept as a file or drawn by `ui.markdown`, which shows the marks as written; `chat_markdown { plain = answer }` takes them out of one you save.
+
+| Prop | Meaning |
+| --- | --- |
+| `names` | give the list of color names instead |
+
+```lua
+local chat_colors = use "chat-colors"
+
+chat_colors { shows = true }
 ```
 
 #### `chat-commands`

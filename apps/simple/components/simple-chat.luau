@@ -4,6 +4,7 @@
 -- the first prompt, what this app is and how to write its window (`brief`).
 
 local agent_chat = use "agent-chat"
+local chat_colors: any = use "chat-colors"
 local agent_setup = use "agent-setup"
 local app_doors = use "app-doors"
 local app_question = use "app-question"
@@ -70,6 +71,7 @@ When a few sentences answer, only talk. An opinion or a quick question needs no 
 Don't run shell commands to look around, to find a component, or to learn the date, language, currency or time zone. Each one stops everything until they allow it, and they can't tell what it is for. You have what you need below. Take what you don't know as a guess, say so, and let them correct it.
 
 Say what you show in plain words ("I opened a map from San Francisco"). Don't mention files, Luau or components unless they ask.
+{colors}
 
 # The window
 It is one file: {dir}/{name}/main.luau. {there} Saving it shows it at once, and every save reloads it. {dir}/{name} is your working folder; write in no other folder of {dir}.
@@ -435,6 +437,7 @@ local function brief(app: any, name: string, seed: any): string
 		navigations = navigations(app),
 		machines = if app.machines and app.machines.available then MACHINES else "",
 		there = EMPTY,
+		colors = chat_colors {},
 	}
 	if seed then
 		local quoted = string.gsub(seed.name, '["%%]', "")

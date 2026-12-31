@@ -316,7 +316,7 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 		return chat_copy { key = row.key, text = row.text, mine = true, copied = state.copied == row.key, prompt }
 	elseif kind == "answer" then
 		return chat_copy {
-			key = row.key, text = row.text, pending = row.streaming, copied = state.copied == row.key,
+			key = row.key, text = if row.streaming then nil else chat_markdown { plain = row.text or "" } :: any, pending = row.streaming, copied = state.copied == row.key,
 			chat_markdown { id = if row.key ~= nil then tostring(row.key) else nil, text = row.text, cursor = row.streaming, link = props.link and "link" },
 		}
 	elseif kind == "thought" then
