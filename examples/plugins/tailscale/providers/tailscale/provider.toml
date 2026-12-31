@@ -1,0 +1,4 @@
+kind = "native"
+
+[settings]
+writers = ["tailscale"]

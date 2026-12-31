@@ -17,6 +17,8 @@ use {
 // keep-sorted start
 mod data_sources;
 mod launcher_apps;
+#[cfg(all(unix, feature = "tailscale"))]
+mod tailscale;
 // keep-sorted end
 
 pub(crate) fn natives() -> Natives {
@@ -68,6 +70,10 @@ pub(crate) fn natives() -> Natives {
         ("shared", shared),
         ("shell", shell),
         ("speech", speech),
+        #[cfg(all(unix, feature = "tailscale"))]
+        ("tailscale", tailscale::native),
+        #[cfg(not(all(unix, feature = "tailscale")))]
+        ("tailscale", || Box::new(LeftOut)),
         ("terminals", terminals),
         ("torrent", torrent),
         ("usage", usage),
