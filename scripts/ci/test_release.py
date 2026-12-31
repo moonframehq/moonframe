@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from plan import PRODUCTS, RELEASED, ROOT, plan
-from release_plan import bundled, in_production, last_release, releases, unreleased, without_apps
+from release_plan import bundled, in_production, last_release, merges_since, releases, unreleased, waits_for, without_apps
 
 spec = spec_from_file_location("stamp_version", ROOT / "scripts/release/stamp-version.py")
 stamp_version = module_from_spec(spec)
@@ -112,6 +112,52 @@ class ReleasePlan(unittest.TestCase):
             # An old run started again once a later one is out.
             self.assertEqual(unreleased("v3"), [])
             self.assertIsNone(unreleased("v4"))
+
+    def test_an_app_changed_with_moonframe_waits_for_it(self):
+        parts = ["apps/simple", "examples/plugins/forum"]
+        host = "crates/moonframe/src/settings_window.rs"
+        for files, waits in (
+            # Simple 1.11.206: a page of Settings the released Moonframe listed twice.
+            (["apps/simple/mods/settings-plugins/main.luau", host], True),
+            # And a plugin with a permission it did not know.
+            (["examples/plugins/forum/moonframe.toml", "crates/moonframe-core/src/workspace/suggest.rs"], True),
+            (["apps/simple/main.luau", "app/components/progress.luau"], True),
+            # Built into the executable, whatever their kind.
+            (["apps/simple/main.luau", "crates/moonframe/src/web_view/host.js"], True),
+            (["apps/simple/main.luau", "crates/moonframe-acp/src/guide.md"], True),
+            (["apps/simple/main.luau"], False),
+            (["apps/simple/main.luau", "crates/moonframe-html/README.md"], False),
+            ([host], False),
+            (["apps/folio/main.luau", host], False),
+            (["apps/simple/main.luau", "crates/moonframe-core/src/tests/simple_update.rs", "docs/plugins.md",
+              "crates/moonframe/src/e2e/simple_fit.rs", "crates/moonframe-chat/src/tests.rs",
+              "crates/moonframe-core/benches/plugins_bench.rs"], False),
+        ):
+            with self.subTest(files):
+                self.assertEqual(waits_for(parts, [("0 before", ["README.md"]), ("1 it", files)]), "1 it" if waits else None)
+        # Two merges that have nothing to do with each other.
+        self.assertIsNone(waits_for(parts, [("1 app", ["apps/simple/main.luau"]), ("2 host", [host])]))
+
+    def test_a_merge_counts_with_all_it_brought(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch("release_plan.ROOT", Path(directory)), \
+                mock.patch("plan.ROOT", Path(directory)):
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                                "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                               cwd=directory, check=True, stdout=subprocess.DEVNULL)
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "released")
+            git("tag", "v1.11.1")
+            git("switch", "-q", "-c", "topic")
+            for name in ("app", "host"):
+                Path(directory, name).touch()
+                git("add", name)
+                git("commit", "-qm", name)
+            git("switch", "-q", "main")
+            git("merge", "-q", "--no-ff", "-m", "both", "topic")
+            [(title, files)] = merges_since("v1.11.1")
+            self.assertTrue(title.endswith(" both"), title)
+            self.assertEqual(sorted(files), ["app", "host"])
 
     def test_an_app_on_its_own_takes_no_other_release_name(self):
         names = [app["name"] for app in bundled.apps()]
@@ -325,6 +371,7 @@ class Workflow(unittest.TestCase):
         check = self.job(self.APP, "check")
         self.assertIn("github.triggering_actor == 'penso'", check)
         self.assertIn('released-app.sh check "$APP"', check)
+        self.assertRegex(check, r'(?s)if \[\[ -n "\$WAITS" \]\]; then.*elif scripts/release/released-app.sh check')
         self.assertIn("if: needs.check.outputs.ready == 'true'", self.job(self.APP, "package"))
         self.assertIn("needs: [check, package]\n", self.job(self.APP, "publish"))
         # Nothing is built or checked with a credential within reach.
