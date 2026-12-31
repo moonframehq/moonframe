@@ -13,6 +13,7 @@ mod diagram;
 mod document;
 mod emoji;
 mod holding;
+mod hue;
 mod ink;
 #[cfg(feature = "math")]
 mod math;
