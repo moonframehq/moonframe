@@ -275,6 +275,7 @@ impl MoonframeApp {
             },
         };
         self.tell_all(cx);
+        recorder.start();
         let tick = cx.spawn(async move |app, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;

@@ -138,8 +138,10 @@ struct Recorder {
     shared: Arc<Shared>,
     /// The one window it is of.
     window: WindowId,
-    /// When it began, later by as long as it was paused.
-    began: Cell<Instant>,
+    /// When it began, later by as long as it was paused. `None` while it is
+    /// told how the window is: all of that is at time 0, so that a film's first
+    /// picture is of the window and not of an empty one.
+    began: Cell<Option<Instant>>,
     paused: Cell<Option<Instant>>,
     /// When a button was last pressed, and when the press that opened the
     /// controls was.
@@ -159,7 +161,7 @@ impl Recorder {
             tell,
             shared,
             window,
-            began: Cell::new(Instant::now()),
+            began: Cell::default(),
             paused: Cell::default(),
             pressed: Cell::default(),
             controls: Cell::default(),
@@ -170,10 +172,18 @@ impl Recorder {
         }
     }
 
+    /// It knows how the window is: from here on its time goes by.
+    fn start(&self) {
+        self.began.set(Some(Instant::now()));
+    }
+
     /// The time in the log, which stands still while paused.
     fn time(&self, now: Instant) -> u64 {
+        let Some(began) = self.began.get() else {
+            return 0;
+        };
         let now = self.paused.get().unwrap_or(now);
-        now.saturating_duration_since(self.began.get()).as_millis() as u64
+        now.saturating_duration_since(began).as_millis() as u64
     }
 
     fn tell(&self, since: Instant, heard: Heard) {
@@ -228,7 +238,8 @@ impl Recorder {
 
     fn resume(&self) {
         if let Some(paused) = self.paused.take() {
-            self.began.set(self.began.get() + paused.elapsed());
+            let began = self.began.get();
+            self.began.set(began.map(|began| began + paused.elapsed()));
             if let Some(from) = self.controls.take() {
                 self.tell(Instant::now(), Heard::Event(Event::Skip(from)));
             }
@@ -474,7 +485,7 @@ pub(super) fn begin_for_test(
     take: Take,
     window: WindowId,
 ) -> Result<(), String> {
-    begin(folder.to_owned(), take, None, window).map(drop)
+    begin(folder.to_owned(), take, None, window).map(|recorder| recorder.start())
 }
 
 #[cfg(test)]
@@ -501,10 +512,22 @@ mod tests {
 
     fn recorder(room: usize) -> (Recorder, mpsc::Receiver<(u64, Heard)>) {
         let (tell, heard) = mpsc::sync_channel(room);
-        (
-            Recorder::new(tell, Arc::default(), WindowId::from(1)),
-            heard,
-        )
+        let recorder = Recorder::new(tell, Arc::default(), WindowId::from(1));
+        recorder.start();
+        (recorder, heard)
+    }
+
+    #[test]
+    fn how_the_window_is_as_it_begins_is_at_the_very_start() {
+        let (tell, heard) = mpsc::sync_channel(8);
+        let recorder = Recorder::new(tell, Arc::default(), WindowId::from(1));
+        std::thread::sleep(Duration::from_millis(20));
+        recorder.tell(Instant::now(), field("a", "1"));
+        recorder.start();
+        std::thread::sleep(Duration::from_millis(20));
+        recorder.tell(Instant::now(), field("a", "2"));
+        let times: Vec<_> = heard.try_iter().map(|(at, _)| at).collect();
+        assert!(times[0] == 0 && times[1] >= 20, "{times:?}");
     }
 
     #[test]
