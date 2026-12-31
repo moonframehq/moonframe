@@ -540,6 +540,8 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             let options = crate::launcher::options(options);
             #[cfg(feature = "profiler")]
             let options = crate::frame_log::window_options(options);
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            let simple = folders.profile.as_deref() == Some("simple");
             crate::opening::window(
                 options,
                 move |window, cx| {
@@ -580,6 +582,11 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                     })
                 },
                 move |opened, cx| {
+                    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                    if simple && opened.is_ok() {
+                        cx.background_spawn(async { start::release_startup_memory() })
+                            .detach();
+                    }
                     if let Err(error) = opened {
                         eprintln!("{}: unable to open a window: {error}", paths::name());
                         cx.quit();

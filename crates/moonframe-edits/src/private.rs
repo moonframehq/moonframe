@@ -40,6 +40,10 @@ impl Studio {
         }
     }
 
+    pub(super) fn close(&mut self, window: u64) {
+        self.windows.remove(&window);
+    }
+
     pub(super) fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         // An absent origin broadcasts. Mods::allows alone includes child
         // components, which must never inherit the activity's authority.
