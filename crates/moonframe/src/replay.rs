@@ -17,7 +17,7 @@ mod texts;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use record::{field, listener, reloaded, start};
 

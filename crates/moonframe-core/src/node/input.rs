@@ -54,6 +54,8 @@ pub struct Input {
     pub mono: bool,
     /// A password: drawn as bullets, and never copied or cut.
     pub secret: bool,
+    /// Shown as it is typed, but left out of a recording of the window.
+    pub private: bool,
     /// Sent with the files or picture pasted into it; a paste of text
     /// edits as usual.
     pub paste: Option<Data>,

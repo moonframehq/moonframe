@@ -217,9 +217,9 @@ pub(crate) struct Wiring {
     pub(crate) scrolled: Option<Data>,
     pub(crate) multiline: bool,
     pub(crate) disabled: bool,
-    /// What is typed is hidden, so a recording leaves it out.
+    /// A recording leaves out what is typed.
     #[cfg(all(feature = "replay", target_os = "macos"))]
-    pub(crate) secret: bool,
+    pub(crate) unrecorded: bool,
     /// Tab walks its `[…]` placeholders.
     pub(crate) placeholders: bool,
     /// The browser it is the address bar of.
@@ -244,7 +244,7 @@ impl Wiring {
             multiline: input.multiline,
             disabled: input.disabled,
             #[cfg(all(feature = "replay", target_os = "macos"))]
-            secret: input.secret,
+            unrecorded: input.secret || input.private,
             placeholders: input.placeholders,
             browser: input.browser.clone(),
         }
@@ -729,7 +729,7 @@ impl MoonframeApp {
         let msg = match event {
             InputEvent::Change => {
                 #[cfg(all(feature = "replay", target_os = "macos"))]
-                if !wiring.secret && self.workspace.is_kept(&wiring.owner) {
+                if !wiring.unrecorded && self.workspace.is_kept(&wiring.owner) {
                     crate::replay::field(window, key, &value);
                 }
                 caret = self

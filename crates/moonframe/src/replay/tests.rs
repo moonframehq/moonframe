@@ -8,7 +8,7 @@ use {
     gpui_kit::WindowId,
     moonframe_core::{Node, SHELL, WindowState, Workspace},
     moonframe_packages::paths::Folders,
-    moonframe_replay::{Event, Look, Take, Writer},
+    moonframe_replay::{Event, Look, Reader, Take, Writer},
     serde_json::json,
     std::{fs, path::Path},
 };
@@ -150,4 +150,21 @@ fn words_for_a_field_never_drawn_do_not_draw_again_and_again() {
         assert!(!player.go_to(end + after).unwrap());
     }
     assert_eq!(player.took.drawn, drawn);
+}
+
+/// The texts of fields a recording of the window `during` types in holds.
+pub(crate) fn typed_in(window: WindowId, during: impl FnOnce()) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("typed");
+    record::begin_for_test(&folder, Take::Clip, window).unwrap();
+    during();
+    record::finish().unwrap().wait().unwrap();
+    let mut log = Reader::open(&folder.join(super::LOG)).unwrap();
+    let mut typed = Vec::new();
+    while let Some((_, event, _)) = log.next_event().unwrap() {
+        if let Event::Field(_, text) = event {
+            typed.push(text);
+        }
+    }
+    typed
 }
