@@ -491,7 +491,14 @@ moonframe::Moonframe::new("notes")
   timer, a provider's news and an agent's press don't count.
 - A component runs for whoever drew it, so one of the app's gives a plugin
   nothing more. A refused message is the mod's error.
-- The app's own mods, those it ships turned on, and the user's need none.
+- A plugin's mod must be `guarded` (`true` or `"package"`) to send what takes a
+  permission, so no other plugin can have it do so.
+- The app's own mods, those it ships turned on, and the user's need none, and
+  are trusted with what they do for others. One that sends a guarded provider
+  what another mod told it, or publishes what it read there, lends that mod its
+  leave, click and all: set `guarded = true` on it, or `"package"` if only the
+  app's own should message it. One that is left open for plugins should take
+  only what any of them may ask for.
 - Start the names with your app's (`notes.read`): Moonframe's own are taken.
   32 at most.
 

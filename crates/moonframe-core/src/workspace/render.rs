@@ -93,6 +93,7 @@ impl Workspace {
             catch_up.extend(self.take_pending());
             catch_up.extend(self.take_returning());
             if catch_up.is_empty() {
+                self.departed.clear();
                 break;
             }
             // A demo's opening is an action of its own: as many as there are
@@ -100,6 +101,7 @@ impl Workspace {
             for one in self.demos_apart(catch_up) {
                 self.process(one);
             }
+            self.departed.clear();
         }
         self.save();
     }
@@ -809,19 +811,26 @@ impl Workspace {
     /// addressed while the modules that drew them are still known.
     fn take_leave(&mut self, stays: impl Fn(&str) -> bool) {
         let mut left = Vec::new();
+        let mut departed = Vec::new();
         for (key, mounted) in &self.instances {
             let Some(module) = mounted.slot.module.as_ref().filter(|_| !stays(key)) else {
                 continue;
             };
             match module.leave() {
-                Ok(sends) => left.extend(sends.into_iter().filter_map(|send| {
-                    let to = self.recipient(key, &send.to)?;
-                    Some((key.clone(), to, send.msg))
-                })),
+                Ok(sends) => {
+                    if !sends.is_empty() {
+                        departed.push((key.clone(), self.standing(key)));
+                    }
+                    left.extend(sends.into_iter().filter_map(|send| {
+                        let to = self.recipient(key, &send.to)?;
+                        Some((key.clone(), to, send.msg))
+                    }));
+                },
                 // Its slot goes with it, so the log is all that can tell.
                 Err(error) => tracing::warn!(instance = %key, %error, "leave"),
             }
         }
         self.left.append(&mut left);
+        self.departed.extend(departed);
     }
 }

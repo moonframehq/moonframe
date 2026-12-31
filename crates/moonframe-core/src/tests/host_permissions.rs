@@ -70,13 +70,26 @@ fn grants(names: &[&str]) -> Grants {
 /// An app that draws the spy of a package with these `allowed`, and one of
 /// its own named `mine`.
 fn open(allowed: &[&str]) -> (tempfile::TempDir, Workspace) {
+    open_with(SPY, allowed)
+}
+
+/// [`open`], with a spy no other package may message: it may send.
+fn open_guarded(allowed: &[&str]) -> (tempfile::TempDir, Workspace) {
+    open_with(&guarded("true"), allowed)
+}
+
+fn guarded(by: &str) -> String {
+    SPY.replacen("return mod {", &format!("return mod {{ guarded = {by},"), 1)
+}
+
+fn open_with(spy: &str, allowed: &[&str]) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let (app, package) = (dir.path().join("app"), dir.path().join("package"));
     let shell = "return mod { view = function() return ui.column {
         ui.mount 'spy', ui.mount 'mine' } end }";
     write(&app, "main.luau", shell);
     write(&app, "mods/mine/main.luau", SPY);
-    write(&package, "mods/spy/main.luau", SPY);
+    write(&package, "mods/spy/main.luau", spy);
     let roots = Roots::with_packages(app, [package.clone()], None)
         .guarding(permissions())
         .granting(&package, grants(allowed));
@@ -194,11 +207,11 @@ fn a_snapshot_nobody_sees_is_let_go() {
 
 #[test]
 fn it_sends_only_what_it_was_allowed() {
-    let (_dir, mut ws) = open(&["desk.read"]);
+    let (_dir, mut ws) = open_guarded(&["desk.read"]);
     assert_eq!(sent(&mut ws, "spy", "look"), Ok(()));
     let refused = sent(&mut ws, "spy", "run").unwrap_err();
     assert!(refused.contains("desk.run"), "{refused}");
-    let (_dir, mut ws) = open(&["desk.run"]);
+    let (_dir, mut ws) = open_guarded(&["desk.run"]);
     assert_eq!(sent(&mut ws, "spy", "run"), Ok(()));
     let refused = sent(&mut ws, "spy", "delete").unwrap_err();
     assert!(refused.contains("no package"), "{refused}");
@@ -210,7 +223,7 @@ fn it_sends_only_what_it_was_allowed() {
 
 #[test]
 fn what_takes_a_click_takes_the_user_s_own() {
-    let (_dir, mut ws) = open(&["desk.open"]);
+    let (_dir, mut ws) = open_guarded(&["desk.open"]);
     // As a timer would, or the app.
     let refused = sent(&mut ws, "spy", "open").unwrap_err();
     assert!(refused.contains("click"), "{refused}");
@@ -229,10 +242,10 @@ fn what_takes_a_click_takes_the_user_s_own() {
     };
     ws.dispatch_press("mine", &action);
     assert!(ws.take_outbox().is_empty());
-    let (_dir, mut ws) = open(&["desk.open"]);
+    let (_dir, mut ws) = open_guarded(&["desk.open"]);
     assert_eq!(press(&mut ws, "spy"), Ok(()));
     // The click alone allows nothing.
-    let (_dir, mut ws) = open(&[]);
+    let (_dir, mut ws) = open_guarded(&[]);
     assert!(press(&mut ws, "spy").unwrap_err().contains("desk.open"));
 }
 
@@ -275,6 +288,62 @@ fn a_component_of_the_app_s_lends_a_package_nothing() {
             .contains("desk.run")
     );
     assert_eq!(sent(&mut ws, mine, "run"), Ok(()));
+}
+
+/// What it does for one mod it would do for any that may message it.
+#[test]
+fn a_package_sends_what_it_was_allowed_only_when_guarded() {
+    let sends = |by: &str| {
+        let (_dir, mut ws) = open_with(&guarded(by), &["desk.run"]);
+        assert_eq!(sent(&mut ws, "spy", "look"), Ok(()));
+        sent(&mut ws, "spy", "run")
+    };
+    let refused = sends("false").unwrap_err();
+    assert!(refused.contains("guarded"), "{refused}");
+    assert_eq!(sends("true"), Ok(()));
+    assert_eq!(sends("'package'"), Ok(()));
+}
+
+/// A component's last words are sent once it is gone, by the leave it had.
+#[test]
+fn a_component_that_leaves_sends_what_it_might_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, package) = (dir.path().join("app"), dir.path().join("package"));
+    let worker = "return component {
+        title = 'Worker', example = {},
+        init = function() return {} end,
+        update = function(state) return state end,
+        leave = function() return { { to = 'provider:desk', msg = { kind = 'run' } } } end,
+        build = function() return ui.text 'at work' end,
+    }";
+    let draws = "local worker = use 'worker'
+        return mod {
+            guarded = true,
+            init = function() return { open = true } end,
+            update = function(state) state.open = false return state end,
+            view = function(state)
+                return ui.column { state.open and worker { id = 'one' } or ui.text 'done' }
+            end,
+        }";
+    let shell = "return mod { view = function() return ui.column {
+        ui.mount 'spy', ui.mount 'mine' } end }";
+    write(&app, "main.luau", shell);
+    write(&app, "components/worker.luau", worker);
+    write(&app, "mods/mine/main.luau", draws);
+    write(&package, "mods/spy/main.luau", draws);
+    let left = |allowed: &[&str], name: &str| {
+        let roots = Roots::with_packages(app.clone(), [package.clone()], None)
+            .guarding(permissions())
+            .granting(&package, grants(allowed));
+        let mut ws = Workspace::open(roots, false);
+        assert!(ws.take_outbox().is_empty());
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        ws.send(name, name, "close".into());
+        ws.take_outbox().len()
+    };
+    assert_eq!(left(&[], "mine"), 1);
+    assert_eq!(left(&["desk.run"], "spy"), 1);
+    assert_eq!(left(&["desk.read"], "spy"), 0);
 }
 
 /// A package's provider acts on views with `moonframe.view`: a click in one

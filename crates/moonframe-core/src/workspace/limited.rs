@@ -14,7 +14,7 @@
 
 use {
     super::{messages::topic_message, *},
-    crate::{Granted, Needs, chats, host_permissions::HostPermissions},
+    crate::{Granted, Needs, chats, host_permissions::HostPermissions, module::guard::Guard},
     std::sync::Arc,
 };
 
@@ -79,6 +79,24 @@ struct Snapshot {
     of: Option<Rc<AppData>>,
     app: Rc<AppData>,
     versions: Versions,
+}
+
+/// What a module drawn by a package may send the app's providers.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Standing {
+    /// What the user allowed every package it is drawn by.
+    granted: Granted,
+    /// Whether the outermost of those is `guarded`: else any other package
+    /// could have it send what only it was allowed.
+    is_guarded: bool,
+}
+
+impl Standing {
+    /// Of what is not known, or too deep.
+    const NONE: Self = Self {
+        granted: Granted::NONE,
+        is_guarded: false,
+    };
 }
 
 /// What modules that may not read everything see.
@@ -406,7 +424,7 @@ impl Workspace {
         if needs == Needs::Nothing {
             return Ok(());
         }
-        let Some(granted) = self.granted_to(from) else {
+        let Some(standing) = self.standing(from) else {
             return Ok(());
         };
         let refused = |why: String| Err(Error::new(format!("`{PROVIDER}{provider}`: {why}")));
@@ -417,11 +435,18 @@ impl Workspace {
             Needs::Never => return refused("the app takes this from no package".to_owned()),
         };
         let needed = host.granted(name);
-        if needed == Granted::NONE || !granted.covers(needed) {
+        if needed == Granted::NONE || !standing.granted.covers(needed) {
             return refused(format!(
                 "the user did not allow it: list `{name}` in the package's moonframe.toml, \
                  which asks them as it is installed"
             ));
+        }
+        if !standing.is_guarded {
+            return refused(
+                "another plugin could have this mod send it: set `guarded = true` on the mod, or \
+                 `guarded = \"package\"` to hear those that came with it"
+                    .to_owned(),
+            );
         }
         if by_click && self.has_agent_view(from) {
             return refused(
@@ -435,26 +460,32 @@ impl Workspace {
         Ok(())
     }
 
-    /// Which of the app's permissions the module `key` has, with every
-    /// package it is drawn by: none of them counts for the app's own, which
-    /// are not asked. One that is gone, or too deep, has none.
-    fn granted_to(&self, key: &str) -> Option<Granted> {
-        let mut granted = None;
+    /// What the module `key` may send, with every package it is drawn by:
+    /// nothing limits the app's own, which are not asked. One that left has
+    /// what it had until its last words are heard; any other that is gone,
+    /// or too deep, has nothing.
+    pub(super) fn standing(&self, key: &str) -> Option<Standing> {
+        let mut standing: Option<Standing> = None;
         let mut at = key;
         for _ in 0..MAX_OWNERS {
             let Some(slot) = self.slot(at) else {
-                return Some(Granted::NONE);
+                let departed = self.departed.get(key).copied();
+                return departed.unwrap_or(Some(Standing::NONE));
             };
             if let Some(limits) = slot.source().and_then(|source| self.roots.limits(source)) {
-                let before = granted.unwrap_or(limits.host);
-                granted = Some(limits.host.common(before));
+                let before = standing.map_or(limits.host, |inner| inner.granted);
+                let module = slot.module.as_ref();
+                standing = Some(Standing {
+                    granted: limits.host.common(before),
+                    is_guarded: module.is_some_and(|module| module.guarded() != Guard::Open),
+                });
             }
             match self.instances.get(at) {
                 Some(mounted) => at = &mounted.owner,
-                None => return granted,
+                None => return standing,
             }
         }
-        Some(Granted::NONE)
+        Some(Standing::NONE)
     }
 
     /// Whether the module `key` may send the app's providers what a package
@@ -462,8 +493,8 @@ impl Workspace {
     fn sends_more(&self, key: &str, granted: Granted) -> bool {
         self.roots.host_permissions().is_some()
             && self
-                .granted_to(key)
-                .is_none_or(|theirs| !granted.covers(theirs))
+                .standing(key)
+                .is_none_or(|theirs| !granted.covers(theirs.granted))
     }
 
     /// The modules a provider in `folder` may neither read nor act on with
