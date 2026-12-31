@@ -204,7 +204,7 @@ return component {
 			ui.column {
 				gap = "none",
 				link("bookmark", "Saved UIs", "show-saved"),
-				service.examples and not service.examples.hidden and link("layout-grid", "Examples", "examples"),
+				link("blocks", "Apps", "apps"),
 				link("settings", "Chat settings", "settings"),
 			},
 		}

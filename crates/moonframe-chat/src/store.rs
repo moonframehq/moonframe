@@ -50,6 +50,7 @@ impl Chats {
             json!({
                 "chats": records, "warm": warm, "bar": state.bar.shared(), "leaving": leaving,
                 "interface": state.interface.shared(),
+                "preferred_agent": state.preferred_agent,
                 "quick": state.quick.record(), "kept": state.kept.record(),
                 "mends": state.versions.mends.record(),
                 "recent_agent": state.recent.record(),
@@ -92,6 +93,7 @@ impl Chats {
         state.remote.leaving = leaving.filter_map(remote::Leaving::restore).collect();
         state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
         state.interface = Interface::restore(&saved["interface"]);
+        state.preferred_agent = saved["preferred_agent"].as_str().map(str::to_owned);
         state.quick = Quick::restore(&saved["quick"]);
         state.kept = Kept::restore(&saved["kept"]);
         for record in records {

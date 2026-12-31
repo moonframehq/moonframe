@@ -64,6 +64,9 @@ impl Chats {
             published["live_links"] = Value::Object(eligible);
             published["sharing"] = state.sharing.status();
         }
+        if let Some(agent) = state.preferred_agent() {
+            published["preferred_agent"] = json!(agent);
+        }
         if !helpers.is_empty() {
             published["helpers"] = json!(helpers);
         }

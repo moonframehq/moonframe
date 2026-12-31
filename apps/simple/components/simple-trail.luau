@@ -9,18 +9,21 @@
 -- What a plugin keeps in a stop (`data`) goes back to that plugin alone
 -- (`app:return`); the mod that draws the buttons gets only titles and icons.
 
+local apps_asks = use "apps-asks"
 local chat_lookup = use "chat-lookup"
 local plugin_show = use "plugin-show"
 local look: any = chat_lookup {}
+local pages: any = apps_asks { data = true }
 local shows: any = plugin_show { data = true }
 
--- Simple's places. `list` is Earlier Chats, `ideas` its App ideas.
-type Kind = "app" | "chat" | "copy" | "example" | "home" | "ideas" | "list" | "new" | "saved"
+-- Simple's places. `list` is Earlier Chats, `apps` the Apps page.
+type Kind = "app" | "apps" | "chat" | "copy" | "example" | "home" | "list" | "new" | "saved"
 
 type Stop = {
 	n: number,
 	kind: Kind,
-	-- Which of those; for `list`, the place picked in it, if one was.
+	-- Which of those; for `list`, the place picked in it, if one was, and for
+	-- `apps`, the page's place.
 	id: string?,
 	-- The place the list opened on by itself, while none was picked.
 	usual: string?,
@@ -45,10 +48,19 @@ local KEPT, LISTED = 50, 10
 
 local PLACES: { [string]: { title: string, icon: string } } = {
 	-- keep-sorted start
-	examples = { title = "Examples", icon = "sparkles" },
 	favorites = { title = "Favorites", icon = "star" },
 	received = { title = "Received", icon = "inbox" },
 	recent = { title = "Recent", icon = "clock" },
+	-- keep-sorted end
+}
+
+-- The Apps page's places (components/apps-asks).
+local APPS: { [string]: { title: string, icon: string } } = {
+	-- keep-sorted start
+	apps = { title = "Apps", icon = "blocks" },
+	examples = { title = "Examples", icon = "sparkles" },
+	improve = { title = "Improve an app", icon = "wand-sparkles" },
+	new = { title = "App ideas", icon = "layout-template" },
 	saved = { title = "Saved UIs", icon = "bookmark" },
 	-- keep-sorted end
 }
@@ -83,10 +95,7 @@ local function showing_now(state: any): (Kind, string?)
 	if state.app then
 		return "app", state.app
 	elseif state.history then
-		if state.ideas_open then
-			return "ideas", nil
-		end
-		return "list", state.place
+		return if pages.shown(state) then "apps" else "list", state.place
 	elseif state.home then
 		return "home", nil
 	elseif chat then
@@ -156,7 +165,7 @@ end
 local function add(state: any, kind: Kind, id: string?)
 	-- A place picked in the list, open already, is on no search.
 	local here = stops[at]
-	local within = here and (here.kind == "list" or here.kind == "ideas")
+	local within = here and here.kind == "list"
 	for index = #stops, at + 1, -1 do
 		table.remove(stops, index)
 	end
@@ -271,7 +280,7 @@ local function hear(state: any, msg: any, shell: any): (boolean, { any }?)
 	if not index then
 		return true, if over then shell.give_back(state) else nil
 	end
-	local stop, listed = stops[index], state.history and not state.app
+	local stop, listed, paged = stops[index], state.history and not state.app, pages.shown(state)
 	-- What is beside a chat stays as it is.
 	local was = table.clone(stop.was)
 	for _, key in shows.BESIDE do
@@ -280,11 +289,15 @@ local function hear(state: any, msg: any, shell: any): (boolean, { any }?)
 	local sends = shows.back(state, was, shell)
 	state.words = stop.words
 	if state.app then
-		table.insert(sends, { to = "app:grow", msg = { width = shell.chat.width + shell.rail, height = shell.chat.height } })
+		-- The shell makes room for its navigation beside it.
+		table.insert(sends, { to = "app:grow", msg = shell.chat })
 	elseif state.history then
 		table.insert(sends, { to = "app:grow", msg = shell.list })
-		if listed then
-			table.insert(sends, { to = "chat-history#list", msg = { go = state.place or "", ideas = state.ideas_open, words = stop.words } })
+		-- Told where to go when it shows already; else it opens there.
+		if pages.shown(state) and paged then
+			table.insert(sends, { to = pages.PAGE, msg = { go = state.place } })
+		elseif listed and not paged and not pages.shown(state) then
+			table.insert(sends, { to = "chat-history#list", msg = { go = state.place or "", words = stop.words } })
 		end
 	elseif state.home then
 		table.insert(sends, { to = "app:grow", msg = shell.home })
@@ -329,8 +342,10 @@ local function name(stop: Stop, shown: any)
 	stop.named, stop.of = true, nil
 	if said then
 		stop.title, stop.icon, stop.of = said.title, said.icon or shown.icon or "app-window", shown.title
-	elseif kind == "ideas" then
-		stop.title, stop.icon, stop.of = "App ideas", "layout-template", "Earlier Chats"
+	elseif kind == "apps" then
+		local place = APPS[stop.id or ""] or APPS.apps
+		stop.title, stop.icon = place.title, place.icon
+		stop.of = if place ~= APPS.apps then "Apps" else nil
 	elseif kind == "list" then
 		local place = stop.id or stop.usual
 		local known = place and PLACES[place]

@@ -2,12 +2,12 @@
 -- only fills the composer, so the person can change it before sending.
 local search = use "search-field"
 local pagination = use "pagination"
-local icon_button = use "icon-button"
+local segmented = use "segmented"
 
 -- Keep the work per keystroke bounded as more apps are added.
 local PAGE = 8
 type State = { query: string, focus: boolean, page: number }
-type Props = { id: string, narrow: boolean? }
+type Props = { id: string }
 
 -- Only the picker instance needs an index. Its parent loads this file
 -- too, just to mount it. Each state caches the result of `use`.
@@ -40,10 +40,9 @@ return component {
 	category = "Simple",
 	icon = "layout-template",
 	description = "Searchable starting prompts for apps, ready to edit in a chat.",
-	when = "In Simple's Examples, for a new chat based on a Moonframe app.",
+	when = "On Simple's Apps page, for a new chat based on a Moonframe app: it hears `back`, `{ go = \"improve\" }` and `{ recipe = prompt }`.",
 	props = {
 		["id"] = "an id for the search",
-		["narrow"] = "show a button to reach the folders",
 	},
 	styles = {
 		[".recipe-picker"] = { padding = { 6, 16, 12, 16 }, gap = 12 },
@@ -57,14 +56,16 @@ return component {
 	end,
 
 	update = function(state: State, msg: any)
-		if msg == "back" or msg == "rail" then
-			return state, { { to = "parent", msg = if msg == "rail" then "rail" else "recipes" } }
+		if msg == "back" then
+			return state, { { to = "parent", msg = msg } }
 		elseif msg == "find" or msg == "blur" then
 			state.focus = msg == "find"
 		elseif msg == "clear" then
 			state.query, state.page = "", 1
 		elseif type(msg) == "table" and msg.msg == "query" then
 			state.query, state.page = msg.value or "", 1
+		elseif type(msg) == "table" and msg.go then
+			return state, { { to = "parent", msg = msg } }
 		elseif type(msg) == "table" and msg.page then
 			state.page = msg.page
 		elseif type(msg) == "table" and msg.pick then
@@ -90,8 +91,7 @@ return component {
 			grow = true,
 			ui.row {
 				align = "center", shrink = false, gap = "small",
-				props.narrow and icon_button { icon = "panel-left", tooltip = "Folders", msg = "rail" },
-				ui.button { "Examples", icon = "arrow-left", variant = "ghost", msg = "back" },
+				ui.button { "Apps", icon = "arrow-left", variant = "ghost", msg = "back" },
 				search {
 					id = "recipe-search", icon = true, grow = true, placeholder = "Find an app or describe a task",
 					value = state.query, focus = state.focus, change = "query", blur = "blur",
@@ -99,14 +99,23 @@ return component {
 					cancel = if state.query == "" then "back" else "clear",
 				},
 			},
-			ui.column {
-				gap = "small", shrink = false,
-				ui.text { "App ideas", size = "large", weight = "semibold" },
-				ui.text { "Pick a prompt to edit in a new chat. You decide when to send it.", tone = "muted", size = "small", wrap = true },
+			ui.row {
+				align = "center", shrink = false, gap = "small",
+				ui.column {
+					grow = true, gap = "small",
+					ui.text { "App ideas", size = "large", weight = "semibold" },
+					ui.text { "Pick a prompt to edit in a new chat. You decide when to send it.", tone = "muted", size = "small", wrap = true },
+				},
+				segmented { selected = "new", event = "go", options = { { id = "new", label = "New app" }, { id = "improve", label = "Improve an app" } } },
 			},
 			if #rows > 0 then ui.column { key = matches[first].id, grow = true, scroll = true, gap = "small", table.unpack(rows) }
 				else ui.text { "No matching ideas. Try a different search.", tone = "muted", wrap = true },
-			#matches > PAGE and pagination { page = page, per_page = PAGE, total = #matches, summary = false, window = 4, ellipsis = false },
+			-- Pagination grows to fill a row: straight in this column it would
+			-- take half the height from the list.
+			#matches > PAGE and ui.row {
+				shrink = false,
+				pagination { page = page, per_page = PAGE, total = #matches, summary = false, window = 4, ellipsis = false },
+			},
 		}
 	end,
 }
