@@ -540,7 +540,14 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             #[cfg(any(feature = "acp", feature = "chat"))]
             crate::agent_access::listen(launch.windows.clone(), &folders);
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            let simple = folders.profile.as_deref() == Some("simple");
             let opened = move |opened: gpui_kit::Result<()>, cx: &mut gpui_kit::App| {
+                #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                if simple && opened.is_ok() {
+                    cx.background_spawn(async { start::release_startup_memory() })
+                        .detach();
+                }
                 if let Err(error) = opened {
                     eprintln!("{}: unable to open a window: {error}", paths::name());
                     cx.quit();

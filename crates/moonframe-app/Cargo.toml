@@ -17,6 +17,11 @@ name = "moonframe"
 path = "src/main.rs"
 
 [[bin]]
+name              = "moonframe-mcp"
+path              = "src/mcp.rs"
+required-features = ["moonframe"]
+
+[[bin]]
 name              = "moonframe-patterns"
 path              = "src/patterns.rs"
 required-features = ["patterns"]
