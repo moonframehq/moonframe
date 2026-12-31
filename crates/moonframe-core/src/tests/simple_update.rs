@@ -414,3 +414,69 @@ fn what_s_new_never_starts_an_agent_that_acts_unasked() {
         assert_eq!(start.get("mode"), Some(&expected.into()), "{agent}");
     }
 }
+
+/// The agent last picked is asked, but never in the mode picked for it then,
+/// here or on another computer.
+#[test]
+fn what_s_new_asks_the_agent_last_picked_in_a_careful_mode() {
+    const FIRST: &str = "shell/agent-chat#talk-1";
+    const TALK: &str = "shell/agent-chat#talk-2";
+    let choices = ["full-access", "read-only"].map(|id| Data::map([("id", id.into())]));
+    let mode = Data::map([
+        ("choices", Data::List(choices.to_vec())),
+        ("current", "full-access".into()),
+    ]);
+    let controls = Data::map([("codex", Data::map([("mode", mode)]))]);
+    let agents = || Data::List(vec!["claude".into(), "codex".into()]);
+    for host in [None, Some("studio")] {
+        let (_dir, mut ws) = simple(&[]);
+        sized(&mut ws, 1100, 700);
+        let studio = Data::map([
+            ("id", "studio".into()),
+            ("name", "Studio".into()),
+            ("state", "ready".into()),
+            ("agents", agents()),
+            ("controls", controls.clone()),
+        ]);
+        let mut service = vec![
+            ("available", true.into()),
+            ("default", "claude".into()),
+            ("preferred_agent", "codex".into()),
+            ("controls", controls.clone()),
+            ("chats", Data::List(vec![])),
+            ("hosts", Data::List(vec![studio])),
+            ("agents", agents()),
+        ];
+        if host.is_some() {
+            // The question waits here, for the computer to be picked.
+            service.push(("agents", Data::List(vec![])));
+            service.push(("setup", Data::map([("looked", true.into())])));
+        }
+        ws.set_host("chat", Data::map(service));
+        ws.send(FIRST, FIRST, Data::map([("pick_agent", "codex".into())]));
+        let free = Data::map([("pick:mode:mode", "full-access".into())]);
+        ws.send(FIRST, FIRST, free);
+        updated(&mut ws);
+        ws.take_outbox();
+        ws.send(SHELL, BUTTON, "ask".into());
+        if let Some(host) = host {
+            ws.send(TALK, TALK, Data::map([("machine", host.into())]));
+            ws.take_outbox();
+            let send = [("msg", "send".into()), ("value", "What's new?".into())];
+            ws.send(TALK, TALK, Data::map(send));
+        }
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        let start = started_chats(&mut ws).remove(0);
+        let careful = Some(Data::from("read-only"));
+        let Some(host) = host else {
+            assert_eq!(start.get("start"), Some(&"codex".into()));
+            assert_eq!(start.get("mode"), careful.as_ref());
+            continue;
+        };
+        assert_eq!(start.get("host"), Some(&host.into()));
+        assert_eq!(start.get("prefers"), Some(&"codex".into()));
+        assert_eq!(start.get("mode"), None);
+        let modes = start.get("modes").and_then(|modes| modes.get("codex"));
+        assert_eq!(modes, careful.as_ref());
+    }
+}

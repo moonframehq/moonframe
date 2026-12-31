@@ -181,17 +181,26 @@ fn a_chat_about_what_s_new_offers_neither() {
         }
         ws.send(SHELL, SHELL, "new".into());
         let doors = |ws: &Workspace, seat: i64| {
-            ws.slot(&format!("shell/agent-chat#talk-{seat}/app-doors#doors-{seat}"))
-                .is_some()
+            ws.slot(&format!(
+                "shell/agent-chat#talk-{seat}/app-doors#doors-{seat}"
+            ))
+            .is_some()
         };
         let Some(Data::Integer(last)) = state(&ws, "last") else {
             panic!("a new chat")
         };
         assert!(doors(&ws, last + 1));
-        let ask = [("start_from", "What's new?".into()), ("aside", "Look".into())];
+        let ask = [
+            ("start_from", "What's new?".into()),
+            ("aside", "Look".into()),
+        ];
         ws.send(SHELL, SHELL, map(ask));
         fine(&ws);
-        let expected = if waits { "What's new?" } else { "" };
+        let expected = if waits {
+            "What's new?"
+        } else {
+            ""
+        };
         assert_eq!(draft(&ws, last + 2), expected);
         assert!(!doors(&ws, last + 2));
     }
