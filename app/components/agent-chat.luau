@@ -7,11 +7,12 @@ type Props = {
 	asks: boolean?,
 	chat: string?,
 	agent: string?,
+	remember_agent: boolean?,
 	cwd: string?,
 	context: string?,
 	brief: string?,
 	recipes: boolean?,
-	modes: { [string]: string }?,
+	modes: { [string]: string }?, host_modes: { [string]: { [string]: string } }?,
 	compact: boolean?,
 	machines: boolean?,
 	workers: boolean?,
@@ -25,7 +26,8 @@ type Props = {
 	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
-	setup: { card: any, waits: string? }?,
+	setup: { card: any, waits: string?, later: boolean? }?,
+	empty: any,
 	above: { any }?,
 	tools: any,
 	voice: any,
@@ -64,6 +66,7 @@ type State = {
 	error: string?,
 	-- A prompt was not sent, as there is no agent yet.
 	unsent: boolean?,
+	connecting: boolean?, -- the user asked for `setup`'s card, with nothing sent
 	-- The answer whose suggestions were sent or put away, with its chat.
 	put_away: string?,
 	-- The chat whose Auto was told a draft is being written here.
@@ -83,11 +86,9 @@ local ROW = 90
 -- Prompts the composer recalls.
 local HISTORY = 100
 
--- The agents with an icon of their own, `agent-<name>`.
-local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "kimi", "muse", "opencode", "pi", "qwen" }
-
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"
+local chat_connect = use "chat-connect"
 local chat_commands: any = use "chat-commands" {}
 local chat_controls = use "chat-controls"
 local chat_copy = use "chat-copy"
@@ -101,6 +102,7 @@ local chat_mark = use "chat-mark"
 local chat_next = use "chat-next"
 local chat_notice = use "chat-notice"
 local chat_picks: any = use "chat-picks" {}
+local agent_icon = chat_picks.agent_icon
 local chat_prompt = use "chat-prompt"
 local chat_tool_ask = use "chat-tool-ask"
 local chat_pulls = use "chat-pulls"
@@ -114,11 +116,6 @@ local connect_card = use "connect-card"
 local dropdown = use "dropdown"
 local thinking = use "thinking"
 local tool_group = use "tool-group"
-
-local function agent_icon(agent: string?): any
-	local name = string.lower(agent or "")
-	return if table.find(AGENTS, name) then `agent-{name}` else "bot"
-end
 
 -- The chat this instance draws, from the stand-in or `app.chat`.
 local function find(props: Props, state: State, app: any): any
@@ -214,9 +211,9 @@ local function start_of(props: Props, state: State): any
 		host = host,
 		worker = if host and props.workers then state.worker else nil,
 		prefers = if host then props.agent else nil,
-		modes = if host then props.modes else nil,
+		modes = if host then chat_picks.modes(props, host) else nil,
 		cwd = props.cwd,
-		mode = picks.mode or (props.modes or {})[agent],
+		mode = picks.mode or chat_picks.modes(props, host)[agent],
 		settings = picks.settings,
 		auto_accept = picks.auto_accept,
 	}
@@ -402,12 +399,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		keys = { escape = "stop" }
 	end
 	local compact = props.compact == true
-	-- Before the first prompt, which agent it starts; after, the agent the
-	-- conversation is handed to, once its turn has ended.
-	local agents: { any } = {}
 	local agent = state.agent or props.agent or (service and service.default) or "claude"
-	local agent_event = "pick_agent"
-	local agent_name: string? = nil
 	-- What there is to pick is what the computer picked has.
 	local machine = if chat then nil else machine_of(props, state, service)
 	local source = machine or service or {}
@@ -415,27 +407,12 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if machine and state.agent == nil and #choices > 0 and not table.find(choices, agent) then
 		agent = choices[1]
 	end
-	local offered = offers[agent]
-	if chat == nil and (#choices > 1 or (#choices == 1 and (machine or choices[1] ~= agent))) then
-		for _, name in choices do
-			local offer = offers[name]
-			table.insert(agents, { id = name, label = if offer then offer.name else name, icon = agent_icon(name) })
-		end
-		agent_name = offered and offered.name
-	elseif view and #(view.agents or {}) > 1 then
-		agent_event = "switch_agent"
-		agents = (if working then { { heading = "Once this turn ends" } } else {}) :: { any }
-		for _, choice in view.agents do
-			table.insert(agents, { id = choice.id, label = choice.name, icon = agent_icon(choice.id), disabled = working })
-			if choice.current then
-				agent, agent_name = choice.id, choice.name
-			end
-		end
-	end
+	local show = chat == nil and (#choices > 1 or (#choices == 1 and (compact or machine or choices[1] ~= agent)))
+	local agents, selected, agent_name, agent_event = chat_picks.agents(agent, if show then choices else nil, offers, view)
 	-- Of the running chat, else of the one the first prompt starts.
 	local controls = view
 	if chat == nil and state.waiting == nil then
-		controls = offered
+		controls = offers[agent]
 	end
 	local field = ui.input {
 		id = "prompt",
@@ -461,9 +438,9 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		class = "agent-chat-field",
 	}
 	local picker = #agents > 0 and dropdown {
-		icon = agent_icon(agent),
-		value = agent_name or agent,
-		selected = agent,
+		icon = agent_icon(selected),
+		value = agent_name or selected,
+		selected = selected,
 		options = agents,
 		open = state.open == "agent",
 		toggle = { open = if state.open == "agent" then "" else "agent" },
@@ -483,7 +460,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	}
 	local settings = chat_controls {
 		controls = controls,
-		picks = if view then nil else chat_picks.start((state.picks or {})[new_agent(props, state)], (props.modes or {})[agent]),
+		picks = if view then nil else chat_picks.start((state.picks or {})[new_agent(props, state)], chat_picks.modes(props, host_of(props, state))[agent]),
 		agent = if view then nil else agent,
 		open = state.open,
 		compact = compact,
@@ -492,7 +469,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil,
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil,
 			voice = props.voice,
 			typed = string.match(state.draft, "%S") ~= nil or #state.files > 0,
 			working = working,
@@ -537,11 +514,13 @@ return component {
 		["id"] = "the instance's id (one per chat drawn)",
 		["chat"] = "the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which",
 		["agent"] = "the agent a new chat starts (default `app.chat.default`); the composer offers the others",
+		["remember_agent"] = "remember local picks and successful handoffs in `app.chat.preferred_agent`",
 		["cwd"] = "the folder a new chat starts in (default the provider's)",
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
 		["recipes"] = "add layout ideas matching the first local prompt to the brief",
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
+		["host_modes"] = "the same for each other computer, by its id; `modes` where one is left out",
 		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
 		["sending"] = "sent to the mod as a first prompt asks for a new chat, before `started` says it did",
@@ -557,7 +536,8 @@ return component {
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
-		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
+		["setup"] = "{ card, waits?, later? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays; with `later`, the card waits until a prompt was held back so, or its button under the field is pressed",
+		["empty"] = "an element in place of the empty chat's title and suggestions, such as a welcome",
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
 		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there",
 		["voice"] = "with `compact`, an element beside Send, such as a mic; `{ spoken = text }` it sends its parent is sent as a prompt, and what is typed stays",
@@ -607,7 +587,7 @@ end
 	init = function(previous: State?, props: any, restored: boolean)
 		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", pick = 1, seq = 0 }
 		if restored then
-			state.open, state.saving = "", nil
+			state.open, state.saving, state.connecting = "", nil, nil
 			-- The app quit before the chat started: its prompt is a draft again.
 			if state.waiting then
 				state.borrowed = not state.waiting.typed or nil
@@ -660,6 +640,8 @@ end
 		elseif kind == "send" or kind == "send-draft" then
 			local text = if type(msg) == "table" then msg.value else nil
 			sends = send_prompt(props, state, text or state.draft, not (state.from or state.borrowed))
+		elseif kind == "connect" then
+			state.connecting, state.unsent = not (state.unsent or state.connecting), nil
 		elseif kind == "next-shown" then -- Only for `hold`, below.
 		elseif type(msg) == "table" and msg.spoken then
 			-- Never as typed, which alone may run a command. Files stay with words typed beside them.
@@ -792,9 +774,12 @@ end
 		elseif type(msg) == "table" and msg.pick_agent then
 			state.open = ""
 			state.agent = msg.pick_agent
+			if props.remember_agent and not host_of(props, state) then
+				table.insert(sends, tell(props, { prefer_agent = msg.pick_agent }))
+			end
 		elseif type(msg) == "table" and msg.switch_agent then
 			state.open = ""
-			chat_msg({ agent = msg.switch_agent, id = "agent-chat" })
+			chat_msg({ agent = msg.switch_agent, remember_agent = props.remember_agent, id = "agent-chat" })
 		elseif type(msg) == "table" and msg.answer_question then
 			if id then
 				table.insert(sends, tell(props, { answer = id, permission = msg.answer_question, answers = msg.answers, id = "agent-chat" }))
@@ -864,7 +849,8 @@ end
 		local bottom: { any } = {}
 		if chat == nil and state.waiting == nil then
 			-- A suggestion may need all the room there is to show whole.
-			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
+			local setup = setup_of(props, state)
+			body = if setup and (state.unsent or state.connecting or not setup.later) then setup.card elseif state.from or state.offer then ui.column { grow = true } else props.empty or empty_state(props, service)
 		else
 			-- What stands in the conversation, in order: an element, or a
 			-- row to build once it is near the screen.

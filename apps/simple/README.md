@@ -10,15 +10,30 @@ moonframe --profile simple
 
 Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
 inside it; a linked one uses the one Sheprd installed. It needs an agent,
-such as Claude Code, signed in. New chats start with Claude, or while that is
-not installed, with the first agent that is.
+such as Claude Code, signed in. New chats use the last agent you picked under
+the message box on this computer, even after you quit Simple. Switching agents
+during a chat updates that choice too. Before your first pick, or while that
+agent is unavailable, Simple uses Claude or the first installed agent.
 
-On a computer with none, a new chat lists every agent Simple can use
-(`components/agent-setup`). **Install** gets one in a click, in your user folder
-and never as an administrator, then offers its sign-in, in the browser or with
-an API key. Where one can't be installed in a click, **Copy command** gives its
-maker's own. What you typed meanwhile stays in the box for you to send. A chat
-whose agent is signed out offers the same sign-in over its message box.
+Until you have a chat of your own, a new one says what Simple does and shows
+three examples to open: the agent factory, and two that turn to others, one
+every five seconds (`components/simple-welcome`). They hold still under the
+pointer and behind another window. They need no agent. The first window an
+agent builds for you says once that you can ask to change it.
+
+The agents installed on your computer are listed under the message box, to pick
+the one a new chat starts with. With none, **Install an agent** there, or
+sending your first message, lists every agent Simple can use
+(`components/agent-setup`). **Not now** goes back to the examples. **Install**
+gets one in a click, in your user folder and never as an administrator, then
+offers its sign-in, in the browser or with an API key. Where one can't be
+installed in a click, **Copy command** gives its maker's own. What you typed
+meanwhile stays in the box for you to send. A chat whose agent is signed out
+offers the same sign-in over its message box.
+
+For [Oh My Pi](https://github.com/can1357/oh-my-pi), use **Copy command** to
+install `omp`, run `omp login`, then choose **Look again**. Pick **OMP** under
+the message box. Its built-in server runs as `omp acp`.
 
 - The [Schedules plugin](../../examples/plugins/schedules) comes turned on.
   On macOS or Linux, choose **View → Schedules → Enable schedules**. In a
@@ -60,7 +75,8 @@ whose agent is signed out offers the same sign-in over its message box.
   The logs here are read where they are, only once the map is on screen, and
   nothing of them is copied ([Agents plugin](../../examples/plugins/agents), on by default). Right-click it
   in the activity bar to keep it there.
-- The first time it opens as a launcher, on a new chat, and grows as you send,
+- The first time it opens on the welcome. With the examples hidden, or a chat
+  of your own, a new window is a launcher, which grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
 - It reopens as you left it: the same chat with its window, or the prompt you
   were writing, where and as large as it was. An agent that ended meanwhile, as
@@ -72,7 +88,7 @@ whose agent is signed out offers the same sign-in over its message box.
   icon in the menu bar at the top of the screen, or by a shortcut you press there.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
-  Favorites, your saved UIs, your folders and the examples. Drag a chat onto a folder, or use
+  Favorites and your folders. Drag a chat onto a folder, or use
   its `⋯` menu. To delete several, press the checklist button beside the search
   (or Cmd-click a chat, Shift-click for a range), tick them and press Delete.
   A dot marks a chat whose agent finished while you were not
@@ -118,7 +134,13 @@ whose agent is signed out offers the same sign-in over its message box.
   before that, by its own agent: see [Automatic window checks](#automatic-window-checks).
 - A saved UI stays as you saved it. When the window changes after that, the
   bookmark has a dot: update the saved UI, save another, or go back to it.
-- **Saved UIs**, under Favorites in Earlier Chats (Shift-Cmd-Y), shows them all.
+- **Apps**, in the activity bar, has two ways to begin, **Start a new app** and
+  **Improve an app**, then your apps and saved UIs, and the examples. An idea
+  you pick only fills a message box, a new chat's or that of the chat that made
+  the app: you edit it, and nothing is sent until you do. A new chat has the
+  same two over its box when the window is large enough
+  (`components/apps-page.luau`).
+- **Saved UIs**, on the Apps page (Shift-Cmd-Y), shows them all.
   A click opens one beside a new chat, where changes can be saved back to it;
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
@@ -453,9 +475,8 @@ whose agent is signed out offers the same sign-in over its message box.
 ## Build an app
 
 Try “Make a sales pipeline with a board and an editable table, plus an expenses
-tab.” Or open **Earlier Chats → Examples → App ideas** and search for a task
-or an app name. Pick a suggestion to put it in a new chat, edit it and send
-when ready. **Track sales and expenses** in Examples is a working version
+tab.” Or open **Apps → Start a new app** and search for a task or an app name.
+Pick a suggestion to put it in a new chat, edit it and send when ready. **Track sales and expenses** in Examples is a working version
 with sample records that you can try without starting an agent.
 
 On the first message of a new local chat, Simple looks up at most two related
@@ -611,8 +632,9 @@ nothing polls Sheprd and the agent is not told about machines.
 
 ## The activity bar
 
-The bar on the left holds apps: views for the whole app, not for one chat. It
-shows once there is one, and the top bar and status line join it as a frame.
+The bar on the left holds your chats, the Apps page, and apps: views for the
+whole app, not for one chat. It shows in every window past the launcher, and the
+top bar and status line join it as a frame.
 
 - A chat's agent makes one by saying so in its window (`app = true` in
   `tab.props`). It shows under the bar's line, the newest three, until you keep
@@ -655,7 +677,7 @@ Interface** picks which shows, for every window:
 
 | Navigation | What shows on the left |
 | --- | --- |
-| Icons | the activity bar, once there is an app |
+| Icons | the activity bar: chats, Apps and your apps |
 | None | nothing; an app then has a **Chats** button back |
 | a plugin's | what the plugin draws ([A navigation](#a-navigation)) |
 
@@ -702,6 +724,7 @@ its own with `region`:
 | `region` | Where it shows |
 | --- | --- |
 | `header` | the menu of the plugins button in the bar, and an icon beside it once pinned |
+| `header-start` | at the left of the bar: [Back and Forward](../../examples/plugins/back-forward), on from the start; another plugin needs `trail.show` |
 | `sidebar` | on the left, 240 wide |
 | `navigation` | all of the left, in place of the activity bar, once picked in Settings |
 | `layout` | nowhere: it says where each open chat goes, once picked ([A layout](#a-layout)) |
@@ -737,14 +760,32 @@ its own with `region`:
   in. A panel shows all of it first, and nothing is posted until you submit it
   there. It can't read your chats. It is the plugin
   [Report Issue](../../examples/plugins/report-issue): turn it off in Plugins.
-- Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
-  others stay in the menu. Memories starts pinned.
+- Pin a plugin in the header's menu to keep its icon in the bar. Up to four
+  show there. Agent Inbox and Memories start pinned.
+- [Agent Inbox](../../examples/plugins/agent-inbox) keeps alerts from agents
+  and plugins across chats and restarts. Ask a new chat to “notify me in Agent
+  Inbox when the build finishes”. Each new alert shows who sent it and
+  when it arrived. Click an alert with a chevron to open its chat and mark
+  it read, or choose **Mark read** to stay where you are. The dot stays
+  while any alerts are unread.
 - A plugin you turn on can open where it is, Home for Crew, with a note that
   says so and leads back to your chat (components/plugin-show). After that only
   your click in it can ([Plugins](../../docs/plugins.md#showing-itself)).
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
-- An agent can write one. A chat's own agent knows how; Claude Code, Codex and
+- To make a private plugin, ask a chat, for example, “Make a private plugin
+  with a pane showing when Codex limits reset. Check hourly and alert me in
+  Agent Inbox when the time changes.” Simple ships a
+  [working example](providers/agent_skill/simple-plugins/reference/reset-watch/main.luau).
+  The agent writes a local folder and links it to this profile. Nothing needs
+  to be published. A new provider or permission needs your approval.
+- To share it, ask a chat to “Publish my reset-watch plugin to a public
+  GitHub repository at my-account/reset-watch.” The agent previews the
+  files with `simple mod publish reset-watch my-account/reset-watch`.
+  After you approve the upload, anyone can install it with **Plugins… →
+  Add from Git…**. Later edits stay local until you publish again.
+  See [publishing a linked plugin](../../docs/plugins.md#publishing-a-linked-plugin).
+- A chat's own agent knows how to write plugins. Claude Code, Codex and
   others learn it from the `simple-plugins` skill, which Settings, under
   General, installs in `~/.claude/skills` and `~/.agents/skills`, or removes.
   Simple offers it once, in the chat, after the first plugin you link. Its
@@ -838,7 +879,9 @@ moonframe --profile simple mod link examples/simple-threads
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
 `{ current?, window?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
-deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
+deleted last. For automatic history cleanup, subscribe to `shell/deleted-chats`
+as well. Each batch is a table with `true` at every deleted chat id. Only the
+shell can publish either topic. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
 on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
 `folder = <path>` the new chat is to work in that git worktree, one of those in
 `app.projects`; its name shows over the box, and no agent starts before the user
@@ -846,6 +889,11 @@ sends. `{ n = heard + 1, worktree = <repository> }` has Simple ask the user for 
 new worktree's branch. While a new chat has a folder, `simple/chats` says which in
 `folder`. That is all it can ask: only the shell starts, prompts or deletes chats,
 or adds a worktree. [Worktrees](../../examples/plugins/worktrees) does all three.
+
+For a link that may outlive its chat, include `confirm = true` with the
+`simple/open` request. Simple loads the chat before switching to it and
+confirms success on `shell/opened-chat` with the matching `{ n, chat }`.
+If the chat is gone, the shell sends its id on `shell/closed-chat` instead.
 
 ### A navigation
 
@@ -917,6 +965,7 @@ each counted; past that a column shows its strip, or nothing. A chat left out is
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |
+| Cmd-[ and Cmd-] | Back and forward through where you were. Hold a button at the top left for the last ten |
 | Cmd-, | Settings |
 | Shift-Cmd-Y | Saved UIs |
 | Cmd-\ | Only the chat |

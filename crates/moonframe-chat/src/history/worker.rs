@@ -351,6 +351,12 @@ impl Worker {
         })?;
         if !gone.is_empty() {
             self.deletions += 1;
+            // A sweep has no requesting window. Tell every shell only
+            // after the deletion commits, including when a retry succeeds.
+            for batch in gone.chunks(128) {
+                let ids: Vec<_> = batch.iter().map(|(id, _)| id).collect();
+                crate::send(&self.host, "shell", &json!({ "deleted_chats": ids }));
+            }
         }
         versions::closed(&self.shared, &gone);
         self.deleted.extend(gone.into_iter().map(|(id, _)| id));
@@ -467,7 +473,11 @@ impl Worker {
                 hits
             },
             "open_past" => {
-                self.open(named()?, &ask.owner, on("wake") == Some(true))?;
+                if !self.open(named()?, &ask.owner, on("wake") == Some(true))? {
+                    return Ok(Some(
+                        json!({ "ok": false, "error": "no such chat", "chat": value, "gone": true }),
+                    ));
+                }
                 json!({ "chat": value })
             },
             "favorite" => {
@@ -552,7 +562,7 @@ impl Worker {
     }
 
     /// Loads the chat `id` among the others, with what was said in it.
-    fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
+    fn open(&self, id: &str, owner: &str, wake: bool) -> Result<bool> {
         let found = self.db.one(
             "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
                 hosts.id, hosts.name, pinned.folder, chat_workers.target
@@ -585,7 +595,9 @@ impl Worker {
                 ))
             },
         )?;
-        let (n, mut chat, worker) = found.ok_or("no such chat")?;
+        let Some((n, mut chat, worker)) = found else {
+            return Ok(false);
+        };
         if let Some(target) = worker {
             let host = chat.host.as_mut().ok_or("missing worker chat host")?;
             host.worker = Some(remote::Worker::parse(&target)?);
@@ -612,7 +624,7 @@ impl Worker {
         state.dirty = true;
         drop(state);
         self.host.wake();
-        Ok(())
+        Ok(true)
     }
 }
 

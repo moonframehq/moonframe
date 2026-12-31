@@ -16,14 +16,18 @@ type Props = { picture: Picture }
 
 -- How wide a stop is drawn.
 local DOT = 11
--- The corners of the card it tops (components/example-gallery), inside its line.
+-- The corners of the card it tops (components/example-card), inside its line.
 local CARD = 9
 
 local function boxes(picture: Picture): { any }
 	local out: { any } = {}
 	for left, top, wide, high, color in string.gmatch(picture.marks, "(%d+),(%d+),(%d+),(%d+),([^;]+)") do
 		local x, y = tonumber(left) or 0, tonumber(top) or 0
-		local width, height = tonumber(wide) or 0, tonumber(high) or 0
+		-- Not past a picture cut to a smaller card, whose corner it has.
+		local width, height = math.min(tonumber(wide) or 0, picture.width - x), tonumber(high) or 0
+		if width <= 0 then
+			continue
+		end
 		-- What fills the picture has the card's own corners, at the top.
 		local corner: any = math.min(height / 2, 4)
 		if height >= picture.height then
@@ -44,7 +48,7 @@ return component {
 	category = "Simple",
 	icon = "image",
 	description = "What an example's window looks like, small.",
-	when = "`example-gallery` draws it.",
+	when = "`example-card` draws it.",
 	props = {
 		["picture"] = "an example's `picture`: { width, height, marks }, `marks` a `x,y,width,height,color;` for each box, and { points, color, stroke } `lines`, { x, y, color } `dots`, { x, y, width, text, tone?, center?, large? } `words`, all in its pixels",
 	},

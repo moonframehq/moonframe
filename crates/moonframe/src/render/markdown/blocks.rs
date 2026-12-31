@@ -11,6 +11,7 @@ use {
         parts::{self, AlertKind},
         send, tooltips,
     },
+    crate::render::hold,
     gpui_kit::{
         base::{StyledExt as _, TextView, text::CodeBlock},
         component::{
@@ -239,6 +240,9 @@ fn draw_picture(
         .cursor_pointer()
         .child(element)
         .on_click(move |_, window, cx| {
+            if hold::ends() {
+                return;
+            }
             let Ok(shared) = click.lock() else {
                 return;
             };
@@ -286,6 +290,9 @@ pub(super) fn link_click(
 ) -> impl Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync + 'static {
     let shared = shared.clone();
     move |url, event, window, cx| {
+        if hold::ends() {
+            return;
+        }
         if let Some(fragment) = url.strip_prefix('#')
             && jump(&shared, cx, |outline| {
                 outline.anchor(fragment).map(|heading| heading.at)
@@ -362,6 +369,9 @@ pub(super) fn code_actions(block: &CodeBlock, _: &mut Window, cx: &mut App) -> A
                 .hover(move |this| this.text_color(foreground))
                 .child(GpuiIcon::default().path("icons/copy.svg"))
                 .on_click(move |_, _, cx| {
+                    if hold::ends() {
+                        return;
+                    }
                     cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
                 }),
         )
@@ -412,6 +422,9 @@ impl MarkdownPlugin for Footnotes {
                 .text_color(accent)
                 .child(SharedString::from(node.as_text().to_owned()))
                 .on_click(move |_, _, cx| {
+                    if hold::ends() {
+                        return;
+                    }
                     jump(&shared, cx, |outline| {
                         outline.footnotes.get(&identifier).copied()
                     });

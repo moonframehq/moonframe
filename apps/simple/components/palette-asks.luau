@@ -20,8 +20,10 @@ type Shell = {
 -- How many chats it finds by name; a search finds what is older.
 local CHATS = 200
 
+local apps_asks = use "apps-asks"
 local palette_entries = use "palette-entries"
 local simple_commands = use "simple-commands"
+local pages: any = apps_asks { data = true }
 local entries: any = palette_entries { data = true }
 local OFFERS: any = simple_commands { data = true }
 
@@ -45,11 +47,9 @@ local function pick(state: any, picked: any, shell: Shell): Sends
 		sends = select(2, shell.step(state, { start_from = picked.start })) or {}
 		table.insert(sends, { to = "app:grow", msg = shell.room })
 	elseif picked.search then
-		local listed = state.history
+		local listed = state.history and not pages.shown(state)
 		sends = shell.history(state)
 		if listed then
-			-- Saved UIs may show in it, which have a search of their own.
-			table.insert(sends, { to = "chat-history#list", msg = "show-chats" })
 			table.insert(sends, { to = "chat-history#list", msg = { msg = "query", value = picked.search } })
 		else
 			state.words = picked.search

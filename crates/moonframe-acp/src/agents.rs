@@ -133,6 +133,19 @@ mod tests {
     }
 
     #[test]
+    fn omp_needs_only_its_own_acp_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent = find("omp").unwrap();
+        install(dir.path(), "pi-acp");
+        assert_eq!(agent.locate(dir.path().as_os_str()), Found::Missing);
+        let omp = install(dir.path(), "omp");
+        assert_eq!(
+            agent.locate(dir.path().as_os_str()),
+            Found::Installed(omp, vec!["acp".into()])
+        );
+    }
+
+    #[test]
     fn antigravitys_cli_wins_over_its_editors_launcher() {
         let home = tempfile::tempdir().unwrap();
         let editor = home.path().join("editor");

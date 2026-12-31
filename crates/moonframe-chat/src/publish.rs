@@ -54,6 +54,7 @@ impl Chats {
             published["scheduler"] = state.scheduler.badge.clone();
         }
         if self.copy_link.is_some() {
+            published["shared_notes"] = Value::Bool(self.starters.allows("shell"));
             let eligible = state
                 .chats
                 .iter()
@@ -62,6 +63,9 @@ impl Chats {
                 .collect();
             published["live_links"] = Value::Object(eligible);
             published["sharing"] = state.sharing.status();
+        }
+        if let Some(agent) = state.preferred_agent() {
+            published["preferred_agent"] = json!(agent);
         }
         if !helpers.is_empty() {
             published["helpers"] = json!(helpers);
