@@ -23,6 +23,7 @@ return {
 		app.send("shell", { activity = "documents" })
 		app.sent("library")
 		app.send("shell", { activity = false })
+		test.equal(app.sent("library"), { { watch = false } })
 		app.send("shell", { activity = "documents" })
 		test.equal(app.sent("library"), { { watch = true } })
 	end,

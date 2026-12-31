@@ -7,12 +7,22 @@ use {
     moonframe_core::{Data, PROVIDER, Slot},
 };
 
-/// The providers told `{ closed = true }`, from no mod: the files a window
-/// follows, looks through or measures, the drafts in it that hold a chat's
-/// Auto, the mods in it that follow events, those that are told of their jobs,
-/// and the metrics it shows.
+/// Running providers that own per-window state, including private ones
+/// that never publish a snapshot.
 const TOLD: &[&str] = &[
-    "chat", "diskmap", "events", "files", "folders", "jobs", "metrics",
+    // keep-sorted start
+    "chat",
+    "data_sources",
+    "diskmap",
+    "edit",
+    "events",
+    "files",
+    "folders",
+    "jobs",
+    "library",
+    "metrics",
+    "planner",
+    // keep-sorted end
 ];
 
 /// The providers that go on telling a mod: one keeps what it did not hear, for
@@ -45,7 +55,7 @@ impl Hub {
                     .send_for("fs", "@window", member.id, "close".into());
             }
             for name in TOLD {
-                if self.latest.contains_key(*name) {
+                if self.providers.running(name) {
                     let closed = Data::map([("closed", Data::Bool(true))]);
                     let _ = self.providers.send_for(name, "", member.id, closed);
                 }
