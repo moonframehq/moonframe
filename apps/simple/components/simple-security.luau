@@ -214,7 +214,7 @@ local function hosts(state: State, var: any): any
 				hug = true,
 				ui.icon { name = "server", size = "small", tone = "muted" },
 				ui.text { host, size = "small", class = "key-card-mono" },
-				ui.row { class = "key-card-remove", tooltip = `Remove {host}`, msg = if busy then nil else { remove_host = host, id = var.id }, ui.icon { name = "x", size = "small" } },
+				ui.row { class = "key-card-remove", tooltip = "Remove host", msg = if busy then nil else { remove_host = host, id = var.id }, ui.icon { name = "x", size = "small" } },
 			}
 		)
 	end

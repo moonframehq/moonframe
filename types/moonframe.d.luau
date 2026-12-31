@@ -405,8 +405,9 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -692,8 +693,9 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -724,8 +726,9 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -6152,13 +6155,16 @@ export type AgentToolCall = {
 }
 
 -- What agents may do with a mod, through the app's own tools (`look`, `act`,
--- `run`). `view`: read and use what it draws, as a person would. `tells`
+-- `run`, `point`). `view`: read and use what it draws, as a person would;
+-- `"ask"`: see its controls and point at them, while the app asks the user
+-- before each act but a click on a control with `asks = false`; `"point"`:
+-- see its controls and point at them, and no more. `tells`
 -- returns what they should know, as data. `question` words what the user is
 -- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
 -- `plugins`, in main.luau only: turn the app's plugins on (the app asks the
 -- user first) and off, and change the installed ones.
 export type AgentAccess<State> = {
-	view: boolean?,
+	view: (boolean | "ask" | "point")?,
 	commands: { AgentCommand }?,
 	plugins: boolean?,
 	tools: { AgentTool }?,
@@ -6192,7 +6198,7 @@ export type Mod<State> = {
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers
-	-- commands only.
+	-- commands, and its view only as `"ask"` or `"point"`.
 	agents: (boolean | AgentAccess<State>)?,
 	-- Topics it hears in `update`: names, or prefixes ending in `*`.
 	-- `provider/<name>` carries a provider's data as it changes.
@@ -6856,6 +6862,7 @@ type UseChatBoxProps = {
 	read accepts: boolean?,
 	read usage: any,
 }
+type UseChatColorsProps = { read names: boolean?, read shows: boolean? }
 type UseChatComposerReplyContext = any
 type UseChatComposerEditContext = any
 type UseChatComposerPerson = any
@@ -6965,6 +6972,7 @@ type UseChatMachineProps = {
 type UseChatMarkProps = { read row: any }
 type UseChatMarkdownProps = {
 	read text: string?,
+	read plain: string?,
 	read cursor: boolean?,
 	read link: any,
 	read to: string?,
@@ -6972,6 +6980,8 @@ type UseChatMarkdownProps = {
 	read id: string?,
 }
 type UseChatMarkdownSpan = any
+type UseChatMarkdownOpen = any
+type UseChatMarkdownStart = any
 type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,
@@ -7660,6 +7670,7 @@ type UseDotChartProps = {
 type UseDropdownProps = {
 	read open: boolean?,
 	read label: string?,
+	read accessibility_label: string?,
 	read value: string?,
 	read icon: string?,
 	read options: { any },
@@ -8075,6 +8086,7 @@ type UseIconButtonProps = {
 	read disabled: boolean?,
 	read tone: string?,
 	read to: string?,
+	read asks: (string | false)?,
 }
 type UseImageViewerProps = {
 	read src: string,
@@ -9428,6 +9440,7 @@ type UseShortcutFieldProps = {
 	read placeholder: string?,
 	read width: number?,
 	read to: string?,
+	read accessibility_label: string?,
 }
 type UseShortcutsItem = any
 type UseShortcutsGroup = any
@@ -9714,6 +9727,7 @@ type UseSwitchProps = {
 	read disabled: boolean?,
 	read small: boolean?,
 	read to: string?,
+	read accessibility_label: string?,
 }
 type UseSystemLoadProps = {
 	read cpu: number,
@@ -10368,6 +10382,7 @@ type UseProps = {
 	["channel-row"]: UseChannelRowProps,
 	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
+	["chat-colors"]: UseChatColorsProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-connect"]: UseChatConnectProps,
 	["chat-controls"]: UseChatControlsProps,
