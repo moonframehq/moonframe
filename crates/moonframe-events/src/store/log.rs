@@ -16,6 +16,11 @@ const MAX_TEXT: usize = 16 * 1024;
 const DAY_LONG: i64 = 24 * 60 * 60;
 /// Events drawn at once, the newest: ten streams with all they keep.
 const MOST_DRAWN: i64 = 10_000;
+/// Streams of a flow, those with the newest events, and those who follow them:
+/// as many as `ui.agent_map` draws. What it is given has a limit, so the rest
+/// is counted and not sent.
+const MOST_IN_FLOW: usize = 60;
+const MOST_FOLLOWS: usize = 120;
 /// Streams to pick from, those with the newest events. Search finds the others.
 const MOST_STREAMS: i64 = 200;
 /// Followers of the open event.
@@ -136,13 +141,16 @@ fn flow(db: &Connection, query: &Query, days: i64) -> rusqlite::Result<Value> {
         let place = match places.get(&name) {
             Some(place) => *place,
             None => {
-                streams.push(json!({
-                    "name": name,
-                    "by": row.get::<_, String>(3)?,
-                    "package": row.get::<_, String>(4)?,
-                }));
-                places.insert(name, streams.len() - 1);
-                streams.len() - 1
+                if streams.len() < MOST_IN_FLOW {
+                    streams.push(json!({
+                        "name": name,
+                        "by": row.get::<_, String>(3)?,
+                        "package": row.get::<_, String>(4)?,
+                    }));
+                }
+                let place = places.len();
+                places.insert(name, place);
+                place
             },
         };
         Ok((place, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
@@ -152,15 +160,21 @@ fn flow(db: &Connection, query: &Query, days: i64) -> rusqlite::Result<Value> {
     let cut = events.len() > most;
     events.truncate(most);
     let oldest = events.iter().map(|(.., at)| *at).min().filter(|_| cut);
+    events.retain(|(stream, ..)| *stream < streams.len());
+    let mut sent = 0_usize;
     let follows = db
         .prepare(
             "SELECT follower, stream, start, seen, aside FROM follows ORDER BY follower, stream",
         )?
         .query_map([], |row| {
             let stream: String = row.get(1)?;
-            let Some(stream) = places.get(&stream) else {
+            let Some(stream) = places.get(&stream).filter(|place| **place < streams.len()) else {
                 return Ok(None);
             };
+            sent += 1;
+            if sent > MOST_FOLLOWS {
+                return Ok(None);
+            }
             let follower: String = row.get(0)?;
             // As `engine::place` writes it.
             let (name, package) = follower.split_once(" (").unwrap_or((&follower, ""));
@@ -178,6 +192,7 @@ fn flow(db: &Connection, query: &Query, days: i64) -> rusqlite::Result<Value> {
     Ok(json!({
         "from": oldest.unwrap_or(since),
         "at": now,
+        "left_out": [places.len() - streams.len(), sent.saturating_sub(MOST_FOLLOWS)],
         "streams": streams,
         "follows": follows,
         "events": events,

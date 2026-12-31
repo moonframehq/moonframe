@@ -443,3 +443,44 @@ fn a_long_event_is_cut_to_what_the_page_can_show() {
     // In bytes, and never within a letter.
     assert_eq!(told("é", 10_000), (16_383, true));
 }
+
+/// An element takes 1 MiB of text at most.
+#[test]
+fn a_flow_of_too_many_is_cut_and_says_how_many_are_missing() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = open(&folder);
+    let now = store
+        .0
+        .query_row("SELECT unixepoch()", [], |row| row.get(0))
+        .unwrap();
+    let package = format!("packages/{}", "long/".repeat(200));
+    for n in 0..70 {
+        let stream = format!("mod-{n}/reading");
+        let by = Publisher {
+            owner: &format!("mod-{n}"),
+            package: &format!("{package}{n}"),
+        };
+        store.publish(by, &stream, "1", None, now).unwrap();
+        for who in 0..5 {
+            let follower = format!("mod-{who} ({package}{n})");
+            store
+                .follow(&follower, &follower, &stream, false, true, now)
+                .unwrap();
+        }
+    }
+    let query = Query {
+        flow: Some(1),
+        ..Query::default()
+    };
+    let text = store.log(&query).unwrap()["flow"].take();
+    let text = text.as_str().unwrap();
+    assert!(text.len() < 512 * 1024, "{}", text.len());
+    let flow: serde_json::Value = serde_json::from_str(text).unwrap();
+    let many = |key: &str| flow[key].as_array().unwrap().len();
+    assert_eq!(
+        (many("streams"), many("follows"), many("events")),
+        (60, 120, 60)
+    );
+    // Of the followers, only those of the streams that are there.
+    assert_eq!(flow["left_out"], serde_json::json!([10, 60 * 5 - 120]));
+}

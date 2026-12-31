@@ -26,6 +26,9 @@ struct Written {
     follows: Vec<Follow>,
     /// The stream by its index, the event's number there, and when.
     events: Vec<(usize, i64, i64)>,
+    /// Streams, and followers of those here, that were too many to write.
+    #[serde(default)]
+    left_out: [usize; 2],
 }
 
 #[derive(Deserialize)]
@@ -118,11 +121,15 @@ impl Flow {
             mut streams,
             mut follows,
             mut events,
+            mut left_out,
         } = written;
-        let mut left_out = [streams.len().saturating_sub(MOST_STREAMS), 0];
+        let mut leave_out = |which: usize, many: usize| {
+            left_out[which] = left_out[which].saturating_add(many);
+        };
+        leave_out(0, streams.len().saturating_sub(MOST_STREAMS));
         streams.truncate(MOST_STREAMS);
         follows.retain(|follow| follow.stream < streams.len());
-        left_out[1] = follows.len().saturating_sub(MOST_FOLLOWS);
+        leave_out(1, follows.len().saturating_sub(MOST_FOLLOWS));
         follows.truncate(MOST_FOLLOWS);
         // A mod may give any text: no index past the streams, and no time that
         // the drawing could not count with.
@@ -432,6 +439,9 @@ mod tests {
         let last = flow.talk.lines.last().unwrap();
         assert_eq!(last.at, (many as i64 * 9 - 1) * 1000);
         assert_eq!(seen().left_out, [0, 0]);
+        // With those that whoever wrote it left out already.
+        let text = SEEN.replacen('{', r#"{"left_out":[3,4],"#, 1);
+        assert_eq!(Flow::read(&text).unwrap().left_out, [3, 4]);
     }
 
     #[test]
