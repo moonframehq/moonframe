@@ -269,6 +269,23 @@ fn a_crash_before_its_program_listens_leaves_what_ends_it() {
 }
 
 #[test]
+fn a_quiet_chat_still_starting_ends_as_the_app_quits() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut chats, host, _) = chats(dir.path());
+    let quiet = json!({ "start": "claude", "quiet": true });
+    send(&mut chats, &host, "shell", &quiet);
+    let first = pids(dir.path(), 1)[0];
+    send(&mut chats, &host, "shell", &json!({ "start": "claude" }));
+    let second = pids(dir.path(), 2)[1];
+    chats.quit(&host);
+    drop(chats);
+    assert!(!runs(first), "the quiet one still runs");
+    assert!(runs(second), "the user's ended too");
+    program::end(second);
+}
+
+#[test]
 fn a_quiet_chat_still_starting_as_the_app_quit_ends_at_the_next_launch() {
     use moonframe_providers::Native as _;
     let dir = tempfile::tempdir().unwrap();

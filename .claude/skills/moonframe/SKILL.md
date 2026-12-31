@@ -3690,10 +3690,13 @@ attaches again. It remembers 24 chats, or `[settings] keep` (at most 200),
 then drops the oldest ended ones; with too much to share at once, those not
 in focus come without `rows`, or without `view`. Only `[settings] starters` drive chats, each obeying the
 mod that started it: `{ start = "<agent>", cwd?, load?, context?, mode?,
-settings? = { [id] = value }, auto_accept?, servers? = { ["<server>"] = false } }`
+settings? = { [id] = value }, auto_accept?, servers? = { ["<server>"] = false },
+quiet? }`
 (the model, effort and mode it opens with, ids from `controls`, the rest as
 last picked; `servers`, in a `cwd` ending in `*`, which of the user's MCP servers
-the chat gets, saved before it answers), `{ warm
+the chat gets, saved before it answers; `quiet = true`, for one no view shows:
+it ends with the window that started it or as the app quits, and only runs on
+this computer), `{ warm
 = "<agent>", .. }` (the same but `load` and `context`: starts the agent
 ahead, unseen, and the next `start` that asks for just that takes it with no
 wait; ended after ten minutes unused; `agent-chat`'s `warm = true` sends it), `{

@@ -72,6 +72,24 @@ fn a_quiet_chat_an_app_left_ends_at_the_next_launch() {
 }
 
 #[test]
+fn a_close_is_answered_though_the_history_let_the_chat_go_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = SETTINGS.replacen('{', r#"{ "history": true,"#, 1);
+    let (mut chats, host, seen) = chats(dir.path(), &settings);
+    let close = json!({ "close": "1000-1", "id": "mine" });
+    let ask = crate::history::Ask::of(&host, ("chat", "chat"), "close", &close);
+    chats.end(&host, "1000-1", Some(ask));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !replies(&seen)
+        .iter()
+        .any(|answer| answer["reply"] == "mine")
+    {
+        assert!(std::time::Instant::now() < deadline, "no answer");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn only_a_chat_on_this_computer_is_quiet() {
     let asked = |message: Value| Tie::asked(&message, Origin::default());
     for plain in [

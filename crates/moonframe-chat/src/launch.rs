@@ -202,14 +202,21 @@ impl Chats {
             });
         match spawned {
             Ok(starting) if scripted => {
-                self.recording_starts.retain(|thread| !thread.is_finished());
-                self.recording_starts.push(starting);
+                self.awaited_starts.retain(|thread| !thread.is_finished());
+                self.awaited_starts.push(starting);
             },
             Ok(starting) => {
-                if let Some(warm) = &mut lock(&self.state).warm
+                let mut state = lock(&self.state);
+                if let Some(warm) = &mut state.warm
                     && warm.chat.id == launched
                 {
                     warm.starting = Some(starting);
+                } else if state
+                    .chat(launched)
+                    .is_some_and(|chat| chat.quiet.is_some())
+                {
+                    self.quiet_starts.retain(|thread| !thread.is_finished());
+                    self.quiet_starts.push(starting);
                 }
             },
             Err(error) => tracing::warn!("chat: cannot start a chat: {error}"),
@@ -289,10 +296,12 @@ impl Chats {
     }
 
     /// Ends the chat `id` and forgets it; `ask` is answered once the history,
-    /// where there is one, forgot it too.
+    /// where there is one, forgot it too, also when the chat is gone already.
     pub(crate) fn end(&mut self, host: &Handle, id: &str, ask: Option<Ask>) {
         let mut state = lock(&self.state);
         let Some(at) = state.chats.iter().position(|chat| chat.id == id) else {
+            // The history let it go meanwhile (`retention`).
+            state.history.forget(id, ask);
             return;
         };
         state.stop_sharing(id);

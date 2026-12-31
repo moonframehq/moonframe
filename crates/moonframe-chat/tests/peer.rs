@@ -320,6 +320,14 @@ impl App {
     }
 }
 
+/// What a quiet chat ends with.
+#[derive(Clone, Copy)]
+enum Goes {
+    Window,
+    Quit,
+    Crash,
+}
+
 /// Its program and the agent under it end, though nobody closes it.
 fn a_quiet_chat_goes_with_its_window_or_its_app(folder: &Path) {
     let store = folder.join("quiet.json");
@@ -327,8 +335,10 @@ fn a_quiet_chat_goes_with_its_window_or_its_app(folder: &Path) {
         "starters": ["shell"], "program": std::env::current_exe().unwrap(),
         "cwd": folder, "store": store,
     });
-    for quits in [false, true] {
+    for goes in [Goes::Window, Goes::Quit, Goes::Crash] {
         let _ = std::fs::remove_file(folder.join(AGENT));
+        // What a quit keeps for the next launch, which this process never is.
+        let _ = std::fs::remove_file(&store);
         let mut app = App::with(folder, &settings);
         app.send(&json!({ "start": "claude", "quiet": true }));
         assert_eq!(app.answer("start")["ok"], true);
@@ -343,20 +353,28 @@ fn a_quiet_chat_goes_with_its_window_or_its_app(folder: &Path) {
             },
             _ => None,
         });
-        if quits {
-            drop(app);
-            assert!(answers(&agent), "a reload ended it");
-            // As the next launch finds it: the app that started it is gone.
-            let mut saved: Value =
-                serde_json::from_str(&std::fs::read_to_string(&store).unwrap()).unwrap();
-            saved["chats"][0]["quiet"]["app"]["born"] = json!("another day");
-            std::fs::write(&store, saved.to_string()).unwrap();
-            app = App::with(folder, &settings);
-        } else {
-            let closed = from_json(&json!({ "closed": true })).unwrap();
-            app.chats.receive(&app.host, "", closed);
+        match goes {
+            Goes::Window => {
+                let closed = from_json(&json!({ "closed": true })).unwrap();
+                app.chats.receive(&app.host, "", closed);
+                assert_eq!(app.last()["chats"], json!([]));
+            },
+            Goes::Quit => {
+                app.chats.quit(&app.host);
+                drop(app);
+            },
+            Goes::Crash => {
+                drop(app);
+                assert!(answers(&agent), "a reload ended it");
+                // As the next launch finds it: the app that started it is gone.
+                let mut saved: Value =
+                    serde_json::from_str(&std::fs::read_to_string(&store).unwrap()).unwrap();
+                saved["chats"][0]["quiet"]["app"]["born"] = json!("another day");
+                std::fs::write(&store, saved.to_string()).unwrap();
+                app = App::with(folder, &settings);
+                assert_eq!(app.last()["chats"], json!([]));
+            },
         }
-        assert_eq!(app.last()["chats"], json!([]));
         let deadline = Instant::now() + Duration::from_secs(10);
         while answers(&agent) {
             assert!(Instant::now() < deadline, "its agent still runs");

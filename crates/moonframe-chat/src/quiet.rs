@@ -1,7 +1,8 @@
 //! Chats nobody sees, which a component starts to ask an agent something in
 //! the background: `{ start = "<agent>", quiet = true, .. }`. Only the window
 //! that started one hears its answer and ends it, so it goes with that window:
-//! as it closes or, when the app quit first, as the next launch finds it.
+//! as it closes or the app quits, or, after a crash, as the next launch finds
+//! it.
 
 use {
     crate::{Chats, State, lock, program::Process},
@@ -78,12 +79,20 @@ pub(crate) fn is_left(record: &Value) -> bool {
     Tie::restore(&record["quiet"]).is_some_and(|tie| !tie.holds())
 }
 
-/// Ends the chats of `records`, which an app that quit left. It waits on their
-/// programs, so with the state unlocked.
+/// Ends the chats of `records`, which an app that is gone left. It waits on
+/// their programs, so with the state unlocked.
 pub(crate) fn end_left(records: &[Value]) {
-    let ties = records.iter().filter_map(|it| Tie::restore(&it["quiet"]));
-    for program in ties.filter_map(|tie| tie.program) {
-        program.end();
+    for record in records {
+        let tie = Tie::restore(&record["quiet"]);
+        if let Some(program) = tie.and_then(|tie| tie.program) {
+            program.end();
+        } else if record["ended"] != true {
+            // The app went before it was known, or the system did not say.
+            tracing::warn!(
+                "chat: the program of quiet chat {} is not known, so it may still run",
+                record["id"]
+            );
+        }
     }
 }
 
@@ -106,12 +115,26 @@ impl State {
 impl Chats {
     /// `window` closed: ends the quiet chats it started.
     pub(crate) fn end_quiet(&mut self, host: &Handle, window: Origin) {
+        self.end_tied(host, |tie| tie.window == window);
+    }
+
+    /// The app quits: ends those of all its windows, and has the drop that
+    /// follows wait for a program still on its way, which ends as its chat is
+    /// no longer there. Their saved records stay, for the next launch to end
+    /// what does not leave in time.
+    pub(crate) fn quit_quiet(&mut self, host: &Handle) {
+        self.end_tied(host, |_| true);
+        self.awaited_starts.append(&mut self.quiet_starts);
+    }
+
+    /// Ends the quiet chats this app started whose tie `goes`.
+    fn end_tied(&mut self, host: &Handle, goes: impl Fn(&Tie) -> bool) {
         let ids: Vec<String> = lock(&self.state)
             .chats
             .iter()
             .filter(|chat| {
                 let tie = chat.quiet.as_ref();
-                tie.is_some_and(|tie| tie.window == window && tie.app.as_ref() == this_app())
+                tie.is_some_and(|tie| tie.app.as_ref() == this_app() && goes(tie))
             })
             .map(|chat| chat.id.clone())
             .collect();
