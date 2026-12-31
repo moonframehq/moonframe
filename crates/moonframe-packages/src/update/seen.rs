@@ -8,22 +8,57 @@ use std::{
     sync::{Mutex, OnceLock, PoisonError},
 };
 
-/// The version last seen, while a newer one runs.
-static SINCE: Mutex<Option<String>> = Mutex::new(None);
+/// What this run's user last saw, set by [`load`].
+static SEEN: OnceLock<Seen> = OnceLock::new();
 
-/// Where it is kept, set by [`load`], and the version running.
-static KEPT: OnceLock<(PathBuf, String)> = OnceLock::new();
+struct Seen {
+    /// Where the version last seen is kept.
+    file: PathBuf,
+    running: String,
+    /// The version last seen, while a newer one runs.
+    since: Mutex<Option<String>>,
+}
+
+impl Seen {
+    /// Reads `file`, and whether it had a version: the first launch of
+    /// `running` finds none.
+    fn read(file: PathBuf, running: &str) -> (Self, bool) {
+        let seen = fs::read_to_string(&file).ok();
+        let seen = seen.as_deref().map(str::trim).filter(|it| !it.is_empty());
+        let found = seen.is_some();
+        let since = Mutex::new(since(seen, running));
+        let running = running.to_owned();
+        let read = Self {
+            file,
+            running,
+            since,
+        };
+        (read, found)
+    }
+
+    fn since(&self) -> Option<String> {
+        self.since
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn put_away(&self) {
+        *self.since.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    fn keep(&self) {
+        super::keep(&self.file, &self.running);
+    }
+}
 
 /// Reads what `profile`'s user last saw, at launch of `running`. The first
 /// launch has nothing to tell: it starts from there.
 pub fn load(profile: Option<&str>, running: &str) {
     let file = super::state_file("update-seen", profile);
-    let seen = fs::read_to_string(&file).ok();
-    let seen = seen.as_deref().map(str::trim);
-    let first = seen.is_none_or(str::is_empty);
-    *SINCE.lock().unwrap_or_else(PoisonError::into_inner) = since(seen, running);
-    let _ = KEPT.set((file, running.to_owned()));
-    if first {
+    let (seen, found) = Seen::read(file, running);
+    let _ = SEEN.set(seen);
+    if !found {
         std::thread::spawn(keep_seen);
     }
 }
@@ -37,23 +72,26 @@ fn since(seen: Option<&str>, running: &str) -> Option<String> {
 
 /// The version the running one's news start from, until they are [`seen`].
 pub fn news_since() -> Option<String> {
-    SINCE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    SEEN.get()?.since()
 }
 
 /// The user saw the news, or put them away. [`keep_seen`] keeps that for the
 /// next launches.
 pub fn seen() {
-    *SINCE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    if let Some(seen) = SEEN.get() {
+        seen.put_away();
+    }
 }
 
 /// Writes the running version to the disk as the one last seen.
 pub fn keep_seen() {
-    if let Some((file, running)) = KEPT.get() {
-        super::keep(file, running);
+    if let Some(seen) = SEEN.get() {
+        seen.keep();
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -67,6 +105,30 @@ mod tests {
             "an older one put back"
         );
         assert_eq!(since(None, "1.10.0"), None, "the first launch");
-        assert_eq!(since(Some(""), "1.10.0"), None);
+    }
+
+    #[test]
+    fn news_last_over_launches_and_updates_until_they_are_seen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let launch = |running| Seen::read(dir.path().join("state/update-seen"), running);
+
+        let (first, found) = launch("1.0.0");
+        assert!(!found);
+        assert_eq!(first.since(), None);
+        first.keep();
+
+        // Not looked at, they go on from the same version.
+        for running in ["1.1.0", "1.1.0", "1.2.0"] {
+            let (seen, found) = launch(running);
+            assert!(found);
+            assert_eq!(seen.since().as_deref(), Some("1.0.0"), "{running}");
+        }
+
+        let (seen, _) = launch("1.2.0");
+        seen.put_away();
+        assert_eq!(seen.since(), None);
+        seen.keep();
+        assert_eq!(launch("1.2.0").0.since(), None);
+        assert_eq!(launch("1.3.0").0.since().as_deref(), Some("1.2.0"));
     }
 }

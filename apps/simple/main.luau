@@ -42,6 +42,7 @@ local status_line = use "status-line"
 local tree_asks = use "tree-asks"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
+local seats: any = use "chat-seats" { data = true }
 local many: any = forget_chats { data = true }
 local popups: any = popup_desk { data = true }
 local shows: any = plugin_show { data = true }
@@ -94,7 +95,7 @@ type State = {
 	-- The first favorites, offered over a new chat.
 	favorites: { any },
 	-- What a new chat is to be asked as it first shows.
-	begin: string?, aside: string?, -- `aside` is for its agent, not shown
+	begin: string?, aside: string?, seats: any, -- `aside` is for its agent, not shown; `seats` is components/chat-seats'
 	-- The app's window is the one in front, and what the chat provider was
 	-- last told this one shows: a chat's id, or `false`.
 	active: boolean,
@@ -273,6 +274,7 @@ local function fresh(state: State)
 	state.copy, state.example = nil, nil
 	state.opened, state.back = nil, nil
 	state.seed, state.folder, state.aside = nil, nil, nil
+	seats.leave(state)
 	state.tools = false
 end
 
@@ -310,8 +312,7 @@ local function open(state: State, chat: any, wake: boolean, loaded: boolean?): {
 		end
 	end
 	if not chat.n then
-		state.last += 1
-		chat = { n = state.last, window = chat.window, chat = chat.chat, title = chat.title }
+		chat = { n = seats.take(state), window = chat.window, chat = chat.chat, title = chat.title }
 		table.insert(state.chats, chat)
 	end
 	fresh(state)
@@ -668,11 +669,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.example then
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then
-		-- Never send the launcher's draft attachments with a Home request.
-		if state.home or msg.aside then state.last += 1 end
-		fresh(state)
-		state.history = false
-		state.begin, state.aside = msg.start_from, msg.aside
+		seats.begin(state, msg, fresh)
 		return state, nil
 	elseif msg.msg == "resized" then
 		state.panel_width = msg.sizes[2]
@@ -721,8 +718,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 				table.insert(sends, { to = "app:window-restore", msg = { mod = name, id = "shown", state = msg.state } })
 			end
 		end
+		-- The news are told once their chat started, not before.
+		if seats.started(state, msg.started) then table.insert(sends, { to = "app:update", msg = "seen" }) end
 		fresh(state)
-		state.current, state.last = msg.started, math.max(state.last, msg.started)
+		state.current = msg.started
 		-- One at work in a worktree writes no window: 0 is nobody's.
 		table.insert(state.chats, 1, { n = msg.started, window = number or 0, chat = msg.chat, title = look.first_line(msg.prompt or "") })
 		return state, sends
@@ -766,7 +765,7 @@ return mod<<State>> {
 			-- Left by a version that opened each launch on a new chat, in the
 			-- launcher: no size was kept, so it does once more.
 			state.current = nil
-			state.last += 1
+			seats.skip(state)
 			state.history = false
 			state.roomy = false
 		end
@@ -783,7 +782,7 @@ return mod<<State>> {
 		state.back, state.broken = if restored then nil else state.back, nil -- what broke is told again
 		if restored and state.start ~= "last" then
 			fresh(state)
-			state.last += 1
+			seats.skip(state)
 			state.history = false
 			state.home = state.start ~= "new"
 		end
@@ -793,7 +792,8 @@ return mod<<State>> {
 		state.seen = state.seen or {}
 		state.usual = state.usual or {}
 		state.favorites = state.favorites or {}
-		state.begin, state.aside = nil, nil
+		-- A question not yet in its chat is dropped; one that waits there keeps its note.
+		if state.begin then seats.leave(state); state.begin, state.aside = nil, nil end
 		state.loading, state.opening = nil, nil
 		state.active = true
 		state.viewing, state.behind = nil, nil

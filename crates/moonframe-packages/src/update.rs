@@ -97,10 +97,11 @@ impl Source {
         &self.repo
     }
 
-    /// What the tag of a release may start with, before its version.
+    /// What the tag of a release may start with, before its version: empty
+    /// where the tag may be the version alone.
     pub fn tags(&self) -> Vec<&str> {
         if self.tag_prefixes.is_empty() {
-            return vec!["v"];
+            return vec!["v", ""];
         }
         self.tag_prefixes.iter().map(String::as_str).collect()
     }
@@ -277,6 +278,20 @@ mod tests {
         assert!(!valid_repo("moonframehq/moonframe/extra"));
         assert!(!valid_repo("../x"));
         assert!(!valid_repo("https://github.com/moonframehq/moonframe"));
+    }
+
+    #[test]
+    fn a_tag_without_a_prefix_may_leave_the_v_out() {
+        let source = |prefixes: &[&str]| Source {
+            repo: "o/r".to_owned(),
+            version: "1.2.3".to_owned(),
+            tag_prefixes: prefixes.iter().map(|&prefix| prefix.to_owned()).collect(),
+            asset_prefix: None,
+            target: None,
+        };
+        assert_eq!(source(&[]).tags(), ["v", ""]);
+        let shared = source(&["apps-v", "simple-v"]);
+        assert_eq!(shared.tags(), ["apps-v", "simple-v"]);
     }
 
     #[test]

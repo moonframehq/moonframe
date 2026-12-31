@@ -2,7 +2,24 @@
 //! told as `app.update`, and what the shell answers with `app:update`. While
 //! it does, the pill over the window and the note at the bottom stay away.
 
-use {super::*, moonframe_core::Update};
+use {super::*, crate::update::Source, moonframe_core::Update};
+
+/// Where updates come from, with the version running, and the version whose
+/// news the user last saw, while that is an older one.
+fn unseen() -> Option<(Source, String)> {
+    #[cfg(all(test, unix, feature = "markdown"))]
+    if let Some(news) = PRETEND.with_borrow(Clone::clone) {
+        return Some(news);
+    }
+    let since = crate::update::news_since()?;
+    Some((crate::update::source()?.clone(), since))
+}
+
+#[cfg(all(test, unix, feature = "markdown"))]
+thread_local! {
+    /// News for one test alone: the real ones are the whole process's.
+    static PRETEND: std::cell::RefCell<Option<(Source, String)>> = const { std::cell::RefCell::new(None) };
+}
 
 impl MoonframeApp {
     /// Does what `from` asked with `app:update`. Only the shell may: a
@@ -50,9 +67,11 @@ impl MoonframeApp {
     /// The user saw what is new in the version running: no window tells it
     /// again.
     fn saw_news(&mut self, cx: &mut Context<Self>) {
-        if crate::update::news_since().is_none() {
+        if unseen().is_none() {
             return;
         }
+        #[cfg(all(test, unix, feature = "markdown"))]
+        PRETEND.set(None);
         crate::update::seen();
         cx.background_executor()
             .spawn(async { crate::update::keep_seen() })
@@ -125,6 +144,13 @@ impl MoonframeApp {
         self.updating.data()
     }
 
+    /// As if `source` ran after `since`, until the news are seen.
+    #[cfg(all(test, unix, feature = "markdown"))]
+    pub(crate) fn pretend_news(&mut self, source: Source, since: &str, cx: &mut Context<Self>) {
+        PRETEND.set(Some((source, since.to_owned())));
+        self.tell_update(cx);
+    }
+
     /// As if the offer were downloading, `percent` of it in.
     #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn pretend_download(&mut self, percent: u8, cx: &mut Context<Self>) {
@@ -169,8 +195,7 @@ impl Updating {
     /// `app.update` with nothing to offer: what the version running has to
     /// tell since the one whose news the user last saw, or nil.
     fn news() -> Data {
-        let (Some(source), Some(since)) = (crate::update::source(), crate::update::news_since())
-        else {
+        let Some((source, since)) = unseen() else {
             return Data::Nil;
         };
         let tags = source.tags().into_iter().map(Data::from).collect();

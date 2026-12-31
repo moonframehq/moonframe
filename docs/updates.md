@@ -108,7 +108,8 @@ with nothing to offer. Simple's title bar draws it (`apps/simple/components/upda
 With nothing to offer, its step is `"updated"` when an installed app runs a
 newer version than the one whose news the user last saw, however it was
 installed: `version` is the one running, `since` the last seen, `repo` the
-repository and `tags` what its release tags may start with, so that the shell
+repository and `tags` what its release tags may start with (`""` where a tag may
+be the version alone), so that the shell
 can say, or have an agent say, what changed. It stays so over launches and
 further updates until `app:update` is sent `"seen"`. The first launch only
 notes its version. Simple shows **What's new**: a click starts a chat that asks

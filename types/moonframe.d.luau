@@ -4060,10 +4060,9 @@ export type AwakeState = {
 }
 
 -- A newer release of the app, in `app.update`: offered by the check it makes
--- by itself, or being installed. Or, with nothing to offer, `updated`: a newer
--- version runs than the one whose news the user last saw.
-export type AppUpdate = {
-	step: "offered" | "downloading" | "installing" | "updated",
+-- by itself, or being installed.
+export type AppUpdateOffer = {
+	step: "offered" | "downloading" | "installing",
 	version: string,
 	-- The version running.
 	current: string?,
@@ -4075,13 +4074,26 @@ export type AppUpdate = {
 	notes: { string },
 	-- How much is downloaded, once the server has said how large it is.
 	percent: number?,
-	-- Once `updated`: the version last seen, the GitHub repository
-	-- (`owner/repo`), and what the tag of a release may start with, before its
-	-- version.
-	since: string?,
-	repo: string?,
-	tags: { string }?,
 }
+
+-- With nothing to offer, in `app.update`: a newer version runs than the one
+-- whose news the user last saw.
+export type AppUpdateNews = {
+	step: "updated",
+	-- The version running, and the one last seen.
+	version: string,
+	since: string,
+	-- The page of all releases.
+	page: string,
+	-- The GitHub repository (`owner/repo`), and what the tag of a release may
+	-- start with, before its version; empty where it may be the version alone.
+	repo: string,
+	tags: { string },
+	installs: boolean,
+	notes: { string },
+}
+
+export type AppUpdate = AppUpdateOffer | AppUpdateNews
 
 -- The last run's panic, in `app.crash`.
 export type CrashReport = {
@@ -6382,7 +6394,7 @@ type UseAgentChatProps = {
 	read context: string?,
 	read brief: string?,
 	read recipes: boolean?,
-	read modes: { [string]: string }?,
+	read modes: { [string]: string }?, read host_modes: { [string]: { [string]: string } }?,
 	read compact: boolean?,
 	read machines: boolean?,
 	read remote_brief: string?,

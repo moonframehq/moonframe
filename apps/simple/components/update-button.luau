@@ -7,18 +7,17 @@
 local progress = use "progress"
 local whats_new = use "whats-new"
 
-type Update = {
-	step: "offered" | "downloading" | "installing" | "updated",
+type Going = {
+	step: "offered" | "downloading" | "installing",
 	version: string,
 	current: string?,
 	page: string,
 	installs: boolean,
 	notes: { string },
 	percent: number?,
-	since: string?,
-	repo: string?,
-	tags: { string }?,
 }
+type News = { step: "updated", version: string, page: string, since: string, repo: string, tags: { string } }
+type Update = Going | News
 type Props = { id: string?, update: Update? }
 type State = { open: boolean }
 
@@ -33,7 +32,7 @@ local INNER = WIDTH - 34
 -- cancelling brings the notes back into the open card.
 local BARE, NOTE = 260, 80
 
-local function room(update: Update): Send
+local function room(update: Going): Send
 	local listed = math.min(#update.notes, SHOWN)
 	return { to = "app:grow", msg = { width = 680, height = BARE + NOTE * listed } }
 end
@@ -47,7 +46,7 @@ local function close(state: State): { any }?
 	return { { to = "parent", msg = "tools-closed" } }
 end
 
-local function face(update: Update): (string, string, string)
+local function face(update: Going): (string, string, string)
 	if update.step == "downloading" then
 		return "arrow-down", if update.percent then `{update.percent}%` else "Downloading", "How the update is going"
 	elseif update.step == "installing" then
@@ -65,7 +64,7 @@ local function heading(title: string, detail: string?): Element
 	}
 end
 
-local function offered(update: Update): { any }
+local function offered(update: Going): { any }
 	local rows: { any } = {}
 	for index = 1, math.min(#update.notes, SHOWN) do
 		table.insert(rows, ui.row {
@@ -98,7 +97,7 @@ local function offered(update: Update): { any }
 end
 
 -- Two buttons in one pill: ask, or put it away.
-local function news(update: Update): Element
+local function news(update: News): Element
 	return ui.row {
 		class = { "update-button", "update-news" },
 		height = 24,
@@ -108,7 +107,7 @@ local function news(update: Update): Element
 			class = "update-news-ask",
 			height = 24,
 			align = "center",
-			tooltip = `Simple is now {update.version}: ask what changed since {update.since or "the last one"}`,
+			tooltip = `Simple is now {update.version}: ask what changed since {update.since}`,
 			msg = "ask",
 			ui.icon { name = "sparkles", size = 13 },
 			ui.text { "What's new", size = "small", weight = "medium" },
@@ -125,7 +124,7 @@ local function news(update: Update): Element
 	}
 end
 
-local function going(update: Update): { any }
+local function going(update: Going): { any }
 	local loading = update.step == "downloading"
 	return {
 		heading(if loading then `Downloading {update.version}` else `Installing {update.version}`, if loading and update.percent then `{update.percent}%` else nil),
@@ -197,7 +196,8 @@ return component {
 			return state, sends
 		elseif msg == "ask" and props.update and props.update.step == "updated" then
 			local asked: any = whats_new { update = props.update }
-			return state, { { to = "app:update", msg = "seen" }, { to = "parent", msg = { start_from = asked.text, aside = asked.aside } } }
+			-- The shell says "seen" once the chat started: until then it can be asked again.
+			return state, { { to = "parent", msg = { start_from = asked.text, aside = asked.aside } } }
 		elseif msg == "seen" then
 			return state, { { to = "app:update", msg = "seen" } }
 		elseif msg == "cancel" then

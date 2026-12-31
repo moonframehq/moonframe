@@ -2390,6 +2390,7 @@ activity_timeline {
 | `cwd` | the folder a new chat starts in (default the provider's) |
 | `empty` | an element in place of the empty chat's title and suggestions, such as a welcome |
 | `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
+| `host_modes` | the same for each other computer, by its id; `modes` where one is left out |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
