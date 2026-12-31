@@ -77,6 +77,10 @@ impl Native for Browser {
         let Some(window) = host.origin().window() else {
             return;
         };
+        if from.is_empty() && message.get("closed").and_then(Data::as_bool) == Some(true) {
+            self.sessions.retain(|session| session.window != window);
+            return;
+        }
         if !matches!(from, "data-sources" | "data-sources#shown") || !self.readers.allows(from) {
             return;
         }

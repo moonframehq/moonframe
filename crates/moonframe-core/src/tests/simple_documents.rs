@@ -5,7 +5,7 @@ use {
         plugin_packages::{Opened, data, sent, simple, tell},
         *,
     },
-    crate::{Acting, Input, ListWindow, ViewAct, ViewTree},
+    crate::{Acting, Input, ListWindow, ViewAct, ViewTree, WindowState},
     serde_json::{Value, json},
 };
 
@@ -18,6 +18,34 @@ fn opened() -> Opened {
     request(&mut ws, json!({"watch":true}));
     assert!(tree(&ws).lines().contains("Opening documents"));
     (user, ws)
+}
+
+#[test]
+fn save_errors_survive_refresh_and_the_watch_ends_with_the_activity() {
+    let (_user, mut ws) = opened();
+    let mut draft = library();
+    draft["save_error"] = "Saving failed, retrying".into();
+    publish(&mut ws, &draft);
+    assert!(tree(&ws).lines().contains("Saving failed"));
+    publish(&mut ws, &library());
+    assert!(!tree(&ws).lines().contains("Saving failed"));
+    ws.set_window(WindowState {
+        hidden: true,
+        ..WindowState::default()
+    });
+    assert_eq!(sent(&mut ws, "library"), [data(json!({"watch":false}))]);
+    ws.set_window(WindowState::default());
+    request(&mut ws, json!({"watch":true}));
+    tell(&mut ws, SHELL, SHELL, json!({"activity":false}));
+    assert!(
+        ws.take_outbox()
+            .into_iter()
+            .any(|(to, from, msg)| to == "library"
+                && from == "documents#shown/documents-presence#screen"
+                && msg == data(json!({"watch":false})))
+    );
+    tell(&mut ws, SHELL, SHELL, json!({"activity":"documents"}));
+    request(&mut ws, json!({"watch":true}));
 }
 
 fn row(id: &str, title: &str, favorite: bool, trashed: bool) -> Value {

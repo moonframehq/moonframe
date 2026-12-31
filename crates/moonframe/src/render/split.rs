@@ -180,7 +180,10 @@ impl<'w> Draw<'w> for Split {
                     body = body.opacity(amount);
                 }
                 let drawn = children.len();
-                let handle = painter.motion.scroll(&place.path);
+                let Some(handle) = painter.motion.frame_scroll(&place.path, pane.frame.scroll)
+                else {
+                    return group.child(panel.child(body.children(children)));
+                };
                 let reach = pane.reach_end.as_deref().and_then(|reach| {
                     super::reach_end::reader(
                         reach,
