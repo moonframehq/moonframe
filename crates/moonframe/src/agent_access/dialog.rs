@@ -59,7 +59,7 @@ impl Question {
     /// The card that asks it. Left alone for `patience`, it goes away as a no.
     pub(super) fn card(self, patience: std::time::Duration) -> question::Question {
         let picture = self.picture.clone();
-        let answers = [self.yes, "Don't Allow"];
+        let answers = [self.yes, "Cancel"];
         let (heading, about) = (self.heading.clone(), self.description.clone());
         question::Question {
             mark: Box::new(move |theme| tile::square(picture.as_ref(), theme)),

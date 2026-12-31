@@ -6,7 +6,7 @@ use {
         Acting, Flow, Reading, ViewAct, Visited, action, click, copied, disabled_control, fill,
         parse_reference, spare,
     },
-    crate::{Action, Data, Input, Node, Workspace},
+    crate::{Action, Data, Input, Node, Workspace, workspace::agents::yes_says},
 };
 
 /// The element an act is for.
@@ -20,6 +20,8 @@ pub struct ViewTarget<'w> {
     pub acting: Acting,
     /// The question (`asks`) the user answers before an agent does this.
     pub asks: Option<String>,
+    /// What the button that agrees says: what the control that asks does.
+    pub yes: Option<String>,
 }
 
 impl Workspace {
@@ -64,10 +66,14 @@ impl Workspace {
                 (chosen.node, acting)
             },
         };
+        let (asks, yes) = self
+            .asked_before(name, reaches, &chain, act, &acting)
+            .unzip();
         Ok(ViewTarget {
             node,
             root: root.node,
-            asks: self.asked_before(name, reaches, &chain, act, &acting),
+            asks,
+            yes: yes.flatten(),
             acting,
         })
     }
@@ -123,7 +129,8 @@ impl Workspace {
     }
 
     /// The question of a control in the view that sends or copies what `acting` does:
-    /// a key or a menu that does the same as its click asks the same.
+    /// a key or a menu that does the same as its click asks the same. With
+    /// it, what a button that asks says.
     fn asked_before(
         &self,
         name: &str,
@@ -131,7 +138,7 @@ impl Workspace {
         chain: &[Visited<'_>],
         act: &ViewAct,
         acting: &Acting,
-    ) -> Option<String> {
+    ) -> Option<(String, Option<String>)> {
         let (from, copies, sends, field) = match acting {
             Acting::Send { owner, action } => (owner, None, Some(action.clone()), false),
             Acting::Copy { owner, text, then } => (owner, Some(text), then.clone(), false),
@@ -160,7 +167,15 @@ impl Workspace {
             does.is_some_and(|(does, sends)| self.does_same((at.owner, does), (from, sends), field))
                 || (copies.is_some() && copied(at.node) == copies)
         };
-        let asked = |at: &Visited<'_>| asks(at.node).filter(|_| same(at)).cloned();
+        let asked = |at: &Visited<'_>| {
+            let question = asks(at.node).filter(|_| same(at))?;
+            let yes = match at.node {
+                Node::Button(button) => yes_says(at.owner, &button.label),
+                Node::Item(item) => yes_says(at.owner, &item.label),
+                _ => None,
+            };
+            Some((question.clone(), yes))
+        };
         // The element itself first: the rest of a huge view is not all read.
         if let Some(question) = chain.iter().find_map(asked) {
             return Some(question);
@@ -184,8 +199,8 @@ impl Workspace {
         // Not all was read, so a control that asks may have been missed.
         question.or_else(|| {
             reading.spent().then(|| match act {
-                ViewAct::Press(key) => format!("Press {key} here?"),
-                _ => "Let the agent do this?".to_owned(),
+                ViewAct::Press(key) => (format!("Press {key} here?"), None),
+                _ => ("Let the agent do this?".to_owned(), None),
             })
         })
     }

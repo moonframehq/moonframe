@@ -397,7 +397,14 @@ fn agreed(
     if let Some(question) = &plan.asks {
         let about = "It is about to click this in the window.";
         let with = plan.shown(value);
-        confirmed(windows, who, window, question, about, with)?;
+        confirmed(
+            windows,
+            who,
+            window,
+            (question, plan.yes.as_deref()),
+            about,
+            with,
+        )?;
         // They may have pressed Stop since.
         presence::may_act(who)?;
     } else {
@@ -432,8 +439,9 @@ fn run(windows: &Windows, who: &str, asked: Run) -> Result<String, String> {
     let (question, window) = windows.on(Which::Front, WAIT, move |app, _, _| {
         Ok(app.agent_question(&of, &about, with.as_deref()))
     })?;
-    if let Some((question, about)) = &question {
-        confirmed(windows, who, window, question, about, value.as_deref())?;
+    if let Some(asked) = &question {
+        let words = (asked.asks.as_str(), asked.yes.as_deref());
+        confirmed(windows, who, window, words, &asked.about, value.as_deref())?;
         presence::may_act(who)?;
     } else {
         unasked()?;
@@ -483,12 +491,13 @@ fn unasked() -> Result<(), String> {
     Ok(())
 }
 
-/// Asks the user `question` for the agent `who`.
+/// Asks the user `question` for the agent `who`. The button that agrees says
+/// what it does (`yes`) where that is known.
 fn confirmed(
     windows: &Windows,
     who: &str,
     window: Chosen,
-    question: &str,
+    (question, yes): (&str, Option<&str>),
     about: &str,
     value: Option<&str>,
 ) -> Result<(), String> {
@@ -499,11 +508,15 @@ fn confirmed(
     let long = question.chars().count() > MAX_QUESTION || detail > 2 * MAX_QUESTION;
     let (heading, about) = (question.to_owned(), about.to_owned());
     let passed = passed.map(str::to_owned);
+    let yes = yes.map(str::to_owned);
     answered(windows, who, window, long, move || Question {
         lead: "An agent in a chat asks for this.".to_owned(),
         passed,
         patience: Some(ANSWERS),
-        ..Question::new("bot", heading, about, &["Allow", "Don't Allow"])
+        ..match &yes {
+            Some(yes) => Question::new("bot", heading, about, &[yes, "Cancel"]),
+            None => Question::new("bot", heading, about, &["Allow", "Don't Allow"]),
+        }
     })
 }
 

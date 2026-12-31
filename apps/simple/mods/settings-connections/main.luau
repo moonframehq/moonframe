@@ -30,12 +30,15 @@ local function who(app: any, party: string): string
 	return `“{party}”`
 end
 
--- What an agent does only once the user said yes, and what it asks them.
+-- What each command of an agent's has `provider:mcp` do, and, of one done only
+-- once the user said yes, what it asks them.
 -- Adding one is the shell's `add_mcp_server`.
-local CHANGES: { [string]: { does: string, asks: string } } = {
-	turn_on_mcp_server = { does = "enable", asks = "Turn on the MCP server “%s” for every chat?" },
-	remove_mcp_server = { does = "remove", asks = "Remove the MCP server “%s” from every chat?" },
-	import_mcp_server = { does = "import", asks = "Add the MCP server “%s” (%s), set up in %s, for every chat?" },
+local CHANGES: { [string]: { does: string, asks: string?, yes: string? } } = {
+	turn_on_mcp_server = { does = "enable", yes = "Turn On", asks = "Turn on the MCP server “%s” for every chat?" },
+	turn_off_mcp_server = { does = "disable" },
+	remove_mcp_server = { does = "remove", yes = "Remove", asks = "Remove the MCP server “%s” from every chat?" },
+	import_mcp_server = { does = "import", yes = "Add", asks = "Add the MCP server “%s” (%s), set up in %s, for every chat?" },
+	sign_in_to_mcp_server = { does = "sign_in" },
 }
 
 return mod {
@@ -79,34 +82,34 @@ return mod {
 			end
 			return { services = services, grants = accounts.grants, denied = accounts.denied, unsaved = accounts.unsaved, servers = servers, imports = imports }
 		end,
-		question = function(_, app, command: string, value: string?): string?
+		question = function(_, app, command: string, value: string?): (string?, string?)
 			local change = CHANGES[command]
-			if change then
+			if change and change.asks then
 				if command == "import_mcp_server" then
 					-- Two apps may each have one of a name: say which this is.
 					for _, found in (app.mcp and app.mcp.imports) or {} do
 						if found.id == value then
-							return string.format(change.asks, found.name, found.target, found.source)
+							return string.format(change.asks, found.name, found.target, found.source), change.yes
 						end
 					end
-					return nil
+					return nil, nil
 				end
 				for _, server in (app.mcp and app.mcp.servers) or {} do
 					if server.name == value then
-						return string.format(change.asks, server.name)
+						return string.format(change.asks, server.name), change.yes
 					end
 				end
-				return nil
+				return nil, nil
 			elseif command == "sign_out" then
 				local name = service_name(app, value)
-				return if name then `Sign out of {name}? No chat can use it until you sign in again.` else nil
+				return if name then `Sign out of {name}? No chat can use it until you sign in again.` else nil, "Sign Out"
 			end
 			local party, account = named(value)
 			local name = service_name(app, account)
 			if not party or not name then
-				return nil
+				return nil, nil
 			end
-			return `Allow {who(app, party)} to use your {name} account?`
+			return `Allow {who(app, party)} to use your {name} account?`, nil
 		end,
 	},
 

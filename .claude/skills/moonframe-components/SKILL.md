@@ -954,7 +954,7 @@ agent_run { request = true, run = { agent = "claude", agent_title = "Claude", id
 
 #### `app-question`
 
-**App Question.** Where the app asks the user about something this chat's agent wants to do, with Don't Allow and Allow.
+**App Question.** Where the app asks the user about something this chat's agent wants to do, with a button named after it and Cancel.
 
 **When:** Above the message box of the chat whose window is `app.question.window`, in the shell alone. In any other chat, or a mod of its own, the app asks over the window instead.
 

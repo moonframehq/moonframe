@@ -127,7 +127,7 @@ fn the_user_is_asked_in_the_mods_words() {
             { name = "add", about = "Adds one.", msg = "add" },
         },
         question = function(state, app, command, value)
-            return if value == "7" then `{command} the seventh?` else nil
+            return if value == "7" then `{command} the seventh?` else nil, "Drop It"
         end,
     },
     view = function() return ui.text "x" end,
@@ -135,13 +135,37 @@ fn the_user_is_asked_in_the_mods_words() {
     );
     let ws = Workspace::open(dir.path(), false);
     let ask = |command, value| ws.agent_question(SHELL, command, Some(value));
-    let does = "Drops it.".to_owned();
-    assert_eq!(
-        ask("drop", "7"),
-        Some(("drop the seventh?".to_owned(), does))
-    );
-    assert!(ask("drop", "8").unwrap().0.contains("drop with"));
+    let asked = ask("drop", "7").unwrap();
+    assert_eq!(asked.asks, "drop the seventh?");
+    assert_eq!(asked.about, "Drops it.");
+    assert_eq!(asked.yes.as_deref(), Some("Drop It"));
+    // Of the app's own words, the button only allows it.
+    let plain = ask("drop", "8").unwrap();
+    assert!(plain.asks.contains("drop with") && plain.yes.is_none());
     assert_eq!(ask("add", "7"), None);
+}
+
+#[test]
+fn the_button_that_agrees_never_reads_as_a_no() {
+    let says = |owner, label| crate::workspace::agents::yes_says(owner, label);
+    assert_eq!(says("shell", " Delete ").as_deref(), Some("Delete"));
+    assert_eq!(says("notes#2/row", "Note It").as_deref(), Some("Note It"));
+    for label in [
+        "",
+        "Cancel",
+        "cancel it",
+        "Don't Allow",
+        "No",
+        "Not Now",
+        "a\nb",
+    ] {
+        assert_eq!(says("shell", label), None, "{label}");
+    }
+    assert_eq!(says("shell", "Longer than any button is"), None);
+    // An agent wrote these.
+    for owner in ["window-3", "window-3#shown", "window-12#w12/card"] {
+        assert_eq!(says(owner, "Keep Everything"), None, "{owner}");
+    }
 }
 
 #[test]

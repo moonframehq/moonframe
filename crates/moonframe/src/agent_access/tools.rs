@@ -307,7 +307,14 @@ fn asked(
     }
     let with = (!with.is_empty()).then(|| with.join("\n"));
     let about: String = tool.about.chars().take(MAX_QUESTION).collect();
-    confirmed(windows, who, window, &question, &about, with.as_deref())
+    confirmed(
+        windows,
+        who,
+        window,
+        (&question, None),
+        &about,
+        with.as_deref(),
+    )
 }
 
 /// Passes on what the mod `from` answers: only to a call of its own, still

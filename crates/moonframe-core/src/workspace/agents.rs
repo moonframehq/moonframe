@@ -3,7 +3,7 @@
 
 use {
     super::Workspace,
-    crate::{AgentCommand, Data, Input, SHELL, module::Module},
+    crate::{AgentCommand, Data, Input, SHELL, chat_window, module::Module},
     std::collections::BTreeSet,
 };
 
@@ -17,6 +17,34 @@ pub struct AgentOffer {
     pub commands: Vec<AgentCommand>,
     /// What it tells, or what went wrong telling it.
     pub tells: Result<Data, String>,
+}
+
+/// What the user answers before an agent runs a command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentQuestion {
+    pub asks: String,
+    /// What the command does.
+    pub about: String,
+    /// What the button that agrees says, where the mod names it.
+    pub yes: Option<String>,
+}
+
+/// The longest a button that agrees says.
+const MAX_YES: usize = 24;
+
+/// `label` of the mod `owner` as what a button that agrees may say. Not one
+/// that reads as a no, nor any of a window an agent wrote: it could have the
+/// user agree to what they mean to refuse.
+pub(crate) fn yes_says(owner: &str, label: &str) -> Option<String> {
+    let mod_ = agent_mod(owner);
+    let written = chat_window(mod_.split('#').next().unwrap_or(mod_));
+    let label = label.trim();
+    let first = label.split(' ').next().unwrap_or_default().to_lowercase();
+    let no = ["cancel", "deny", "don't", "don\u{2019}t", "no", "not"].contains(&first.as_str());
+    let fits = !label.is_empty()
+        && label.chars().count() <= MAX_YES
+        && !label.chars().any(char::is_control);
+    (!written && !no && fits).then(|| label.to_owned())
 }
 
 /// The mod a view belongs to: a component's is the mod that drew it.
@@ -157,27 +185,33 @@ impl Workspace {
     }
 
     /// What to ask the user before an agent runs `command` of the mod
-    /// `name`, and what the command does; none for one that needs no yes.
+    /// `name`; none for one that needs no yes.
     pub fn agent_question(
         &self,
         name: &str,
         command: &str,
         value: Option<&str>,
-    ) -> Option<(String, String)> {
+    ) -> Option<AgentQuestion> {
         let module = self.offering(name)?;
         let commands = &module.agents()?.commands;
         let found = commands
             .iter()
             .find(|one| one.name == command && one.asks)?;
-        let asked = module
-            .question(&self.seen_by(name).0, command, value)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| match value {
-                Some(value) => format!("Let the agent run {command} with \u{201c}{value}\u{201d}?"),
-                None => format!("Let the agent run {command}?"),
-            });
-        Some((asked, found.about.clone()))
+        let about = found.about.clone();
+        let said = module.question(&self.seen_by(name).0, command, value);
+        if let Ok((Some(asks), yes)) = said {
+            let yes = yes.and_then(|yes| yes_says(name, &yes));
+            return Some(AgentQuestion { asks, about, yes });
+        }
+        let asks = match value {
+            Some(value) => format!("Let the agent run {command} with \u{201c}{value}\u{201d}?"),
+            None => format!("Let the agent run {command}?"),
+        };
+        Some(AgentQuestion {
+            asks,
+            about,
+            yes: None,
+        })
     }
 }
 

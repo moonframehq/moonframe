@@ -355,7 +355,7 @@ fn the_user_is_asked_about_a_command_by_the_names_they_know() {
         ),
     ] {
         let asked = ws.agent_question(SHELL, command, Some(value));
-        assert_eq!(asked.unwrap().0, question, "{command} {value}");
+        assert_eq!(asked.unwrap().asks, question, "{command} {value}");
     }
     // What can be taken back is done with no question.
     for command in [

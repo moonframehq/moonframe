@@ -213,18 +213,35 @@ fn an_agent_sets_what_chats_are_kept_only_after_a_yes() {
     };
     // What it leaves alone goes along as it is: the provider wants it whole.
     // Each says what it does, above all the one that deletes.
-    for (command, value, told) in [
-        ("delete_old_chats", "30", "Delete chats 30 days after"),
-        ("delete_old_chats", "never", "Stop deleting old chats"),
-        ("always_keep_favorites", "off", "Let favorites be deleted"),
+    for (command, value, told, yes) in [
+        (
+            "delete_old_chats",
+            "30",
+            "Delete chats 30 days after",
+            "Delete Old Chats",
+        ),
+        (
+            "delete_old_chats",
+            "never",
+            "Stop deleting old chats",
+            "Stop Deleting",
+        ),
+        (
+            "always_keep_favorites",
+            "off",
+            "Let favorites be deleted",
+            "Stop Keeping",
+        ),
         (
             "always_keep_chats_in_folders",
             "on",
             "Always keep chats in folders",
+            "Always Keep",
         ),
     ] {
-        let (question, _) = ws.agent_question(page, command, Some(value)).unwrap();
-        assert!(question.contains(told), "{question}");
+        let asked = ws.agent_question(page, command, Some(value)).unwrap();
+        assert!(asked.asks.contains(told), "{}", asked.asks);
+        assert_eq!(asked.yes.as_deref(), Some(yes));
     }
     let days = keep(&agent(&mut ws, page, "delete_old_chats", "30"));
     assert_eq!(days.get("days"), Some(&Data::Integer(30)));
@@ -266,9 +283,10 @@ fn an_agent_gives_chats_more_only_after_a_yes() {
             ws.agent_command("settings-connections", command, Some("linear"), false)
                 .is_err()
         );
-        let (question, _) = ws
+        let question = ws
             .agent_question("settings-connections", command, Some("linear"))
-            .unwrap();
+            .unwrap()
+            .asks;
         assert!(
             question.contains("“linear”") && !question.contains(command),
             "{question}"
@@ -278,19 +296,33 @@ fn an_agent_gives_chats_more_only_after_a_yes() {
     }
     let page = "settings-connections";
     // What takes from a chat, or the user finishes themselves, just happens.
-    for (command, value) in [
-        ("turn_off_mcp_server", "linear"),
-        ("sign_in_to_mcp_server", "linear"),
-        ("take_back_account", "window-1 fastmail"),
+    for (command, value, to, does, what) in [
+        ("turn_off_mcp_server", "linear", "mcp", "disable", "linear"),
+        (
+            "sign_in_to_mcp_server",
+            "linear",
+            "mcp",
+            "sign_in",
+            "linear",
+        ),
+        (
+            "take_back_account",
+            "window-1 fastmail",
+            "accounts",
+            "revoke",
+            "window-1",
+        ),
     ] {
-        assert!(
-            ws.agent_command(page, command, Some(value), false).is_ok(),
-            "{command}"
-        );
+        assert!(ws.agent_question(page, command, Some(value)).is_none());
+        let sent = agent(&mut ws, page, command, value);
+        assert_eq!(heard(&sent, to, does), Some(what.into()), "{command}");
     }
     // Claude and Codex may each have one: the question says whose this is.
     let import = "import_mcp_server";
-    let (question, _) = ws.agent_question(page, import, Some("notion-id")).unwrap();
+    let question = ws
+        .agent_question(page, import, Some("notion-id"))
+        .unwrap()
+        .asks;
     for told in ["“notion”", "https://notion.example.com", "Claude Code"] {
         assert!(question.contains(told), "{question}");
     }

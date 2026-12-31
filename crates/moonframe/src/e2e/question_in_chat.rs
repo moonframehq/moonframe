@@ -180,3 +180,21 @@ fn it_is_agreed_to_only_once_it_stayed_in_sight(cx: &mut TestAppContext) {
     window.click("question-answer-0");
     assert_eq!(answer.try_recv().unwrap(), Some(0));
 }
+
+#[gpui_kit::test]
+fn over_the_window_it_waits_again_as_that_is_resized(cx: &mut TestAppContext) {
+    let mut window = asking(cx);
+    let mut answer = ask(&mut window, "");
+    arm(&mut window);
+    let was = window.bounds("question").origin;
+    window
+        .cx
+        .simulate_resize(gpui_kit::size(px(1000.), px(720.)));
+    window.settle();
+    assert_ne!(window.bounds("question").origin, was);
+    window.click("question-answer-0");
+    assert_eq!(answer.try_recv().unwrap(), None);
+    arm(&mut window);
+    window.click("question-answer-0");
+    assert_eq!(answer.try_recv().unwrap(), Some(0));
+}

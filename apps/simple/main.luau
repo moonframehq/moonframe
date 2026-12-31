@@ -231,8 +231,9 @@ local function tells(state: State, app: any): any
 end
 
 -- What the user is asked before an agent does one of those that ask.
-local function question(state: State, app: any, command: string, value: string?): string?
-	return (simple_question { app = app, state = state, command = command, value = value } :: any).text
+local function question(state: State, app: any, command: string, value: string?): (string?, string?)
+	local asked: any = simple_question { app = app, state = state, command = command, value = value }
+	return asked.text, asked.yes
 end
 
 -- The launcher gives back the room Earlier Chats or Tools grew it by, once

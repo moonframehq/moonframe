@@ -6143,6 +6143,8 @@ export type AgentToolCall = {
 -- `run`). `view`: read and use what it draws, as a person would. `tells`
 -- returns what they should know, as data. `question` words what the user is
 -- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
+-- With it, name what the button that agrees does ("Delete"): up to 24
+-- characters. Without, or in a window an agent wrote, it is "Allow".
 -- `plugins`, in main.luau only: turn the app's plugins on (the app asks the
 -- user first) and off, and change the installed ones.
 export type AgentAccess<State> = {
@@ -6151,7 +6153,7 @@ export type AgentAccess<State> = {
 	plugins: boolean?,
 	tools: { AgentTool }?,
 	tells: ((state: State, app: App) -> any)?,
-	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
+	question: ((state: State, app: App, command: string, value: string?) -> ...string?)?,
 }
 
 export type Mod<State> = {

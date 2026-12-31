@@ -1,6 +1,7 @@
 -- What the user is asked before an agent does one of the commands that ask
 -- (`asks` in components/simple-commands). It returns the question as `text`,
--- none for what is no longer there, and draws nothing.
+-- none for what is no longer there, and as `yes` what the button that agrees
+-- says, and draws nothing.
 
 local chat_lookup = use "chat-lookup"
 local look: any = chat_lookup {}
@@ -13,7 +14,7 @@ type Props = {
 	state: any,
 }
 
-local function question(props: Props): string?
+local function question(props: Props): (string?, string?)
 	local app, state = props.app, props.state
 	local command, value = props.command, props.value or ""
 	if command == "add_mcp_server" then
@@ -23,16 +24,16 @@ local function question(props: Props): string?
 				target = `{preset.name} ({preset.target})`
 			end
 		end
-		return `Add the MCP server {target} for every chat?`
+		return `Add the MCP server {target} for every chat?`, "Add"
 	end
 	if command == "delete_chat" then
 		for _, one in look.all_chats(state, app) do
 			if `{one.window}:{one.chat}` == value then
-				return `Delete the chat “{look.title_of(look.record(app, one.chat), one)}”?`
+				return `Delete the chat “{look.title_of(look.record(app, one.chat), one)}”?`, "Delete"
 			end
 		end
 	end
-	return nil
+	return nil, nil
 end
 
 return component {
@@ -53,6 +54,7 @@ return component {
 		if not props.command then
 			return ui.row {}
 		end
-		return { text = question(props) }
+		local text, yes = question(props)
+		return { text = text, yes = yes }
 	end,
 }

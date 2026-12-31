@@ -46,7 +46,7 @@ pub(crate) struct Question {
     /// What it is about, each in a row, in a list that scrolls.
     pub(crate) rows: Option<Rows>,
     /// The first is the one that agrees, the last the one that does not.
-    pub(crate) answers: Vec<&'static str>,
+    pub(crate) answers: Vec<String>,
     /// Whether Enter agrees at once: only where the user just asked for this,
     /// as they may be typing when any other comes up.
     pub(crate) awaited: bool,
@@ -54,12 +54,16 @@ pub(crate) struct Question {
     pub(crate) patience: Option<Duration>,
 }
 
+fn said(answers: &[String]) -> Vec<&str> {
+    answers.iter().map(String::as_str).collect()
+}
+
 impl Question {
     pub(crate) fn new(
         icon: &'static str,
         heading: impl Into<String>,
         note: impl Into<String>,
-        answers: &[&'static str],
+        answers: &[&str],
     ) -> Self {
         Self {
             heading: heading.into(),
@@ -68,7 +72,7 @@ impl Question {
             lead: String::new(),
             passed: None,
             rows: None,
-            answers: answers.to_vec(),
+            answers: answers.iter().map(|&answer| answer.to_owned()).collect(),
             awaited: false,
             patience: None,
         }
@@ -91,7 +95,7 @@ impl Question {
             PromptLevel::Warning,
             &heading,
             Some(&detail),
-            &self.answers,
+            &said(&self.answers),
             cx,
         )
     }
@@ -133,6 +137,8 @@ struct Card {
     /// The answer Enter gives.
     picked: Option<usize>,
     armed: bool,
+    /// The window's size as it was last drawn: it is in the middle of that.
+    room: Option<Size<Pixels>>,
     /// Drawn in a chat, where the keyboard stays the user's.
     in_chat: bool,
     _arms: Task<()>,
@@ -160,7 +166,7 @@ impl Card {
         cx.set_prompt_builder(move |_, _, _, _, handle, window, cx| {
             handle.with_view(card.clone(), window, cx)
         });
-        let answer = window.prompt(PromptLevel::Warning, &heading, None, &answers, cx);
+        let answer = window.prompt(PromptLevel::Warning, &heading, None, &said(&answers), cx);
         cx.reset_prompt_builder();
         window.refresh();
         answer
@@ -224,6 +230,7 @@ impl Card {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             armed: false,
+            room: None,
             in_chat: false,
             _arms: Self::arms(cx),
             _patience: patience,
@@ -385,7 +392,7 @@ impl Card {
     fn button(&self, answer: usize, cx: &Context<Self>) -> Div {
         let button = Button::new(("question-answer", answer))
             .debug_selector(move || format!("question-answer-{answer}"))
-            .label(self.question.answers[answer])
+            .label(self.question.answers[answer].clone())
             .when(answer == 0, |button| button.primary())
             .on_click(cx.listener(move |this, _, _, cx| this.answer(answer, cx)));
         // The ring of what Enter would press; its room is always there.
@@ -403,7 +410,13 @@ impl Card {
 }
 
 impl Render for Card {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let room = window.viewport_size();
+        let was = self.room.replace(room);
+        // Over the window, it moved with that. In a chat its place is watched.
+        if !self.in_chat && was.is_some_and(|was| was != room) {
+            self.shows(true, cx);
+        }
         let theme = cx.theme();
         let in_chat = self.in_chat;
         let card = div()
