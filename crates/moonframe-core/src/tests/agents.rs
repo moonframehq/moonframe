@@ -256,7 +256,9 @@ fn an_agent_uses_the_shell_only_as_the_user_says_yes() {
     assert!(asked("Ask anything", ViewAct::Fill("x".to_owned())).contains("type in"));
     assert!(asked("Ask anything", ViewAct::Press("enter".to_owned())).contains("press enter"));
     // A key from a control that is free does what the shell's keys do.
-    assert!(asked("Writing", ViewAct::Press("cmd-j".to_owned())).contains("press cmd-j"));
+    assert!(
+        asked("Writing", ViewAct::Press("secondary-j".to_owned())).contains("press secondary-j")
+    );
 
     // Pointing sends nothing, so any element will do.
     let (node, root) = ws.view_spot(SHELL, &own, &at("Allow")).unwrap();
