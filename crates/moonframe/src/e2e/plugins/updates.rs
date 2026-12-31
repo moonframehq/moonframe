@@ -20,6 +20,46 @@ fn says(app: &Entity<MoonframeApp>, cx: &mut VisualTestContext, text: &str) -> b
     })
 }
 
+/// The app's files can be newer than the program that runs.
+#[gpui_kit::test]
+fn one_for_a_later_moonframe_says_so_and_cannot_be_installed(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = folder(SHELL);
+    let user = tempfile::tempdir().unwrap();
+    let notes = dir.path().join("shelf/notes");
+    ship(&notes, "1.0", "hello", "permissions = ['chats.hum']");
+    let shipped = "plugins = ['./shelf/notes']";
+    fs::write(dir.path().join("plugins.toml"), shipped).unwrap();
+    let list = dir.path().join("plugins.json");
+    fs::write(&list, r#"{ "plugins": [] }"#).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    launch(&folders, cx);
+    cx.run_until_parked();
+    let opened = Rc::new(RefCell::new(None));
+    let then = opened.clone();
+    cx.update(|cx| {
+        let then = move |window, _: &mut gpui_kit::App| *then.borrow_mut() = window;
+        PluginsWindow::open(None, folders, Some(list), then, cx);
+    });
+    cx.run_until_parked();
+    let window = opened.borrow().unwrap();
+    let mut window = VisualTestContext::from_window(window.into(), cx);
+    let cx = &mut window;
+    until(cx, "why it is not offered", |cx| {
+        cx.debug_bounds("plugin-too-new-0").is_some()
+    });
+    click(cx, "plugin-install-0");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("plugins-problem").is_none());
+    assert!(!user.path().join("packages").exists());
+}
+
 #[gpui_kit::test]
 fn a_newer_version_is_put_in_place_and_taken_back(cx: &mut TestAppContext) {
     cx.executor().allow_parking();

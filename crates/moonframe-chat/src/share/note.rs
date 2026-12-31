@@ -11,6 +11,10 @@ use {
     moonframe_share::editing::note::{Command, Event, Session},
     secrecy::{ExposeSecret, SecretString},
     serde_json::{Value, json},
+    std::{
+        sync::mpsc::{RecvTimeoutError, TryRecvError},
+        time::Instant,
+    },
 };
 
 const PANEL: &str = "shell/shared-note#live";
@@ -22,6 +26,28 @@ pub(crate) struct Active {
 }
 
 impl Chats {
+    pub(crate) fn stop_note(&mut self) {
+        if let Some(active) = self.note.take() {
+            self.closing_notes
+                .retain(|done| matches!(done.try_recv(), Err(TryRecvError::Empty)));
+            self.closing_notes.push(active.session.stop());
+        }
+    }
+
+    // Include panels dismissed just before quit. All workers share one
+    // deadline inside the native provider shutdown grace period.
+    pub(crate) fn finish_notes(&mut self, deadline: Instant) {
+        for done in self.closing_notes.drain(..) {
+            if matches!(
+                done.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+                Err(RecvTimeoutError::Timeout)
+            ) {
+                tracing::warn!("Shared note cleanup still pending at shutdown");
+                break;
+            }
+        }
+    }
+
     pub(crate) fn heard_note(&mut self, host: &Handle, from: &str, msg: &Value) -> bool {
         if from.is_empty()
             && msg.get("closed").is_some()
@@ -30,7 +56,7 @@ impl Chats {
                 .as_ref()
                 .is_some_and(|active| active.origin == host.origin())
         {
-            self.note = None;
+            self.stop_note();
             // The remaining window cleanup still needs this message.
             return false;
         }
@@ -70,7 +96,7 @@ impl Chats {
         }
         let command = match action {
             "stop" => {
-                self.note = None;
+                self.stop_note();
                 return;
             },
             "invite" => Command::Invite,
@@ -83,7 +109,7 @@ impl Chats {
             _ => return,
         };
         if active.session.send(command).is_err() {
-            self.note = None;
+            self.stop_note();
         }
     }
 
@@ -112,6 +138,7 @@ impl Chats {
         if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
             return Err("Choose a display name up to 64 bytes.");
         }
+        self.stop_note();
         let generation = CommandId::random();
         let host = host.clone();
         send_to(&host, origin, PANEL, &json!({"opening":generation}));
@@ -119,11 +146,12 @@ impl Chats {
             let mut answer = match event {
                 Event::Frame(frame) => json!({"frame":frame}),
                 Event::InviteFailed => json!({"copied":false}),
-                Event::Invitation(link) => {
+                Event::Invitation(invitation) => {
                     let host = host.clone();
                     copy(
-                        link.expose_secret().to_owned(),
+                        invitation.link.expose_secret().to_owned(),
                         Box::new(move |ok| {
+                            let ok = invitation.finish(ok);
                             send_to(
                                 &host,
                                 origin,
@@ -131,6 +159,13 @@ impl Chats {
                                 &json!({"generation":generation,"copied":ok}),
                             );
                         }),
+                    );
+                    return;
+                },
+                Event::RevocationFailed(reason) => {
+                    tracing::warn!(
+                        ?reason,
+                        "Shared note ended without relay revocation confirmation"
                     );
                     return;
                 },
@@ -154,10 +189,87 @@ mod tests {
     use {
         crate::{
             Chats,
-            tests::{host, message, replies},
+            tests::{host, message, published, replies},
         },
         moonframe_providers::Native,
     };
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn provider_shutdown_waits_for_open_and_recently_dismissed_notes() {
+        use {
+            crate::share::note::Active,
+            herdr_chat_protocol::CommandId,
+            moonframe_share::editing::note::{Event, Session},
+            std::{sync::mpsc, time::Duration},
+        };
+
+        let wait = Duration::from_secs(3);
+        for dismissed in [false, true] {
+            let (ending, ended) = mpsc::channel();
+            let (release, gate) = mpsc::channel();
+            // No relays: setup ends locally. Hold the final notification so
+            // shutdown cannot rely on an already closed command channel.
+            let session = Session::start(Vec::new(), "Anna".into(), None, move |event| {
+                assert!(matches!(event, Event::Ended));
+                ending.send(()).unwrap();
+                gate.recv_timeout(wait).unwrap();
+            })
+            .unwrap();
+            let mut chats = Chats::with_link_copy(|_, _| panic!("unexpected invitation"));
+            chats.note = Some(Active {
+                generation: CommandId::random(),
+                origin: Default::default(),
+                session,
+            });
+            ended.recv_timeout(wait).unwrap();
+            if dismissed {
+                chats.stop_note();
+                assert!(chats.note.is_none());
+            }
+            let (closing, started) = mpsc::channel();
+            let (done, finished) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                closing.send(()).unwrap();
+                drop(chats);
+                done.send(()).unwrap();
+            });
+            started.recv_timeout(wait).unwrap();
+            assert_eq!(
+                finished.recv_timeout(Duration::from_millis(75)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            );
+            release.send(()).unwrap();
+            finished.recv_timeout(wait).unwrap();
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn only_desktop_providers_serving_the_shell_advertise_shared_notes() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        for (clipboard, allowed) in [(false, true), (true, false), (true, true)] {
+            let starters = if allowed {
+                "shell"
+            } else {
+                "other"
+            };
+            let (host, seen) = host(&format!(r#"{{"starters":["{starters}"]}}"#), dir.path());
+            let mut chats = if clipboard {
+                Chats::with_link_copy(|_, _| panic!("no invitation"))
+            } else {
+                Chats::default()
+            };
+            chats.starters = moonframe_providers::Mods::from_settings(host.settings(), "starters");
+            crate::lock(&chats.state).dirty = true;
+            chats.publish(&host);
+            assert_eq!(
+                published(&seen)["shared_notes"] == true,
+                clipboard && allowed
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn only_the_guarded_note_panel_can_open_or_request_a_name() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;

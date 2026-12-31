@@ -24,6 +24,7 @@ mod floating;
 mod fly;
 mod focus_keys;
 mod gallery;
+pub(crate) mod hold;
 pub(crate) mod images;
 mod input;
 mod input_drop;
@@ -43,6 +44,7 @@ mod place;
 mod plot;
 mod pointer;
 mod popover;
+mod progress;
 mod reach_end;
 mod reveal;
 mod revision_timeline;
@@ -251,6 +253,9 @@ impl<'w> Place<'w> {
             // The innermost control takes the click: a tab's close button
             // does not also select the tab.
             cx.stop_propagation();
+            if hold::ends() {
+                return;
+            }
             let action = match &action {
                 Action::Send { to, msg } if held => Action::Send {
                     to: to.clone(),
@@ -565,6 +570,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             .size_full()
             .flex()
             .flex_col()
+            .child(hold::watch())
             .child(shell)
             .children(backdrops)
             .children(overlays)
@@ -871,6 +877,7 @@ fn draw_node<'w>(
         Node::Cells(cells) => cells.draw(painter, place, cx),
         Node::RevisionTimeline(timeline) => timeline.draw(painter, place, cx),
         Node::Hatch(hatch) => hatch.draw(painter, place, cx),
+        Node::Progress(progress) => progress.draw(painter, place, cx),
         Node::Map(map) => map.draw(painter, place, cx),
         Node::Terminal(terminal) => terminal.draw(painter, place, cx),
         Node::Browser(browser) => browser.draw(painter, place, cx),

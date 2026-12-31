@@ -95,7 +95,7 @@ local ROW = 90
 local HISTORY = 100
 
 -- The agents with an icon of their own, `agent-<name>`.
-local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "kimi", "muse", "opencode", "pi", "qwen" }
+local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "kimi", "muse", "omp", "opencode", "pi", "qwen" }
 
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"

@@ -23,6 +23,7 @@ pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
         | Element::Cells
         | Element::RevisionTimeline
         | Element::Hatch
+        | Element::Progress
         | Element::Input
         // Its tiles come from the providers the app lists, never an address
         // the mod writes; `node` keeps out those that take a key.
