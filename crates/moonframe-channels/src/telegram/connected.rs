@@ -95,6 +95,16 @@ impl Telegram {
         }])
     }
 
+    /// Whether that differs from the last time this was asked.
+    pub(super) fn relisted(&mut self) -> bool {
+        let listed = Some(self.connected());
+        if listed == self.listed {
+            return false;
+        }
+        self.listed = listed;
+        true
+    }
+
     pub(super) fn act(&mut self, act: Act) -> Result<(), String> {
         match act {
             Act::Turn(on) => {

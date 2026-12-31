@@ -131,6 +131,8 @@ struct Telegram {
     viewer: Option<(Origin, String)>,
     shown: Value,
     published: Option<bool>,
+    /// What Settings was last told to list.
+    listed: Option<Result<Vec<Connection>, String>>,
     sender: Sender<Event>,
     events: Receiver<Event>,
     hearing: Option<Hearing>,
@@ -169,6 +171,7 @@ impl Telegram {
             viewer: None,
             shown: Value::Null,
             published: None,
+            listed: None,
             sender,
             events,
             hearing: None,
@@ -667,9 +670,9 @@ impl Telegram {
         if stands != self.shown {
             self.shown = stands;
             self.show(host);
-            if self.added.is_some() {
-                moonframe_connections::shared().changed();
-            }
+        }
+        if self.relisted() && self.added.is_some() {
+            moonframe_connections::shared().changed();
         }
         let connected = self.record.person.is_some();
         if self.published != Some(connected) {

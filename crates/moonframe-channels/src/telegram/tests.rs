@@ -303,6 +303,23 @@ fn a_launch_goes_on_with_the_bot_and_says_what_was_lost() {
 }
 
 #[test]
+fn settings_hear_of_a_token_refused_and_of_the_switch() {
+    let mut rig = rig(Kept::default());
+    rig.paired();
+    rig.telegram.after(&rig.host);
+    assert!(!rig.telegram.relisted());
+    rig.telegram.act(Act::Turn(false)).unwrap();
+    assert!(rig.telegram.relisted());
+    rig.telegram.act(Act::Turn(true)).unwrap();
+    assert!(rig.telegram.relisted());
+    rig.telegram.heard(listen::News::Revoked);
+    assert!(rig.telegram.relisted());
+    let listed = rig.telegram.connected().unwrap();
+    assert!(matches!(&listed[0].state, State::Failed(why) if why.contains("add it again")));
+    assert!(!rig.telegram.relisted());
+}
+
+#[test]
 fn what_it_asked_is_taken_back_as_it_goes() {
     let mut rig = rig(Kept::default());
     rig.paired();
