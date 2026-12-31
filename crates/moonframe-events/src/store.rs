@@ -84,6 +84,9 @@ CREATE TABLE mods (
     package TEXT NOT NULL
 ) WITHOUT ROWID;
 ",
+    // Since when the plugin is gone or off, if it is.
+    "ALTER TABLE streams ADD COLUMN gone INTEGER;
+     CREATE INDEX of_package ON streams (package);",
     // Where the follower began: it was never told of what is up to there.
     // Nobody knows where the ones already there began, so nothing up to their
     // place is said to have reached them.
@@ -226,14 +229,14 @@ impl Store {
                     return Ok(Published { seq, again: true });
                 }
             }
-            room(tx, by.owner, stream, now)?;
+            room(tx, by, stream, now)?;
             let size = i64::try_from(data.len()).unwrap_or(i64::MAX);
             let seq: i64 = tx
                 .query_row(
                     "INSERT INTO streams (name, owner, last, bytes, at, package)
                      VALUES (?1, ?2, 1, ?3, ?4, ?5)
                      ON CONFLICT (name) DO UPDATE
-                        SET last = last + 1, bytes = bytes + ?3, at = ?4, package = ?5
+                        SET last = last + 1, bytes = bytes + ?3, at = ?4, package = ?5, gone = NULL
                      RETURNING last",
                     params![stream, by.owner, size, now, by.package],
                     |row| row.get(0),
@@ -252,6 +255,7 @@ impl Store {
                 .map_err(told)?;
             }
             trim(tx, stream, seq, now).map_err(told)?;
+            limits::squeeze(tx, by).map_err(told)?;
             Ok(Published { seq, again: false })
         })
     }
@@ -296,6 +300,7 @@ impl Store {
                     "`{owner}` follows {MAX_FOLLOWS} streams, the most there can be"
                 ));
             }
+            limits::room_to_follow(tx, owner)?;
             let seen: i64 = if start {
                 // What went before it came is not missed.
                 tx.query_row(
@@ -556,8 +561,8 @@ fn settle(tx: &Transaction<'_>, owner: &str, package: &str) -> Result<(), String
     Ok(())
 }
 
-/// Sees that `owner` may have `stream` beside those it has.
-fn room(tx: &Transaction<'_>, owner: &str, stream: &str, now: i64) -> Result<(), String> {
+/// Sees that `by` may have `stream` beside those its mod and its plugin have.
+fn room(tx: &Transaction<'_>, by: Publisher<'_>, stream: &str, now: i64) -> Result<(), String> {
     let known: bool = tx
         .query_row(
             "SELECT EXISTS (SELECT 1 FROM streams WHERE name = ?1)",
@@ -568,38 +573,42 @@ fn room(tx: &Transaction<'_>, owner: &str, stream: &str, now: i64) -> Result<(),
     if known {
         return Ok(());
     }
-    let count = || -> Result<i64, String> {
-        tx.query_row(
-            "SELECT count(*) FROM streams WHERE owner = ?1",
-            [owner],
-            |row| row.get(0),
-        )
-        .map_err(told)
-    };
-    if count()? < MAX_STREAMS {
-        return Ok(());
-    }
-    // One nobody follows, as its numbers start over if it comes back.
-    let unused: Option<String> = tx
-        .query_row(
-            "SELECT name FROM streams WHERE owner = ?1 AND at < ?2
-                AND name NOT IN (SELECT stream FROM follows) ORDER BY at LIMIT 1",
-            params![owner, now - MAX_AGE],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(told)?;
-    let Some(unused) = unused else {
-        return Err(format!(
-            "`{owner}` has {MAX_STREAMS} streams, the most there can be"
-        ));
-    };
-    for sql in [
-        "DELETE FROM events WHERE stream = ?1",
-        "DELETE FROM keys WHERE stream = ?1",
-        "DELETE FROM streams WHERE name = ?1",
+    for (column, whose, most) in [
+        ("owner", by.owner, MAX_STREAMS),
+        ("package", by.package, limits::MAX_THEIRS),
     ] {
-        tx.execute(sql, [&unused]).map_err(told)?;
+        // No package: a mod of the app's or the user's own.
+        if whose.is_empty() {
+            continue;
+        }
+        let count: i64 = tx
+            .query_row(
+                &format!("SELECT count(*) FROM streams WHERE {column} = ?1"),
+                [whose],
+                |row| row.get(0),
+            )
+            .map_err(told)?;
+        if count < most {
+            continue;
+        }
+        // One nobody follows, as its numbers start over if it comes back.
+        let unused: Option<String> = tx
+            .query_row(
+                &format!(
+                    "SELECT name FROM streams WHERE {column} = ?1 AND at < ?2
+                        AND name NOT IN (SELECT stream FROM follows) ORDER BY at LIMIT 1"
+                ),
+                params![whose, now - MAX_AGE],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(told)?;
+        let Some(unused) = unused else {
+            return Err(format!(
+                "`{whose}` has {most} streams, the most there can be"
+            ));
+        };
+        limits::drop_stream(tx, &unused)?;
     }
     Ok(())
 }
@@ -683,6 +692,8 @@ fn told(error: rusqlite::Error) -> String {
     format!("cannot keep the events: {error}")
 }
 
+#[path = "store/limits.rs"]
+mod limits;
 #[path = "store/log.rs"]
 mod log;
 pub(crate) use log::Query;

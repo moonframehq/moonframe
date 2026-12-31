@@ -126,8 +126,10 @@ in **Settings… → Plugins** if you don't want it; events go on without it.
 ## What is kept, and where
 
 A stream keeps its newest 1000 events, up to 4 MB and 30 days, and always the last
-one. Older ones go as new ones come. A plugin can publish on 32 streams, 5 events a
-second with 100 at once, each 64 KB at most.
+one. Older ones go as new ones come. A mod can publish on 32 streams, 5 events a
+second with 100 at once, each 64 KB at most. All the mods of a plugin have 64 streams,
+publish 10 a second and keep 16 MB together: past that its oldest events go, but the
+newest of each stream.
 
 The file is `events.sqlite` in the app's state folder, or `events-<profile>.sqlite`
 for a profile: `~/.local/state/moonframe/events-simple.sqlite` when Simple runs as a
@@ -135,7 +137,8 @@ profile of Moonframe. The app's logs name problems only, never what an event say
 
 - **Any plugin can follow any stream.** A plugin should not publish a secret, and its
   README should say what its events hold.
-- **Removing a plugin** keeps its events, for when it is back. Another plugin that
+- **Removing a plugin**, or turning it off, keeps its events for 90 days, for when it is
+  back. Another plugin that
   takes its name gets neither its events nor its place in the streams it followed.
 - **Two windows, or two copies of the app**, share the streams: one of them hands each
   event to a follower, and each hears at once what the other published.

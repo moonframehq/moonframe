@@ -433,6 +433,30 @@ fn a_mod_publishes_so_much_at_once() {
     assert_eq!(ask(&mut engine, "weather", publish, NOW + 1)["ok"], false);
 }
 
+#[test]
+fn the_mods_of_a_plugin_publish_so_much_together() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut engine = engine(folder.path());
+    let mut say = |by: String, package, now| {
+        let publish = json!({ "publish": "reading", "id": 1 });
+        ask_as(&mut engine, &by, package, publish, now)["ok"] == true
+    };
+    // Each mod is well within what it may alone.
+    let ana = Some("packages/ana/many");
+    for n in 0..THEIR_BURST {
+        assert!(say(format!("mod-{}", n % 10), ana, NOW));
+    }
+    assert!(!say("mod-0".to_owned(), ana, NOW));
+    assert!(!say("mod-11".to_owned(), ana, NOW));
+    assert!(say("other".to_owned(), Some("packages/bo/one"), NOW));
+    assert!(say("mine".to_owned(), None, NOW));
+    // What was refused is not taken from the mod: it has most of its own left.
+    for _ in 0..THEIR_PER_SECOND {
+        assert!(say("mod-0".to_owned(), ana, NOW + 1));
+    }
+    assert!(!say("mod-0".to_owned(), ana, NOW + 1));
+}
+
 /// Turns the plugin `id` on, alone.
 fn install(own: &Path, id: &str) {
     std::fs::create_dir_all(own.join("packages").join(id)).unwrap();

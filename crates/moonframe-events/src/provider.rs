@@ -5,6 +5,7 @@ use {
         engine::{Engine, Live, Out},
         file,
         log::{Log, Look, Page},
+        packages::Packages,
         store::Store,
     },
     moonframe_bell::Bell,
@@ -62,7 +63,20 @@ impl Events {
     }
 
     fn serve(&mut self, host: &Handle) -> Result<(), String> {
-        let store = Store::open(&self.file, now())?;
+        let mut store = Store::open(&self.file, now())?;
+        // Read only if a plugin ever published here.
+        let mut packages = None;
+        let on = |package: &str| {
+            let packages = packages.get_or_insert_with(|| {
+                let mut packages = Packages::of_this_app();
+                packages.changed();
+                packages
+            });
+            packages.has(package)
+        };
+        if let Err(problem) = store.sweep(on, now()) {
+            tracing::warn!("{problem}");
+        }
         let (live, pages) = take(&self.file);
         let engine = Engine::new(store, live);
         let (jobs, inbox) = mpsc::channel();

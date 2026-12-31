@@ -23,6 +23,8 @@
 // keep-sorted start
 #[cfg(unix)]
 mod plan;
+#[cfg(unix)]
+mod rate;
 #[cfg(all(test, unix))]
 mod tests;
 #[cfg(unix)]
