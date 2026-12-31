@@ -40,6 +40,7 @@ mod show;
 mod slot;
 mod suggest;
 mod text;
+mod trail;
 mod waiting;
 mod windows;
 mod witness;
@@ -192,6 +193,8 @@ pub struct Workspace {
     /// What modules asked of the app itself (`to = "app:<what>"`), with
     /// who asked, for the app to carry out.
     requests: Vec<(String, Request)>,
+    /// What a mod said of the screen the user goes back to, told once drawn.
+    returning: Option<(String, Option<Data>)>,
     /// Where state outlives the app; nothing is saved without it.
     persist: Option<Box<dyn Persist>>,
     /// Who hears what the window is drawn from.
@@ -515,6 +518,7 @@ impl Workspace {
             outbox: Vec::new(),
             left: Vec::new(),
             requests: Vec::new(),
+            returning: None,
             appearance: (Appearance::System, BTreeMap::new()),
             topics: persist
                 .as_ref()
@@ -619,6 +623,12 @@ impl Workspace {
     /// Static preview workspaces never accept source roots.
     pub fn set_roots(&mut self, roots: Roots) {
         self.set_roots_using(roots, |_| None);
+    }
+
+    /// Whether this workspace is a static private preview (`InertView`): no
+    /// scripts, providers, or repeating animations run in it.
+    pub fn is_inert(&self) -> bool {
+        self.inert
     }
 
     fn set_roots_using(
@@ -843,7 +853,8 @@ impl Workspace {
             .filter(|(name, _)| !scratch(name))
             .filter_map(|(name, slot)| {
                 let meta = slot.meta()?;
-                (meta.region.as_deref() == Some(region)).then_some((meta.order, name.as_str()))
+                let asks = meta.region.as_deref() == Some(region) && self.may_show(region, slot);
+                asks.then_some((meta.order, name.as_str()))
             })
             .collect();
         members.sort();

@@ -56,7 +56,7 @@ mod tests {
                 check: None,
                 once: false,
                 hidden: false,
-                requires_mod: None,
+                needs: None,
                 available: true,
             })],
         }

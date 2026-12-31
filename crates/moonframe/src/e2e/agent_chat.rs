@@ -121,7 +121,12 @@ fn scripted_chat_records_stops_and_replays(cx: &mut TestAppContext) {
     )
     .unwrap();
     std::fs::copy(config.join("chat.json"), provider.join("chat.json")).unwrap();
-    let mut window = open_with_natives(cx, dir, Registry::default(), crate::natives::natives());
+    let mut window = open_with_natives(
+        cx,
+        dir,
+        Registry::default(),
+        crate::natives::natives(&crate::app::Windows::default()),
+    );
 
     let until = |window: &mut Window<'_>, description: &str, matches: fn(&str) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);

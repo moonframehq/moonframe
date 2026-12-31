@@ -94,6 +94,8 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
     use KeyType::*;
     match (element, key) {
         ("hatch", "gap") => number(2.0, 64.0),
+        ("progress", "value") => number(0.0, 1.0),
+        ("progress", "busy") => Bool,
         ("row", "fit") => Tokens(token_set!(RowFit)),
         ("popover", "gap") => number(0.0, 1000.0),
         ("popover", "align") => Tokens(token_set!(Anchor)),
@@ -170,10 +172,10 @@ fn by_key(key: &str) -> KeyType {
         | "src" | "state" | "storage" | "syntax" | "text" | "title" | "to" | "tooltip" | "url"
         | "value" => String,
         "accept" | "at_end" | "blur" | "capture" | "carry" | "carry_end" | "change" | "context"
-        | "declaration" | "dismiss" | "drop" | "exit" | "force" | "found" | "hover" | "image"
-        | "landed" | "link" | "loading" | "locate" | "measure" | "move" | "msg" | "navigate"
-        | "outline" | "outside" | "pointer" | "props" | "reach_end" | "resize" | "rotate"
-        | "routed" | "scroll_end" | "scrolled" | "section" | "select" | "selection"
+        | "declaration" | "dismiss" | "drop" | "exit" | "force" | "found" | "hold" | "hover"
+        | "image" | "landed" | "link" | "loading" | "locate" | "measure" | "move" | "msg"
+        | "navigate" | "outline" | "outside" | "pointer" | "props" | "reach_end" | "resize"
+        | "rotate" | "routed" | "scroll_end" | "scrolled" | "section" | "select" | "selection"
         | "semantic" | "smart_zoom" | "submit" | "swipe" | "wheel" => Data,
         "border" => OneOf(vec![Bool, Tokens(token_set!(Border))]),
         "carry_on" => Tokens(token_set!(CarryModifier)),

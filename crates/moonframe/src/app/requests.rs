@@ -138,7 +138,7 @@ impl MoonframeApp {
             Request::Pdf(request) => self.pdf_request(from, request, cx),
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             // The workspace answers it before it gets here.
-            Request::Chats(_) | Request::Show(_) | Request::Suggest(_) => {},
+            Request::Chats(_) | Request::Show(_) | Request::Suggest(_) | Request::Trail(_) => {},
             #[cfg(any(feature = "acp", feature = "chat"))]
             Request::Answer(answer) => {
                 let picture = answer.picture.as_deref().and_then(|path| {

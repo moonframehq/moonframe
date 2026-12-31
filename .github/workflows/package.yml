@@ -33,13 +33,19 @@ on:
         required: false
         type: boolean
         default: false
+      fail_fast:
+        description: Cancel remaining matrix builds as soon as one fails (used by main auto-releases)
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  # Called from the release, this run belongs to the release's group.
-  group: package-${{ github.workflow == 'Package' && github.ref || github.run_id }}
+  # Called from the release, each platform call keeps its own group so
+  # matrix siblings run in parallel while failing fast together.
+  group: package-${{ github.workflow == 'Package' && github.ref || format('{0}-{1}', github.run_id, inputs.platforms) }}
   cancel-in-progress: ${{ github.workflow == 'Package' && github.ref != 'refs/heads/main' }}
 
 env:
@@ -62,6 +68,7 @@ jobs:
     if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'macos')
     name: macOS (${{ matrix.target }})
     strategy:
+      fail-fast: ${{ inputs.fail_fast == true }}
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: macos-15
@@ -163,7 +170,7 @@ jobs:
     if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'linux')
     name: Linux (${{ matrix.target }})
     strategy:
-      fail-fast: false
+      fail-fast: ${{ inputs.fail_fast == true }}
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -224,7 +231,7 @@ jobs:
     if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'windows')
     name: Windows (${{ matrix.target }})
     strategy:
-      fail-fast: false
+      fail-fast: ${{ inputs.fail_fast == true }}
       matrix:
         include:
           - runner: windows-2025
@@ -240,6 +247,8 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - name: Configure Windows build environment
+        uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       - name: Give the build its release's version
         if: inputs.number != ''
         env:
@@ -284,7 +293,7 @@ jobs:
     if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'linux')
     name: Scheduler (${{ matrix.target }})
     strategy:
-      fail-fast: false
+      fail-fast: ${{ inputs.fail_fast == true }}
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -346,7 +355,7 @@ jobs:
     if: inputs.platforms == '' || github.event_name == 'pull_request' && contains(fromJSON(inputs.platforms), 'windows') && contains(fromJSON(inputs.platforms), 'linux')
     name: Rune (${{ matrix.target }})
     strategy:
-      fail-fast: false
+      fail-fast: ${{ inputs.fail_fast == true }}
       matrix:
         # Apple Silicon only so far: the GPUI job's universal app takes a
         # second target and the Rosetta check.
@@ -373,6 +382,9 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: scripts/install-linux-deps.sh
+      - name: Configure Windows build environment
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
@@ -452,7 +464,7 @@ jobs:
     needs: linux
     if: "!cancelled() && inputs.part != 'moonframe' && needs.linux.result == 'success'"
     strategy:
-      fail-fast: false
+      fail-fast: ${{ inputs.fail_fast == true }}
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -505,7 +517,7 @@ jobs:
     needs: windows
     if: "!cancelled() && inputs.part != 'moonframe' && needs.windows.result == 'success'"
     strategy:
-      fail-fast: false
+      fail-fast: ${{ inputs.fail_fast == true }}
       matrix:
         include:
           - runner: windows-2025
@@ -530,6 +542,8 @@ jobs:
           "$python" -B scripts/release/stamp-version.py "$NUMBER"
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
+      - name: Configure Windows build environment
+        uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       # No token or run-id: artifacts can only come from this workflow run.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

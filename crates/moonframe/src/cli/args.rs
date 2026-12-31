@@ -405,6 +405,10 @@ mod tests {
 
     #[cfg(all(feature = "replay", target_os = "macos"))]
     #[test]
+    #[cfg_attr(
+        feature = "sealed",
+        ignore = "a sealed build runs its bundled app alone, never a folder"
+    )]
     fn a_film_is_asked_for_with_the_app_s_folder_or_without() {
         let parsed = |words: &[&str]| {
             let argv = words.iter().map(|word| (*word).to_owned()).collect();

@@ -497,7 +497,7 @@ impl<'w> Draw<'w> for Button {
         let copy = self.extras.copy.clone();
         if send.is_some() || copy.is_some() {
             element = element.on_click(move |event, window, cx| {
-                if let Some(text) = &copy {
+                if let Some(text) = copy.as_ref().filter(|_| !super::hold::ends()) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 }
                 if let Some(send) = &send {

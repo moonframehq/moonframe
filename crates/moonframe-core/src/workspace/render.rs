@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Messages to deliver: from whom, to whom, and what.
+type Queue = VecDeque<(String, String, Data)>;
+
 /// The keys of `app` it sets itself, over any the host shares by that name.
 pub(super) const BUILT: &[&str] = &[
     "appearance",
@@ -80,7 +83,7 @@ impl Workspace {
                 .filter(|(_, slot)| slot.fresh)
                 .map(|(key, _)| key.to_owned())
                 .collect();
-            let mut catch_up: VecDeque<_> = fresh
+            let mut catch_up: Queue = fresh
                 .iter()
                 .flat_map(|key| self.take_catch_up(key))
                 .collect();
@@ -88,12 +91,41 @@ impl Workspace {
             catch_up.extend(self.rehomed());
             catch_up.extend(self.told_broken());
             catch_up.extend(self.take_pending());
+            catch_up.extend(self.take_returning());
             if catch_up.is_empty() {
                 break;
             }
-            self.process(catch_up);
+            // A demo's opening is an action of its own: as many as there are
+            // components open at once, and none reaches another.
+            for one in self.demos_apart(catch_up) {
+                self.process(one);
+            }
         }
         self.save();
+    }
+
+    /// `queue`, with what is of each demo in one of its own after the rest,
+    /// each in the order it was.
+    fn demos_apart(&self, queue: Queue) -> Vec<Queue> {
+        let mut app = Queue::new();
+        let mut demos: BTreeMap<String, Queue> = BTreeMap::new();
+        for message in queue {
+            let ends = [&message.0, &message.1].map(|key| self.root_owner(key));
+            match ends.into_iter().find(|root| root.starts_with(DEMO)) {
+                Some(demo) => demos.entry(demo).or_default().push_back(message),
+                None => app.push_back(message),
+            }
+        }
+        let app = (!app.is_empty()).then_some(app);
+        app.into_iter().chain(demos.into_values()).collect()
+    }
+
+    /// Several messages of the shell's before it draws again, for tests.
+    #[cfg(test)]
+    pub(crate) fn send_shell_together(&mut self, messages: impl IntoIterator<Item = Data>) {
+        let to = |msg| (SHELL.to_owned(), SHELL.to_owned(), msg);
+        self.process(messages.into_iter().map(to).collect());
+        self.settle();
     }
 
     /// What views get as `app`, for tests.

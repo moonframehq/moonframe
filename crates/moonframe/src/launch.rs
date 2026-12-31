@@ -156,9 +156,7 @@ impl Moonframe {
             ),
         ];
         errors.extend(own.into_iter().filter_map(Result::err));
-        let natives = crate::natives::natives();
-        #[cfg(feature = "chat")]
-        let natives = windows.helpers.register(natives);
+        let natives = crate::natives::natives(&windows);
         Self {
             entries: Default::default(),
             view_diagnostics: None,

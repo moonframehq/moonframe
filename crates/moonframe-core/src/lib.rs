@@ -72,7 +72,7 @@ pub use {
     error::Error,
     file_drag::file_drag_paths,
     keys::{Chord, KeyAnswer, Keys, Once, Pressed},
-    menus::{About, AppMenu, MenuCommand, MenuEntry},
+    menus::{About, AppMenu, MenuCommand, MenuEntry, MenuNeed},
     miniature::{Card, Ink, Miniature, Piece},
     module::{
         Meta,

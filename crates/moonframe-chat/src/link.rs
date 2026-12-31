@@ -157,6 +157,8 @@ pub(crate) fn session(
         drafts: false,
         initial_tail: 0,
         lazy_media: false,
+        reports: false,
+        roles: false,
         viewed: false,
     };
     if write_frame(&mut writer, &hello).is_err() {
