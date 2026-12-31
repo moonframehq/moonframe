@@ -130,6 +130,7 @@ gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gp
 # `cargo update -p moonkit-time` moves it. To work on them beside this app,
 # patch them to a local checkout as below.
 moonkit-agent-talk = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-agents     = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-host       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-luau       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-page       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }

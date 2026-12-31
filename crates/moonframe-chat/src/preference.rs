@@ -2,6 +2,7 @@
 //! not opt in still use the configured default.
 use {
     crate::{State, recording},
+    moonkit_agents::{Selection, select_agent},
     serde_json::{Value, json},
 };
 
@@ -9,16 +10,19 @@ impl State {
     /// Keep the choice through a temporary absence, but only offer it when
     /// this computer can start it.
     pub(super) fn preferred_agent(&self) -> Option<&str> {
-        self.preferred_agent
-            .as_deref()
-            .filter(|agent| self.agents.iter().any(|installed| installed == agent))
+        self.available_preference(self.preferred_agent.as_deref()?)
+    }
+
+    fn available_preference<'a>(&'a self, agent: &'a str) -> Option<&'a str> {
+        select_agent(Some(agent), self.agents.iter().map(String::as_str))
+            .and_then(Selection::preferred)
     }
 
     pub(super) fn prefer_agent(&mut self, agent: Option<&str>) -> Result<Option<Value>, String> {
         let Some(agent) = agent.filter(|agent| *agent != recording::AGENT) else {
             return Err("choose an installed agent".to_owned());
         };
-        if !self.agents.iter().any(|installed| installed == agent) {
+        if self.available_preference(agent).is_none() {
             return Err(format!("`{agent}` is not installed here"));
         }
         if self.preferred_agent.as_deref() != Some(agent) {
