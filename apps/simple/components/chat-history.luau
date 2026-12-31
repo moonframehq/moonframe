@@ -37,8 +37,9 @@ type Item = any
 type Pages = { place: any, items: { Item }, at: { [string]: number }, count: number, day: string?, next: any, want: number }
 
 type State = {
-	-- The place shown; until the user picks one, what `start` says.
+	-- The place asked for: by `start`, then by the user. None: the usual one.
 	place: any,
+	told: string?, -- what of it the shell knows
 	query: string,
 	-- Numbers the searches, so an answer to an older one is dropped.
 	seq: number,
@@ -416,12 +417,12 @@ local function close_menus(state: State)
 end
 
 local function go(state: State, props: Props, place: any): { any }
-	state.place = place
+	state.place = if place == "" then nil else place
 	state.rail = false
 	state.at = nil
 	state.query = ""
 	state.all, state.anchor = nil, nil
-	if not paged(place) then
+	if not paged(place_of(state, props)) then
 		state.picking = nil
 		pick_none(state)
 	end
@@ -676,7 +677,12 @@ local function step(state: State, msg: any, props: Props): { any }
 	elseif type(msg) ~= "table" then
 		return {}
 	elseif msg.go ~= nil then
-		return go(state, props, msg.go)
+		local sends = go(state, props, msg.go)
+		if msg.words then
+			state.query = msg.words
+			table.insert(sends, search(state)[1])
+		end
+		return sends
 	elseif msg.open and (state.picking or msg.secondary or msg.shift) then
 		toggle(state, props, msg.open, msg.shift)
 	elseif msg.open then
@@ -764,7 +770,7 @@ return component<<Props>> {
 		local kept = previous or {}
 		picked, gone = picks.new(), {}
 		local state = {
-			place = nil,
+			place = props.start,
 			query = props.words or "",
 			seq = kept.seq or 0,
 			asked = kept.asked or 0,
@@ -775,11 +781,11 @@ return component<<Props>> {
 			rail = false,
 			unoffered = kept.unoffered == true,
 		} :: State
-		return state, if state.query ~= "" then search(state) else nil
+		return state, lines.told(state, props, if state.query ~= "" then search(state) else {})
 	end,
 
 	update = function(state: State, msg: any, props: Props)
-		return state, step(state, msg, props)
+		return state, lines.told(state, props, step(state, msg, props))
 	end,
 
 	build = function(props: Props, state: State, app: any)

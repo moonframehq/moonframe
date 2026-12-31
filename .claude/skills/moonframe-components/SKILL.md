@@ -243,6 +243,7 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   `start` `move` `end`), `smart_zoom = <msg>` a two-finger double tap,
   `swipe = <msg>` a finished swipe (`direction` `back` `forward` `up` `down`)
   and `force = <msg>` a force click (`pressure`), each with `x`, `y`;
+  `hold = <msg>` gets a long press, whose release is then no click;
   `drop = <msg>` gets files dropped from other
   apps (`paths`), which that mod's `ui.image` may then show; `cursor` sets the pointer's
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
@@ -2086,7 +2087,9 @@ A whole mod using it, with state: `app/components/demos/huddle-bar.luau`.
 | `active` | show it pressed, for a toggle that is on |
 | `badge` | a small count or dot text beside the icon |
 | `command` | an app command to run instead of `msg` |
+| `context` | message a right-click sends |
 | `disabled` | greys it out and ignores clicks |
+| `hold` | message a long press sends, which is then no click |
 | `icon` | icon name |
 | `msg` | message a click sends |
 | `size` | "normal" (32px, default) or "small" (26px) |

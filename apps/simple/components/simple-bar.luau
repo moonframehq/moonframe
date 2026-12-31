@@ -12,6 +12,7 @@ local history_button = use "history-button"
 local icon_button = use "icon-button"
 local layout_button = use "layout-button"
 local shared_note = use "shared-note"
+local simple_trail = use "simple-trail"
 local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
 local update_button = use "update-button"
@@ -27,6 +28,8 @@ type Props = {
 	left: any,
 	-- A saved UI opened from an app (components/app-go): the way back to it.
 	back: any?,
+	-- What components/simple-trail told, which leads back instead.
+	trail: any?,
 	home: boolean?,
 	custom: string?,
 	favorites: { any }?,
@@ -133,6 +136,7 @@ return component {
 		["home"] = "Home is showing",
 		["custom"] = "the saved UI filling Home, to edit beside a chat",
 		["left"] = "what comes before the title: room for the window's buttons, the sidebar's",
+		["trail"] = "where the user was, for the plugins at the left: those lead back in place of `back`",
 		["back"] = "what showed before a saved UI opened from an app, with its `title`: a button leads back",
 		["favorites"] = "the favorites offered over a new chat, one click away",
 		["title"] = "the chat's",
@@ -187,7 +191,8 @@ return component {
 			shrink = false,
 			align = "center",
 			props.left,
-			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
+			props.trail and simple_trail { trail = props.trail },
+			props.back and props.back.title and not props.trail and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
 			if props.favorites and #pills == 0
 				then ui.button { "Home", icon = "house", small = true, variant = "ghost", msg = "home" }
 				else icon_button { icon = "house", size = "small", tooltip = "Home", active = props.home, msg = "home" },

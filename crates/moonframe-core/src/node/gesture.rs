@@ -1,6 +1,7 @@
 //! What a row or column hears from a trackpad beyond scrolls and pinches:
 //! two fingers turning (`rotate`), a two-finger double tap (`smart_zoom`),
-//! a swipe (`swipe`) and a firm press (`force`). Each message is the mod's
+//! a swipe (`swipe`) and a firm press (`force`), and from any pointer, a long
+//! press (`hold`), sent as it is. Each other message is the mod's
 //! own `msg` with the event's fields added, as [`with_fields`] makes it.
 //! Hosts without a trackpad's gestures simply never send them.
 
@@ -23,6 +24,8 @@ pub struct Gestures {
     pub swipe: Option<Data>,
     /// Sent when a press over it goes on to a force click.
     pub force: Option<Data>,
+    /// Sent once a press has stayed on it a while; its release is no click.
+    pub hold: Option<Data>,
 }
 
 impl Gestures {
@@ -31,6 +34,7 @@ impl Gestures {
             && self.smart_zoom.is_none()
             && self.swipe.is_none()
             && self.force.is_none()
+            && self.hold.is_none()
     }
 
     /// What `rotate` sends: `{ x, y, width, height, angle, phase, ... }`,

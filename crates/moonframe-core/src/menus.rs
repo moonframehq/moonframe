@@ -69,14 +69,23 @@ pub struct MenuCommand {
     /// Left out of the menu bar (`hidden = true`): only its shortcut runs
     /// it, in a text field too, where a mod's `keys` do not reach.
     pub hidden: bool,
-    /// `mod = "<name>"`: only listed and active while that mod is loaded.
-    pub requires_mod: Option<String>,
-    /// Whether `requires_mod`, if any, is currently loaded in the workspace.
+    /// What must be there for it to be listed and active, if anything.
+    pub needs: Option<MenuNeed>,
+    /// Whether what it `needs` is there now.
     pub available: bool,
     /// `checked = { layout = "library" }`: checked while the shell's state
     /// has each of these values, so a choice the shell keeps shows as
     /// ticked. None for an item checked always or never.
     pub check: Option<Vec<(String, crate::Data)>>,
+}
+
+/// What a menu item is only for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuNeed {
+    /// `mod = "<name>"`: that mod is loaded.
+    Mod(String),
+    /// `region = "<name>"`: any mod draws there.
+    Region(String),
 }
 
 impl MenuCommand {
@@ -167,7 +176,7 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
         };
     }
     let fields = Fields::read(item, cx, &[&[
-        "label", "msg", "to", "command", "shortcut", "checked", "once", "hidden", "mod",
+        "label", "msg", "to", "command", "shortcut", "checked", "once", "hidden", "mod", "region",
     ]])?;
     let label: String = fields.need("label")?;
     let action = Action::from_fields(&fields)?
@@ -208,7 +217,14 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
                 .fail("checked is true, false, or { key = value } of the shell's state"));
         },
     };
-    let requires_mod = fields.get::<String>("mod")?;
+    let needs = match (fields.get("mod")?, fields.get("region")?) {
+        (None, None) => None,
+        (Some(name), None) => Some(MenuNeed::Mod(name)),
+        (None, Some(name)) => Some(MenuNeed::Region(name)),
+        (Some(_), Some(_)) => {
+            return Err(cx.fail("a menu item is for a `mod` or a `region`, not both"));
+        },
+    };
     Ok(MenuEntry::Item(MenuCommand {
         label,
         action,
@@ -217,7 +233,7 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
         check,
         once: fields.get("once")?.unwrap_or(false),
         hidden,
-        requires_mod,
+        needs,
         available: true,
     }))
 }

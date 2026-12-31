@@ -45,6 +45,7 @@ mod fly;
 mod fly_frame_bench;
 mod focus_keys;
 mod guard_visibility;
+mod hold;
 mod host_views;
 mod hover_reveal;
 #[cfg(feature = "messaging")]
