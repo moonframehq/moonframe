@@ -328,6 +328,8 @@ fn an_agent_points_at_a_page_it_may_not_use() {
     assert_eq!(ws.window_showing(SHELL), None);
 }
 
+// It links the app's components in.
+#[cfg(unix)]
 #[test]
 fn ready_made_controls_have_names_on_a_page_that_hides_its_text() {
     let dir = folder();
