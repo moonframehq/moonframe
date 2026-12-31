@@ -2,6 +2,7 @@
 -- goes through app.library, topics or the chat.
 local documents_library = use "documents-library"
 local documents_page = use "documents-page"
+local presence = use "documents-presence"
 
 local PROVIDER = "provider:library"
 
@@ -40,7 +41,7 @@ local function snapshot(state: State, incoming: any)
 	end
 	library = incoming
 	state.confirm = nil
-	state.problem = nil
+	state.problem = incoming.save_error
 	state.favorite = nil
 	if not current then
 		state.page = false
@@ -59,23 +60,22 @@ return mod {
 	tab = { title = "Documents", icon = "file-text" },
 	guarded = true,
 
-	init = function(previous: State?, props: any): (State, { any })
+	init = function(previous: State?): (State, { any })
 		library, query = nil, ""
 		local state: State = {
 			section = "all", preview = false,
 			mono = not previous or previous.mono, typewriter = previous and previous.typewriter or false,
 			dim = previous and previous.dim, show = previous and previous.show or "words",
 		}
-		if props and props.shown then
-			return send(state, { watch = true })
-		end
 		return state, {}
 	end,
 
 	update = function(state: State, msg: any)
 		local event = if type(msg) == "table" then msg else {}
 		local what = event.msg or msg
-		if event.library then
+		if msg == "documents-shown" then
+			return send(state, { watch = true })
+		elseif event.library then
 			snapshot(state, event.library)
 			return
 		elseif event.library_error then
@@ -146,18 +146,20 @@ return mod {
 		end
 	end,
 
-	view = function(state: State, _app, props: any)
-		if not (props and props.shown) then
+	view = function(state: State, app, props: any)
+		if not (props and props.shown) or app.window.hidden then
 			return ui.icon "file-text"
 		end
 		if not library then
 			return ui.column {
+				presence { id = "screen" },
 				grow = true, align = "center", justify = "center",
 				ui.text { state.problem or "Opening documents…", tone = "muted" },
 			}
 		end
 		local list = if state.narrow then not state.page else not state.hidden
 		return ui.column {
+			presence { id = "screen" },
 			grow = true, gap = "none",
 			state.problem and ui.text { state.problem, tone = "danger", wrap = true },
 			ui.row {

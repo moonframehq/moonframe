@@ -448,7 +448,7 @@ pub(super) fn valid_name(name: &str) -> bool {
 mod module_reload;
 mod parallel_meta;
 
-pub(super) use parallel_meta::catalogue_without_previews;
+pub(super) use parallel_meta::{catalogue_for_window, catalogue_without_previews};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

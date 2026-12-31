@@ -86,8 +86,9 @@ impl Pending {
 }
 
 /// What [`begin`] set up for one stack, until its children are drawn.
+#[derive(Default)]
 pub(super) struct Revealing {
-    handle: ScrollHandle,
+    handle: Option<ScrollHandle>,
     /// What this stack asks to reveal, if anything.
     pending: Option<Rc<Pending>>,
     /// The marks this stack draws, being what stacks around it ask for.
@@ -111,9 +112,17 @@ pub(super) fn begin(stack: &Stack, painter: &mut Painter<'_, '_>, place: &Place<
             .collect(),
         None => Vec::new(),
     };
-    let (handle, pending) = painter
-        .motion
-        .scroll_to(&place.path, stack.scroll_to.as_ref());
+    // A plain stack can still be the target of a scrolling ancestor.
+    let Some((handle, pending)) =
+        painter
+            .motion
+            .stack_scroll(&place.path, stack.frame.scroll, stack.scroll_to.as_ref())
+    else {
+        return Revealing {
+            marks,
+            ..Revealing::default()
+        };
+    };
     if !painter.spots.is_empty() {
         painter.scrollers.push(handle.clone());
     }
@@ -124,7 +133,7 @@ pub(super) fn begin(stack: &Stack, painter: &mut Painter<'_, '_>, place: &Place<
     }
     let anchoring = super::anchor::begin(stack, pending.is_some(), painter, place);
     Revealing {
-        handle,
+        handle: Some(handle),
         pending,
         marks,
         resizing,
@@ -140,10 +149,13 @@ impl Revealing {
         self,
         painter: &mut Painter<'_, '_>,
     ) -> (
-        ScrollHandle,
+        Option<ScrollHandle>,
         Vec<AnyElement>,
         Option<Rc<super::anchor::Anchoring>>,
     ) {
+        let Some(handle) = self.handle else {
+            return (None, self.marks, None);
+        };
         super::anchor::end(painter, self.anchoring.as_ref());
         if !painter.spots.is_empty() {
             painter.scrollers.pop();
@@ -153,9 +165,9 @@ impl Revealing {
             pending.moving.set(painter.resizing);
             painter.resizing |= self.resizing;
         }
-        let reader = self.pending.map(|pending| reader(pending, &self.handle));
+        let reader = self.pending.map(|pending| reader(pending, &handle));
         let extra = self.marks.into_iter().chain(reader).collect();
-        (self.handle, extra, self.anchoring)
+        (Some(handle), extra, self.anchoring)
     }
 }
 

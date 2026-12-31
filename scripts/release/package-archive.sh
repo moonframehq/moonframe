@@ -18,6 +18,11 @@ trap 'rm -rf -- "$work"' EXIT
 root="$work/$name"
 mkdir -p "$root"
 cp "$binary" "$root/"
+# Linux apps are built from this verified tarball, including when the app
+# is released separately. Carry the matching MCP entry point with the host.
+if [[ $target == *-linux-* && -n ${MOONFRAME_MCP_BINARY:-} ]]; then
+    install -m 755 "$MOONFRAME_MCP_BINARY" "$root/moonframe-mcp"
+fi
 cp LICENSE README.md "$root/"
 scripts/stage-app.sh "$root/app" >/dev/null
 scripts/stage-starter-plugins.sh "$root/plugins"

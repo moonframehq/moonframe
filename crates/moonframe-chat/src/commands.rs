@@ -33,6 +33,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "send_now",
     "stop_activity",
     "agent",
+    "prefer_agent",
     "auto_accept",
     "auto",
     "resume",
@@ -232,8 +233,19 @@ pub(crate) fn send(
     from: &str,
     id: &str,
     command: Command,
-    (reply, action): (Value, &'static str),
+    reply: (Value, &'static str),
 ) -> Result<Option<Value>, String> {
+    queue(state, from, id, command, reply).map(|_| None)
+}
+
+/// Return the command ID so a caller can track the program's acknowledgement.
+pub(super) fn queue(
+    state: &mut State,
+    from: &str,
+    id: &str,
+    command: Command,
+    (reply, action): (Value, &'static str),
+) -> Result<CommandId, String> {
     let (command, answered) = auto::mark(state, id, command);
     let suggests = state.suggests;
     let waits = hold::waits(state, id, &command);
@@ -289,8 +301,7 @@ pub(crate) fn send(
         reply,
         action,
     });
-    // Answered when the program acknowledges it.
-    Ok(None)
+    Ok(command_id)
 }
 
 #[cfg(test)]
