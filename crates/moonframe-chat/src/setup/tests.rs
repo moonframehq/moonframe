@@ -413,10 +413,11 @@ fn a_chats_agent_is_signed_in_by_its_own_program() {
 #[test]
 fn what_needs_node_is_offered_where_it_is() {
     let own = Tools::default();
-    let offered = installable(own, OsStr::new(""));
+    // An empty `PATH` would search the current folder, whatever is in it.
+    let dir = tempfile::tempdir().unwrap();
+    let offered = installable(own, dir.path().as_os_str());
     assert!(offered.contains(&"claude"), "{offered:?}");
     assert_eq!(offered.contains(&"copilot"), !cfg!(target_os = "macos"));
-    let dir = tempfile::tempdir().unwrap();
     let npm = dir.path().join("npm");
     fs::write(&npm, "").unwrap();
     fs::set_permissions(&npm, fs::Permissions::from_mode(0o755)).unwrap();
