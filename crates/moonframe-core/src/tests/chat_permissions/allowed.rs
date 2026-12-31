@@ -22,6 +22,7 @@ const NONE: Grants = Grants {
     keep_chats: false,
     poke_chats: false,
     pages: false,
+    trail: false,
 };
 const READS: Grants = Grants {
     read_chats: true,
@@ -294,6 +295,7 @@ const MAY: Grants = Grants {
     keep_chats: true,
     poke_chats: true,
     pages: false,
+    trail: false,
     ..NONE
 };
 

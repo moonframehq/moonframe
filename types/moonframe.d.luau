@@ -474,6 +474,10 @@ export type StackProps = {
 	-- Sent once when a press over it goes on to a force click, with a
 	-- `ForceMsg`'s fields.
 	force: Data,
+	-- Sent once a press has stayed on it for 400 ms, the button still down.
+	-- Its release is then no click (`msg`). Not on Rune, and hidden: offer
+	-- the same on a right-click (`context`).
+	hold: Data,
 	-- Sent when files are dropped on it from another app, with `paths`
 	-- (and `x`, `y`). Dropped pictures may then show in this mod's `ui.image`.
 	-- The reserved { desktop_command = "audio.play-object" } target instead
@@ -772,6 +776,7 @@ type IconNameA =
 	| "agent-kimi"
 	| "agent-kiro"
 	| "agent-muse"
+	| "agent-omp"
 	| "agent-opencode"
 	| "agent-pi"
 	| "agent-qwen"
@@ -2872,6 +2877,22 @@ export type HatchProps = {
 	grow: boolean?,
 }
 
+-- A horizontal progress bar: filled smoothly to `value` (0 to 1), or a
+-- continuous sweeping indicator when `busy` is true or `value` is unset.
+-- Styled by `progress`: `background` is the track, `color` (or `gradient`)
+-- the fill, `radius` the corner rounding, and `transition` the determinate
+-- easing duration.
+export type ProgressProps = {
+	class: Class?,
+	style: Style?,
+	value: number?,
+	busy: boolean?,
+	tone: Tone?,
+	width: number?,
+	height: number?,
+	grow: boolean?,
+}
+
 -- Markdown the host renders: headings, emphasis, lists, task lists, tables,
 -- quotes, GitHub alerts, footnotes, frontmatter and highlighted code with a
 -- copy button, up to 1 MiB; math too in a build with `math`. The `markdown`
@@ -3927,6 +3948,7 @@ declare ui: {
 	cells: (props: CellsProps) -> Element,
 	revision_timeline: (props: RevisionTimelineProps) -> Element,
 	hatch: (props: HatchProps) -> Element,
+	progress: (props: ProgressProps) -> Element,
 	map: (props: MapProps) -> Element,
 	terminal: (props: string | TerminalProps) -> Element,
 	browser: (props: string | BrowserProps) -> Element,
@@ -5290,6 +5312,29 @@ export type ShowMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:stop", msg = ... }` says as the user goes to another of
+-- the mod's screens, for an app's back and forward buttons: its `title` (one
+-- line), an `icon`, and in `data` what the mod needs to show it again, 4 KB at
+-- most. As they come back, the mod that sent it hears the topic `app/return`
+-- with `{ data }`, and no other does. The app's shell hears
+-- `{ mod, from, title, icon?, data?, acted }` on `app/stop` and keeps it:
+-- `acted` says that the user did something in the mod. It answers with
+-- `"app:return"`, `{ to = from, data }`, which only the shell may send.
+export type StopMsg = {
+	title: string,
+	icon: IconName?,
+	data: Data?,
+}
+
+-- What `{ to = "app:go", msg = ... }` asks of the app's shell, which hears it
+-- on `app/go`: the stop before (`by = -1`), the one after (`by = 1`), or the
+-- one numbered `n`. Only a mod with `region = "header-start"` may, and one of
+-- an installed package only as the user gave it `trail.show`.
+export type GoMsg = {
+	by: number?,
+	n: number?,
+}
+
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
 -- `text` (up to 32 KB), or why there is none in `error`. Beside `text`,
@@ -5482,7 +5527,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:page"` (`msg` a `PageMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:page"` (`msg` a `PageMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:stop"` (`msg` a `StopMsg`), `"app:go"` (`msg` a `GoMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5975,7 +6020,8 @@ export type WindowFrame = {
 -- gains `window = "<mod>"` (a table's own field; anything else arrives as
 -- `{ msg = msg, window = "<mod>" }`) and its `command` acts on that window.
 -- `hidden = true` leaves it out of the menu bar and keeps its `shortcut`,
--- which then works in a text field too, unlike a mod's `keys`.
+-- which then works in a text field too, unlike a mod's `keys`. `mod` lists it
+-- only while that mod is loaded, `region` only while some mod draws there.
 export type MenuItem = {
 	label: string,
 	msg: Data?,
@@ -5986,6 +6032,7 @@ export type MenuItem = {
 	once: boolean?,
 	hidden: boolean?,
 	mod: string?,
+	region: string?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
@@ -6372,6 +6419,7 @@ type UseAgentChatProps = {
 	read asks: boolean?,
 	read chat: string?,
 	read agent: string?,
+	read remember_agent: boolean?,
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,
@@ -7931,6 +7979,8 @@ type UseIconButtonProps = {
 	read tooltip: string?,
 	read msg: any,
 	read command: any,
+	read hold: any,
+	read context: any,
 	read variant: string?,
 	read size: string?,
 	read active: boolean?,
@@ -8851,6 +8901,8 @@ type UseProgressProps = {
 	read width: number?,
 	read height: number?,
 	read percent: boolean?,
+	read class: string?,
+	read style: Style?,
 }
 type UseProjectCardProps = {
 	read name: string,

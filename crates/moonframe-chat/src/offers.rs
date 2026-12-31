@@ -309,6 +309,8 @@ pub(crate) fn settings(
         mode: mode
             .map(str::to_owned)
             .or_else(|| picked.and_then(|picked| picked.mode.clone())),
+        // The model picked is among `options`.
+        model: None,
         options: asked,
     }
     .encode()

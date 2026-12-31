@@ -191,7 +191,7 @@ return component<<Props>> {
 			},
 			settings_row {
 				title = "Show examples",
-				description = "Chats to try, in Earlier Chats.",
+				description = "Chats to try, on the Apps page.",
 				switch { on = examples ~= nil and not examples.hidden, disabled = examples == nil, msg = { examples = examples ~= nil and examples.hidden == true } },
 			},
 			settings_row {

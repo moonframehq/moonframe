@@ -5,6 +5,7 @@
 
 local agent_chat = use "agent-chat"
 local agent_setup = use "agent-setup"
+local app_doors = use "app-doors"
 local asks_bar = use "asks-bar"
 local chat_lookup = use "chat-lookup"
 local listing_card = use "listing-card"
@@ -23,7 +24,7 @@ local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 local tree_chat: any = use "tree-chat"
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, launches: number?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean? }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, launches: number?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean?, doors: number? }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -476,7 +477,10 @@ local function has_own(service: any): boolean
 	return ((service.history and service.history.total) or 0) > others
 end
 
--- How many saved UIs are offered before the ideas; all are in Earlier Chats.
+-- What `agent-chat` leaves on each side of its box.
+local EDGE = 16
+
+-- How many saved UIs are offered before the ideas; all are on the Apps page.
 local OFFERED = 3
 
 -- What a new chat offers: the saved UIs used last, then prompts.
@@ -593,6 +597,11 @@ local function above(props: Props, service: any): { any }
 	end
 	if props.launcher then
 		return rows
+	end
+	-- Not before the first chat, which has the examples to begin with, nor once
+	-- the new one is about something.
+	if props.doors and not (props.chat or props.seed or props.folder or props.blank or props.inside or props.beside or props.suggested) and service and has_own(service) then
+		table.insert(rows, app_doors { id = `doors-{props.seat}`, width = props.doors - 2 * EDGE, to = "shell" })
 	end
 	local pending = {}
 	for _, q in props.questions or {} do
@@ -744,6 +753,7 @@ return component {
 		["saved"] = "`app.chat.saved`: UIs to start from, sent as `{ seed = id }`",
 		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
+		["doors"] = "how wide the chat is, when a new one has room for `app-doors` over its box",
 		["launches"] = "how often Simple was opened before, for `simple-welcome`",
 		["blank"] = "the panel shows an empty tab, which the agent is told it may fill",
 		["sending"] = "sent as a first prompt asks for a new chat, as `agent-chat` takes it",
@@ -780,7 +790,8 @@ return component {
 		if lacks then
 			table.insert(notes, lacks)
 		end
-		local blank = props.blank and not windowless and not elsewhere(service, props.chat)
+		local remote = elsewhere(service, props.chat)
+		local blank = props.blank and not windowless and not remote
 		if blank then
 			table.insert(notes, BLANK)
 		elseif props.inside then
@@ -828,7 +839,8 @@ return component {
 			context = if blank or props.chat then together(notes) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
-			agent = service and service.default,
+			agent = service and (service.preferred_agent or service.default),
+			remember_agent = not remote,
 			modes = modes_of(app),
 			started = props.started,
 			sending = props.sending,
@@ -838,7 +850,7 @@ return component {
 			setup = setup,
 			empty = welcome,
 			above = above(props, service),
-			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or elsewhere(service, props.chat) },
+			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or remote },
 			voice = voice and voice.mic,
 			no_agents = true,
 			suggestions = if tree then {} else fitting(offered(props), ((app.window and app.window.width) or 680) - 40),

@@ -4,6 +4,7 @@
 use {
     crate::{offers::Offer, program, recording},
     herdr_chat_protocol::Agent,
+    moonkit_agents::{Selection, select_agent},
     std::{
         ffi::OsStr,
         fs::File,
@@ -21,14 +22,14 @@ const LOG_TAIL: u64 = 64 << 10;
 /// not among the `installed` and another is. With none installed, or none
 /// looked for yet, it stays `chosen`.
 pub(crate) fn default<'a>(chosen: &'a str, installed: &'a [String]) -> &'a str {
-    if installed.iter().any(|agent| agent == chosen) {
-        return chosen;
-    }
-    installed
+    // Scripted replies can be chosen explicitly but never stand in for an agent.
+    let available = installed
         .iter()
-        // Scripted replies stand in for no agent.
-        .find(|agent| *agent != recording::AGENT)
-        .map_or(chosen, String::as_str)
+        .map(String::as_str)
+        .filter(|&agent| agent != recording::AGENT || agent == chosen);
+    select_agent(Some(chosen), available)
+        .map(Selection::agent)
+        .unwrap_or(chosen)
 }
 
 /// Why `agent`'s chat did not start, for the user: that it is not installed,
