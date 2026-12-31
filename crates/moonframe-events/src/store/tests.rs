@@ -422,3 +422,24 @@ fn a_follower_from_before_its_start_was_kept_begins_at_its_place() {
     drop(store);
     assert_eq!(places(&open(&folder)), (5, 7));
 }
+
+#[test]
+fn a_long_event_is_cut_to_what_the_page_can_show() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = open(&folder);
+    let mut told = |letter: &str, many: usize| {
+        let seq = say(
+            &mut store,
+            &serde_json::json!(letter.repeat(many)).to_string(),
+            NOW,
+        );
+        let event = log::opened(&store.0, "weather/reading", seq).unwrap();
+        let text = event["text"].as_str().unwrap().to_owned();
+        (text.len(), event["cut"].as_bool().unwrap())
+    };
+    // With its quotes, just what fits.
+    assert_eq!(told("a", 16_382), (16_384, false));
+    assert_eq!(told("a", 20_000), (16_384, true));
+    // In bytes, and never within a letter.
+    assert_eq!(told("é", 10_000), (16_383, true));
+}

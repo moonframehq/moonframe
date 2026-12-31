@@ -91,6 +91,18 @@ return {
 		end
 	end,
 
+	["the longest event it is told can be drawn"] = function(test: PluginTest)
+		local app, page = opened(test)
+		local one = event("weather/reading", 1, "1")
+		app.answer("events", told { one }, page)
+		app.send(page, { open = { stream = "weather/reading", seq = 1 } }, page)
+		local whole = table.clone(one)
+		-- `MAX_TEXT` in crates/moonframe-events/src/store/log.rs.
+		whole.text, whole.cut, whole.followers = string.rep("a", 16 * 1024), true, {}
+		app.answer("events", told({ one }, { open = whole }), page)
+		test.has(app.text(page), "The rest is too long to show here.")
+	end,
+
 	["it shows who tells whom over some days"] = function(test: PluginTest)
 		local app, page = opened(test)
 		app.answer("events", told { event("weather/reading", 1, "1") }, page)

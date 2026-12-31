@@ -9,8 +9,9 @@ use {
 
 /// Characters of an event's data in the list.
 const PREVIEW: i64 = 240;
-/// Characters of the open event's data, as it is laid out to read.
-const MAX_TEXT: usize = 32 * 1024;
+/// Bytes of the open event's data, as it is laid out to read: a text of the
+/// page, and what its Copy takes, can't be longer.
+const MAX_TEXT: usize = 16 * 1024;
 /// Seconds of a day.
 const DAY_LONG: i64 = 24 * 60 * 60;
 /// Events drawn at once, the newest: ten streams with all they keep.
@@ -216,7 +217,7 @@ fn streams(db: &Connection) -> rusqlite::Result<Vec<Value>> {
 
 /// The event whole, with where each follower of its stream is; only `gone` when
 /// the stream no longer keeps it.
-fn opened(db: &Connection, stream: &str, seq: i64) -> rusqlite::Result<Value> {
+pub(super) fn opened(db: &Connection, stream: &str, seq: i64) -> rusqlite::Result<Value> {
     let sql = format!(
         "SELECT s.owner, s.package, {DAY}, {TIME}, e.data,
                 (SELECT key FROM keys k WHERE k.stream = e.stream AND k.seq = e.seq)
@@ -276,9 +277,7 @@ fn readable(data: &str) -> (String, bool) {
     let mut text = serde_json::from_str::<Value>(data)
         .and_then(|data| serde_json::to_string_pretty(&data))
         .unwrap_or_else(|_| data.to_owned());
-    let end = text.char_indices().nth(MAX_TEXT).map(|(at, _)| at);
-    if let Some(end) = end {
-        text.truncate(end);
-    }
-    (text, end.is_some())
+    let cut = text.len() > MAX_TEXT;
+    text.truncate(text.floor_char_boundary(MAX_TEXT));
+    (text, cut)
 }
