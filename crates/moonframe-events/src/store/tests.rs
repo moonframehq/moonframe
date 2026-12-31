@@ -392,3 +392,33 @@ fn an_event_is_never_kept_beside_one_of_another_package() {
     let told = one.next("dash", "weather/reading", NOW).unwrap();
     assert_eq!(seq(&told), 3);
 }
+
+#[test]
+fn a_follower_from_before_its_start_was_kept_begins_at_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("events.sqlite");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(MIGRATIONS[0]).unwrap();
+    old.pragma_update(None, "user_version", 1).unwrap();
+    old.execute(
+        "INSERT INTO follows (follower, stream, owner, seen, at)
+         VALUES ('dash', 'weather/reading', 'dash', 5, ?1)",
+        [NOW],
+    )
+    .unwrap();
+    drop(old);
+    let places = |store: &Store| -> (i64, i64) {
+        store
+            .0
+            .query_row("SELECT start, seen FROM follows", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap()
+    };
+    assert_eq!(places(&open(&folder)), (5, 5));
+    // Once only: its place moves on alone.
+    let store = open(&folder);
+    store.0.execute("UPDATE follows SET seen = 7", []).unwrap();
+    drop(store);
+    assert_eq!(places(&open(&folder)), (5, 7));
+}

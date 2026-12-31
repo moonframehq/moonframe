@@ -85,7 +85,10 @@ CREATE TABLE mods (
 ) WITHOUT ROWID;
 ",
     // Where the follower began: it was never told of what is up to there.
-    "ALTER TABLE follows ADD COLUMN start INTEGER NOT NULL DEFAULT 0;",
+    // Nobody knows where the ones already there began, so nothing up to their
+    // place is said to have reached them.
+    "ALTER TABLE follows ADD COLUMN start INTEGER NOT NULL DEFAULT 0;
+UPDATE follows SET start = seen;",
 ];
 
 /// How long another copy of the app may hold the file.

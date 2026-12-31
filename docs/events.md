@@ -115,7 +115,8 @@ It draws up to 60 streams, those with the newest events, and 120 links to follow
 says how many more there are.
 
 It counts the events that are still kept, at most the newest 10,000. A follower *got* an
-event once it said it is done with it, or once the event was set aside. A chat that a
+event once it said it is done with it, or once the event was set aside. For a follower
+that was there before the Event Log, only what it got since is counted. A chat that a
 schedule wakes is not drawn, as it follows no stream itself.
 
 The page reads and changes nothing. It is a part of Simple: a plugin you install can
