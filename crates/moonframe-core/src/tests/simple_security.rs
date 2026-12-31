@@ -435,7 +435,7 @@ fn a_typed_host_gives_the_command_that_puts_the_key_there() {
         shown.contains("Copy command").then_some(shown)
     };
     let command = format!(
-        r#"ssh deploy@web1 'umask 077; mkdir -p ~/.ssh; grep -qsF "AAAA" ~/.ssh/authorized_keys || printf "\n%s\n" "{PUBLIC}" >> ~/.ssh/authorized_keys'"#
+        r#"ssh deploy@web1 'umask 077; mkdir -p ~/.ssh; grep -qs "^[[:space:]]*[^#[:space:]].*AAAA" ~/.ssh/authorized_keys || printf "\n%s\n" "{PUBLIC}" >> ~/.ssh/authorized_keys'"#
     );
     let one = offered("deploy@web1").unwrap();
     // As the tree writes a text.

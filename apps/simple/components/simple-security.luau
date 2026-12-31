@@ -258,7 +258,8 @@ local function install_command(public: string, typed: string): string?
 			return nil
 		end
 		-- Once, also when run again, and never at the end of another's line.
-		table.insert(commands, `ssh {host} 'umask 077; mkdir -p ~/.ssh; grep -qsF "{blob}" ~/.ssh/authorized_keys || printf "\\n%s\\n" "{public}" >> ~/.ssh/authorized_keys'`)
+		-- A line with options before the key counts, one commented out doesn't.
+		table.insert(commands, `ssh {host} 'umask 077; mkdir -p ~/.ssh; grep -qs "^[[:space:]]*[^#[:space:]].*{blob}" ~/.ssh/authorized_keys || printf "\\n%s\\n" "{public}" >> ~/.ssh/authorized_keys'`)
 	end
 	return table.concat(commands, "; ")
 end
