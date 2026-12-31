@@ -168,6 +168,12 @@ const KNOWN: &[Native] = &[
         what: "Reads your saved chat transcripts.",
     },
     Native {
+        name: "launcher_apps",
+        title: "Find and open apps",
+        icon: "search",
+        what: "Lists installed apps and can open them.",
+    },
+    Native {
         name: "library",
         title: "Read your documents",
         icon: "book-open",

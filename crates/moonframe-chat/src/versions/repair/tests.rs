@@ -55,7 +55,7 @@ fn window(source: &str) -> Files {
 
 #[test]
 fn headless_check_reports_only_the_generated_window() {
-    let check = |source| validate(&app(), "window-2", &window(source)).unwrap();
+    let check = |source| validate(&app(), "window-2", &window(source), Default::default()).unwrap();
     assert_eq!(
         check(r#"return mod {view=function() return ui.text "Okay" end}"#),
         None
@@ -78,6 +78,25 @@ fn headless_check_reports_only_the_generated_window() {
         let error = check(source).unwrap();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[test]
+fn generated_windows_see_the_hosts_feature_gated_components() {
+    let files = window(
+        r#"local conversations = use "conversation-list"
+        return mod { view = function() return ui.text "Okay" end }"#,
+    );
+    let check = |enabled| {
+        validate(
+            &app(),
+            "window-2",
+            &files,
+            BTreeMap::from([("messaging".into(), enabled)]),
+        )
+        .unwrap()
+    };
+    assert_eq!(check(true), None);
+    assert!(check(false).unwrap().contains("conversation-list"));
 }
 
 #[test]
@@ -119,8 +138,20 @@ fn retries_are_bounded_and_each_needs_a_new_error_and_turn() {
             .id
             .0;
         assert!(finished(&chat, entry));
+        assert!(!asked(&chat));
         respond(&mut chat, Some(format!("test error {i}")));
         assert!(!finished(&chat, entry));
+        // Until its agent begins, no other repair of the window does.
+        assert!(asked(&chat));
+        let sent = chat.validation.as_ref().unwrap().after;
+        // Nor is it waited for once it can not begin.
+        unsent(&mut chat, Some(CommandId::random()));
+        assert!(asked(&chat));
+        for gone in [sent.map(|(command, _)| command), None] {
+            unsent(&mut chat, gone);
+            assert!(!asked(&chat));
+            chat.validation.as_mut().unwrap().after = sent;
+        }
         let Some(ClientMessage::Command {
             command: Command::Prompt { text, .. },
             ..
@@ -146,8 +177,10 @@ fn successful_or_repeated_checks_stop() {
         chat.validation = Some(Run {
             sent: 1,
             checks: vec![Some("same".into())],
+            after: None,
         });
         respond(&mut chat, result);
+        assert!(!asked(&chat));
         assert_eq!(chat.validation.unwrap().sent, 1);
     }
 }
@@ -173,7 +206,7 @@ fn validate_saved_windows() {
             .unwrap()
             .unwrap();
         let began = std::time::Instant::now();
-        let error = validate(&app(), "window-1", &source).unwrap();
+        let error = validate(&app(), "window-1", &source, Default::default()).unwrap();
         elapsed.push(began.elapsed());
         if error.is_some() {
             rejected.push(case.file_name().unwrap().to_string_lossy().into_owned());

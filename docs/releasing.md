@@ -193,7 +193,9 @@ It does not wait for `main`'s CI. The release checks the app's types against
 that Moonframe's, and loads it on it, before anything is packaged; each package
 is then loaded on its own platform. An app that uses something of Moonframe's
 not released yet fails that check, and goes out with Moonframe's next release,
-which holds every app. If Moonframe has nothing new to release, the failure is
+which holds every app. So does one that a merge since that Moonframe changed
+together with Moonframe's own code (`waits` in `scripts/ci/release_plan.py`):
+it may well load on the older one, with half of the change missing. If Moonframe has nothing new to release, the failure is
 the app's, and the run fails.
 
 Check for Updates and the site's download links take the newest of an app's two
@@ -244,7 +246,7 @@ environment:
 
 | Name | Kind | Value |
 | --- | --- | --- |
-| `MACOS_SIGNING_IDENTITY` | variable | `Developer ID Application: Name (TEAMID)`; setting it turns signing on |
+| `MACOS_SIGNING_IDENTITY` | variable | `Developer ID Application: Name (TEAMID)`; setting it turns signing on, and has the app keep sign-ins in the Keychain rather than a private file |
 | `MACOS_CERTIFICATE_P12_BASE64` | secret | the Developer ID Application certificate and key, exported as .p12, base64 |
 | `MACOS_CERTIFICATE_PASSWORD` | secret | that .p12's password |
 | `APPLE_API_KEY_ID` | variable | an App Store Connect API key's ID, for notarization |

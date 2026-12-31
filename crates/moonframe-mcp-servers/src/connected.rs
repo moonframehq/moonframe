@@ -3,17 +3,19 @@
 //! file the provider writes, under its lock.
 
 use {
-    crate::{edit, look, sheprd, view},
-    herdr_mcp::gateway::{Config, PRESETS},
+    crate::{
+        edit, look, own,
+        sign_in::SignIns,
+        state::{Known, Tools},
+        view,
+    },
+    herdr_mcp::gateway::{Auth, Config, PRESETS},
     moonframe_connections::{Act, Connection, Fact, Service, State},
     moonframe_providers::Handle,
     serde_json::Value,
-    std::{
-        path::PathBuf,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        },
+    std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -21,29 +23,54 @@ pub(crate) const SERVICE: &str = "mcp";
 
 pub(crate) struct Servers {
     pub(crate) config: Config,
-    pub(crate) sheprd: Option<PathBuf>,
+    pub(crate) signs: SignIns,
+    pub(crate) tools: Tools,
     pub(crate) host: Handle,
     pub(crate) changed: Arc<AtomicBool>,
 }
 
 impl Servers {
-    fn review(&self, operation: &str, name: &str) -> Result<(), String> {
-        let program = (self.sheprd.as_ref())
-            .ok_or("Sheprd keeps MCP sign-ins: install it, then try again")?;
-        sheprd::review(program, operation, name)
+    /// What tells the provider to read and publish again.
+    fn told(&self) -> impl Fn() + Send + use<> {
+        let (host, changed) = (self.host.clone(), Arc::clone(&self.changed));
+        move || {
+            changed.store(true, Ordering::Release);
+            host.wake();
+        }
+    }
+
+    /// Opens the browser for `name`, and answers before the user is done.
+    pub(crate) fn sign_in(&self, name: &str) -> Result<(), String> {
+        let record = edit::find(&self.config, name)?;
+        if record.server.auth != Auth::Oauth {
+            return Err(format!("`{name}` takes a key, not a browser sign-in"));
+        }
+        let again = Self {
+            config: self.config.clone(),
+            signs: self.signs.clone(),
+            tools: self.tools.clone(),
+            host: self.host.clone(),
+            changed: Arc::clone(&self.changed),
+        };
+        self.signs.start(self.config.clone(), record, move || {
+            again.told()();
+            again.count_tools();
+        })
+    }
+
+    pub(crate) fn count_tools(&self) {
+        self.tools.ask(&self.config, self.told());
+    }
+
+    fn view(&self) -> Value {
+        let known = Known::read(&self.config, &self.signs, &self.tools);
+        view::view(Some(&self.config), &known, None, None)
     }
 }
 
 impl Service for Servers {
     fn connections(&self) -> Result<Vec<Connection>, String> {
-        let status = (self.sheprd.as_ref()).and_then(|program| sheprd::status(program).ok());
-        let view = view::view(
-            Some(&self.config),
-            self.sheprd.is_some(),
-            status.as_ref(),
-            None,
-            None,
-        );
+        let view = self.view();
         if let Some(error) = view["error"].as_str() {
             return Err(error.to_owned());
         }
@@ -54,37 +81,33 @@ impl Service for Servers {
     fn act(&self, id: &str, act: Act) -> Result<(), String> {
         let done = match act {
             Act::Turn(on) => edit::enable(&self.config, id, on),
-            Act::Disconnect => match edit::remove(&self.config, id)? {
-                edit::Removed::Done => Ok(()),
-                edit::Removed::SignedIn => self.review("remove", id),
+            Act::Disconnect => {
+                self.signs.cancel(id);
+                edit::remove(&self.config, id)
             },
-            Act::SignIn => self.review("sign-in", id),
+            Act::SignIn => self.sign_in(id),
             _ => Err("a server can't do that".to_owned()),
         };
-        self.changed.store(true, Ordering::Release);
-        self.host.wake();
+        self.told()();
+        if done.is_ok() && matches!(act, Act::Turn(true)) {
+            self.count_tools();
+        }
         done
     }
 
     /// One at an address has nothing here but its line in the settings. What
     /// a command runs may be anywhere on this computer.
     fn disk(&self, id: &str) -> Option<u64> {
-        let view = view::view(Some(&self.config), self.sheprd.is_some(), None, None, None);
-        let servers = view["servers"].as_array()?;
-        let server = servers.iter().find(|server| server["name"] == id)?;
-        (server["kind"] == "http").then_some(0)
+        let record = edit::find(&self.config, id).ok()?;
+        record.server.url.is_some().then_some(0)
     }
 
     fn importable(&self) -> bool {
-        let Ok(found) = herdr_mcp::gateway::sourced_candidates() else {
-            return false;
-        };
         // Without those added already.
         let view = view::view(
             Some(&self.config),
-            self.sheprd.is_some(),
-            None,
-            Some(&found),
+            &Known::default(),
+            Some(&own::found()),
             None,
         );
         view["imports"]
@@ -98,9 +121,7 @@ fn connection(server: &Value) -> Connection {
     let text = |key: &str| server[key].as_str().unwrap_or_default();
     let http = text("kind") == "http";
     let state = match text("state") {
-        "approval" => State::Failed("Approve it in Sheprd's Settings, under MCP.".to_owned()),
-        // Sheprd did not say: signing in tries again, or says it is missing.
-        "sign_in" | "unknown" => State::SignIn,
+        "sign_in" | "signing_in" => State::SignIn,
         _ => State::Connected,
     };
     let mut facts = vec![Fact::new(
@@ -111,6 +132,11 @@ fn connection(server: &Value) -> Connection {
         },
         text("target"),
     )];
+    if text("state") == "signing_in" {
+        facts.push(Fact::new("Sign-in", "Finish it in your browser"));
+    } else if let Some(why) = server["problem"].as_str() {
+        facts.push(Fact::new("Last sign-in", why));
+    }
     if let Some(tools) = server["tools"].as_u64() {
         facts.push(Fact::new("Tools", tools.to_string()));
     }
@@ -131,8 +157,9 @@ fn connection(server: &Value) -> Connection {
     Connection {
         icon: icon.to_owned(),
         color: look.map(|look| look.color.to_owned()),
-        // Only Sheprd turns on what it has not approved.
-        on: (text("state") != "approval").then(|| server["enabled"] == true),
+        on: Some(server["enabled"] == true),
+        // A key is typed on the app's own page.
+        form: text("auth") != "oauth",
         everyone: true,
         state,
         facts,

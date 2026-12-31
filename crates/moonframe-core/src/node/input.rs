@@ -86,6 +86,8 @@ pub struct Input {
     /// this changes: after a recalled line, rather than before it; or the
     /// range it selects.
     pub caret: Option<Caret>,
+    /// Other writers' byte offsets. These never change the selection.
+    pub remote_carets: Vec<usize>,
     /// Tab and shift-Tab select the next and the previous `[…]` span in
     /// the text (Tab moves on as usual past the last), and a new `value`
     /// without a `caret` selects its first: a prompt's placeholders.

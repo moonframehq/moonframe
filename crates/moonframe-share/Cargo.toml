@@ -1,5 +1,5 @@
 [package]
-description            = "Live read-only links to Simple chats through Sheprd relays"
+description            = "Read-only Simple chats and encrypted document editing through Sheprd relays"
 edition.workspace      = true
 license.workspace      = true
 name                   = "moonframe-share"
@@ -11,16 +11,37 @@ version.workspace      = true
 [lints]
 workspace = true
 
+[features]
+editing = [
+  "dep:base64",
+  "dep:getrandom",
+  "dep:moonframe-providers",
+  "dep:moonframe-sync",
+  "dep:p256",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:sheprd-tunnel",
+]
+
 [dependencies]
+base64                        = { optional = true, workspace = true }
+getrandom                     = { optional = true, workspace = true }
 herdr-chat-protocol.workspace = true
 moonframe-chat-view.workspace = true
+moonframe-providers           = { optional = true, workspace = true }
+moonframe-sync                = { features = ["provider"], optional = true, workspace = true }
+p256                          = { default-features = false, features = ["ecdsa"], optional = true, version = "0.14" }
 quinn.workspace               = true
 secrecy.workspace             = true
+serde                         = { optional = true, workspace = true }
+serde_json                    = { optional = true, workspace = true }
 sheprd-relay                  = { features = ["client"], workspace = true }
 sheprd-share.workspace        = true
+sheprd-tunnel                 = { features = ["tokio"], optional = true, workspace = true }
 tempfile.workspace            = true
 thiserror.workspace           = true
-tokio                         = { features = ["macros", "rt", "sync", "time"], workspace = true }
+tokio                         = { features = ["io-util", "macros", "rt", "sync", "time"], workspace = true }
 
 [dev-dependencies]
 sheprd-relay = { features = ["server"], workspace = true }
+tokio        = { features = ["test-util"], workspace = true }

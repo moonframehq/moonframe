@@ -9,6 +9,7 @@ type Props = {
 	guest: string?,
 	context: boolean?,
 	auto: boolean?,
+	poke: string?,
 }
 
 return component {
@@ -24,6 +25,7 @@ return component {
 		["guest"] = "who wrote it, when not the user",
 		["context"] = "the app sent context of its own with it",
 		["auto"] = "Auto sent it, not the user",
+		["poke"] = "the plugin that woke the chat with it, for another agent",
 	},
 	styles = {
 		[".chat-prompt"] = { background = "secondary", radius = 14, padding = { 8, 14 } },
@@ -53,6 +55,16 @@ return component {
 				hug = true,
 				ui.icon { name = "chevrons-right", size = "small" },
 				ui.text { "Sent by Auto", size = "small" },
+			})
+		end
+		if props.poke then
+			table.insert(chips, ui.row {
+				class = "chat-prompt-guest",
+				gap = "small",
+				align = "center",
+				hug = true,
+				ui.icon { name = "bell", size = "small" },
+				ui.text { `Poke from {props.poke}, not you`, size = "small" },
 			})
 		end
 		for _, name in props.files or {} do

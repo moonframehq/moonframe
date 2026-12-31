@@ -1728,6 +1728,10 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
   hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
   names of the packages that may. `examples/plugins/crew` uses both.
+- `app:poke-chat`, `msg` `{ chat, text, reply? }`: the chat's agent gets `text`
+  as a message marked as a plugin's, not the user's, and goes to work on it. As
+  `app:suggest`, with the permission `chats.poke`; the shell hears
+  `app/poke-chat` with `{ chat, text, by }`. `examples/plugins/forum` uses it.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
   send with a copy of the window. `id` is its mounted copy, read as last saved
@@ -1737,6 +1741,11 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
 - `app:window-restore`, `msg` `{ mod, id, state }`, from the shell alone: that
   mounted copy starts again from what `app:window-state` answered, as when a
   window goes back to an earlier version. Without a `state` it starts as new.
+- `app/broken`, a topic only the shell hears (`subscribe = { "app/broken" }`):
+  the list of what fails now of the mods it draws, each `{ mod, copy, key,
+  error, phase, props?, msg?, loads }`, when that changes, and `{}` once all
+  draws. `phase` is `load`, `update` (`msg` is what it failed on) or `view`.
+  Simple repairs its chats' windows from it (`window-mender`).
 - `app:pdf`, `msg` `{ html | html_file | url, pdf, paper?, reply? }`: a page
   made into a PDF file, as a reader saves an article (macOS, with the
   `browser` feature). The page is `html` (text, up to 1 MiB), `html_file`
@@ -4230,16 +4239,15 @@ installs its plugins by name; `docs/plugins.md` has the format.
 Installs clone into `~/.config/moonframe/packages/<host>/<owner>/<repo>`
 and are listed in `~/.config/moonframe/packages.toml`; an open window
 picks up every change. Mods, components and styles are sandboxed Luau;
-providers that run as the user (process providers, Wasm, which is
-built from source, and native ones, which replace a built-in provider
+providers that run as the user (process providers, source builds of
+Wasm providers, and native ones, which replace a built-in provider
 with the package's settings) are shown and must be approved, or passed
 `--yes`.
-**Packages ship source only**: install, update and link refuse a package
-holding a `provider.wasm` or any other file that is not text (images
-aside), so the user, or an agent, can review everything it runs before
-installing. A Wasm provider in a package ships its crate (`Cargo.toml`,
-`src/`) and never a build; gitignore `target/`. When asked whether a
-package is safe, read its providers' source and commands, not just the
+**Prebuilt Wasm** runs without Rust. Ship `providers/<name>/provider.wasm`
+beside a `kind = "wasm"` manifest. Keep its crate in a `source/` subfolder
+if sharing both. A sibling `Cargo.toml` is for source-only builds.
+Exclude `target/`. When asked whether a package is safe, check the origin
+of any bytecode and review the providers' capabilities, source, commands and
 mods. A package's `kind = "native"` provider replaces the built-in one
 of that name with its own `[settings]`: a `providers/git` widening git's
 `writers` lets that package's mods commit and push, so read those too.

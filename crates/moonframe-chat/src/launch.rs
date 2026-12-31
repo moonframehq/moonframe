@@ -96,8 +96,13 @@ impl Chats {
                     let state = lock(&shared);
                     state.chat(&id).is_none() || (scripted && state.detached)
                 };
-                let servers =
-                    moonframe_providers::mcp::for_window(window.as_deref(), &agent, numbered);
+                let caller = format!("chat:{id}");
+                let servers = moonframe_providers::mcp::for_window(
+                    window.as_deref(),
+                    Some(&caller),
+                    &agent,
+                    numbered,
+                );
                 #[cfg(unix)]
                 let servers = {
                     let mut servers = servers;
@@ -169,9 +174,10 @@ impl Chats {
                         pid,
                         endpoint,
                         given,
+                        sheprds,
                     }) => {
                         chat.signing_birth = birth;
-                        chat.given = given;
+                        (chat.given, chat.sheprds) = (given, sheprds);
                         chat.pid = Some(pid);
                         chat.endpoint = Some(endpoint.clone());
                         chat.phase = Phase::Reconnecting;
@@ -274,6 +280,7 @@ impl Chats {
         chat.closing = true;
         state.settle(host, id, "the chat was closed");
         state.kept.forget(id);
+        state.pokes.forget(id);
         let kept = state.history.on();
         if kept {
             let ask = Ask::of(host, (from, owner), "close", message);
@@ -325,6 +332,7 @@ mod tests {
             validation: None,
             settings: None,
             given: Vec::new(),
+            sheprds: false,
             transcript: None,
             output_revisions: Default::default(),
             opened: Default::default(),

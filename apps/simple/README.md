@@ -13,12 +13,21 @@ inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats start with Claude, or while that is
 not installed, with the first agent that is.
 
-On a computer with none, a new chat lists every agent Simple can use
-(`components/agent-setup`). **Install** gets one in a click, in your user folder
-and never as an administrator, then offers its sign-in, in the browser or with
-an API key. Where one can't be installed in a click, **Copy command** gives its
-maker's own. What you typed meanwhile stays in the box for you to send. A chat
-whose agent is signed out offers the same sign-in over its message box.
+Until you have a chat of your own, a new one says what Simple does and shows
+three examples to open: the agent factory, and two that turn to others, one
+every five seconds (`components/simple-welcome`). They hold still under the
+pointer and behind another window. They need no agent. The first window an
+agent builds for you says once that you can ask to change it.
+
+The agents installed on your computer are listed under the message box, to pick
+the one a new chat starts with. With none, **Install an agent** there, or
+sending your first message, lists every agent Simple can use
+(`components/agent-setup`). **Not now** goes back to the examples. **Install**
+gets one in a click, in your user folder and never as an administrator, then
+offers its sign-in, in the browser or with an API key. Where one can't be
+installed in a click, **Copy command** gives its maker's own. What you typed
+meanwhile stays in the box for you to send. A chat whose agent is signed out
+offers the same sign-in over its message box.
 
 - The [Schedules plugin](../../examples/plugins/schedules) comes turned on.
   On macOS or Linux, choose **View → Schedules → Enable schedules**. In a
@@ -60,7 +69,8 @@ whose agent is signed out offers the same sign-in over its message box.
   The logs here are read where they are, only once the map is on screen, and
   nothing of them is copied ([Agents plugin](../../examples/plugins/agents), on by default). Right-click it
   in the activity bar to keep it there.
-- The first time it opens as a launcher, on a new chat, and grows as you send,
+- The first time it opens on the welcome. With the examples hidden, or a chat
+  of your own, a new window is a launcher, which grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
 - It reopens as you left it: the same chat with its window, or the prompt you
   were writing, where and as large as it was. An agent that ended meanwhile, as
@@ -68,7 +78,7 @@ whose agent is signed out offers the same sign-in over its message box.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - On macOS, closing its last window leaves it open, its agents working: click
   its Dock icon to have the window back as it was. Cmd-Q quits.
-- On macOS, Settings, under General, opens a new chat from any app: from Simple's
+- On macOS, Settings, under Chats, opens a new chat from any app: from Simple's
   icon in the menu bar at the top of the screen, or by a shortcut you press there.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
@@ -105,6 +115,17 @@ whose agent is signed out offers the same sign-in over its message box.
   by what you asked, with what was ticked in it then. Going back needs no
   confirmation, as the window it replaces is a version too, and **Undo** brings
   it back. The newest 30 are kept, and go with their chat.
+- A chat's window that breaks repairs itself, with no click from you. Simple sees
+  the error again on a copy, says in the window that it is being fixed (with
+  **Stop**), asks an agent for a fix in a chat no list shows
+  (`~/.config/moonframe/profiles/simple/mends`), and tries the fix on the copy. The
+  agent gets the window's code and the error, without what it quotes of what the
+  window holds, and can only answer. A fix that draws and
+  loses nothing you had there goes in as a version, and the window says so, with
+  **Undo**. One that breaks what worked before is taken back. An error is tried
+  once, and at most 8 repairs start in a day. Settings, under Chats, turns it
+  off (`components/window-mender.luau`). A new window's first turn is checked
+  before that, by its own agent: see [Automatic window checks](#automatic-window-checks).
 - A saved UI stays as you saved it. When the window changes after that, the
   bookmark has a dot: update the saved UI, save another, or go back to it.
 - **Saved UIs**, under Favorites in Earlier Chats (Shift-Cmd-Y), shows them all.
@@ -248,11 +269,22 @@ whose agent is signed out offers the same sign-in over its message box.
   servers this chat gets and lists them, with a switch for each: it is for this
   chat alone, at once, also before its first message. A new chat gets them all.
   Settings, Connections adds and removes them, and turns one off for every chat:
-  Linear, Notion, Playwright, a URL or a command, or one found in Claude's or
-  Codex's settings. It is Sheprd's list (its gateway gives them to every chat of
-  `sheprd-acp`), so a server added here is in Sheprd too, and back.
-  Signing in is Sheprd's: it keeps the credentials, which an app here never
-  reads (`providers/mcp`). Ask the agent to "connect Linear" and the app
+  Linear, Notion, X, Playwright, a URL or a command, or one found in
+  Claude's, Codex's or Sheprd's settings. The list is Simple's own, and so are
+  the sign-ins: your browser signs in and comes back to Simple, or you type a
+  key in Settings, and Simple gives the servers to its chats itself
+  (`providers/mcp`). Sheprd has a list like it for its own chats; neither uses
+  the other's. A server found there is copied without its sign-in, so you
+  sign in again. One that is off in Sheprd is added off, and one Sheprd keeps
+  to some folders starts off in every chat. Signing out, or removing a server,
+  also has the service end the sign-in, where it can be told to. With an older
+  `sheprd-acp`, one without `--no-gateway`, a chat also gets the servers set up
+  in Sheprd, and says so over its message box. A chat on another computer
+  leaves out that computer's in the same way.
+  The switches decide what the agent is offered. They are no wall around an
+  agent with a shell, which runs as you and can start any program you can,
+  Simple's gateway too: turn a server off for every chat, or sign out, to be
+  sure. Ask the agent to "connect Linear" and the app
   asks you first. A chat started before a server was added may need
   starting again to see it.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
@@ -405,7 +437,7 @@ whose agent is signed out offers the same sign-in over its message box.
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has seven pages. They cover how a
+  Ctrl-, on Linux and Windows) has six pages. They cover how a
   new chat opens from other apps (macOS), what shows on the left
   ([the navigation](#the-navigation)) and how open chats show together
   ([the layout](#the-layout)), the environment of terminals and agents,
@@ -413,15 +445,17 @@ whose agent is signed out offers the same sign-in over its message box.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
-  server by its address or command.
-  The first five and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
-  `mods/settings-environment`, `mods/settings-security`, `mods/settings-chats`,
-  `mods/settings-connections`, with `region = "settings"`). Only you can change
+  server by its address or command. X takes an app of your own: its row says how to
+  make one, and signs in with its client ID, for all X lets an app do or, if you
+  tick it, only to read.
+  The four app pages and what Connections' Add and Plugins show are Simple's own (`mods/settings-chats`, `mods/settings-interface`,
+  `mods/settings-environment`, `mods/settings-security`, `mods/settings-connections`,
+  `mods/settings-plugins`, with `region = "settings"`). Only you can change
   Environment and Security. An agent can change the other settings in these
   mods when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
-  changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
-  app's. Who may read what you do here is yours alone to change, and so is which
+  changes a server or who may use an account, and you sign in to accounts yourself. Connections and Plugins are the
+  app's, and the sidebar lists every page in alphanumeric order. Who may read what you do here is yours alone to change, and so is which
   plugins are added from elsewhere or removed; an agent can turn one on or off and
   [change it](#plugins). No installed package can bring a mod whose
   name starts with `settings-`.
@@ -713,14 +747,32 @@ its own with `region`:
   in. A panel shows all of it first, and nothing is posted until you submit it
   there. It can't read your chats. It is the plugin
   [Report Issue](../../examples/plugins/report-issue): turn it off in Plugins.
-- Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
-  others stay in the menu. Memories starts pinned.
+- Pin a plugin in the header's menu to keep its icon in the bar. Up to four
+  show there. Agent Inbox and Memories start pinned.
+- [Agent Inbox](../../examples/plugins/agent-inbox) keeps alerts from agents
+  and plugins across chats and restarts. Ask a new chat to “notify me in Agent
+  Inbox when the build finishes”. Each new alert shows who sent it and
+  when it arrived. Click an alert with a chevron to open its chat and mark
+  it read, or choose **Mark read** to stay where you are. The dot stays
+  while any alerts are unread.
 - A plugin you turn on can open where it is, Home for Crew, with a note that
   says so and leads back to your chat (components/plugin-show). After that only
   your click in it can ([Plugins](../../docs/plugins.md#showing-itself)).
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
-- An agent can write one. A chat's own agent knows how; Claude Code, Codex and
+- To make a private plugin, ask a chat, for example, “Make a private plugin
+  with a pane showing when Codex limits reset. Check hourly and alert me in
+  Agent Inbox when the time changes.” Simple ships a
+  [working example](providers/agent_skill/simple-plugins/reference/reset-watch/main.luau).
+  The agent writes a local folder and links it to this profile. Nothing needs
+  to be published. A new provider or permission needs your approval.
+- To share it, ask a chat to “Publish my reset-watch plugin to a public
+  GitHub repository at my-account/reset-watch.” The agent previews the
+  files with `simple mod publish reset-watch my-account/reset-watch`.
+  After you approve the upload, anyone can install it with **Plugins… →
+  Add from Git…**. Later edits stay local until you publish again.
+  See [publishing a linked plugin](../../docs/plugins.md#publishing-a-linked-plugin).
+- A chat's own agent knows how to write plugins. Claude Code, Codex and
   others learn it from the `simple-plugins` skill, which Settings, under
   General, installs in `~/.claude/skills` and `~/.agents/skills`, or removes.
   Simple offers it once, in the chat, after the first plugin you link. Its
@@ -748,9 +800,11 @@ keep to look after one thing each, as faces that say who needs you.
 With `chats.suggest` it can put a message in your box, under its name. If you
 are writing, the message waits above the box until you add it. Only you send.
 With `chats.start` your click in it can start a new chat with its words, and with
-`chats.keep` it can keep a chat from being deleted for its age.
+`chats.keep` it can keep a chat from being deleted for its age. With `chats.poke`
+it can wake a chat's agent with a message, shown as a poke from the plugin and
+told to the agent as not yours: five in a row at most, until you write there.
 [Plugins](../../docs/plugins.md#your-chats) has how a plugin asks for these. No
-plugin can send a message in a chat you have, answer an agent's question or
+plugin can write in a chat as you, answer an agent's question or
 change a chat's mode.
 
 The windows the chats' agents write (`window-*`) see the list too, and never
@@ -812,7 +866,9 @@ moonframe --profile simple mod link examples/simple-threads
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
 `{ current?, window?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
-deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
+deleted last. For automatic history cleanup, subscribe to `shell/deleted-chats`
+as well. Each batch is a table with `true` at every deleted chat id. Only the
+shell can publish either topic. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
 on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
 `folder = <path>` the new chat is to work in that git worktree, one of those in
 `app.projects`; its name shows over the box, and no agent starts before the user
@@ -820,6 +876,11 @@ sends. `{ n = heard + 1, worktree = <repository> }` has Simple ask the user for 
 new worktree's branch. While a new chat has a folder, `simple/chats` says which in
 `folder`. That is all it can ask: only the shell starts, prompts or deletes chats,
 or adds a worktree. [Worktrees](../../examples/plugins/worktrees) does all three.
+
+For a link that may outlive its chat, include `confirm = true` with the
+`simple/open` request. Simple loads the chat before switching to it and
+confirms success on `shell/opened-chat` with the matching `{ n, chat }`.
+If the chat is gone, the shell sends its id on `shell/closed-chat` instead.
 
 ### A navigation
 

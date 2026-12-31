@@ -33,7 +33,7 @@ return {
 	end,
 	["another mod cannot press the desk's controls"] = function(test: PluginTest)
 		local app = open(test)
-		local ok, problem = pcall(app.send, DESK, { beside = true }, "settings-general")
+		local ok, problem = pcall(app.send, DESK, { beside = true }, "settings-chats")
 		test.equal(ok, false)
 		test.has(tostring(problem), "guarded")
 	end,

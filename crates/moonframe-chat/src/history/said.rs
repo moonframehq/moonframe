@@ -3,7 +3,7 @@
 
 use {
     herdr_chat_protocol::{Entry, EntryId, EntryKind, Guest, Transcript},
-    moonframe_chat_view::{unframe, without_suggestions},
+    moonframe_chat_view::{poke, unframe, without_suggestions},
 };
 
 /// One thing said.
@@ -14,6 +14,8 @@ pub(super) struct Said {
     /// The lines at the end of `text` that name files sent with it.
     pub(super) files: usize,
     pub(super) guest: Option<Guest>,
+    /// The plugin that sent it (`app:poke-chat`), when it is not the user's.
+    pub(super) poke: Option<String>,
 }
 
 impl Said {
@@ -23,6 +25,7 @@ impl Said {
             text,
             files: 0,
             guest: None,
+            poke: None,
         }
     }
 
@@ -50,12 +53,23 @@ pub(super) fn of(transcript: &Transcript) -> Vec<Said> {
         .filter_map(|entry| match &entry.kind {
             EntryKind::User {
                 text, files, guest, ..
-            } => Some(Said {
-                user: true,
-                text: unframe(text).1.to_owned(),
-                files: *files,
-                guest: guest.clone(),
-            }),
+            } => {
+                let (poke, body) = if guest.is_none() {
+                    match poke::poked(text) {
+                        (Some(by), body) => (Some(by.to_owned()), body),
+                        (None, _) => (None, unframe(text).1),
+                    }
+                } else {
+                    (None, text.as_str())
+                };
+                Some(Said {
+                    user: true,
+                    text: body.to_owned(),
+                    files: *files,
+                    guest: guest.clone(),
+                    poke,
+                })
+            },
             EntryKind::Agent { text } => {
                 Some(Said::agent(without_suggestions(text, false).into_owned()))
             },
@@ -73,7 +87,10 @@ pub(super) fn entries(said: Vec<Said>) -> Vec<Entry> {
             id: EntryId(id),
             kind: if said.user {
                 EntryKind::User {
-                    text: said.text,
+                    text: match said.poke {
+                        Some(by) if said.guest.is_none() => poke::poke(&by, &said.text),
+                        _ => said.text,
+                    },
                     files: said.files,
                     note: None,
                     guest: said.guest,

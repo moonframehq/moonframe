@@ -1,0 +1,5 @@
+[plugin]
+description = "One-click reusable dev prompts dropped into the chat message box"
+miniature   = '{"mark":[{"icon":{"name":"zap","ink":"muted-foreground"}},{"bar":{"width":0.35,"ink":"muted-foreground/40"}}]}'
+permissions = ["chats.suggest"]
+title       = "Prompt Shortcuts"

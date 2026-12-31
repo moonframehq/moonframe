@@ -18,7 +18,7 @@ use {
     },
 };
 
-pub use crate::syncer::editing::{Grant, Invitations};
+pub use crate::syncer::editing::{Grant, Invitations, MAX_VIEW_BYTES};
 
 impl Invitations {
     /// Authorize one native editor. The caller chooses the exact owner and
@@ -69,6 +69,16 @@ impl Editor {
             Err(RecvTimeoutError::Timeout) => return Ok(None),
             Err(RecvTimeoutError::Disconnected) => return Err("owner disconnected".to_owned()),
         };
+        self.accept(frame).map(Some)
+    }
+
+    /// Wait without blocking the relay runtime. Safe to cancel while idle.
+    pub async fn next_change(&mut self) -> Result<Change, String> {
+        let frame = self.port.next().await?;
+        self.accept(frame)
+    }
+
+    fn accept(&mut self, frame: Frame) -> Result<Change, String> {
         self.port.check()?;
         let change = match frame {
             Frame::Snapshot(bytes) => {
@@ -88,7 +98,7 @@ impl Editor {
             },
             Frame::Closed => return Err("editing ended".to_owned()),
         };
-        Ok(Some(change))
+        Ok(change)
     }
 
     fn merge(&self, document: &Document, bytes: &[u8]) -> Result<(), String> {
@@ -108,6 +118,30 @@ impl Editor {
     /// Only the granted document's current fields, including stable row ids.
     pub fn value(&self) -> Result<Data, String> {
         Ok(path::value(self.document()?.loro()))
+    }
+
+    /// Whether `id` names a live, non-root table currently visible in [`Self::value`].
+    pub fn has_table(&self, id: &str) -> Result<bool, String> {
+        Ok(path::has_table(self.document()?.loro(), id))
+    }
+
+    /// Whether applying `message` keeps this replica's projected JSON view
+    /// within [`MAX_VIEW_BYTES`], using the same bound the sync thread checks.
+    pub fn fits_view(&self, message: &Data) -> Result<bool, String> {
+        let edit = Edit::read(message)?;
+        if edit.doc != self.name {
+            return Err("the edit names a different document".to_owned());
+        }
+        let doc = self.document()?.loro();
+        let current = path::json_size(doc);
+        let replaced = edit
+            .replaced(doc)
+            .map_or(0, |target| path::replaced_json_size(doc, &target));
+        Ok(current <= MAX_VIEW_BYTES
+            && current
+                .saturating_sub(replaced)
+                .saturating_add(edit.json_growth())
+                <= MAX_VIEW_BYTES)
     }
 
     /// Apply locally before the round trip. True means a delta was sent and
@@ -134,6 +168,7 @@ impl Editor {
             return Err("edit too large".to_owned());
         }
         let doc = self.document()?;
+        let replaced = edit.replaced(doc.loro());
         let before = doc.version();
         edit.apply(doc)?;
         doc.commit();
@@ -143,7 +178,10 @@ impl Editor {
         let result = doc
             .updates_since(&before)
             .map_err(|e| e.to_string())
-            .and_then(|bytes| self.port.submit(bytes, edit.weight()));
+            .and_then(|bytes| {
+                self.port
+                    .submit(bytes, edit.weight(), edit.json_growth(), replaced)
+            });
         if let Err(error) = result {
             // A later edit may depend on this change. Never let it follow a
             // delta the owner missed.

@@ -226,12 +226,41 @@ fn a_journal_failure_is_private_and_a_retry_clears_it() {
     assert_eq!(to, SHOWN);
     assert!(msg["library_error"].is_string());
     assert_eq!(fixture.text("Draft"), "Original draft");
+    app.send(SHOWN, &json!({"watch":true}));
+    let refreshed = app.snapshot();
+    assert_eq!(refreshed["current"]["text"], "Retry this edit");
+    assert!(refreshed["save_error"].is_string());
     fs::remove_dir(&journal).unwrap();
-    app.send(SHOWN, &save);
+    // No further keystrokes or save requests.
     app.provider.library.as_mut().unwrap().typed -= QUIET;
     app.provider.tick(&app.host);
-    assert_eq!(app.snapshot()["current"]["text"], "Retry this edit");
+    let saved = app.snapshot();
+    assert_eq!(saved["current"]["text"], "Retry this edit");
+    assert!(saved.get("save_error").is_none());
     assert_eq!(fixture.text("Draft"), "Retry this edit");
+}
+
+#[test]
+fn last_reader_leaving_stops_scans_but_finishes_the_write() {
+    let fixture = Fixture::new();
+    let mut app = App::start(&fixture, &settings());
+    app.take();
+    app.send(SHOWN, &json!({"watch":true}));
+    let token = opened(&app.snapshot());
+    app.send(SHOWN, &json!({"save":{"opened":token,"text":"Last edit"}}));
+    app.send(
+        "documents#shown/documents-presence#screen",
+        &json!({"watch":false}),
+    );
+    assert!(app.provider.needs_tick());
+    app.provider.library.as_mut().unwrap().typed -= QUIET;
+    app.provider.tick(&app.host);
+    assert_eq!(fixture.text("Draft"), "Last edit");
+    assert!(app.take().is_empty());
+    assert!(!app.provider.needs_tick());
+    assert_eq!(app.provider.next_tick(), None);
+    app.send(SHOWN, &json!({"watch":true}));
+    assert_ne!(opened(&app.snapshot()), token);
 }
 
 #[test]
@@ -336,4 +365,7 @@ fn two_windows_with_the_same_activity_have_distinct_edit_authority() {
     access.edited(a, SHOWN);
     assert_eq!(access.opening(a, SHOWN, "draft").unwrap(), initial);
     assert_ne!(access.opening(b, SHOWN, "draft").unwrap(), initial);
+    access.unwatch(a, "");
+    assert!(access.opening(a, SHOWN, "draft").is_none());
+    assert!(access.opening(b, SHOWN, "draft").is_some());
 }

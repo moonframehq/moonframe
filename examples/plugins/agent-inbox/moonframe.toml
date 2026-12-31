@@ -1,0 +1,6 @@
+[plugin]
+access      = "Lets agents leave a local alert in your inbox"
+description = "Alerts from your agents and plugins, kept behind the inbox icon until you clear them"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"inbox","ink":"accent"}},{"bar":{"width":0.45,"ink":"muted-foreground/70"}}]]},{"lines":[[{"bar":{"width":0.8,"ink":"muted-foreground/50"}}]]}]}'
+permissions = ["chats.tools"]
+title       = "Agent Inbox"

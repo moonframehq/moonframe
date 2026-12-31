@@ -63,6 +63,28 @@ draws only the panel, while it is open:
   marks the icon and says how it stands in the menu, in 24 characters. A new
   number as `close` closes the panel.
 
+## Inbox alerts
+
+Simple's Agent Inbox keeps alerts behind the inbox icon. From a plugin's
+`update`, send one message when something changes, with a stable event id
+prefixed by your plugin name. Repeated ids are ignored. For example,
+
+```lua
+return state, { {
+    to = "topic:simple/inbox",
+    msg = { id = `train:{trip.id}:{trip.departure}`, title = "Departure changed", body = trip.time },
+} }
+```
+
+Keep the id, title and body within 160, 80 and 500 characters respectively.
+Topics are shared with other mods and the last value is saved. Send only
+non-sensitive text. Delivery needs Agent Inbox turned on and room in it.
+An agent itself can use the inbox's `notify` tool with just `title` and `body`.
+
+For plan usage, subscribe to `provider/usage`. See [reset-watch](reset-watch/main.luau)
+for checking fresh reports at intervals while Simple runs. Compare
+`resets_at` (Unix seconds), since `resets_in` changes even for the same reset.
+
 ## Elements
 
 `ui.row` and `ui.column` (`gap`, `padding`: `"none"` `"small"` `"normal"`
@@ -147,6 +169,10 @@ permissions = ["chats.read", "chats.suggest"]
 - `chats.keep`: keep a chat from being deleted for its age:
   `{ to = "app:keep-chat", msg = { chat = "<id>", on = true } }`. Say it again
   from `init`.
+- `chats.poke`: wake the agent of a chat with a message, marked as the plugin's
+  and not the user's: `{ to = "app:poke-chat", msg = { chat = "<id>", text =
+  "Is cart.ts free?" } }`. It costs the user a turn, and a chat takes five in a
+  row before they write in it again.
 - `pages.control`: work a web page the mod shows, a `ui.browser` with a `profile`:
   `{ to = "app:page", msg = { browser = "<id>", act = "read", reply = { call = msg.call } } }`
   (macOS). Use the plain id in the module that drew it. After Pause, read again

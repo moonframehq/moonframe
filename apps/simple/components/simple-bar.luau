@@ -11,16 +11,16 @@ local header_plugins = use "header-plugins"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
 local layout_button = use "layout-button"
-local simple_ideas = use "simple-ideas"
+local shared_note = use "shared-note"
 local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
 local update_button = use "update-button"
 local window_places = use "window-places"
 
 -- The plugins that come with Simple and have an icon from the start.
-local PINNED = { memories = true }
+local PINNED = { ["agent-inbox"] = true, memories = true }
 -- What the buttons take of the bar beside the open chats.
-local BUTTONS = 460
+local BUTTONS = 540
 
 type Props = {
 	app: any,
@@ -82,7 +82,7 @@ end
 
 -- A live link can start before the first answer. A favorite needs a reply,
 -- and a copy needs a reply or a failure.
-local function progress(service: any, id: string): (boolean, boolean, boolean)
+local function progress(service: any, id: string): (boolean, boolean, boolean, boolean)
 	for _, record in (service and service.chats) or {} do
 		if record.id ~= id then
 			continue
@@ -96,10 +96,11 @@ local function progress(service: any, id: string): (boolean, boolean, boolean)
 		local failed = record.status == "failed"
 			or record.status == "ended"
 			or (view ~= nil and (view.status == "failed" or view.status == "exited"))
-		local local_live = type(service.live_links) == "table" and service.live_links[id] == true
-		return kept, kept or failed or (view ~= nil and view.ended == true), local_live
+		-- False there: a link can be made once waiting prompts are gone.
+		local link = if type(service.live_links) == "table" then service.live_links[id] else nil
+		return kept, kept or failed or (view ~= nil and view.ended == true), link == true, link == false
 	end
-	return false, false, false
+	return false, false, false, false
 end
 
 -- The open chats by name, while a layout shows them together. Each is as wide
@@ -142,7 +143,7 @@ return component {
 		["versions"] = "the chat's window is kept in versions: what its bookmark shows",
 		["listed"] = "Earlier Chats shows, and names itself in place of the title",
 		["muted"] = "the window of the chat shown, once the user muted its popups",
-		["topics"] = "the user's chats, for new ideas, as who asks for an account",
+		["topics"] = "the user's chats, as who asks for an account",
 		["layout"] = "which layout shows, those to pick from, and as `tabs` the open chats it shows together",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
@@ -159,10 +160,10 @@ return component {
 		local config = unread > 0 and app.config
 		local schedules = service and service.scheduler
 		local mac = app.window ~= nil and app.window.platform == "macos"
-		local kept, sendable, live = false, false, false
+		local kept, sendable, live, waiting = false, false, false, false
 		if chat then
-			kept, sendable, live = progress(service, chat.id)
-			sendable = sendable or live or (service and service.sharing and service.sharing.chat == chat.id) == true
+			kept, sendable, live, waiting = progress(service, chat.id)
+			sendable = sendable or live or waiting or (service and service.sharing and service.sharing.chat == chat.id) == true
 		end
 		-- Once there is a window to keep in the activity bar.
 		local pinnable = chat ~= nil and chat.mod ~= nil and not props.listed
@@ -203,13 +204,13 @@ return component {
 			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
 			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
-			simple_ideas { id = "ideas", found = "ideas", topics = props.topics or {} },
+			service and service.shared_notes == true and shared_note { id = "live" },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.
 			chat and popping(
 				`sharing-{chat.n}`,
 				not props.listed and sendable,
-				chat_share { id = `share-{chat.n}`, hidden = props.listed, bare = not sendable, can_link = live, sharing = service and service.sharing, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
+				chat_share { id = `share-{chat.n}`, hidden = props.listed, bare = not sendable, can_link = live, waiting = waiting, sharing = service and service.sharing, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
 				chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac }
 			),
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },

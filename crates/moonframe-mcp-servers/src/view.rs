@@ -1,26 +1,26 @@
 //! `app.mcp`, what views draw:
 //!
-//! - `available`, `error?`: whether Sheprd's settings could be read.
-//! - `sheprd`: whether Sheprd is installed here, to sign in and say each
-//!   server's state.
+//! - `available`, `error?`: whether the app's list could be read.
 //! - `active`: how many servers a chat gets now.
 //! - `servers`: `{ name, kind = "http" | "command", target, enabled, state,
-//!   auth, shared, tools?, preset? }`, where `state` is `ready`, `off`,
-//!   `sign_in` (Sheprd needs a sign-in or token), `approval` (Sheprd has not
-//!   approved it yet) or `unknown` (it needs a sign-in, and Sheprd is not
-//!   here to say whether it has one).
-//! - `presets`: `{ id, name, kind, target, added, icon?, about?, needs? }`,
-//!   `needs` naming a program missing here (`npx`).
-//! - `imports`, once a view looked: `{ id, name, kind, target, source }`
-//!   found in Claude's or Codex's settings and not added yet; both may have
-//!   one of the same name. The `id` is another once anything of
+//!   auth, keys?, problem?, tools?, preset? }`, where `state` is `ready`,
+//!   `off`, `sign_in` (it needs a sign-in or a key) or `signing_in` (the
+//!   user's browser has it). `problem` says why the last sign-in did not work,
+//!   and `keys` names what the user has to type, when that is no one token.
+//! - `presets`: `{ id, name, kind, target, added, needs?, icon?, about?,
+//!   own_app? }`, `needs` naming a program missing here (`npx`), and
+//!   `own_app = { console, kind, callback }` saying where the user makes the
+//!   app whose client ID it takes, of which kind, and the address to register.
+//! - `imports`, once a view looked: `{ id, name, kind, target, source, limited?,
+//!   off? }`, `limited` when it is kept to some folders there, found in Claude's, Codex's or Sheprd's settings and not added yet; two
+//!   may have one of the same name. The `id` is another once anything of
 //!   the server is, and at each launch.
 //! - `chats`: the names of the servers a chat does not get, by its window
 //!   (`{ ["window-3"] = { "linear" } }`). One not in it gets what a
 //!   new one does: those whose `new_chats` is not false.
 
 use {
-    crate::{chats, look, sheprd::Status},
+    crate::{chats, edit, look, own::Found, own_app, sign_in::Stage, state::Known},
     herdr_mcp::gateway::{Auth, Config, PRESETS, PresetKind, Record, Server},
     serde_json::{Value, json},
     std::{
@@ -32,35 +32,29 @@ use {
 
 pub(crate) fn view(
     config: Option<&Config>,
-    sheprd: bool,
-    status: Option<&Status>,
-    imports: Option<&[(&'static str, Server)]>,
+    known: &Known,
+    imports: Option<&[Found]>,
     mods: Option<&Path>,
 ) -> Value {
     let settings = match config.map(Config::read) {
         Some(Ok(settings)) => settings,
-        Some(Err(error)) => return unavailable(sheprd, &error.to_string()),
-        None => return unavailable(sheprd, "Sheprd's settings folder is unknown here"),
+        Some(Err(error)) => return unavailable(&crate::own::told(&error)),
+        None => return unavailable("This app has no list of servers"),
     };
     let records: Vec<&Record> = settings.active().collect();
     let servers: Vec<Value> = records
         .iter()
         .map(|record| {
             let server = &record.server;
-            let known = status.and_then(|status| status.get(&server.name));
-            let state = if !settings.trusted(record) {
-                "approval"
-            } else if !server.enabled {
+            let stage = known.stages.get(&server.name);
+            let state = if !server.enabled {
                 "off"
-            } else if !server.requires_secret() {
+            } else if server.auth == Auth::None || known.signed_in.contains(&server.name) {
                 "ready"
+            } else if stage == Some(&Stage::Waiting) {
+                "signing_in"
             } else {
-                match known.map(|known| known.status.as_str()) {
-                    Some("enabled") => "ready",
-                    Some("approval required") => "approval",
-                    Some(_) => "sign_in",
-                    None => "unknown",
-                }
+                "sign_in"
             };
             let mut row = json!({
                 "name": server.name,
@@ -69,16 +63,24 @@ pub(crate) fn view(
                 "enabled": server.enabled,
                 "state": state,
                 "auth": auth(server.auth),
-                "shared": record.shared,
             });
             if (settings.policies.get(&record.id)).is_some_and(|policy| !policy.future) {
                 row["new_chats"] = false.into();
             }
-            if let Some(tools) = known.and_then(|known| known.tools) {
-                row["tools"] = tools.into();
+            if let Some(Stage::Failed(why)) = stage {
+                row["problem"] = why.as_str().into();
+            }
+            if server.auth == Auth::Header {
+                row["keys"] = edit::keys(server).into();
+            }
+            let tools = record.key().ok().and_then(|key| known.tools.get(&key));
+            if let Some(tools) = tools {
+                row["tools"] = (*tools).into();
             }
             if let Some(preset) = PRESETS.iter().find(|preset| preset.matches_server(server)) {
                 row["preset"] = preset.id.into();
+            } else if let Some(service) = own_app::of(server) {
+                row["preset"] = service.id.into();
             }
             row
         })
@@ -88,7 +90,7 @@ pub(crate) fn view(
         .filter(|record| settings.trusted(record) && record.server.enabled)
         .count();
     let npx = herdr_mcp::gateway::command_available("npx");
-    let presets: Vec<Value> = PRESETS
+    let mut presets: Vec<Value> = PRESETS
         .iter()
         .map(|preset| {
             let mut row = json!({
@@ -108,9 +110,15 @@ pub(crate) fn view(
             row
         })
         .collect();
+    presets.extend(own_app::SERVICES.iter().map(|service| {
+        let added = records
+            .iter()
+            .filter_map(|record| own_app::of(&record.server))
+            .any(|had| had.id == service.id);
+        service.row(added)
+    }));
     let mut view = json!({
         "available": true,
-        "sheprd": sheprd,
         "active": active,
         "servers": servers,
         "presets": presets,
@@ -119,40 +127,53 @@ pub(crate) fn view(
     if let Some(imports) = imports {
         view["imports"] = imports
             .iter()
-            .filter(|(_, server)| {
+            .filter(|Found { server, .. }| {
                 !records.iter().any(|record| {
                     record.server.url == server.url
                         && record.server.command == server.command
                         && record.server.args == server.args
                 })
             })
-            .map(|(source, server)| {
-                json!({
-                    "id": import_id(source, server),
+            .map(|found| {
+                let server = &found.server;
+                let mut row = json!({
+                    "id": import_id(found),
                     "name": server.name,
                     "kind": kind(server),
                     "target": target(server),
-                    "source": source,
-                })
+                    "source": found.source,
+                });
+                if found.limited {
+                    row["limited"] = true.into();
+                }
+                if !server.enabled {
+                    row["off"] = true.into();
+                }
+                row
             })
             .collect();
     }
     view
 }
 
-/// What names the import `server` of `source`: short, as a view's keys have
+/// What names the import `found`: short, as a view's keys have
 /// to be. It is of all the server is, also what no view is shown, so the
 /// user's yes to one is never for what it became since. The key it is made
 /// with is new at each launch: every mod reads it, and it tells none of them
 /// what an argument or address holds.
-pub(crate) fn import_id(source: &str, server: &Server) -> String {
+pub(crate) fn import_id(found: &Found) -> String {
     static KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
-    let whole = json!([source, server]).to_string();
+    let Found {
+        source,
+        server,
+        limited,
+    } = found;
+    let whole = json!([source, server, limited]).to_string();
     format!("{}-{:016x}", source.to_lowercase(), KEY.hash_one(whole))
 }
 
-fn unavailable(sheprd: bool, error: &str) -> Value {
-    json!({ "available": false, "error": error, "sheprd": sheprd, "active": 0, "servers": [], "presets": [] })
+fn unavailable(error: &str) -> Value {
+    json!({ "available": false, "error": error, "active": 0, "servers": [], "presets": [] })
 }
 
 fn kind(server: &Server) -> &'static str {

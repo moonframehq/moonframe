@@ -63,6 +63,7 @@ fn walk(node: &Node, count: &mut usize) -> Result<(), String> {
         | Node::Cells(_)
         | Node::RevisionTimeline(_)
         | Node::Hatch(_)
+        | Node::Progress(_)
         | Node::Input(_)
         | Node::Markdown(_)
         | Node::Divider
@@ -208,6 +209,7 @@ fn on_its_own(node: &Node) -> Option<&'static str> {
         | Node::Cells(_)
         | Node::RevisionTimeline(_)
         | Node::Hatch(_)
+        | Node::Progress(_)
         | Node::Map(_)
         | Node::Terminal(_)
         | Node::Browser(_)

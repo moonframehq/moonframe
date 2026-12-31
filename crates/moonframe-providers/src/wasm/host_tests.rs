@@ -12,6 +12,67 @@ use {
     },
 };
 
+#[test]
+fn installation_builds_real_components_and_isolates_same_named_crates() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path().join("cache");
+    let staged = temp.path().join("incoming");
+    let installed = temp.path().join("installed");
+    fs::create_dir(&staged).unwrap();
+    fs::write(
+        staged.join("Cargo.toml"),
+        r#"
+        [package]
+        name = "plugin"
+        version = "0.1.0"
+        edition = "2024"
+        [lib]
+        name = "guest"
+        path = "guest.rs"
+        crate-type = ["cdylib"]
+        [workspace]
+    "#,
+    )
+    .unwrap();
+    fs::write(staged.join("guest.rs"), "").unwrap();
+    let first = crate::build_wasm(&staged, &installed, &cache).unwrap();
+    let path = first.as_ref().to_owned();
+    assert!(path.ends_with("guest.wasm"));
+    // Another app building for this installation must wait even after
+    // Cargo exits, until the component has been read.
+    let cache_dir = fs::read_dir(&cache)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let other_app = fs::File::options()
+        .write(true)
+        .open(cache_dir.join("provider.lock"))
+        .unwrap();
+    assert!(matches!(
+        other_app.try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
+    wasmtime::component::Component::from_file(&wasmtime::Engine::default(), &first).unwrap();
+    drop(first);
+    other_app.try_lock().unwrap();
+    fs::rename(&staged, &installed).unwrap();
+    let cargo = crate::wasm::cargo().unwrap();
+    other_app.unlock().unwrap();
+    let live = crate::wasm::build(&installed, &cache, &cargo, None).unwrap();
+    assert_eq!(live.as_ref(), path);
+    assert!(matches!(
+        other_app.try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
+    let other = crate::build_wasm(&installed, &temp.path().join("other"), &cache).unwrap();
+    assert_ne!(path, other.as_ref());
+    drop(live);
+    fs::write(installed.join("Cargo.lock"), "version = 4\n").unwrap();
+    assert!(crate::build_wasm(&installed, &installed, &cache).is_err());
+}
+
 // On success publish the host's JSON; on Err publish the number 1. The
 // memory is instantiated before lowering host-call (which writes its result).
 const GUEST: &str = r#"(component

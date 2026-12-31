@@ -194,6 +194,56 @@ fn lines_and_hatches_are_read() {
 }
 
 #[test]
+fn progress_bars_are_read_and_validated() {
+    let dir = app(&[(
+        "bars",
+        r#"return mod { view = function() return ui.column {
+          ui.progress { value = 0.64, tone = "success", width = 240, height = 6 },
+          ui.progress { busy = true, grow = true },
+        } end }"#,
+    )]);
+    let workspace = Workspace::open(dir.path(), false);
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+    let Some(Node::Stack(column)) = workspace.slot("bars").unwrap().view() else {
+        panic!("no column");
+    };
+    let Node::Progress(det) = &column.children[0] else {
+        panic!("{:?}", column.children[0]);
+    };
+    assert_eq!(
+        (
+            det.value, det.busy, det.tone, det.width, det.height, det.grow
+        ),
+        (
+            Some(0.64),
+            false,
+            Some(crate::Tone::Success),
+            Some(240.0),
+            Some(6.0),
+            false
+        )
+    );
+    let Node::Progress(busy) = &column.children[1] else {
+        panic!("{:?}", column.children[1]);
+    };
+    assert_eq!((busy.value, busy.busy, busy.grow), (None, true, true));
+
+    let bad = app(&[(
+        "out-of-range",
+        r#"return mod { view = function() return ui.progress { value = 1.5 } end }"#,
+    )]);
+    let workspace = Workspace::open(bad.path(), false);
+    assert!(
+        !workspace.slot("out-of-range").unwrap().broken().is_empty()
+            || workspace.slot("out-of-range").unwrap().error().is_some()
+    );
+}
+
+#[test]
 fn looks_come_from_the_stylesheet_and_layer_like_colors() {
     let shows_look = r#"return mod { view = function(state, app)
         return ui.text(app.looks.tabs or "none")

@@ -44,6 +44,8 @@ mod updates;
 mod view;
 // keep-sorted end
 
+pub(crate) use page::EXTRA;
+
 /// The reviewed list, as far as it has arrived.
 enum Listed {
     Loading,
@@ -204,9 +206,15 @@ impl PluginsWindow {
         let barred = app.as_ref().is_some_and(|app| app.read(cx).bars_windows());
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search plugins"));
         search.update(cx, |search, cx| search.focus(window, cx));
-        let changes = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+        let changes = cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                cx.notify();
+                if this.page.plugin.is_none()
+                    && !search.read(cx).value().trim().is_empty()
+                    && this.page.showing.as_deref() == Some(EXTRA)
+                {
+                    this.leave_page(cx);
+                }
+                this.hear_app(cx);
             }
         });
         let address =
@@ -283,6 +291,7 @@ impl PluginsWindow {
         this.read_repositories(cx);
         this.load(cx);
         this.read_installed(cx);
+        this.hear_app(cx);
         this
     }
 
@@ -433,9 +442,28 @@ impl PluginsWindow {
     }
 
     fn remove(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+        let folders = self.folders.clone();
+        let profile = self.folders.profile.clone();
+        let (removed, hears) = oneshot::channel();
         self.change(id.clone(), title, None, cx, move |own, _| {
-            plugins::remove(own, &id)
+            let removal = plugins::Removal::new(own, &id);
+            plugins::remove(own, &id)?;
+            match removal.and_then(|removed| removed.gone(own, &folders)) {
+                Ok(mods) => {
+                    let _ = removed.send(mods);
+                },
+                Err(error) => tracing::warn!("Browser profiles were left unchanged: {error}"),
+            }
+            Ok(())
         });
+        // Dropped unsent when it was not removed.
+        cx.spawn(async move |_, cx| {
+            if let Ok(mods) = hears.await {
+                cx.update(|cx| crate::browser::uninstalled(profile.as_deref(), mods, cx))
+                    .await;
+            }
+        })
+        .detach();
     }
 
     fn turn(&mut self, id: String, title: String, on: bool, cx: &mut Context<Self>) {

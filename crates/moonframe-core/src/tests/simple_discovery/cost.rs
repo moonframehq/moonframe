@@ -46,12 +46,38 @@ fn samples(roots: &[PathBuf]) -> Vec<BTreeMap<&'static str, Vec<Duration>>> {
     samples
 }
 
+fn benchmark_profile(root: &Path, user: &Path) -> Roots {
+    let manifest = fs::read_to_string(root.join("apps/simple/moonframe.toml")).unwrap();
+    let deferred = simple_manifest::string_list(&manifest, "app", "on_mount").unwrap();
+    profile(root, user).loading_on_mount(deferred)
+}
+
+#[test]
+fn benchmark_leaves_deferred_panes_unloaded_at_idle() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let user = tempfile::tempdir().unwrap();
+    let roots = benchmark_profile(&root, user.path());
+    let panes = ["devtools-activity", "git-workspace"];
+    for pane in panes {
+        assert!(roots.loads_on_mount(pane), "{pane}");
+    }
+    let mut ws = Workspace::open_for_window(roots, false, None, Default::default());
+    connect(&mut ws);
+    for pane in panes {
+        assert!(ws.mod_names().any(|name| name == pane), "{pane}");
+        assert!(
+            ws.slot(pane).is_none_or(|slot| slot.view().is_none()),
+            "{pane}"
+        );
+    }
+}
+
 fn first_uses(root: &Path, measure: &mut impl FnMut(&'static str, Instant)) {
     let starter = fs::read_to_string(root.join("apps/simple/templates/tasks.luau")).unwrap();
     let user = tempfile::tempdir().unwrap();
     write(user.path(), "mods/window-1/main.luau", &starter);
     write_activity(user.path());
-    let roots = profile(root, user.path()).loading_on_mount(["window-*".into()]);
+    let roots = benchmark_profile(root, user.path());
     vm::clear_compiled_cache();
     let start = Instant::now();
     let ahead = std::thread::spawn(move || ReadAhead::for_window(roots, Default::default()))
@@ -126,7 +152,7 @@ fn simple_window_memory() {
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let user = tempfile::tempdir().unwrap();
-    let roots = profile(&root, user.path()).loading_on_mount(["saved-*".into(), "window-*".into()]);
+    let roots = benchmark_profile(&root, user.path());
     sample("start");
     let ahead = std::thread::spawn(move || ReadAhead::for_window(roots, Default::default()))
         .join()

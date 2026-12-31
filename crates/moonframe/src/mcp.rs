@@ -16,6 +16,7 @@
 //!   moonframe mcp plugin --mod NAME --socket PATH [--window NAME --pass-file FILE]
 //!   moonframe mcp ssh --socket PATH
 //!   moonframe mcp scheduler <serve|init|mcp|admin> DIR ...
+//!   moonframe mcp servers --dir FOLDER --app NAME --title TITLE --agent NAME
 
 #[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
 use std::path::PathBuf;
@@ -41,6 +42,32 @@ pub(crate) fn asked() -> bool {
 
 pub(crate) fn run_if_asked() -> Option<ExitCode> {
     dispatch::<true>()
+}
+
+/// The user's own servers, for one chat of the app that keeps the list.
+#[cfg(feature = "mcp-servers")]
+fn servers(words: &[&str]) -> ExitCode {
+    let [
+        "--dir",
+        dir,
+        "--app",
+        app,
+        "--title",
+        title,
+        "--agent",
+        agent,
+    ] = words
+    else {
+        eprintln!("moonframe mcp servers: needs --dir, --app, --title and --agent, in that order");
+        return ExitCode::from(2);
+    };
+    match moonframe_mcp_servers::serve(app, title, dir.into(), (*agent).to_owned()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("moonframe mcp servers: {error}");
+            ExitCode::FAILURE
+        },
+    }
 }
 
 // The chat scheduler starts its own daemon and bridge through the host CLI
@@ -151,6 +178,8 @@ fn run<const WITH_SCHEDULER: bool>(words: &[String]) -> ExitCode {
         Some("ssh") => ssh(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "memories")]
         Some("memories") => memories(&words.map(String::as_str).collect::<Vec<_>>()),
+        #[cfg(feature = "mcp-servers")]
+        Some("servers") => servers(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(any(feature = "acp", feature = "chat"))]
         Some("plugin") => plugin(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "msgvault")]
@@ -448,6 +477,10 @@ pub(crate) fn offer() {
     moonframe_providers::mcp::offer_words(moonframe_memories::words);
     // What plugins the user allowed tell new chats, and the tools they give.
     moonframe_providers::mcp::offer_words(crate::agent_access::tools::briefs);
+    moonframe_providers::mcp::elsewhere::offer(
+        crate::agent_access::tools::elsewhere,
+        crate::agent_access::tools::call_elsewhere,
+    );
     moonframe_providers::mcp::offer_window_words(crate::agent_access::tools::window_briefs);
     moonframe_providers::mcp::offer_chats(|window| {
         let Ok(exe) = program::current() else {
@@ -459,6 +492,8 @@ pub(crate) fn offer() {
         // chats alone, as it answers no agent a mod runs unseen.
         #[cfg(feature = "env")]
         servers.extend(moonframe_env::server(&exe));
+        #[cfg(feature = "mcp-servers")]
+        servers.extend(moonframe_mcp_servers::server(&exe));
         servers
     });
     // Only for the chat that writes a window, which it speaks for.

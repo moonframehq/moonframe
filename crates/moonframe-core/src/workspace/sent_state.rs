@@ -72,6 +72,8 @@ pub(super) struct Returned {
     /// The parts of each copy that started since it was put back. What is
     /// saved for any other is from before, as saves are queued.
     started: BTreeMap<String, BTreeSet<String>>,
+    /// They start as if their files changed while they were drawn.
+    pub(super) reloads: bool,
 }
 
 impl Returned {
@@ -157,6 +159,25 @@ impl Workspace {
                 && let Some(Ok(state)) = slot.state()
             {
                 states.insert(part, state);
+            }
+        }
+        states
+    }
+
+    /// [`Self::drawn_states`], with `Nil` too for a drawn part whose state
+    /// cannot be kept. A part that did not load is not there.
+    pub(crate) fn states_or_nil(&self, name: &str) -> BTreeMap<String, Data> {
+        let mut states = self.drawn_states(name);
+        let mods = self.mods.iter();
+        let instances = self
+            .instances
+            .iter()
+            .map(|(key, mounted)| (key, &mounted.slot));
+        for (key, slot) in mods.chain(instances) {
+            if let Some(part) = part_of(name, key)
+                && let Some(Err(_)) = slot.state()
+            {
+                states.insert(part, Data::Nil);
             }
         }
         states
@@ -255,6 +276,13 @@ impl Workspace {
         self.returned.put_back(copy, starts);
         // Its own files may have changed with it, before the app hears so.
         self.settle();
+    }
+
+    /// [`Self::restore_window`] of a workspace that draws nothing else, where
+    /// `init` is told what a live reload tells it.
+    pub(crate) fn reload_window(&mut self, name: &str, id: &str, states: BTreeMap<String, Data>) {
+        self.returned.reloads = true;
+        self.restore_window(name, id, states);
     }
 
     /// The state the received `module` was sent with, from its preloaded entry.

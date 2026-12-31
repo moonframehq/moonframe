@@ -1,0 +1,5 @@
+[plugin]
+access      = "Runs allowlisted local commands (`just`, `cargo`, `moonframe`) in your moonframe checkout on click, and copies screenshot previews to cache"
+description = "Launch an isolated dev Simple, run Luau and repo checks, and capture screenshots from a moonframe worktree"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"hammer","ink":"accent"}},{"bar":{"width":0.45,"ink":"foreground"}}]]},{"lines":[[{"icon":{"name":"play","ink":"success"}},{"bar":{"width":0.5,"ink":"muted-foreground/70"}}],[{"icon":{"name":"check","ink":"success"}},{"bar":{"width":0.38,"ink":"muted-foreground/50"}}],[{"icon":{"name":"camera","ink":"muted-foreground"}},{"bar":{"width":0.42,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Simple Dev"

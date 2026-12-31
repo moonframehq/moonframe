@@ -51,8 +51,8 @@ const PERMISSIONS: &[Permission] = &[
         name: "chats.tools",
         title: "Give agents tools",
         icon: "wrench",
-        what: "Give the agents in your chats tools. It gets what an agent passes them, and \
-               could send it to a website.",
+        what: "Give the agents in your chats tools. It gets what an agent passes them and \
+               which chat it is in, and could send both to a website.",
         grant: |grants| grants.tools = true,
     },
     Permission {
@@ -77,6 +77,14 @@ const PERMISSIONS: &[Permission] = &[
         icon: "archive",
         what: "Keep chats from being deleted for their age.",
         grant: |grants| grants.keep_chats = true,
+    },
+    Permission {
+        name: "chats.poke",
+        title: "Wake chats",
+        icon: "bell",
+        what: "Send a message to the agent of a chat you have, which goes to work on it by \
+               itself. The agent is told that you did not write it.",
+        grant: |grants| grants.poke_chats = true,
     },
     Permission {
         name: "pages.control",
@@ -162,30 +170,48 @@ pub(crate) fn granted(mut roots: Roots, own: &Path, app: Option<&Path>) -> Roots
         .unwrap_or_default();
     for (id, entry) in list.package.iter().filter(|(_, entry)| entry.enabled) {
         let folder = entry.folder(own, id);
-        let asked = match declared(&folder) {
-            Ok(asked) => asked,
-            Err(problem) => {
-                tracing::warn!("{id} gets no permission: {problem}");
-                continue;
-            },
-        };
-        if asked.is_empty() {
-            if needed.contains(id) {
-                roots = roots.trusting(&folder);
-            }
-            continue;
+        roots = grant_folder(roots, own, &choices, id, &folder, needed.contains(id));
+    }
+    if let Some(app_folder) = app {
+        for folder in super::linked_requires::for_app(&list, own, app_folder) {
+            let label = name(&folder);
+            roots = grant_folder(roots, own, &choices, &label, &folder, true);
         }
-        let refused = choices.refused(&name(&folder), &place(own, &folder), &asked);
-        let mut grants = Grants::default();
-        for (asks, _) in &asked {
-            let allowed = (refused.as_ref()).is_some_and(|refused| !refused.contains(asks));
-            if let Some(permission) = known(asks).filter(|_| allowed) {
-                (permission.grant)(&mut grants);
-            }
-        }
-        roots = roots.granting(&folder, grants);
     }
     roots
+}
+
+fn grant_folder(
+    roots: Roots,
+    own: &Path,
+    choices: &Choices,
+    label: &str,
+    folder: &Path,
+    is_needed: bool,
+) -> Roots {
+    let asked = match declared(folder) {
+        Ok(asked) => asked,
+        Err(problem) => {
+            tracing::warn!("{label} gets no permission: {problem}");
+            return roots;
+        },
+    };
+    if asked.is_empty() {
+        return if is_needed {
+            roots.trusting(folder)
+        } else {
+            roots
+        };
+    }
+    let refused = choices.refused(&name(folder), &place(own, folder), &asked);
+    let mut grants = Grants::default();
+    for (asks, _) in &asked {
+        let allowed = (refused.as_ref()).is_some_and(|refused| !refused.contains(asks));
+        if let Some(permission) = known(asks).filter(|_| allowed) {
+            (permission.grant)(&mut grants);
+        }
+    }
+    roots.granting(folder, grants)
 }
 
 /// `roots` with the package in `folder` allowed all it declares, asking
