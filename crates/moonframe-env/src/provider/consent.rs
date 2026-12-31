@@ -77,7 +77,7 @@ impl Question {
             body: Body::Key(
                 [
                     Field::new("Email", [key.email.as_str()]),
-                    Field::new("Fingerprint", [key.fingerprint.as_str()]),
+                    Field::new("Fingerprint", [key.shown().as_str()]),
                 ]
                 .into_iter()
                 .chain(more)
