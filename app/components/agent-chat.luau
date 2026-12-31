@@ -654,12 +654,18 @@ end
 			state.from = if state.draft == "" then nil else state.from
 			state.borrowed = if state.draft == "" then nil else state.borrowed
 			state.pick = 1
+			state.undecided = if state.draft == "" then nil else state.undecided
 			if state.open == "no-complete" then
 				state.open = ""
 			end
-		elseif kind == "send" or kind == "send-draft" or (kind == "decided" and state.undecided) then
+		elseif kind == "send" or kind == "send-draft" then
 			local text = if type(msg) == "table" then msg.value else nil
 			sends = send_prompt(props, state, text or state.draft, not (state.from or state.borrowed))
+		elseif kind == "decided" then
+			-- It was for a new chat: one opened since does not get it.
+			local waited = state.undecided and id == nil
+			state.undecided = nil
+			sends = if waited then send_prompt(props, state, state.draft, not (state.from or state.borrowed)) else sends
 		elseif kind == "connect" then
 			state.connecting, state.unsent = not (state.unsent or state.connecting), nil
 		elseif kind == "next-shown" then -- Only for `hold`, below.
@@ -986,7 +992,7 @@ end
 			drop = { drop = true },
 			body,
 			ui.column { class = "agent-chat-bottom", table.unpack(bottom) },
-			state.undecided and not undecided(props, state) and chat_decided {},
+			state.undecided and not state.saving and not undecided(props, state) and chat_decided {},
 			ahead and chat_warm { id = chat_warm_id(props, state), agent = new_agent(props, state), start = start_of(props, state), to = props.to },
 		}
 	end,

@@ -593,3 +593,96 @@ end }
     let prompted = |(_, _, msg): &(String, String, Data)| msg.get("prompt").is_some();
     assert!(!workspace.take_outbox().iter().any(prompted));
 }
+
+/// A composer whose first prompt waits until its agent is known, given by
+/// messages to the shell; the chats a prompt then went to, or `new`.
+fn held_back(then: &[Data]) -> (Workspace, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod {
+    init = function() return { deciding = true } end,
+    update = function(state, msg)
+        if type(msg) == "table" and msg.known then state.deciding = false end
+        if type(msg) == "table" and msg.shows then state.chat = msg.shows end
+        return state
+    end,
+    view = function(state) return chat { id = "test", chat = state.chat, deciding = state.deciding, compact = true } end,
+}
+"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut ws = Workspace::open(
+        crate::Roots::bundled(root, vec![], crate::AppLayer {
+            path: dir.path().into(),
+            keep: vec![],
+        }),
+        false,
+    );
+    let service = Data::map([
+        ("available", true.into()),
+        ("default", "codex".into()),
+        ("agents", Data::List(vec!["codex".into()])),
+        ("chats", Data::List(vec![])),
+    ]);
+    ws.set_host("chat", service);
+    let instance = "shell/agent-chat#test";
+    let send = Data::map([("msg", "send".into()), ("value", "an idea".into())]);
+    ws.send(instance, instance, send);
+    for msg in then {
+        let to = if msg.get("msg").is_some() {
+            instance
+        } else {
+            "shell"
+        };
+        ws.send(to, to, msg.clone());
+        ws.slot(instance).unwrap().view();
+    }
+    let sent = ws.take_outbox().into_iter();
+    let to = sent.filter_map(|(_, _, msg)| match (msg.get("prompt"), msg.get("start")) {
+        (Some(_), _) => Some(format!("{:?}", msg.get("chat"))),
+        (None, Some(_)) => Some("new".to_owned()),
+        (None, None) => None,
+    });
+    let to = to.collect();
+    (ws, to)
+}
+
+#[test]
+fn a_prompt_that_waits_for_its_agent_goes_to_a_new_chat_alone() {
+    let waits = |ws: &Workspace| {
+        let state = ws.slot("shell/agent-chat#test").unwrap().state();
+        state.unwrap().unwrap().get("undecided") == Some(&true.into())
+    };
+    let known = || Data::map([("known", true.into())]);
+    let (ws, sent) = held_back(&[]);
+    assert!(waits(&ws) && sent.is_empty(), "{sent:?}");
+    let (ws, sent) = held_back(&[known()]);
+    assert!(!waits(&ws));
+    assert_eq!(sent, ["new"]);
+
+    // The user opened another chat meanwhile: it is no prompt of that one.
+    let opened = Data::map([("shows", "other".into())]);
+    let (ws, sent) = held_back(&[opened, known()]);
+    assert!(!waits(&ws) && sent.is_empty(), "{sent:?}");
+
+    // The user took it back.
+    let cleared = Data::map([("msg", "draft".into()), ("value", "".into())]);
+    let (ws, sent) = held_back(&[cleared, known()]);
+    assert!(!waits(&ws) && sent.is_empty(), "{sent:?}");
+
+    // A pasted text is still being saved as the agent is known.
+    let paste = |field: (&'static str, Data)| {
+        Data::map([("msg", "paste".into()), ("long", true.into()), field])
+    };
+    let saving = paste(("saving", true.into()));
+    let (ws, sent) = held_back(&[saving.clone(), known()]);
+    assert!(waits(&ws) && sent.is_empty(), "{sent:?}");
+    let saved = paste(("files", Data::List(vec!["/tmp/pasted-1.txt".into()])));
+    let (ws, sent) = held_back(&[saving, known(), saved]);
+    assert!(!waits(&ws));
+    assert_eq!(sent, ["new"]);
+}
