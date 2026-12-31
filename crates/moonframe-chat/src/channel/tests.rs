@@ -18,9 +18,15 @@ struct Rig {
 
 /// A live chat `c1` of the shell's, which a channel `test` talks with.
 fn rig() -> Rig {
+    let rig = unkept();
+    crate::versions::watch(&rig.chats.state, &rig.host);
+    rig
+}
+
+/// One whose last turn left a window that is not kept yet.
+fn unkept() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let (mut chats, host, server) = windowed(dir.path());
-    crate::versions::watch(&chats.state, &host);
     let hub = Hub::default();
     chats.channels = Channels::at(
         &json!({ "channels": "user:mods/window-*" }),
@@ -324,6 +330,45 @@ fn a_chat_that_ended_or_went_is_said() {
         "{told:?}"
     );
     assert!(rig.chats.channels.talks.is_empty());
+}
+
+#[test]
+fn a_prompt_waits_for_the_window_where_it_can_be_taken_back() {
+    let mut rig = unkept();
+    rig.ask("Build it");
+    assert_eq!(rig.chats.channels.talks[0].waits, ["Build it"]);
+    assert!(lock(&rig.chats.state).chats[0].held.is_empty());
+    assert!(rig.hub.ask("test", Ask::Leave));
+    // As the provider's own tick has it: what the chat holds goes first.
+    crate::versions::watch(&rig.chats.state, &rig.host);
+    rig.chats.send_held();
+    rig.tick();
+    assert!(lock(&rig.chats.state).pending.is_empty());
+    rig.ask("Another");
+    assert!(framed(rig.command()).ends_with("Another"));
+
+    let mut rig = unkept();
+    rig.ask("Build it");
+    rig.ask("And red");
+    crate::versions::watch(&rig.chats.state, &rig.host);
+    rig.tick();
+    assert!(framed(rig.command()).ends_with("Build it"));
+    assert!(framed(rig.command()).ends_with("And red"));
+}
+
+#[test]
+fn a_mode_that_no_longer_asks_stops_a_prompt_that_waits_for_the_window() {
+    let mut rig = unkept();
+    rig.ask("Build it");
+    rig.transcript(|transcript| transcript.modes = in_mode("bypassPermissions"));
+    crate::versions::watch(&rig.chats.state, &rig.host);
+    rig.tick();
+    assert!(lock(&rig.chats.state).pending.is_empty());
+    let told = rig.told();
+    assert!(
+        matches!(&told[..], [Told::Problem { why, .. }] if why.contains("without asking")),
+        "{told:?}"
+    );
 }
 
 #[test]

@@ -16,7 +16,7 @@
 
 use {
     crate::{
-        Chat, Chats, Phase, State, bang, history::Loaded, lock, missing, offers, send_command,
+        Chat, Chats, Phase, State, bang, history::Loaded, hold, lock, missing, offers, send_command,
     },
     herdr_chat_protocol::{
         Command, Device, Entry, EntryId, EntryKind, Origin, PermissionId, Status, Transcript,
@@ -479,8 +479,14 @@ impl Chats {
             Err(why) => problem = Some(why),
             Ok(true) => {
                 for text in waiting {
+                    // Behind one that waits again, the rest does too.
+                    if !talk.waits.is_empty() {
+                        talk.waits.push(text);
+                        continue;
+                    }
                     match self.channel_send(&talk.channel, &talk.chat, &text) {
-                        Ok(sent) => talk.sent.push(sent),
+                        Ok(Some(sent)) => talk.sent.push(sent),
+                        Ok(None) => talk.waits.push(text),
                         Err(why) => problem = Some(why),
                     }
                 }
@@ -517,19 +523,19 @@ impl Chats {
     /// Whether chat `id` takes a prompt now; an error says why it never will
     /// as it is.
     fn takes(&self, id: &str) -> Result<bool, String> {
-        let state = lock(&self.state);
-        state.chat(id).map_or(Ok(false), takes)
+        takes_now(&lock(&self.state), id)
     }
 
-    fn channel_send(&self, channel: &str, id: &str, text: &str) -> Result<Sent, String> {
+    /// None where the chat takes nothing just now.
+    fn channel_send(&self, channel: &str, id: &str, text: &str) -> Result<Option<Sent>, String> {
         let context = self
             .with_words(id, Some(NOTE.to_owned()))
             .unwrap_or_default();
         let text = moonframe_chat_view::frame(&context, text);
         let mut state = lock(&self.state);
         // It may have changed since it was looked at.
-        if let Some(chat) = state.chat(id) {
-            takes(chat)?;
+        if !takes_now(&state, id)? {
+            return Ok(None);
         }
         let after = last(&state, id);
         let command = Command::Prompt {
@@ -540,19 +546,28 @@ impl Chats {
         let from = format!("{FROM}{channel}");
         let number = self.channels.hub.fresh();
         send_command(&mut state, &from, id, command, (json!(number), "prompt"))?;
-        Ok(Sent {
+        Ok(Some(Sent {
             number,
             text,
             after,
             seen: None,
             at: Instant::now(),
-        })
+        }))
     }
 }
 
 fn last(state: &State, id: &str) -> Option<EntryId> {
     let transcript = state.chat(id)?.transcript.as_ref()?;
     transcript.entries.last().map(|entry| entry.id)
+}
+
+/// Whether chat `id` takes a prompt and sends it on at once. One the chat held
+/// itself could not be taken back, nor its mode looked at again.
+fn takes_now(state: &State, id: &str) -> Result<bool, String> {
+    let Some(chat) = state.chat(id) else {
+        return Ok(false);
+    };
+    Ok(takes(chat)? && !hold::holds(state, chat))
 }
 
 fn takes(chat: &Chat) -> Result<bool, String> {

@@ -20,6 +20,11 @@ pub(super) fn waits(state: &State, id: &str, command: &Command) -> bool {
         .is_some_and(|chat| chat.restarts() || (turns && state.versions.waits(chat)))
 }
 
+/// Whether a prompt sent to `chat` now would be held, for whatever reason.
+pub(super) fn holds(state: &State, chat: &Chat) -> bool {
+    chat.writer.is_none() || chat.waiting() > 0 || chat.restarts() || state.versions.waits(chat)
+}
+
 impl Chat {
     /// Holds what [`Self::held`] has room for, in the order it came.
     pub(super) fn hold(&mut self, id: herdr_chat_protocol::CommandId, command: Command) -> bool {
