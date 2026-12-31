@@ -189,6 +189,7 @@ impl Presence {
         let agents = self.agents.borrow();
         let mut wanted = Wanted::new();
         for agent in agents.iter().filter(|agent| agent.home == home) {
+            wanted.extend(agent.followed(workspace));
             let Some(target) = &agent.target else {
                 continue;
             };
@@ -215,6 +216,7 @@ impl Presence {
         let mut agents = self.agents.borrow_mut();
         for agent in agents.iter_mut().filter(|agent| agent.home == home) {
             let Some(target) = &mut agent.target else {
+                again |= agent.follow();
                 continue;
             };
             again = true;
@@ -259,6 +261,7 @@ impl Presence {
             let _ = target.tell.send(found.is_some());
             agent.target = None;
         }
+        agents.retain(|agent| !agent.lost() || is_held(&agent.who));
         again
     }
 

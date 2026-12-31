@@ -2,7 +2,7 @@
 //! show the user the way to.
 
 use {
-    super::{Home, Presence},
+    super::{Home, Presence, point::Points},
     crate::{app::MoonframeApp, render::spots::Spot},
     gpui_kit::*,
     std::{collections::BTreeSet, sync::mpsc},
@@ -16,12 +16,13 @@ impl Presence {
     /// Settings window `home`: an agent points at it.
     pub(crate) fn page_spot(&self, home: Home, label: &str) -> Option<Spot> {
         let agents = self.agents.borrow();
-        let mut targets = agents
+        let mut there = agents
             .iter()
-            .filter(|agent| agent.home == home && agent.of == PART)
-            .filter_map(|agent| agent.target.as_ref());
-        let target = targets.find(|target| target.reference == label)?;
-        Some(target.spot.clone())
+            .filter(|agent| agent.home == home && agent.of == PART);
+        there.find_map(|agent| match &agent.target {
+            Some(target) => (target.reference == label).then(|| target.spot.clone()),
+            None => agent.points.as_ref()?.spot_of(label),
+        })
     }
 }
 
@@ -39,6 +40,7 @@ impl MoonframeApp {
         super::still_may_act(who)?;
         let (window, _) = self.settings_shown(cx).ok_or("Settings is closed")?;
         let row = (label, BTreeSet::new());
-        Ok(self.agent_shows(who, (PART, Some(window)), row, says, cx))
+        let points = Points::new(says, row.clone(), label.to_owned());
+        Ok(self.agent_shows(who, (PART, Some(window)), row, points, cx))
     }
 }

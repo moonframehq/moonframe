@@ -1,12 +1,17 @@
 //! An agent that shows the user where something is: its pointer goes there and
 //! the element glows, with a line about it if the agent has one. It does
 //! nothing to the element, so it needs no yes, and the user's next press
-//! anywhere takes it away rather than pausing the agent.
+//! anywhere takes it away rather than pausing the agent. Until then the glow
+//! follows the element, and goes when that is out of view or is another one.
 
 use {
-    super::{Agent, Home, LINGERS, Presence},
-    crate::app::MoonframeApp,
+    super::{Agent, Home, LINGERS, LOOKS_FOR, Presence, tip},
+    crate::{
+        app::MoonframeApp,
+        render::spots::{Spot, Wanted},
+    },
     gpui_kit::*,
+    moonframe_core::{Workspace, agent_mod},
     std::{
         collections::BTreeSet,
         f32::consts::TAU,
@@ -29,15 +34,38 @@ const MAX_SAID: usize = 160;
 pub(super) struct Points {
     since: Instant,
     pub(super) says: Option<String>,
+    /// The element, and what it was called when it was pointed at.
+    reference: String,
+    name: String,
+    reaches: BTreeSet<String>,
+    /// Where each frame draws it, which never scrolls it back into view.
+    spot: Spot,
+    /// How many frames in a row did not show it.
+    missed: u32,
 }
 
 impl Points {
-    fn new(says: Option<&str>) -> Self {
+    pub(super) fn new(
+        says: Option<&str>,
+        (reference, reaches): (&str, BTreeSet<String>),
+        name: String,
+    ) -> Self {
         let says = says.map(|says| says.split_whitespace().collect::<Vec<_>>().join(" "));
         Self {
             since: Instant::now(),
             says: says.filter(|says| !says.is_empty()),
+            reference: reference.to_owned(),
+            name,
+            reaches,
+            spot: Spot::default(),
+            missed: 0,
         }
+    }
+
+    /// Where to note the place of the element `reference`, if this is it.
+    #[cfg(feature = "connections")]
+    pub(super) fn spot_of(&self, reference: &str) -> Option<Spot> {
+        (self.reference == reference).then(|| self.spot.clone())
     }
 
     pub(super) fn breathes(&self, now: Instant) -> bool {
@@ -63,6 +91,53 @@ impl Agent {
         } else {
             LINGERS
         }
+    }
+
+    /// The element it points at, for the next frame to note the place of;
+    /// none once its reference means another.
+    pub(super) fn followed(&self, workspace: &Workspace) -> Wanted {
+        let Some(points) = self.points.as_ref().filter(|_| self.target.is_none()) else {
+            return Wanted::new();
+        };
+        let reaches = |owner: &str| points.reaches.contains(agent_mod(owner));
+        let named = workspace.spot_name(&self.of, &reaches, &points.reference);
+        if named.as_ref() != Ok(&points.name) {
+            return Wanted::new();
+        }
+        let found = workspace.view_spot(&self.of, &reaches, &points.reference);
+        let place = |(node, _)| (std::ptr::from_ref(node), points.spot.clone());
+        found.map(place).into_iter().collect()
+    }
+
+    /// Goes with the element it points at, to where the frame drew it.
+    /// Whether to draw again.
+    pub(super) fn follow(&mut self) -> bool {
+        let (Some(points), Some((at, _))) = (&mut self.points, self.outlined) else {
+            return false;
+        };
+        let found = points.spot.take();
+        let Some(found) = found.filter(|found| !found.visible.is_empty()) else {
+            points.missed += 1;
+            if points.missed >= LOOKS_FOR {
+                self.outlined = None;
+                self.glide = None;
+            }
+            return true;
+        };
+        points.missed = 0;
+        if found.visible == at {
+            return false;
+        }
+        self.outlined = Some((found.visible, found.corners));
+        if let Some(glide) = &mut self.glide {
+            glide.to = tip(found.visible);
+        }
+        true
+    }
+
+    /// What it pointed at is out of view.
+    pub(super) fn lost(&self) -> bool {
+        self.target.is_none() && self.outlined.is_none() && self.points.is_some()
     }
 }
 
@@ -116,10 +191,11 @@ impl MoonframeApp {
         fits(says)?;
         super::still_may_act(who)?;
         let (name, may) = self.agent_view(asked)?;
-        let reaches = |owner: &str| may.contains(moonframe_core::agent_mod(owner));
-        self.workspace.view_spot(&name, &reaches, reference)?;
+        let reaches = |owner: &str| may.contains(agent_mod(owner));
+        let called = self.workspace.spot_name(&name, &reaches, reference)?;
         let home = self.home_of(&name, cx);
-        Ok(self.agent_shows(who, (&name, home), (reference, may), says, cx))
+        let points = Points::new(says, (reference, may.clone()), called);
+        Ok(self.agent_shows(who, (&name, home), (reference, may), points, cx))
     }
 
     pub(super) fn agent_shows(
@@ -127,13 +203,13 @@ impl MoonframeApp {
         who: &str,
         of: (&str, Home),
         (reference, may): (&str, BTreeSet<String>),
-        says: Option<&str>,
+        points: Points,
         cx: &mut Context<Self>,
     ) -> Option<mpsc::Receiver<bool>> {
         let told = self.presence.go(who, of, (reference, None), may);
         let mut agents = self.presence.agents.borrow_mut();
         if let Some(agent) = agents.iter_mut().find(|agent| agent.who == who) {
-            agent.points = Some(Points::new(says));
+            agent.points = Some(points);
         }
         drop(agents);
         self.tidy_agents(STAYS, cx);
@@ -144,11 +220,15 @@ impl MoonframeApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{BREATH, Points, REST};
+    use {
+        super::{BREATH, Points, REST},
+        std::collections::BTreeSet,
+    };
 
     #[test]
     fn a_glow_comes_to_rest_and_asks_for_no_more_frames() {
-        let points = Points::new(Some("  Your new\n app "));
+        let new = |says| Points::new(says, ("e0", BTreeSet::new()), String::new());
+        let points = new(Some("  Your new\n app "));
         assert_eq!(points.says.as_deref(), Some("Your new app"));
         let at = |breaths: f32| points.since + BREATH.mul_f32(breaths);
         assert!(points.glow(at(0.25), false) > 0.95);
@@ -156,6 +236,6 @@ mod tests {
         for (when, still) in [(at(0.), false), (at(4.1), false), (at(0.25), true)] {
             assert!((points.glow(when, still) - REST).abs() < 0.01);
         }
-        assert_eq!(Points::new(Some(" ")).says, None);
+        assert_eq!(new(Some(" ")).says, None);
     }
 }

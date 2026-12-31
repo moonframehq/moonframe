@@ -459,6 +459,40 @@ fn an_agent_points_at_a_control_until_the_user_presses(cx: &mut TestAppContext) 
     assert!(may_act("points").is_ok());
 }
 
+#[gpui_kit::test]
+fn a_glow_goes_with_its_control_and_not_to_another(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    let app = window.app.clone();
+    let reference = window.reference("button", "[ ] Chore 25");
+    window.cx.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.agent_points("scrolled", (SHELL, &reference), None, cx)
+                .unwrap()
+        })
+    });
+    window.settle();
+    let glows = |window: &mut Window<'_>| {
+        let pointed = (window.cx).read_entity(&app, |app, _| app.presence.pointed());
+        pointed.first().and_then(|(at, _)| *at)
+    };
+    let before = window.bounds("chore-25");
+    assert!(glows(&mut window).unwrap().intersects(&before));
+
+    window.wheel("chore-25", 20.);
+    let after = window.bounds("chore-25");
+    assert_ne!(before.top(), after.top(), "it scrolled");
+    let glow = glows(&mut window).unwrap();
+    assert!(
+        (glow.top() - after.top()).abs() < px(1.),
+        "{glow:?} {after:?}"
+    );
+
+    // Out of view it glows no more, nor when it is back.
+    window.wheel("chore-24", -10_000.);
+    assert_eq!(glows(&mut window), None);
+    assert!((window.cx).read_entity(&app, |app, _| app.presence.is_empty()));
+}
+
 /// A shell the user is asked about, with a way around that is free.
 const AROUND: &str = r##"
 return mod {
