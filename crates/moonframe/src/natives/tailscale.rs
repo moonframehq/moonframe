@@ -1,6 +1,6 @@
 //! Simple's optional Tailscale widget. Only the local daemon gets requests.
-//! The native worker owns the command sender, so unloading the plugin closes
-//! the stream even if the daemon never sends another notification.
+//! Unloading aborts even a request waiting on the daemon. The manifest uses
+//! latest-only delivery so the host also discards queued updates from old runs.
 use {
     crate::{
         Data, Handle, Native,
@@ -30,6 +30,7 @@ pub(super) fn native() -> Box<dyn Native> {
 struct Tailscale {
     writers: Mods,
     commands: Option<mpsc::Sender<Command>>,
+    worker: Option<tokio::task::JoinHandle<()>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -38,15 +39,28 @@ enum Command {
     Set(bool),
 }
 
+impl Tailscale {
+    fn start_watcher(&mut self, host: Handle, socket: String) {
+        let (tx, rx) = mpsc::channel(1);
+        self.worker = Some(crate::runtime().spawn(async move {
+            serve(&socket, rx, |value| host.publish_json(value)).await;
+        }));
+        self.commands = Some(tx);
+    }
+}
+
+impl Drop for Tailscale {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            worker.abort();
+        }
+    }
+}
+
 impl Native for Tailscale {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.writers = Mods::from_settings(host.settings(), "writers");
-        let (tx, rx) = mpsc::channel(1);
-        let host = host.clone();
-        crate::runtime().spawn(async move {
-            serve(SOCKET, rx, |value| host.publish_json(value)).await;
-        });
-        self.commands = Some(tx);
+        self.start_watcher(host.clone(), SOCKET.to_owned());
         Ok(())
     }
 
@@ -244,6 +258,7 @@ mod tests {
         let mut provider = Tailscale {
             writers: ["tailscale"].into_iter().collect(),
             commands: Some(tx),
+            worker: None,
         };
         let host = Handle::new("tailscale", Path::new("."), Data::Nil, Arc::new(|_| {}));
         provider.receive(&host, "other", "enable".into());
@@ -309,6 +324,40 @@ mod tests {
         let data =
             json!({"BackendState":state,"TailscaleIPs":["fd7a::1","100.64.0.2"],"User":"private"});
         write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{data}").unwrap();
+    }
+
+    #[test]
+    fn unloading_cancels_a_pending_status_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("socket");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (tx, events) = std::sync::mpsc::channel();
+        let host = Handle::new(
+            "tailscale",
+            dir.path(),
+            Data::Nil,
+            Arc::new(move |event| {
+                tx.send(event).unwrap();
+            }),
+        );
+        let mut provider = Tailscale::default();
+        provider.start_watcher(host, path.to_str().unwrap().to_owned());
+        let (mut stream, _) = accept(&listener, "GET /localapi/v0/watch-ipn-bus?mask=2");
+        write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+        let (mut status, _) = accept(&listener, "GET /localapi/v0/status?peers=false");
+        // Withhold the response. Dropping the provider must close both sockets
+        // before the normal request timeout, without publishing an error.
+        drop(provider);
+        for socket in [&mut status, &mut stream] {
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+        }
+        assert!(matches!(
+            events.recv_timeout(TIMEOUT),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
     }
 
     #[test]
