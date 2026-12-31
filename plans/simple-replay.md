@@ -69,9 +69,10 @@ an agent thinks or runs a tool. Tokens a second follow from it.
 - **Recording**: a red pill with the time in the header bar. A click on it offers
   Pause and Stop, and later Forget the last hour. The shell draws it from what
   the host says (`app.recording`), not the plugin, so nothing can record without
-  it showing. Only the shell may ask (`app:record`).
+  it showing. Only the shell may ask (`app:record`) for now.
 
 The prototype is not a plugin yet: a build that can record has the button.
+[The plugin](#the-plugin) says how it becomes one.
 
 Proposed, so that recordings nobody watches do not pile up:
 
@@ -100,8 +101,48 @@ Proposed, so that recordings nobody watches do not pile up:
 
 - **Host** (Moonframe): the recorder, the store and the player's window. A
   plugin sees neither the pointer nor other mods' state.
-- **Shell** (Simple): the mark in the header bar while the host records.
-- **Plugin** (Simple): Start and Stop, the days kept, and the player's controls.
+- **Shell** (Simple): the mark in the header bar while the host records, with
+  Pause and Stop.
+- **Plugin** (Simple): Start, the days kept, and the player's controls.
+
+## The plugin
+
+A pull request of its own, after the prototype's. Agreed on 2026-12-31: only
+the Replay plugin that ships with Simple may record, as a recording can hold
+everything Simple shows. Other people's plugins cannot ask for it.
+
+1. **Permission**: `replay.record`, beside `chats.read`. The user is asked when
+   they turn the plugin on. The host gives it to the shipped plugin alone, told
+   by where the package comes from and never by its name: an installed package
+   called `replay` is refused, and so is one that takes the shipped one's place.
+2. **Start needs a click**: the host starts a recording only for the user's own
+   click, not for a timer, a provider's news or another mod's message. #959 adds
+   such a check for providers' messages; use it if it is merged by then.
+3. **The mark stays in the shell**, with Pause and Stop, so that a plugin that
+   breaks can neither hide a recording nor keep it going.
+4. **Turning it off**, removing it or taking the permission back stops the
+   recording first. A day so far is kept; a clip is dropped, as when Simple quits.
+5. **What moves**: `examples/plugins/replay`, a `region = "header"` mod, off as
+   installed. Its panel has Record a clip, Record the day, and the days kept,
+   each with Make film, Keep and Delete. The shell's record button goes; its
+   pill stays. The mod is `guarded`, and is told the names, dates and sizes of
+   recordings, never what is in them.
+6. **Retention**: the rules proposed in
+   [Starting and stopping](#starting-and-stopping) ship with it, not after it,
+   since a day holds text the user typed.
+7. **Released builds** get the `replay` feature. First measure the app's size,
+   and frame times with the recorder built in and idle, against a build without
+   it. Simple ships on the last published Moonframe, so one that can record has
+   to be out before Simple offers the plugin. In a build that cannot record, the
+   plugin says so and offers nothing.
+
+Tests: refused without the permission, for an installed package of the same
+name, and without a click; stopped when the plugin is turned off or loses the
+permission; the mark shows whenever the host records; old days go and kept ones
+stay. The pull request has light and dark screenshots.
+
+The player's window is not part of it. Until it is built, a day is watched by
+making a film of it.
 
 ## Limits
 
@@ -136,10 +177,11 @@ player draws nothing.
 
 1. **Prototype**: record 10 minutes, replay them with streamed replies, save an
    .mp4. It answers the open questions below before anything else is built.
-2. **Recorder**: the tracks above, times for messages, the store, retention,
-   Start and Stop, and the mark in the header bar.
-3. **Player**: the window, the bar, speeds, quiet hours, moments.
-4. **Video**: length, shape, clock, pointer, blur.
+2. **Recorder**: the tracks above, times for messages, the store, Start and
+   Stop, and the mark in the header bar.
+3. **Plugin**: [as above](#the-plugin), with retention, in released builds.
+4. **Player**: the window, the bar, speeds, quiet hours, moments.
+5. **Video**: length, shape, clock, pointer, blur.
 
 ## Open questions
 
