@@ -123,9 +123,10 @@ impl State {
     }
 
     /// Whether the agent new chats start with may change as the first look
-    /// for agents ends: a prompt sent now would go to the wrong one.
+    /// for agents ends: a prompt sent now would go to the wrong one. However
+    /// it was chosen, it may be gone since the last launch.
     pub(crate) fn deciding(&self) -> bool {
-        self.setup.first_look() && (self.wants_used() || self.preferred_agent.is_some())
+        self.setup.first_look()
     }
 
     /// The agent new chats start with here, one that is installed if any is.

@@ -30,7 +30,11 @@ fn launch(dir: &Path, agent: &str, installed: &[&str], used: Used) -> (Chats, Ha
         .map(|one| json!({ "agent": one }))
         .collect();
     let listed = json!({ "agents": listed });
-    fs::write(&program, format!("#!/bin/sh\necho '{listed}'\n")).unwrap();
+    // It answers once `default` asks, so what is shared before that is seen.
+    let go = dir.join("go");
+    let _ = fs::remove_file(&go);
+    let wait = format!("until [ -e '{}' ]; do sleep 0.01; done", go.display());
+    fs::write(&program, format!("#!/bin/sh\n{wait}\necho '{listed}'\n")).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let settings = json!({ "store": dir.join("chats.json"), "program": program, "agent": agent });
     let (host, seen) = host(&settings.to_string(), dir);
@@ -43,6 +47,8 @@ fn launch(dir: &Path, agent: &str, installed: &[&str], used: Used) -> (Chats, Ha
 
 /// `app.chat.default`, once the look for agents ended.
 fn default((chats, host, seen): &mut (Chats, Handle, Seen)) -> String {
+    let program = chats.program.as_ref().unwrap();
+    fs::write(program.with_file_name("go"), "").unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         chats.tick(host);
@@ -71,19 +77,28 @@ fn a_first_run_starts_with_the_agent_used_last_and_so_do_the_next_launches() {
 
     // It is kept, whatever is used since.
     let mut again = launch(dir.path(), "recent", ALL, NOT_ASKED);
-    assert_eq!(published(&again.2)["deciding"], false);
     assert_eq!(published(&again.2)["default"], "codex");
     assert_eq!(default(&mut again), "codex");
-    lock(&again.0.state).agents.retain(|agent| agent != "codex");
-    assert_eq!(lock(&again.0.state).default_agent(), "claude");
+    assert_eq!(published(&again.2)["deciding"], false);
+    drop(again);
+
+    // It was uninstalled since: nothing is to be sent to it meanwhile.
+    let mut gone = launch(dir.path(), "recent", &["claude", "pi"], NOT_ASKED);
+    assert_eq!(published(&gone.2)["deciding"], true);
+    assert_eq!(default(&mut gone), "claude");
+    assert_eq!(published(&gone.2)["deciding"], false);
 }
 
 #[test]
 fn an_agent_set_by_name_is_not_looked_for() {
     let dir = tempfile::tempdir().unwrap();
     let mut set = launch(dir.path(), "pi", ALL, NOT_ASKED);
-    assert_eq!(published(&set.2)["deciding"], false);
     assert_eq!(default(&mut set), "pi");
+    drop(set);
+    // Nor is one that is not installed any more sent to.
+    let mut gone = launch(dir.path(), "pi", &["codex"], NOT_ASKED);
+    assert_eq!(published(&gone.2)["deciding"], true);
+    assert_eq!(default(&mut gone), "codex");
 }
 
 #[test]
