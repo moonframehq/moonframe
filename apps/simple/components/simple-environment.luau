@@ -190,7 +190,7 @@ local function row(state: State, var: any): any
 		msg = if made then { open = SECURITY } else { edit = var.id },
 		context = if made then nil else { menu = var.id },
 		-- An agent that points at it hears its name, not what it holds.
-		accessibility_label = if made then nil else `Edit {var.name}` .. (if var.refused then ". Not given" else ""),
+		accessibility_label = if made then `{var.name}. Change in Security` else `Edit {var.name}` .. (if var.refused then ". Not given" else ""),
 		ui.row {
 			width = 200,
 			gap = "small",

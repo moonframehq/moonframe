@@ -274,6 +274,7 @@ const KEYS: &str = r#"return mod {
         return ui.column {
             ui.text "hunter2",
             ui.button { "Delete key", msg = "delete", asks = false },
+            ui.row { msg = "open", ui.text "deploy@web1" },
             ui.mount { "garden", id = "g" },
         }
     end,
@@ -300,7 +301,10 @@ fn an_agent_points_at_a_page_it_may_not_use() {
 
     let own = |owner: &str| owner == "keys";
     let tree = ws.agent_tree("keys", &own, &|_, _| None).unwrap();
-    assert!(!tree.lines().contains("hunter2"), "{}", tree.lines());
+    for hidden in ["hunter2", "deploy@web1"] {
+        assert!(!tree.lines().contains(hidden), "{}", tree.lines());
+    }
+    assert!(tree.lines().contains("(unnamed row)"), "{}", tree.lines());
     let found = tree.nodes.iter().find(|node| node.name == "Delete key");
     let delete = &found.unwrap().reference;
     assert!(ws.view_spot("keys", &own, delete).is_ok());

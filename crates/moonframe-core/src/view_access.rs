@@ -154,6 +154,7 @@ impl ViewAct {
 /// What a secret field reads as, empty or not: a reader of the view (an
 /// agent) learns neither what a password is nor how long.
 const SECRET: &str = "(hidden)";
+const UNNAMED: &str = "(unnamed row)";
 
 /// What the host does to carry out a [`ViewAct`].
 #[derive(Clone, Debug, PartialEq)]
@@ -313,7 +314,7 @@ impl Workspace {
                         Node::View(view) => diagram::outline(view),
                         _ => None,
                     };
-                    let name = self.name(&reading, at);
+                    let name = self.told_name(&reading, at, guarded);
                     text += name.len() + value.as_ref().map_or(0, String::len);
                     let named = at.named_ref();
                     if let Some(target) = &named {
@@ -566,6 +567,22 @@ impl Workspace {
         cut(&name, MAX_NAME)
     }
 
+    /// [`Self::name`], for an agent. In a view that is `guarded`, a row with
+    /// no label of its own is not named by the words in it, which it may not
+    /// read.
+    fn told_name(&self, reading: &Reading<'_>, at: Visited<'_>, guarded: bool) -> String {
+        match at.node {
+            Node::Stack(stack)
+                if guarded
+                    && stack.extras.accessibility_label.is_none()
+                    && stack.extras.tooltip.is_none() =>
+            {
+                UNNAMED.to_owned()
+            },
+            _ => self.name(reading, at),
+        }
+    }
+
     /// The words shown inside `at`, joined.
     fn words(&self, reading: &Reading<'_>, at: Visited<'_>) -> String {
         let mut words: Vec<String> = Vec::new();
@@ -690,6 +707,7 @@ impl Workspace {
         option: &str,
     ) -> Result<Visited<'w>, String> {
         let wanted = option.trim().to_lowercase();
+        let guarded = self.guards_view(at.owner);
         let mut options: Vec<(String, Visited<'w>)> = Vec::new();
         let mut path = Vec::new();
         let mut around = Vec::new();
@@ -703,7 +721,7 @@ impl Workspace {
                     return Flow::Stop;
                 }
                 if !path.is_empty() && is_option(inside.node) {
-                    options.push((self.name(reading, inside), inside));
+                    options.push((self.told_name(reading, inside, guarded), inside));
                     return Flow::Over;
                 }
                 Flow::Into
