@@ -166,9 +166,12 @@ impl Store<'_> {
              AND plugin IN (SELECT value FROM json_each(?2))",
             params![self.scope, plugins],
         )?;
+        // Not one with a run that is not over: it goes on, however long ago.
         self.forget(
-            "scope=?1 AND paused=0 AND state!='deleted'
-             AND (withheld<=?2 OR (state IN ('done','canceled') AND updated<=?2))",
+            &format!(
+                "scope=?1 AND paused=0 AND state!='deleted' AND (withheld<=?2
+                 OR (state IN ('done','canceled') AND NOT {LIVE} AND updated<=?2))"
+            ),
             params![self.scope, self.now - RETAIN],
         )?;
         if a["reopen"] == true {
