@@ -278,7 +278,7 @@ pub(super) fn body(
         .justify_between()
         .child(links(view, flow, colors, near, cx).absolute().inset_0())
         .children(columns);
-    all.child(head).child(
+    all.child(head).children(left_out(flow, quiet)).child(
         div()
             .id("agent-flow-nodes")
             .flex_1()
@@ -291,6 +291,28 @@ pub(super) fn body(
                 }
             }))
             .child(stage),
+    )
+}
+
+/// Says that there is more than is drawn.
+fn left_out(flow: &Flow, quiet: Hsla) -> Option<impl IntoElement + use<>> {
+    let several = |count: usize, what: &str| match count {
+        0 => None,
+        1 => Some(format!("1 more {what}")),
+        count => Some(format!("{count} more {what}s")),
+    };
+    let [streams, followers] = flow.left_out;
+    let parts = [several(streams, "stream"), several(followers, "follower")];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    let text = (!parts.is_empty()).then(|| format!("Not drawn: {}", parts.join(" and ")))?;
+    Some(
+        div()
+            .flex_shrink_0()
+            .px(px(MARGIN))
+            .pt(px(4.0))
+            .text_xs()
+            .text_color(quiet)
+            .child(text),
     )
 }
 

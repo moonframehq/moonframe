@@ -135,6 +135,31 @@ fn a_provider_that_replaces_it_goes_on_with_its_followers() {
 }
 
 #[test]
+fn a_page_that_shows_the_log_goes_on_as_the_provider_is_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut rig = Rig::new(folder.path());
+    rig.say("weather", json!({ "publish": "reading" }));
+    rig.show(json!({ "stream": "weather/reading" }));
+    rig.log(shows(1));
+    drop(rig);
+    // As it asked, though it did not ask again, and at once.
+    let mut rig = Rig::new(folder.path());
+    rig.log(shows(1));
+    rig.say("cups", json!({ "publish": "cup" }));
+    rig.say("weather", json!({ "publish": "reading" }));
+    rig.log(shows(2));
+    // One that left before is not told.
+    rig.say("log", json!({ "show": false }));
+    drop(rig);
+    let mut rig = Rig::new(folder.path());
+    rig.say("weather", json!({ "publish": "reading", "id": 1 }));
+    rig.hear("weather");
+    thread::sleep(Duration::from_millis(600));
+    let told = |said| matches!(said, Said::Sent { to, .. } if to == "log");
+    assert!(!rig.heard.try_iter().any(told));
+}
+
+#[test]
 fn a_store_that_cannot_open_says_so() {
     let folder = tempfile::tempdir().unwrap();
     std::fs::create_dir(folder.path().join("events.sqlite")).unwrap();

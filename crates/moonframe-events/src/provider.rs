@@ -4,7 +4,7 @@ use {
     crate::{
         engine::{Engine, Live, Out},
         file,
-        log::{self, Look},
+        log::{Log, Look, Page},
         store::Store,
     },
     moonframe_bell::Bell,
@@ -27,9 +27,12 @@ pub fn native() -> Box<dyn Native> {
     Box::new(Events::new(file()))
 }
 
-/// The followers running as a provider stopped, by its file: the app replaces
-/// a provider whose folder changed, and its mods do not follow again.
-static LEFT: Mutex<Vec<(PathBuf, Vec<Live>)>> = Mutex::new(Vec::new());
+/// The followers running and the pages that show the log as a provider stopped,
+/// by its file: the app replaces a provider whose folder changed, and its mods
+/// do not ask again.
+static LEFT: Mutex<Vec<(PathBuf, Left)>> = Mutex::new(Vec::new());
+
+type Left = (Vec<Live>, Vec<Page>);
 
 enum Job {
     /// From whom, of which package, in which window, and what.
@@ -60,13 +63,18 @@ impl Events {
 
     fn serve(&mut self, host: &Handle) -> Result<(), String> {
         let store = Store::open(&self.file, now())?;
-        let engine = Engine::new(store, take(&self.file));
+        let (live, pages) = take(&self.file);
+        let engine = Engine::new(store, live);
         let (jobs, inbox) = mpsc::channel();
         let (host, file) = (host.clone(), self.file.clone());
         let others = Others::new(&file, jobs.clone());
         let thread = thread::Builder::new()
             .name("events".to_owned())
-            .spawn(move || run(&host, engine, &inbox, file, others))
+            .spawn(move || {
+                let log = Some(pages).filter(|pages| !pages.is_empty());
+                let log = log.and_then(|pages| Log::start(&host, file.clone(), pages));
+                run(&host, engine, &inbox, file, others, log);
+            })
             .map_err(|error| format!("cannot keep the events: {error}"))?;
         self.jobs = Some(jobs);
         self.thread = Some(thread);
@@ -204,11 +212,11 @@ fn run(
     inbox: &mpsc::Receiver<Job>,
     file: PathBuf,
     mut others: Others,
+    mut log: Option<Log>,
 ) {
-    let mut log: Option<mpsc::Sender<Look>> = None;
-    let look = |log: &Option<mpsc::Sender<Look>>, look| {
+    let look = |log: &Option<Log>, look| {
         if let Some(log) = log {
-            let _ = log.send(look);
+            log.look(look);
         }
     };
     loop {
@@ -250,7 +258,7 @@ fn run(
             },
             Ok(Job::Show(from, origin, mut message)) => {
                 if message["show"] != false {
-                    log = log.or_else(|| log::start(host, file.clone()));
+                    log = log.or_else(|| Log::start(host, file.clone(), Vec::new()));
                 }
                 look(&log, Look::Show(origin, from, message["show"].take()));
             },
@@ -263,12 +271,13 @@ fn run(
             Ok(Job::Quit) | Err(RecvTimeoutError::Disconnected) => break,
         }
     }
+    let pages = log.map(Log::end).unwrap_or_default();
     let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
     left.retain(|(of, _)| *of != file);
-    left.push((file, engine.into_live()));
+    left.push((file, (engine.into_live(), pages)));
 }
 
-fn take(file: &Path) -> Vec<Live> {
+fn take(file: &Path) -> Left {
     let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
     let at = left.iter().position(|(of, _)| of == file);
     at.map(|at| left.swap_remove(at).1).unwrap_or_default()

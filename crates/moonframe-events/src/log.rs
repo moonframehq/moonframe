@@ -35,7 +35,8 @@ pub(crate) enum Look {
     Gone(Origin, Option<String>),
 }
 
-struct Page {
+/// One that shows the log, and what it asked for.
+pub(crate) struct Page {
     origin: Origin,
     to: String,
     query: Query,
@@ -43,20 +44,47 @@ struct Page {
     due: bool,
 }
 
-/// Reads the file `file` for the pages that ask, until the sender goes.
-pub(crate) fn start(host: &Handle, file: PathBuf) -> Option<mpsc::Sender<Look>> {
-    let (looks, inbox) = mpsc::channel();
-    let host = host.clone();
-    thread::Builder::new()
-        .name("events-log".to_owned())
-        .spawn(move || run(&host, &file, &inbox))
-        .map_err(|error| tracing::warn!("cannot show the events: {error}"))
-        .ok()?;
-    Some(looks)
+/// The thread that reads for the pages.
+pub(crate) struct Log {
+    looks: mpsc::Sender<Look>,
+    thread: thread::JoinHandle<Vec<Page>>,
 }
 
-fn run(host: &Handle, file: &std::path::Path, inbox: &mpsc::Receiver<Look>) {
-    let mut pages: Vec<Page> = Vec::new();
+impl Log {
+    /// Reads the file `file` for `pages` and those that ask, until it ends.
+    pub(crate) fn start(host: &Handle, file: PathBuf, mut pages: Vec<Page>) -> Option<Self> {
+        let (looks, inbox) = mpsc::channel();
+        let host = host.clone();
+        pages.iter_mut().for_each(|page| page.due = true);
+        if !pages.is_empty() {
+            // So that it does not wait to be asked.
+            let _ = looks.send(Look::News);
+        }
+        let thread = thread::Builder::new()
+            .name("events-log".to_owned())
+            .spawn(move || run(&host, &file, &inbox, pages))
+            .map_err(|error| tracing::warn!("cannot show the events: {error}"))
+            .ok()?;
+        Some(Self { looks, thread })
+    }
+
+    pub(crate) fn look(&self, look: Look) {
+        let _ = self.looks.send(look);
+    }
+
+    /// The pages it still showed.
+    pub(crate) fn end(self) -> Vec<Page> {
+        drop(self.looks);
+        self.thread.join().unwrap_or_default()
+    }
+}
+
+fn run(
+    host: &Handle,
+    file: &std::path::Path,
+    inbox: &mpsc::Receiver<Look>,
+    mut pages: Vec<Page>,
+) -> Vec<Page> {
     let mut store = None;
     // When to look for news that came.
     let mut news: Option<Instant> = None;
@@ -69,7 +97,7 @@ fn run(host: &Handle, file: &std::path::Path, inbox: &mpsc::Receiver<Look>) {
         let first = match first {
             Ok(look) => Some(look),
             Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => return pages,
         };
         // Of what was typed meanwhile only the last is looked for.
         for look in first.into_iter().chain(inbox.try_iter()) {

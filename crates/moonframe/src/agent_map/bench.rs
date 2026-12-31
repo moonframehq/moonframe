@@ -258,6 +258,23 @@ fn flow(count: usize) -> moonframe_agent_map::Flow {
     moonframe_agent_map::Flow::read(&written.to_string()).expect("events")
 }
 
+/// The most a flow draws, and more: a thousand streams of as many publishers,
+/// with as many followers.
+fn crowded(count: usize) -> moonframe_agent_map::Flow {
+    let many = 1000;
+    let streams: Vec<_> = (0..many)
+        .map(|n| serde_json::json!({ "name": format!("mod-{n}/said"), "by": format!("mod-{n}") }))
+        .collect();
+    let follows: Vec<_> = (0..many)
+        .map(|n| serde_json::json!({ "stream": n % 50, "name": format!("follower-{n}"), "start": 0, "seen": count }))
+        .collect();
+    let events: Vec<_> = (0..count)
+        .map(|n| (n * 7 % 60, n / 60 + 1, 86_400 * n / count))
+        .collect();
+    let written = serde_json::json!({ "from": 0, "at": 86_400, "streams": streams, "follows": follows, "events": events });
+    moonframe_agent_map::Flow::read(&written.to_string()).expect("events")
+}
+
 /// What a frame of the flow costs, still, scrubbed, and played with the lights
 /// of what passes:
 ///
@@ -273,7 +290,12 @@ fn flow_frames() {
     );
     cx.update(gpui_kit::init);
     println!("ms a frame, median / 95th of 100, against 8.33");
-    for count in [600, 10_000] {
+    let flows: [(&str, usize, fn(usize) -> moonframe_agent_map::Flow); 3] = [
+        ("", 600, flow),
+        ("", 10_000, flow),
+        (" crowded", 10_000, crowded),
+    ];
+    for (kind, count, made) in flows {
         let mut view = None;
         cx.open_window(size(px(1100.0), px(850.0)), |_, cx| {
             let made = cx.new(TalkView::new);
@@ -283,7 +305,7 @@ fn flow_frames() {
         .expect("a headless window");
         let view = view.expect("the view");
         let read = Instant::now();
-        let flow = Arc::new(flow(count));
+        let flow = Arc::new(made(count));
         let read = read.elapsed();
         cx.update(|cx| view.update(cx, |view, cx| view.set_flow(flow, cx)));
         cx.run_until_parked();
@@ -308,7 +330,7 @@ fn flow_frames() {
             cx.notify();
         });
         println!(
-            "{count:>6} read      {read:.1?} (off the UI thread)\n       still     {still}\n       scrubbing {scrub}\n       playing   {play}"
+            "{count:>6}{kind} read      {read:.1?} (off the UI thread)\n       still     {still}\n       scrubbing {scrub}\n       playing   {play}"
         );
     }
 }

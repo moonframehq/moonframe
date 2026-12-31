@@ -11,6 +11,12 @@ use {
 /// The end of the year 9999, in seconds since 1970.
 const LATEST: i64 = 253_402_300_799;
 
+/// What is drawn of a text at most, as each takes its part of every frame: the
+/// first streams and follows it has, and the newest events.
+pub const MOST_STREAMS: usize = 60;
+pub const MOST_FOLLOWS: usize = 120;
+const MOST_EVENTS: usize = 10_000;
+
 #[derive(Deserialize)]
 struct Written {
     /// Seconds since 1970, as all its times.
@@ -93,6 +99,8 @@ pub struct Flow {
     pub links: Vec<Link>,
     /// The nodes of each [`Side`], from top to bottom.
     pub columns: [Vec<usize>; 3],
+    /// How many streams, and followers of those drawn, were too many.
+    pub left_out: [usize; 2],
     /// Each event's number in its stream, by its line.
     numbers: Vec<i64>,
 }
@@ -107,17 +115,26 @@ impl Flow {
         let Written {
             from,
             at,
-            streams,
-            follows,
+            mut streams,
+            mut follows,
             mut events,
         } = written;
+        let mut left_out = [streams.len().saturating_sub(MOST_STREAMS), 0];
+        streams.truncate(MOST_STREAMS);
+        follows.retain(|follow| follow.stream < streams.len());
+        left_out[1] = follows.len().saturating_sub(MOST_FOLLOWS);
+        follows.truncate(MOST_FOLLOWS);
         // A mod may give any text: no index past the streams, and no time that
         // the drawing could not count with.
         let at = at.clamp(0, LATEST);
         let from = from.clamp(0, at);
         events.retain(|(stream, _, time)| *stream < streams.len() && (from..=at).contains(time));
         events.sort_by_key(|(stream, number, time)| (*time, *stream, *number));
-        let mut flow = Self::default();
+        events.drain(..events.len().saturating_sub(MOST_EVENTS));
+        let mut flow = Self {
+            left_out,
+            ..Self::default()
+        };
         let mut known = HashMap::new();
         let mut node = |nodes: &mut Vec<Node>, side: Side, name: &str, package: &str| {
             let key = (side, name.to_owned(), package.to_owned());
@@ -316,7 +333,7 @@ impl Link {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use {super::*, serde_json::json};
 
     const SEEN: &str = r#"{"from":0,"at":100,
         "streams":[{"name":"cups/cup","by":"cups"},{"name":"sky/reading","by":"sky","package":"p/sky"}],
@@ -393,6 +410,28 @@ mod tests {
                 assert!(flow.way(line).all(|link| link < flow.links.len()));
             }
         }
+    }
+
+    /// It is drawn on the thread every window is.
+    #[test]
+    fn of_too_much_only_some_is_drawn_and_it_says_so() {
+        let many = 5000;
+        let streams = (0..many).map(|n| json!({ "name": format!("a/{n}"), "by": format!("m{n}") }));
+        let follows = (0..many)
+            .map(|n| json!({ "stream": 0, "name": format!("f{n}"), "start": 0, "seen": many * 9 }));
+        let text = json!({
+            "from": 0, "at": 1_000_000,
+            "streams": streams.collect::<Vec<_>>(),
+            "follows": follows.collect::<Vec<_>>(),
+            "events": (0..many * 9).map(|n| (0, n, n)).collect::<Vec<_>>(),
+        });
+        let flow = Flow::read(&text.to_string()).unwrap();
+        assert_eq!(flow.links.len(), MOST_STREAMS + MOST_FOLLOWS);
+        assert_eq!(flow.left_out, [many - MOST_STREAMS, many - MOST_FOLLOWS]);
+        assert_eq!(flow.talk.lines.len(), MOST_EVENTS);
+        let last = flow.talk.lines.last().unwrap();
+        assert_eq!(last.at, (many as i64 * 9 - 1) * 1000);
+        assert_eq!(seen().left_out, [0, 0]);
     }
 
     #[test]

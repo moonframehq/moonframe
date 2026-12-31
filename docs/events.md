@@ -111,6 +111,9 @@ the right.
   press Escape, for all.
 - **Search** and **Every stream** narrow the flow as they do the list.
 
+It draws up to 60 streams, those with the newest events, and 120 links to followers, and
+says how many more there are.
+
 It counts the events that are still kept, at most the newest 10,000. A follower *got* an
 event once it said it is done with it, or once the event was set aside. A chat that a
 schedule wakes is not drawn, as it follows no stream itself.
