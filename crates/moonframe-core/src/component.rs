@@ -109,6 +109,11 @@ impl Library {
         Some((&source.path, source.text.as_deref().ok()?))
     }
 
+    /// Share the library's allocation with the background compiler's cache.
+    pub(crate) fn source_text(&self, name: &str) -> Option<&Arc<str>> {
+        self.sources.get(name)?.text.as_ref().ok()
+    }
+
     /// Replace just the approved file in an isolated, in-memory review.
     pub(crate) fn replacing(&self, name: &str, text: &str) -> Option<Self> {
         self.loaded_source(name)?;

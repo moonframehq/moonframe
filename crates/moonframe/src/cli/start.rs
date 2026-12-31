@@ -127,3 +127,19 @@ pub(super) fn settle(folders: &Folders, release: Option<bool>) {
         folders.roots()
     );
 }
+
+/// Simple's concurrent startup leaves free pages scattered across glibc
+/// arenas. Return those pages once, on a worker after opening the window.
+/// Leave the allocator's normal thresholds and concurrency alone.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[allow(
+    unsafe_code,
+    reason = "glibc's thread-safe malloc_trim has no safe wrapper"
+)]
+pub(super) fn release_startup_memory() {
+    let started = std::time::Instant::now();
+    // SAFETY: malloc_trim takes a byte count, no pointers. It can run
+    // alongside other allocations and only releases unused pages.
+    unsafe { libc::malloc_trim(0) };
+    tracing::debug!(target: "moonframe::perf", elapsed = ?started.elapsed(), "trimmed startup heap");
+}
