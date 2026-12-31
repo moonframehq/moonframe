@@ -53,13 +53,14 @@ pub(crate) fn watch() -> impl IntoElement {
 }
 
 /// Whether the release being handled ends a long press, so is no click.
-pub(super) fn ends() -> bool {
+pub(in crate::render) fn ends() -> bool {
     HELD.get()
 }
 
-/// Lives as long as an element is drawn with a `hold`, frame after frame: one
-/// removed or disabled meanwhile has none.
-struct Shown;
+/// The `hold` of an element, kept as long as it is drawn with one, frame after
+/// frame. One removed or disabled meanwhile has none, or what took its place
+/// has another.
+struct Shown(Data);
 
 /// `element`, sending `msg` once a press has stayed on it.
 pub(super) fn attach(
@@ -71,10 +72,15 @@ pub(super) fn attach(
     let (bounds, sender) = (bounds.clone(), sender.clone());
     let shown = Rc::new(RefCell::new(WeakEntity::<Shown>::new_invalid()));
     let mark = {
-        let shown = shown.clone();
+        let (shown, now) = (shown.clone(), msg.clone());
         canvas(
             move |_, window, cx| {
-                let state = window.use_keyed_state("hold", cx, |_, _| Shown);
+                let state = window.use_keyed_state("hold", cx, |_, _| Shown(now.clone()));
+                state.update(cx, |state, _| {
+                    if state.0 != now {
+                        state.0 = now;
+                    }
+                });
                 shown.replace(state.downgrade());
             },
             |_, (), _, _| {},
@@ -95,8 +101,8 @@ pub(super) fn attach(
                 cx.background_executor().timer(HOLD).await;
                 let _ = cx.update(|window, cx| {
                     // Gone meanwhile, or dragged off, the press asks for nothing.
-                    if shown.upgrade().is_none() || !bounds.get().contains(&window.mouse_position())
-                    {
+                    let same = shown.upgrade().is_some_and(|shown| shown.read(cx).0 == msg);
+                    if !same || !bounds.get().contains(&window.mouse_position()) {
                         return;
                     }
                     HELD.set(true);

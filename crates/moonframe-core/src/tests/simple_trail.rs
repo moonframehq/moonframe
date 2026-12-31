@@ -7,7 +7,7 @@ use {
         simple_plugins::sized,
         *,
     },
-    crate::{Action, AppLayer, Grants, Roots, SHELL},
+    crate::{Action, AppLayer, Grants, MenuEntry, Roots, SHELL},
     serde_json::{Value, json},
 };
 
@@ -118,6 +118,21 @@ fn simple_with(
     );
     sized(&mut ws, 1180, 760);
     (dir, ws)
+}
+
+/// Whether the menu bar offers Back and Forward, so their keys work.
+fn offered(ws: &Workspace) -> bool {
+    let items = ws.menus().iter().flat_map(|menu| &menu.items);
+    let found: Vec<bool> = items
+        .filter_map(|entry| match entry {
+            MenuEntry::Item(item) if ["Back", "Forward"].contains(&item.label.as_str()) => {
+                Some(item.available)
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found.len(), 2);
+    found.iter().all(|on| *on)
 }
 
 fn fine(ws: &Workspace) {
@@ -323,6 +338,7 @@ fn another_plugin_s_buttons_show_only_as_the_user_allows() {
     chat(&mut ws, "b", 2);
     let drawn = format!("{:?}", ws.slot("rival#trail").unwrap().view().unwrap());
     assert!(drawn.contains("Lisbon"), "{drawn}");
+    assert!(offered(&ws));
     ws.dispatch_press("rival#trail", &go());
     fine(&ws);
     assert_eq!(current(&ws).as_deref(), Some("a"));
@@ -390,6 +406,7 @@ fn with_the_plugin_off_there_is_none() {
     send(&mut ws, json!({ "trail": -1 }));
     assert_eq!(state(&ws, "app"), Some("desk".into()));
     assert!(ws.slot(BUTTONS).is_none());
+    assert!(!offered(&ws));
 }
 
 #[test]

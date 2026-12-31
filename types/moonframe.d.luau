@@ -6019,7 +6019,8 @@ export type WindowFrame = {
 -- gains `window = "<mod>"` (a table's own field; anything else arrives as
 -- `{ msg = msg, window = "<mod>" }`) and its `command` acts on that window.
 -- `hidden = true` leaves it out of the menu bar and keeps its `shortcut`,
--- which then works in a text field too, unlike a mod's `keys`.
+-- which then works in a text field too, unlike a mod's `keys`. `mod` lists it
+-- only while that mod is loaded, `region` only while some mod draws there.
 export type MenuItem = {
 	label: string,
 	msg: Data?,
@@ -6030,6 +6031,7 @@ export type MenuItem = {
 	once: boolean?,
 	hidden: boolean?,
 	mod: string?,
+	region: string?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
