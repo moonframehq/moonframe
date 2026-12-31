@@ -231,7 +231,7 @@ fn news_wait_for_the_offer_and_end_in_every_window(cx: &mut TestAppContext) {
         }
     });
     window.settle();
-    assert!(window.shows("update-news"), "{}", window.view());
+    assert!(window.shows("update-news-ask"), "{}", window.view());
     let app = window.app.clone();
     let news = window.cx.read(|cx| app.read(cx).told_update());
     assert_eq!(news.get("since"), Some(&"0.0.1".into()));
@@ -242,7 +242,7 @@ fn news_wait_for_the_offer_and_end_in_every_window(cx: &mut TestAppContext) {
     found.notes = vec!["Faster".to_owned()];
     app.update(window.cx, |app, cx| app.offer_update(found, cx));
     window.settle();
-    assert!(!window.shows("update-news"));
+    assert!(!window.shows("update-news-ask"));
     window.click("update-button");
     assert!(window.shows("update-card"));
     app.update(window.cx, |app, cx| {
@@ -250,7 +250,7 @@ fn news_wait_for_the_offer_and_end_in_every_window(cx: &mut TestAppContext) {
         app.end_download(cx);
     });
     window.settle();
-    assert!(window.shows("update-news"), "{}", window.view());
+    assert!(window.shows("update-news-ask"), "{}", window.view());
     let open = window.cx.read(|cx| {
         let slot = app.read(cx).workspace.slot("shell/update-button#update");
         format!("{:?}", slot.and_then(|slot| slot.state()))
@@ -267,7 +267,7 @@ fn news_wait_for_the_offer_and_end_in_every_window(cx: &mut TestAppContext) {
         assert_eq!(told.len(), 2);
         assert!(told.iter().all(|step| step.contains(left)), "{told:?}");
     }
-    assert!(!window.shows("update-news"));
+    assert!(!window.shows("update-news-ask"));
 }
 
 /// The card open as an install fails closes with it: the next check's offer
