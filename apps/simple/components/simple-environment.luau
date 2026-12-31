@@ -453,7 +453,7 @@ return component {
 				id = "in-file",
 				tone = "warning",
 				title = "This development build can't use the Keychain",
-				text = "Secrets you add here are kept in a file that any program you run can read. Use a released version of Simple.",
+				text = "Secrets you add here are kept in a file that any program you run can read. Use a released version of Simple, or build one with `just signed-app`.",
 			},
 			trouble and ui.row {
 				gap = "small",

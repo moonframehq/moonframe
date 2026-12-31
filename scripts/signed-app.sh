@@ -14,18 +14,27 @@
 # MACOS_CERTIFICATE_P12_BASE64 and MACOS_CERTIFICATE_PASSWORD set, as after
 # `eval "$(just signing-env)"`, `pass` is not asked. It is not notarized: for
 # this Mac only.
+#
+# target/signed changes only once the new app is signed: a run that fails
+# leaves the last one that worked.
 set +x
 set -euo pipefail
 
 [[ $(uname -s) == Darwin ]] || { echo "macOS required" >&2; exit 1; }
 profile=${1:-simple}
 
+# First, so a YubiKey is asked for now and not at the end of a long build.
+if [[ -z ${MACOS_CERTIFICATE_P12_BASE64:-} || -z ${MACOS_CERTIFICATE_PASSWORD:-} ]]; then
+    exports=$(scripts/signing-env.sh)
+    eval "$exports"
+    unset exports
+fi
 # Out of the environment before the build: it runs other people's code.
-certificate=${MACOS_CERTIFICATE_P12_BASE64:-}
-passphrase=${MACOS_CERTIFICATE_PASSWORD:-}
+certificate=$MACOS_CERTIFICATE_P12_BASE64
+passphrase=$MACOS_CERTIFICATE_PASSWORD
 unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
 
-# Build first: the keychain should not sit unlocked through a compile.
+# Before the keychain: it should not sit unlocked through a compile.
 export MOONFRAME_SIGNED_BUILD=1
 cargo build --release --locked -p moonframe-app
 
@@ -45,38 +54,22 @@ while IFS= read -r line; do
     [[ $line =~ \"(.*)\" ]] && original_keychains+=("${BASH_REMATCH[1]}")
 done < <(security list-keychains -d user)
 listed=false
+# Beside target/signed, to be moved there whole.
+staging=target/signed.new
 cleanup() {
     local status=$?
     trap - EXIT
     [[ $listed == false ]] || security list-keychains -d user -s "${original_keychains[@]}" || status=1
     [[ ! -e $keychain ]] || security delete-keychain "$keychain" || status=1
-    rm -rf -- "$tmp"
+    rm -rf -- "$tmp" "$staging"
     exit "$status"
 }
 trap cleanup EXIT
 
-# As the release does, the app is found through a user folder of its own.
-folder=$(python3 -B scripts/profiles.py find "$profile")
-target/release/moonframe --user "$tmp/user" app link "$folder" --yes >/dev/null
-# The umask is for the secrets, not for the app's files.
-app=$(umask 022 && MOONFRAME_BINARY=target/release/moonframe MOONFRAME_USER=$tmp/user \
-    scripts/bundle-app.sh target/signed "$profile" | tail -1)
-# The program too goes by the app's name, not `moonframe`: it is what macOS
-# shows for the process, and in a Terminal.
-title=$(basename "$app" .app)
-mv "$app/Contents/MacOS/moonframe" "$app/Contents/MacOS/$title"
-plutil -replace CFBundleExecutable -string "$title" "$app/Contents/Info.plist"
-
-if [[ -z $certificate || -z $passphrase ]]; then
-    exports=$(scripts/signing-env.sh)
-    eval "$exports"
-    certificate=$MACOS_CERTIFICATE_P12_BASE64
-    passphrase=$MACOS_CERTIFICATE_PASSWORD
-    unset exports MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
-fi
+# The certificate, before the app is put together: a wrong passphrase shows now.
 printf '%s' "$certificate" | base64 -D > "$tmp/certificate.p12"
 unset certificate
-password=$(openssl rand -hex 32)
+password=$(/usr/bin/openssl rand -hex 32)
 security create-keychain -p "$password" "$keychain"
 # codesign looks identities up in the user search list.
 listed=true
@@ -99,12 +92,30 @@ unset THROWAWAY
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
 unset password
 rm "$tmp/certificate.p12" "$tmp/certificate.pem" "$tmp/throwaway.p12"
-
 # By hash: the same certificate may also be in your login keychain, and its
 # name would then match twice.
 identity=$(security find-identity -v -p codesigning "$keychain" |
     awk '/"Developer ID Application: / && !found { print $2; found = 1 }')
 [[ -n $identity ]] || { echo "no Developer ID Application identity in that certificate" >&2; exit 1; }
-scripts/sign-app.sh "$app" "$identity" >/dev/null
+
+# As the release does, the app is found through a user folder of its own.
+folder=$(python3 -B scripts/profiles.py find "$profile")
+target/release/moonframe --user "$tmp/user" app link "$folder" --yes >/dev/null
+# The umask is for the secrets, not for the app's files.
+umask 022
+rm -rf -- "$staging"
+built=$(MOONFRAME_BINARY=target/release/moonframe MOONFRAME_USER=$tmp/user \
+    scripts/bundle-app.sh "$staging" "$profile" | tail -1)
+# The program too goes by the app's name, not `moonframe`: it is what macOS
+# shows for the process, and in a Terminal.
+title=$(basename "$built" .app)
+mv "$built/Contents/MacOS/moonframe" "$built/Contents/MacOS/$title"
+plutil -replace CFBundleExecutable -string "$title" "$built/Contents/Info.plist"
+scripts/sign-app.sh "$built" "$identity" >/dev/null
+
+app=target/signed/$title.app
+mkdir -p target/signed
+rm -rf -- "$app"
+mv "$built" "$app"
 echo "$app"
 echo "start it with: open '$app'" >&2
