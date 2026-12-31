@@ -256,7 +256,7 @@ fn news(newer: &Newer) -> String {
         None => "A new version".to_owned(),
     };
     if let Some(needs) = &newer.needs {
-        return format!("{version} needs Moonframe {needs}.");
+        return format!("{version} needs {needs}.");
     }
     let news = match &newer.news {
         Some(news) => format!("{version}: {news}"),
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(news(&newer), "Version 2.0: Talks faster.");
         newer.edited = true;
         assert!(news(&newer).ends_with("which Go Back brings back."));
-        newer.needs = Some("9.0".to_owned());
+        newer.needs = Some("Moonframe 9.0".to_owned());
         assert_eq!(news(&newer), "Version 2.0 needs Moonframe 9.0.");
     }
 }

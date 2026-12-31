@@ -5,6 +5,7 @@
 
 local agent_chat = use "agent-chat"
 local agent_setup = use "agent-setup"
+local app_doors = use "app-doors"
 local asks_bar = use "asks-bar"
 local chat_lookup = use "chat-lookup"
 local listing_card = use "listing-card"
@@ -23,7 +24,7 @@ local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 local tree_chat: any = use "tree-chat"
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, launches: number?, saved: { any }?, seed: any, suggested: any, pin: any, blank: boolean?, inside: string?, inside_mod: string?, persona: any?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean? }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, launches: number?, saved: { any }?, seed: any, suggested: any, pin: any, blank: boolean?, inside: string?, inside_mod: string?, persona: any?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean?, doors: number?, aside: string? }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -490,7 +491,10 @@ local function has_own(service: any): boolean
 	return ((service.history and service.history.total) or 0) > others
 end
 
--- How many saved UIs are offered before the ideas; all are in Earlier Chats.
+-- What `agent-chat` leaves on each side of its box.
+local EDGE = 16
+
+-- How many saved UIs are offered before the ideas; all are on the Apps page.
 local OFFERED = 3
 
 -- What a new chat offers: the saved UIs used last, then prompts.
@@ -608,6 +612,11 @@ local function above(props: Props, service: any): { any }
 	if props.launcher then
 		return rows
 	end
+	-- Not before the first chat, which has the examples to begin with, nor once
+	-- the new one is about something.
+	if props.doors and not (props.chat or props.seed or props.folder or props.blank or props.inside or props.beside or props.suggested or props.aside) and service and has_own(service) then
+		table.insert(rows, app_doors { id = `doors-{props.seat}`, width = props.doors - 2 * EDGE, to = "shell" })
+	end
 	local pending = {}
 	for _, q in props.questions or {} do
 		if not props.progress or props.progress.data.board.id ~= q.board then table.insert(pending, q) end
@@ -671,20 +680,45 @@ end
 -- the user may pick another in the line under the box. Its own
 -- window it changes without asking, in any mode (`builds` in
 -- providers/chat).
-local function modes_of(app: any): { [string]: string }
-	-- Claude's is known before the agents are listed, or it ever ran.
-	local modes: { [string]: string } = { claude = "default" }
-	local service = app.chat or {}
-	for _, source in { service, table.unpack(service.hosts or {}) } :: { any } do
-		for agent, offered in source.controls or {} do
-			for _, choice in (offered.mode and offered.mode.choices) or {} do
-				if choice.id == "default" then
-					modes[agent] = choice.id
-				end
+-- `careful` is for a chat that reads what strangers wrote: an agent with no mode
+-- that asks starts in one that can't act, not in the one last picked.
+local ASKS = { "default" }
+-- Copilot's ids are addresses, of which only the end says the mode.
+local CAREFUL = { "default", "read-only", "plan", "https://agentclientprotocol.com/protocol/session-modes#plan" }
+
+local function mode_of(choices: { any }, wanted: { string }): string?
+	for _, id in wanted do
+		for _, choice in choices do
+			if choice.id == id then
+				return id
 			end
 		end
 	end
+	return nil
+end
+
+-- What one computer's agents offer goes before `known`.
+local function modes_there(controls: any, wanted: { string }, known: { [string]: string }): { [string]: string }
+	local modes = table.clone(known)
+	for agent, offered in controls or {} do
+		if offered.mode and offered.mode.choices then
+			modes[agent] = mode_of(offered.mode.choices, wanted) :: any
+		end
+	end
 	return modes
+end
+
+-- Those here, and by its id those of each other computer.
+local function modes_of(app: any, careful: boolean): ({ [string]: string }, { [string]: { [string]: string } })
+	local service = app.chat or {}
+	local wanted = if careful then CAREFUL else ASKS
+	-- Claude's is known before the agents are listed, or it ever ran.
+	local here = modes_there(service.controls, wanted, { claude = "default" })
+	local hosts: { [string]: { [string]: string } } = {}
+	for _, host in (service.hosts or {}) :: { any } do
+		hosts[host.id] = modes_there(host.controls, wanted, here)
+	end
+	return here, hosts
 end
 
 -- Whether the chat `id` runs on another computer.
@@ -739,6 +773,7 @@ return component {
 		["saved"] = "`app.chat.saved`: UIs to start from, sent as `{ seed = id }`",
 		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
+		["doors"] = "how wide the chat is, when a new one has room for `app-doors` over its box",
 		["launches"] = "how often Simple was opened before, for `simple-welcome`",
 		["blank"] = "the panel shows an empty tab, which the agent is told it may fill",
 		["sending"] = "sent as a first prompt asks for a new chat, as `agent-chat` takes it",
@@ -747,6 +782,7 @@ return component {
 		["inside_mod"] = "the mod id of the app whose panel shows the chat, for `look`/`act` context",
 		["persona"] = "optional app-declared persona { id, name, icon?, about?, brief?, starters? }",
 		["folder"] = "the worktree a new chat is to work in, { path, sure }: it writes no window (components/tree-chat)",
+		["aside"] = "what the agent of a new chat is told with its first prompt, out of the user's sight. That agent starts in a mode that asks before it acts, or can't",
 		["beside"] = "it shows with the current chat, which keeps the keyboard and what other chats ask",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 		["pin"] = "live surface context chip over the message box, as `agent-chat` takes it",
@@ -775,7 +811,8 @@ return component {
 			voice = voice_chat { id = `voice-{props.seat}`, chat = props.chat, voice = app.voice, window = app.window }
 		end
 		local notes: { string } = {}
-		local blank = props.blank and not windowless and not elsewhere(service, props.chat)
+		local remote = elsewhere(service, props.chat)
+		local blank = props.blank and not windowless and not remote
 		if blank then
 			table.insert(notes, BLANK)
 		elseif props.inside then
@@ -784,9 +821,25 @@ return component {
 		if voice and voice.note then
 			table.insert(notes, voice.note)
 		end
+		if props.aside then
+			table.insert(notes, props.aside)
+		end
 		local initial_notes: { string } = table.clone(notes)
 		if persona and not props.chat then
 			table.insert(initial_notes, role_brief(persona))
+		end
+		local remote_parts: { string } = { REMOTE }
+		if props.aside then
+			table.insert(remote_parts, props.aside)
+		end
+		if persona and not props.chat then
+			table.insert(remote_parts, role_brief(persona))
+		end
+		local remote_brief = table.concat(remote_parts, "\n\n")
+		-- Only for a chat to start: this runs with each word of an answer.
+		local modes: any, host_modes: any = nil, nil
+		if not props.chat then
+			modes, host_modes = modes_of(app, props.aside ~= nil)
 		end
 		local welcome = welcome_of(props, service)
 		local setup = if props.chat then nil else setup_of(service, props.room, welcome ~= nil)
@@ -836,12 +889,14 @@ return component {
 			brief = if props.chat then nil else (if tree then tree.brief else brief(app, window, props.seed)) .. if #initial_notes > 0 and not blank then `\n\n{together(initial_notes)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank and tree == nil,
-			remote_brief = if persona and not props.chat then `{REMOTE}\n\n{role_brief(persona)}` else REMOTE,
+			remote_brief = remote_brief,
 			context = if blank or props.chat then together(notes) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
-			agent = service and service.default,
-			modes = modes_of(app),
+			agent = service and (service.preferred_agent or service.default),
+			remember_agent = not remote,
+			modes = modes,
+			host_modes = host_modes,
 			started = props.started,
 			sending = props.sending,
 			link = props.link,
@@ -851,7 +906,7 @@ return component {
 			setup = setup,
 			empty = welcome,
 			above = above(props, service),
-			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or elsewhere(service, props.chat) },
+			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or remote },
 			voice = voice and voice.mic,
 			no_agents = true,
 			suggestions = suggestions,

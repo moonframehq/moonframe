@@ -3,10 +3,10 @@
 //! that goes with the chat shown.
 use {
     super::{
-        simple_plugins::{simple, sized},
+        simple_plugins::{shown, simple, simple_unsized, sized},
         *,
     },
-    crate::SHELL,
+    crate::{Request, Room, SHELL},
 };
 
 const RAIL: &str = "shell/app-rail#rail";
@@ -277,4 +277,65 @@ fn a_plugin_s_words_reach_an_agent_cut_between_letters() {
         "{words}"
     );
     assert_eq!(words.chars().count(), 160);
+}
+
+/// Has the window grow to what was asked for, as the app does.
+fn grown(ws: &mut Workspace, from: (u32, u32)) -> (u32, u32) {
+    let mut size = from;
+    for (_, request) in ws.take_requests() {
+        if let Request::Grow(Room::AtLeast { width, height }) = request {
+            size = (size.0.max(width as u32), size.1.max(height as u32));
+        }
+    }
+    sized(ws, size.0, size.1);
+    size
+}
+
+/// A chat is as wide beside a navigation as with none, each time it grows out
+/// of the launcher, so what a plugin shows on its right has its room.
+#[test]
+fn a_chat_has_its_room_beside_whatever_shows_on_the_left() {
+    const LAUNCHER: (u32, u32) = (680, 184);
+    for (picked, left) in [(None, 48), (Some("none"), 0), (Some(PLUGIN), 240)] {
+        let (_dir, mut ws) = simple_unsized(&["navigation", "right"], &[], None);
+        // The launcher keeps its size: nothing asks for more as it opens.
+        assert_eq!(grown(&mut ws, LAUNCHER), LAUNCHER, "{picked:?}");
+        chats(&mut ws, picked);
+        for round in 0..3 {
+            assert!(!has_rail(&ws) && mounted(&ws).is_none(), "{picked:?}");
+            assert_eq!(grown(&mut ws, LAUNCHER), LAUNCHER, "{picked:?} {round}");
+            ws.send(SHELL, SHELL, "room".into());
+            let size = grown(&mut ws, LAUNCHER);
+            assert_eq!(size, (680 + left, 480), "{picked:?} {round}");
+            assert_eq!(shown(&ws), ["right"], "{picked:?} {round}");
+            // What shows then asks for no more.
+            assert_eq!(grown(&mut ws, size), size, "{picked:?} {round}");
+            sized(&mut ws, LAUNCHER.0, LAUNCHER.1);
+            ws.take_requests();
+        }
+    }
+}
+
+/// The window eases there, and is drawn on its way.
+#[test]
+fn a_window_on_its_way_out_of_the_launcher_grows_no_further() {
+    let (_dir, mut ws) = simple_unsized(&["right"], &[], None);
+    sized(&mut ws, 680, 184);
+    ws.send(SHELL, SHELL, "room".into());
+    ws.take_requests();
+    for size in [(696, 310), (704, 340), (728, 480)] {
+        sized(&mut ws, size.0, size.1);
+        assert!(has_rail(&ws));
+        assert_eq!(grown(&mut ws, size), size);
+    }
+}
+
+/// A window from before the bar, as wide as a chat was, keeps what it shows.
+#[test]
+fn a_window_from_before_the_bar_grows_by_it_once() {
+    let (_dir, mut ws) = simple(&["right"]);
+    // Nothing was asked: the window was that large already.
+    assert_eq!(grown(&mut ws, (680, 480)), (728, 480));
+    assert_eq!(shown(&ws), ["right"]);
+    assert_eq!(grown(&mut ws, (728, 480)), (728, 480));
 }

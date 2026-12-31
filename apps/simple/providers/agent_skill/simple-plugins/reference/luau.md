@@ -146,6 +146,15 @@ it is on, which the app says. It also works in the `update` a click on what the
 mod drew set off, with `mod = "<name>"` for another mod of the plugin; anywhere
 else it is refused.
 
+## Back and forward
+
+If the plugin has screens (a list, then an item), make the app's back and forward
+buttons go through them. In the `update` a click set off, send
+`{ to = "app:stop", msg = { title = "Groceries", icon = "file-text", data = { note = id } } }`
+as the user goes to a screen. With `subscribe = { "app/return" }`, `update` hears
+`{ topic = "app/return", value = { data } }` as they come back: show that screen, and
+the first one when there is no `data`. Keep an id in `data`, 4 KB at most.
+
 ## Permissions
 
 In `moonframe.toml` at the root of the package:
@@ -154,6 +163,10 @@ In `moonframe.toml` at the root of the package:
 [plugin]
 permissions = ["chats.read", "chats.suggest"]
 ```
+
+A plugin to share that needs something new in Simple also says the oldest
+version it works with, as About Simple shows it: `needs = { simple = "1.12.0" }`.
+An older Simple then says so instead of installing it.
 
 - `chats.read`: what is said in the chats, and their tools' output.
 - `chats.suggest`: put words in the message box, for the user to send:

@@ -8,12 +8,7 @@
 -- (providers/diskmap) answers it alone, and neither the window that places it
 -- nor an agent hears, sees or clicks any of it. It changes no file.
 
-local breadcrumbs = use "breadcrumbs"
 local disk_boxes = use "disk-boxes"
-local empty_state = use "empty-state"
-local icon_button = use "icon-button"
-local segmented = use "segmented"
-
 local look_of: any = disk_boxes { data = true }
 
 type Props = { id: string, path: string }
@@ -131,6 +126,7 @@ local function root_name(state: State, map: any): string
 end
 
 local function notice(icon: string, title: string, message: string, action: string): Element
+	local empty_state = use "empty-state"
 	return ui.column {
 		grow = true,
 		align = "center",
@@ -140,6 +136,9 @@ local function notice(icon: string, title: string, message: string, action: stri
 end
 
 local function top(state: State, map: any): Element
+	local breadcrumbs = use "breadcrumbs"
+	local icon_button = use "icon-button"
+	local segmented = use "segmented"
 	local crumbs: { any } = {}
 	for index, crumb in map.breadcrumbs or {} do
 		table.insert(crumbs, { label = if index == 1 then root_name(state, map) else crumb.name, id = crumb.path })

@@ -130,12 +130,9 @@ jobs:
         run: |
           python=$(command -v python3 || command -v python)
           "$python" -B scripts/release/stamp-version.py "$NUMBER"
-      # Only for speed: a runner whose Defender service is down still builds.
-      - name: Stop Windows Defender scanning the build
+      - name: Configure Windows build environment
         if: runner.os == 'Windows'
-        continue-on-error: true
-        shell: pwsh
-        run: Set-MpPreference -DisableRealtimeMonitoring $true
+        uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       - if: runner.os == 'Linux'
         run: scripts/install-linux-deps.sh
       - if: runner.os == 'Linux' && matrix.app == 'moonmail'

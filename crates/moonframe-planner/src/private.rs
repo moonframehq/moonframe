@@ -46,12 +46,23 @@ impl Private {
         })
     }
 
-    pub(super) fn watch(&mut self, host: &Handle, from: &str) -> bool {
+    pub(super) fn watch(&mut self, origin: Origin, from: &str) -> bool {
         if !self.readers.contains(from) {
             return false;
         }
-        self.watching.insert((host.origin(), from.to_owned()));
+        self.watching.insert((origin, from.to_owned()));
         true
+    }
+
+    pub(super) fn unwatch(&mut self, origin: Origin, from: &str) {
+        let reader = from
+            .strip_suffix("/planner-presence#screen")
+            .unwrap_or(from);
+        self.watching
+            .retain(|(window, name)| *window != origin || (!from.is_empty() && name != reader));
+        if self.idle() {
+            self.refresh = None;
+        }
     }
 
     pub(super) fn may_write(&self, from: &str) -> bool {

@@ -134,10 +134,11 @@ tools/tally/main.luau
 | `plugins` | the plugins, each with the fields below |
 | `folder` | where the plugin is, the only field it needs. The folder's own name is the plugin's: `a-z`, `0-9`, `-` and `_`, and no two alike |
 | `title`, `description`, `access`, `icon`, `miniature` | as in [the reviewed list](#getting-yours-listed) |
+| `moonframe`, `needs`, `permissions` | what the plugin needs of the app, from its `moonframe.toml`. An app too old for it shows it, but does not offer to install it |
 | `apps` in a plugin | the apps for that one, in place of the repository's |
 
 Rather than write it by hand, run this in the repository. It finds the plugins
-and takes `title`, `description` and `access` from the `[plugin]` of each one's
+and takes `title`, `description`, `access`, `moonframe`, `needs` and `permissions` from the `[plugin]` of each one's
 `moonframe.toml`, and its icon from its files or its view. What you wrote for
 the other fields stays:
 
@@ -197,6 +198,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
 | `right` | the right sidebar | a tab of the panel on the right |
 | `header` | | an icon in the header, or a line of its plugins menu |
+| `header-start` | | at the left of the header, where Back and Forward is; needs `trail.show` |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
@@ -259,6 +261,60 @@ return mod {
   `app/turned-on` never comes, and `app:show` is refused. Another app does by
   hearing `app/show`, `{ mod, region, title, text?, turned_on, by }`, in its
   `main.luau`.
+
+## Going back to a screen
+
+Simple's back and forward buttons go through chats, Home, apps and the places of
+Earlier Chats. A plugin that has screens of its own adds them: say so each time
+the user goes to one, with what you need to show it again.
+
+```lua
+return mod {
+	region = "activity",
+	subscribe = { "app/return" },
+	update = function(state, msg)
+		if msg.topic == "app/return" then
+			-- No data: the first screen, before any stop.
+			state.note = msg.value.data and msg.value.data.note
+		elseif msg.open then
+			state.note = msg.open.id
+			return state, { { to = "app:stop", msg = {
+				title = msg.open.title,
+				icon = "file-text", -- optional: else the plugin's own
+				data = { note = msg.open.id },
+			} } }
+		end
+		return state
+	end,
+	-- …
+}
+```
+
+- `data` is yours: anything a message can hold, up to 4 KB. Keep an id in it,
+  not what the screen shows, which may have changed by the time they come back.
+  If what it names is gone, show your first screen.
+- `app/return` brings the same `data` back, only to the mod that sent it, and only
+  the app can send it. Don't answer it with another stop.
+- Send the stop from the `update` the user's click or key set off. One from a
+  timer, a topic or a provider's answer adds no stop: it changes the title and the
+  data of the one they are on. The same `data` twice is one stop.
+- It counts while the mod fills the window: an app of the activity bar, a chat's
+  own window or a saved UI. From a panel or off screen it is ignored.
+- A screen is what the user would call one: a note, an issue, a folder. Not a
+  menu, a filter being typed or how far they scrolled.
+- A title shows on one line: line breaks become spaces, and what is past 120
+  characters is cut. One with nothing to see is refused.
+- Titles show in the buttons' menu, so the plugin that draws it reads them. No
+  other plugin gets the titles or the `data`.
+- To send stops needs no permission. In an app without such buttons, or with them turned
+  off, it does nothing.
+
+[Back and Forward](../examples/plugins/back-forward) draws the buttons, on from
+the start. To replace it, turn it off and install a mod with `region =
+"header-start"`, in a package with the permission `trail.show`: without it the
+mod is not drawn, as the titles say where the user has been. It gets `props.trail`, `{ back, forward }`, each up to ten of
+`{ n, title, icon, of? }`, the nearest first, and sends `app:go` with
+`{ by = -1 }`, `{ by = 1 }` or `{ n = <a stop's> }`.
 
 ## Its settings
 
@@ -383,6 +439,7 @@ said in them, unless you allow it as you install it:
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
 | `chats.poke` | Send a message to the agent of a chat you have, which goes to work on it by itself. The agent is told that you did not write it. | `app:poke-chat` |
+| `trail.show` | Read the titles of the chats, folders and screens you go through, and take you back to them. It could send them to a website. | the region `header-start`, `app:go` |
 | `pages.control` | Read, click and type in the web pages it opens, with the sign-ins made in them, and let agents do so. It could send what they show to a website. | `app:page` |
 
 The question lists each with an icon, a short name and these words, whether you
@@ -667,17 +724,25 @@ of this with the component `shared-page`.
 [plugin]
 version = "1.2.0"
 news = "Timers survive a restart."
-moonframe = "1.12.0"
+needs = { simple = "1.12.0" }
 ```
 
 | Field | Holds |
 |---|---|
 | `version` | its version: one to three numbers. Raise it with each one you publish |
 | `news` | what is new in it, up to 300 characters, shown beside **Update** |
-| `moonframe` | the oldest Moonframe it works with. An older one refuses to install it, or to update to it, and says why |
+| `needs` | the oldest version of an app it works with, by the `name` in the app's `moonframe.toml`: for Simple, the one its About panel says. An older Simple shows the plugin with what it needs, and does not install it, or update to it |
+| `moonframe` | the same for Moonframe itself, for a plugin of any app: the oldest Moonframe it works with. An older one refuses to install it, or to update to it, and says why. A permission the app does not know does the same, without this |
 
 All are optional. Moonframe 1.11.0 and older refuse a `moonframe.toml` with any
-of them.
+of them, and the ones before `needs` refuse one with that. A Moonframe
+built from source, whose version ends in `.0`, counts as the newest of its line,
+and so does an app that states no version of its own. A plugin an app ships does
+not name that app: they are released together.
+
+An app can be released on an older Moonframe than the one in the repository, so
+ask for what you use: a permission the app does not know counts as needing a
+newer one, whatever these say.
 
 ## Testing it
 
@@ -795,7 +860,7 @@ repository's visibility.
    | `title` | up to 40 characters |
    | `description` | what it does, up to 160 characters |
    | `access` | what it reaches outside the app's window, up to 160 characters; leave it out if nothing |
-   | `version`, `news`, `moonframe` | what the plugin's `moonframe.toml` says at that commit (see [Its version](#its-version)); leave out what it does not have |
+   | `version`, `news`, `moonframe`, `needs`, `permissions` | what the plugin's `moonframe.toml` says at that commit (see [Its version](#its-version) and [Asking for them](#asking-for-them)); leave out what it does not have |
    | `icon` or `miniature` | what `moonframe mod icon` prints (see [Its icon](#its-icon)); a plug if left out |
 
 3. Check it: `python3 website/tools/plugins.py --fetch`. To see your entry in

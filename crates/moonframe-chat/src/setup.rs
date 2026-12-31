@@ -34,6 +34,7 @@ use {
     herdr_chat_protocol::Agent,
     install::Install,
     moonframe_providers::Handle,
+    moonkit_agents::{Adapter, Catalog, Recipe},
     serde_json::{Value, json},
     sheprd_client::agent_manage::{auth, install as recipes},
     sign_in::SignIn,
@@ -187,16 +188,34 @@ pub(crate) fn wait(stopped: Vec<mpsc::Receiver<()>>) {
 /// The agents [`Tools::script`] can install here. On a Mac without Node.js the
 /// recipes that need it would only say so; on Linux they bring their own.
 pub(crate) fn installable(tools: Tools, path: &OsStr) -> Vec<&'static str> {
-    let node =
-        !cfg!(target_os = "macos") || moonframe_providers::program::find("npm", path).is_some();
+    installable_on(tools, path, cfg!(target_os = "macos"))
+}
+
+fn installable_on(tools: Tools, path: &OsStr, macos: bool) -> Vec<&'static str> {
+    let node = !macos || moonframe_providers::program::find("npm", path).is_some();
     Agent::ALL
         .iter()
-        .filter(|agent| {
-            (tools.script)(**agent)
-                .is_some_and(|script| node || !script.lines().any(|line| line == "ensure_npm"))
-        })
+        .filter(|&&agent| (node || !needs_npm(agent)) && (tools.script)(agent).is_some())
         .map(|agent| agent.name())
         .collect()
+}
+
+// Native installers may also offer a best-effort npm adapter. Its absence
+// still leaves a working CLI.
+fn needs_npm(agent: Agent) -> bool {
+    let recipe = Catalog::Sheprd
+        .lookup(agent.name())
+        .and_then(|entry| entry.unix_recipe());
+    matches!(
+        recipe,
+        Some(
+            Recipe::Npm { .. }
+                | Recipe::Native {
+                    adapter: Some(Adapter::Required(_)),
+                    ..
+                }
+        )
+    )
 }
 
 /// Whether `action`, in `message`, is for a chat's own agent.

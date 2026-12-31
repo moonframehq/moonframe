@@ -2,7 +2,7 @@
 //! hold, or a plugin's `[plugin]`.
 
 use {
-    super::{MANIFEST, printable},
+    super::{MANIFEST, needs, printable},
     serde::Deserialize,
     std::{fs, io::ErrorKind, path::Path},
 };
@@ -51,10 +51,11 @@ pub(super) struct Plugin {
     /// The oldest Moonframe it works with.
     #[serde(default)]
     pub(super) moonframe: Option<String>,
+    /// The oldest version of the apps it is for, by their names (see
+    /// [`super::needs`]).
+    #[serde(default)]
+    pub(super) needs: needs::Apps,
 }
-
-/// The Moonframe that runs.
-const RUNNING: &str = env!("CARGO_PKG_VERSION");
 
 /// The numbers of a version, `1`, `1.2` or `1.2.3`; none for anything else.
 fn numbers(version: &str) -> Option<[u64; 3]> {
@@ -80,23 +81,62 @@ pub(super) fn newer(a: &str, b: &str) -> bool {
     matches!((numbers(a), numbers(b)), (Some(a), Some(b)) if a > b)
 }
 
-/// Whether this Moonframe is `needs` or newer.
-pub(super) fn runs(needs: &str) -> bool {
-    // A pre-release runs what its release does.
-    let running = RUNNING.split('-').next().unwrap_or(RUNNING);
-    !newer(needs, running)
-}
-
-pub(super) fn too_old(needs: &str) -> String {
-    format!("it needs Moonframe {} or newer", printable(needs))
-}
-
-/// The Moonframe a plugin whose manifest is `text` needs, if this one is
-/// older: read from any manifest, as a later one may hold fields unknown here.
+/// What the plugin whose manifest is `text` needs of the app, if this one is
+/// too old: read from any manifest, as a later one may hold fields unknown here.
 fn needs_later(text: &str) -> Option<String> {
     let file: toml::Table = toml::from_str(text).ok()?;
-    let needs = file.get("plugin")?.get("moonframe")?.as_str()?;
-    (!runs(needs)).then(|| too_old(needs))
+    let plugin = file.get("plugin")?.as_table()?;
+    let moonframe = plugin.get("moonframe").and_then(toml::Value::as_str);
+    needs::unmet(moonframe, &apps_needed(plugin))
+}
+
+/// The `needs` of `plugin`, whatever else it holds.
+fn apps_needed(plugin: &toml::Table) -> needs::Apps {
+    let needs = plugin.get("needs").and_then(toml::Value::as_table);
+    (needs.into_iter().flatten())
+        .filter_map(|(app, version)| Some((app.clone(), version.as_str()?.to_owned())))
+        .collect()
+}
+
+/// What the plugin in `folder` says of itself, to list it: also one this app
+/// is too old for, of which only what is known here is read. None for an app.
+pub(super) fn listed(folder: &Path) -> Result<Option<Plugin>, String> {
+    let text = fs::read_to_string(folder.join(MANIFEST)).unwrap_or_default();
+    match later(&text) {
+        Some(later) => Ok(Some(later)),
+        None => plugin(folder),
+    }
+}
+
+/// The plugin whose manifest is `text`, if this app is too old for it.
+fn later(text: &str) -> Option<Plugin> {
+    let file: toml::Table = toml::from_str(text).ok()?;
+    let says = file.get("plugin")?.as_table()?;
+    let word = |name: &str| Some(says.get(name)?.as_str()?.to_owned());
+    let words = |name: &str| {
+        let all = says.get(name).and_then(toml::Value::as_array);
+        (all.into_iter().flatten())
+            .filter_map(|one| Some(one.as_str()?.to_owned()))
+            .collect()
+    };
+    let plugin = Plugin {
+        title: word("title"),
+        description: word("description"),
+        access: word("access"),
+        miniature: word("miniature"),
+        permissions: words("permissions"),
+        provides: words("provides"),
+        version: word("version"),
+        news: word("news"),
+        moonframe: word("moonframe"),
+        needs: apps_needed(says),
+    };
+    needs::all_unmet(
+        plugin.moonframe.as_deref(),
+        &plugin.needs,
+        &plugin.permissions,
+    )
+    .map(|_| plugin)
 }
 
 impl ManifestFile {
@@ -108,8 +148,8 @@ impl ManifestFile {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
         };
-        if let Some(problem) = needs_later(&text) {
-            return Err(problem);
+        if let Some(needs) = needs_later(&text) {
+            return Err(format!("it needs {needs} or newer"));
         }
         let file = toml::from_str::<Self>(&text)
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -138,10 +178,22 @@ pub(super) fn plugin(folder: &Path) -> Result<Option<Plugin>, String> {
             printable(job)
         ));
     }
-    let versions = plugin
+    let mut apps = plugin.iter().flat_map(|plugin| plugin.needs.keys());
+    if let Some(app) = apps.find(|app| !valid_name(app)) {
+        return Err(format!(
+            "{}: needs: `{}` is not an app's name, such as simple",
+            folder.join(MANIFEST).display(),
+            printable(app)
+        ));
+    }
+    let wrong = plugin
         .iter()
-        .flat_map(|plugin| [&plugin.version, &plugin.moonframe]);
-    if let Some(version) = versions.flatten().find(|version| !is_version(version)) {
+        .flat_map(|plugin| [&plugin.version, &plugin.moonframe])
+        .flatten()
+        .chain(plugin.iter().flat_map(|plugin| plugin.needs.values()))
+        .find(|version| !is_version(version))
+        .cloned();
+    if let Some(version) = &wrong {
         return Err(format!(
             "{}: `{}` is not a version such as 1.2.0",
             folder.join(MANIFEST).display(),

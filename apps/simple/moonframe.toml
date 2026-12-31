@@ -5,10 +5,16 @@
 config = ["show_unread_count"]
 keep   = []
 name   = "simple"
-# The chats' windows and the saved ones show as instances (components/
-# window-frame): their own copies would load and draw unseen at every launch,
-# one for each window ever made.
-on_mount = ["saved-*", "window-*"]
+# Chat windows, saved windows and Git panes show as instances. Their own
+# copies would draw unseen. Developer Tools mounts Activity on selection.
+on_mount = [
+  # keep-sorted start
+  "devtools-activity",
+  "git-workspace",
+  "saved-*",
+  "window-*",
+  # keep-sorted end
+]
 plugins = [
   # keep-sorted start
   "../../examples/plugins/agent-desk",
@@ -16,6 +22,7 @@ plugins = [
   "../../examples/plugins/agent-talk",
   "../../examples/plugins/agents",
   "../../examples/plugins/audio-studio",
+  "../../examples/plugins/back-forward",
   "../../examples/plugins/beside",
   "../../examples/plugins/browser",
   "../../examples/plugins/caffeine",
@@ -70,6 +77,7 @@ plugins_on = [
   # keep-sorted start
   "agent-inbox",
   "agents",
+  "back-forward",
   "calendars",
   "disk-map",
   "feeds",

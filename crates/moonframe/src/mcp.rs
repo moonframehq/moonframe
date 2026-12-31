@@ -23,7 +23,18 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// `Some` when the command line asks for an MCP server: its exit code.
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod program;
+
+impl crate::Moonframe {
+    /// Entry point for the bundled MCP executable. Keep the same arguments
+    /// and servers as the main binary without linking the window startup.
+    #[doc(hidden)]
+    pub fn run_mcp() -> ExitCode {
+        dispatch::<false>().unwrap_or(ExitCode::from(2))
+    }
+}
+
 /// Whether the command line asks for an MCP server, which
 /// [`run_if_asked`] runs.
 pub(crate) fn asked() -> bool {
@@ -31,9 +42,7 @@ pub(crate) fn asked() -> bool {
 }
 
 pub(crate) fn run_if_asked() -> Option<ExitCode> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let rest = args.strip_prefix(&["mcp".to_owned()])?;
-    Some(run(rest))
+    dispatch::<true>()
 }
 
 /// The user's own servers, for one chat of the app that keeps the list.
@@ -62,16 +71,29 @@ fn servers(words: &[&str]) -> ExitCode {
     }
 }
 
-fn run(words: &[String]) -> ExitCode {
+// The chat scheduler starts its own daemon and bridge through the host CLI
+// (or a configured scheduler program), never through offer(). Keep that
+// separate service out of the link for every stdio helper.
+fn dispatch<const WITH_SCHEDULER: bool>() -> Option<ExitCode> {
+    let mut args = std::env::args().skip(1);
+    if args.next()? != "mcp" {
+        return None;
+    }
+    Some(run::<WITH_SCHEDULER>(&args.collect::<Vec<_>>()))
+}
+
+fn run<const WITH_SCHEDULER: bool>(words: &[String]) -> ExitCode {
     let mut words = words.iter();
     match words.next().map(String::as_str) {
         #[cfg(all(unix, feature = "chat"))]
-        Some("scheduler") => match moonframe_scheduler::run(words.cloned().collect()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("scheduler: {error}");
-                ExitCode::FAILURE
-            },
+        Some("scheduler") if WITH_SCHEDULER => {
+            match moonframe_scheduler::run(words.cloned().collect()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("scheduler: {error}");
+                    ExitCode::FAILURE
+                },
+            }
         },
         #[cfg(feature = "accounts")]
         Some("accounts") => accounts(&words.map(String::as_str).collect::<Vec<_>>()),
@@ -180,7 +202,10 @@ fn run(words: &[String]) -> ExitCode {
                 (cfg!(feature = "env"), "ssh"),
                 (cfg!(feature = "msgvault"), "msgvault"),
                 (cfg!(any(feature = "acp", feature = "chat")), "plugin"),
-                (cfg!(all(unix, feature = "chat")), "scheduler"),
+                (
+                    WITH_SCHEDULER && cfg!(all(unix, feature = "chat")),
+                    "scheduler",
+                ),
             ]
             .into_iter()
             .filter_map(|(on, name)| on.then_some(name))
@@ -427,7 +452,7 @@ fn at_socket(
 #[cfg(any(feature = "acp", feature = "chat"))]
 pub(crate) fn offer() {
     moonframe_providers::mcp::offer(|| {
-        let Ok(exe) = std::env::current_exe() else {
+        let Ok(exe) = program::current() else {
             return Vec::new();
         };
         #[allow(unused_mut)]
@@ -490,7 +515,7 @@ pub(crate) fn offer() {
     );
     moonframe_providers::mcp::offer_window_words(crate::agent_access::tools::window_briefs);
     moonframe_providers::mcp::offer_chats(|window| {
-        let Ok(exe) = std::env::current_exe() else {
+        let Ok(exe) = program::current() else {
             return Vec::new();
         };
         #[allow(unused_mut)]
@@ -505,7 +530,7 @@ pub(crate) fn offer() {
     });
     // Only for the chat that writes a window, which it speaks for.
     moonframe_providers::mcp::offer_windowed(|window, _numbered| {
-        let Ok(exe) = std::env::current_exe() else {
+        let Ok(exe) = program::current() else {
             return Vec::new();
         };
         #[allow(unused_mut)]
@@ -525,7 +550,7 @@ pub(crate) fn offer() {
     #[cfg(feature = "fs")]
     moonframe_providers::mcp::offer_scoped(|owner| {
         if owner == "assistant"
-            && let Ok(exe) = std::env::current_exe()
+            && let Ok(exe) = program::current()
             && let Some(session) = moonframe_fs::agent_session()
         {
             return vec![serde_json::json!({

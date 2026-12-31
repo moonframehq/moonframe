@@ -4,8 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
-    # `closed` checks nothing: its run only cancels the one in progress.
-    types: [opened, synchronize, reopened, closed]
+    # `ready_for_review` starts the run a draft skipped; `closed` checks
+    # nothing and only cancels the run in progress.
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   schedule:
     - cron: '21 7 * * *'
   workflow_dispatch:
@@ -63,7 +64,7 @@ jobs:
   # by the comparison above.
   changes:
     name: Changes
-    if: github.event.action != 'closed'
+    if: github.event.action != 'closed' && github.event.pull_request.draft != true
     concurrency:
       group: ci-changes-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || github.run_id }}
       cancel-in-progress: true
@@ -298,14 +299,9 @@ jobs:
         run: scripts/install-linux-deps.sh
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-      # Defender scans every file Cargo writes, which makes a cold Windows
-      # build several times slower. The runner is thrown away afterwards.
-      # Only for speed: a runner whose Defender service is down still builds.
-      - name: Stop Windows Defender scanning the build
+      - name: Configure Windows build environment
         if: runner.os == 'Windows'
-        continue-on-error: true
-        shell: pwsh
-        run: Set-MpPreference -DisableRealtimeMonitoring $true
+        uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       # The `ghostty` terminal builds libghostty-vt with Zig (see mise.toml).
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
@@ -707,12 +703,9 @@ jobs:
         run: scripts/install-linux-deps.sh
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-      # Only for speed: a runner whose Defender service is down still builds.
-      - name: Stop Windows Defender scanning the build
+      - name: Configure Windows build environment
         if: runner.os == 'Windows'
-        continue-on-error: true
-        shell: pwsh
-        run: Set-MpPreference -DisableRealtimeMonitoring $true
+        uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.17.0
@@ -901,7 +894,7 @@ jobs:
   ci-passed:
     name: CI passed
     needs: [changes, zizmor, lint, checks, checks-slow, features, desktop, rune, repository, ui, smoke, products, kotlin, swift, mail, audits, package, wasm-guide]
-    if: "!cancelled() && github.event.action != 'closed' && !(github.event_name == 'push' && needs.changes.result == 'cancelled')"
+    if: "!cancelled() && github.event.action != 'closed' && github.event.pull_request.draft != true && !(github.event_name == 'push' && needs.changes.result == 'cancelled')"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
