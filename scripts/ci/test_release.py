@@ -409,6 +409,12 @@ class Workflow(unittest.TestCase):
         for name in ("check", "package"):
             self.assertNotRegex(self.job(self.APP, name), r"environment:|secrets|: write")
 
+    def test_the_check_installs_every_plugin_the_app_offers(self):
+        script = (ROOT / "scripts/release/released-app.sh").read_text()
+        check = script.split('if [[ $what == check ]]; then')[1].split("\nfi\n")[0]
+        self.assertIn('mod link "$path" --yes', check)
+        self.assertIn('done <<<"$parts"', check)
+
     def test_called_releases_find_the_environments_secrets(self):
         self.assertIn("secrets.MACOS_CERTIFICATE_P12_BASE64", self.PRODUCT)
         self.assertIn("secrets.MACOS_CERTIFICATE_P12_BASE64", self.PUBLISH_APPS)
