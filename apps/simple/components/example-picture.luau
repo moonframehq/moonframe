@@ -16,7 +16,7 @@ type Props = { picture: Picture }
 
 -- How wide a stop is drawn.
 local DOT = 11
--- The corners of the card it tops (components/example-gallery), inside its line.
+-- The corners of the card it tops (components/example-card), inside its line.
 local CARD = 9
 
 local function boxes(picture: Picture): { any }
@@ -44,7 +44,7 @@ return component {
 	category = "Simple",
 	icon = "image",
 	description = "What an example's window looks like, small.",
-	when = "`example-gallery` draws it.",
+	when = "`example-card` draws it.",
 	props = {
 		["picture"] = "an example's `picture`: { width, height, marks }, `marks` a `x,y,width,height,color;` for each box, and { points, color, stroke } `lines`, { x, y, color } `dots`, { x, y, width, text, tone?, center?, large? } `words`, all in its pixels",
 	},

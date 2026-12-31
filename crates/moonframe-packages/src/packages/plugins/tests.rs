@@ -2,7 +2,11 @@ use {
     super::*,
     crate::packages::{
         link, link_shipped,
-        tests::{repo, run_git, write},
+        tests::{
+            repo, run_git,
+            wasm::{WASM_LOCK, WASM_MANIFEST, WIT, wasm_source},
+            write,
+        },
     },
     std::cell::RefCell,
 };
@@ -120,7 +124,10 @@ fn a_plugin_that_reaches_further_installs_only_once_allowed() {
             "providers/web/provider.toml",
             "kind = 'wasm'\ncapabilities = ['http']\n[http]\nhosts = ['api.example.com']\n",
         ),
-        ("providers/web/Cargo.toml", "[package]\nname = 'web'\n"),
+        ("providers/web/Cargo.toml", WASM_MANIFEST),
+        ("providers/web/Cargo.lock", WASM_LOCK),
+        ("providers/web/provider.wit", WIT),
+        ("providers/web/src/lib.rs", &wasm_source()),
     ]);
     let source = repo.to_str().unwrap();
     let asked = RefCell::new(Vec::new());

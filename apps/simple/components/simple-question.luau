@@ -2,29 +2,35 @@
 -- (`asks` in components/simple-commands). It returns the question as `text`,
 -- none for what is no longer there, and draws nothing.
 
+local chat_lookup = use "chat-lookup"
+local look: any = chat_lookup {}
+
 type Props = {
 	command: string?,
 	value: string?,
-	-- The MCP servers there are to add, each `{ id, name, target }`.
-	presets: { any }?,
-	-- Every chat's title, by the `id` an agent is told it by.
-	titles: { [string]: string }?,
+	-- The shell's `app` and `state`.
+	app: any,
+	state: any,
 }
 
 local function question(props: Props): string?
+	local app, state = props.app, props.state
 	local command, value = props.command, props.value or ""
 	if command == "add_mcp_server" then
 		local target = value
-		for _, preset in props.presets or {} do
+		for _, preset in (app.mcp and app.mcp.presets) or {} do
 			if preset.id == value then
 				target = `{preset.name} ({preset.target})`
 			end
 		end
 		return `Add the MCP server {target} for every chat?`
 	end
-	local title = props.titles and props.titles[value]
-	if title and command == "delete_chat" then
-		return `Delete the chat “{title}”?`
+	if command == "delete_chat" then
+		for _, one in look.all_chats(state, app) do
+			if `{one.window}:{one.chat}` == value then
+				return `Delete the chat “{look.title_of(look.record(app, one.chat), one)}”?`
+			end
+		end
 	end
 	return nil
 end
@@ -38,8 +44,8 @@ return component {
 	props = {
 		["command"] = "the command's `name`; without it, as in a preview, it draws an empty row",
 		["value"] = "what the agent ran it with",
-		["presets"] = "the MCP servers there are to add",
-		["titles"] = "every chat's title, by the `id` an agent is told it by",
+		["app"] = "the shell's `app`",
+		["state"] = "the shell's state",
 	},
 	example = {},
 

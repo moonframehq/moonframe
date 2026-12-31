@@ -12,9 +12,11 @@ on_mount = ["saved-*", "window-*"]
 plugins = [
   # keep-sorted start
   "../../examples/plugins/agent-desk",
+  "../../examples/plugins/agent-inbox",
   "../../examples/plugins/agent-talk",
   "../../examples/plugins/agents",
   "../../examples/plugins/audio-studio",
+  "../../examples/plugins/back-forward",
   "../../examples/plugins/beside",
   "../../examples/plugins/browser",
   "../../examples/plugins/caffeine",
@@ -33,6 +35,7 @@ plugins = [
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/folder-browser",
   "../../examples/plugins/forum",
+  "../../examples/plugins/github-pr",
   "../../examples/plugins/launcher",
   "../../examples/plugins/linear",
   "../../examples/plugins/live-instruments",
@@ -47,8 +50,10 @@ plugins = [
   "../../examples/plugins/past-chats",
   "../../examples/plugins/planner",
   "../../examples/plugins/project-editor",
+  "../../examples/plugins/prompt-shortcuts",
   "../../examples/plugins/report-issue",
   "../../examples/plugins/schedules",
+  "../../examples/plugins/simple-dev",
   "../../examples/plugins/stacked",
   "../../examples/plugins/trip-map",
   "../../examples/plugins/usage",
@@ -56,6 +61,7 @@ plugins = [
   "../../examples/plugins/voice",
   "../../examples/plugins/weather",
   "../../examples/plugins/window-manager",
+  "../../examples/plugins/worktree-workbench",
   "../../examples/plugins/worktrees",
   "../../examples/simple-threads",
   # keep-sorted end
@@ -63,7 +69,9 @@ plugins = [
 # Of those, on until the user turns them off.
 plugins_on = [
   # keep-sorted start
+  "agent-inbox",
   "agents",
+  "back-forward",
   "calendars",
   "disk-map",
   "feeds",

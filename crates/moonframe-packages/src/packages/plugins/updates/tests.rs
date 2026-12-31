@@ -215,9 +215,10 @@ fn a_version_for_a_later_moonframe_waits_for_it() {
     let dir = tempfile::tempdir().unwrap();
     let (own, shelf) = (dir.path().join("own"), dir.path().join("shelf"));
     install(&own, &[], &ship(&shelf, "1", "")[0], &never).unwrap();
-    // Its manifest is refused whole, and says why, whatever else it holds.
+    // Its manifest is refused, and says why, whatever else it holds: it is
+    // only listed.
     let later = ship(&shelf, "2", "moonframe = '999.0'\nhums = true");
-    assert!(later.is_empty());
+    assert_eq!(later[0].needs().as_deref(), Some("Moonframe 999.0"));
     let problem = Contents::read(&shelf.join("notes"), "notes").unwrap_err();
     assert_eq!(problem, "it needs Moonframe 999.0 or newer");
 
@@ -225,7 +226,21 @@ fn a_version_for_a_later_moonframe_waits_for_it() {
     listing.moonframe = Some("999.0".to_owned());
     let listings = [listing];
     let found = versions(&own, &listings).unwrap();
-    assert_eq!(found.newer["bundled/notes"].needs.as_deref(), Some("999.0"));
+    assert_eq!(
+        found.newer["bundled/notes"].needs.as_deref(),
+        Some("Moonframe 999.0")
+    );
+    assert_eq!(
+        update_all(&own, &[], &listings).unwrap(),
+        Updated::default()
+    );
+    assert!(update(&own, &[], &listings[0], &never).is_err());
+
+    // Nor does one that asks for what only a later one knows.
+    let listings = ship(&shelf, "2", "permissions = ['chats.hum']");
+    let found = versions(&own, &listings).unwrap();
+    let needs = found.newer["bundled/notes"].needs.as_deref();
+    assert_eq!(needs, Some("a newer Moonframe"));
     assert_eq!(
         update_all(&own, &[], &listings).unwrap(),
         Updated::default()

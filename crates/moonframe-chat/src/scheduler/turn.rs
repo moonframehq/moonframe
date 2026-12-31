@@ -49,11 +49,11 @@ pub(super) fn identity(s: &State, id: &str, pin: Option<&V>) -> Result<V> {
                 && c.phase == Phase::Live
                 && !s.is_warm(id)
         })
-        .context("Open the original conversation and refresh.")?;
+        .context("Open the chat first, then try again.")?;
     let tr = c.transcript.as_ref().context("Chat unavailable")?;
     ensure!(
         !tr.auto_accept && !moonframe_chat_view::never_asks(tr) && tr.auth.is_none(),
-        "Use a mode that asks for permissions, then refresh."
+        "Set the chat to a mode that asks for permissions, then try again."
     );
     let endpoint: EndpointId = match pin {
         Some(p) => serde_json::from_value(p["endpoint"].clone())?,
@@ -264,6 +264,7 @@ pub(super) fn dispatch(
                 endpoint,
                 key,
                 idle_only: true,
+                by_hand: false,
                 text: text.clone()
             },
             false

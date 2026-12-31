@@ -123,7 +123,7 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
             link: false,
             needed: false,
             folder: None,
-            problem: None,
+            problem: listing.too_new(),
             from: From::Shipped(Box::new(listing), folder),
         });
     }
@@ -134,9 +134,18 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
 /// plugin: a whole app is a package too, and none of [`managed`].
 pub fn package_asks(own: &Path, shipped: &[PathBuf], id: &str) -> Result<Vec<Ask>, String> {
     let list = List::read(own)?;
-    let entry = (list.package.get(id)).ok_or_else(|| format!("no package `{id}` is installed"))?;
-    let (folder, name) = (entry.folder(own, id), package_name(id));
-    let contents = match entry.bundled {
+    let (folder, bundled) = match list.package.get(id) {
+        Some(entry) => (entry.folder(own, id), entry.bundled),
+        None => {
+            let folder = super::super::linked_requires::enabled_with_ids(&list, own)
+                .into_iter()
+                .find_map(|(extra_id, folder)| (extra_id == id).then_some(folder))
+                .ok_or_else(|| format!("no package `{id}` is installed"))?;
+            (folder, false)
+        },
+    };
+    let name = package_name(id);
+    let contents = match bundled {
         true => Contents::read_bundled(&folder, name)?,
         false => Contents::read(&folder, name)?,
     };

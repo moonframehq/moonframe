@@ -38,6 +38,7 @@ local palette_told = use "palette-told"
 local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
 local simple_told = use "simple-told"
+local simple_trail = use "simple-trail"
 local status_line = use "status-line"
 local tree_asks = use "tree-asks"
 local work_chats = use "work-chats"
@@ -50,6 +51,7 @@ local stages: any = plugin_stage { data = true }
 local palette: any = palette_asks { data = true }
 local layouts: any = layout_asks { data = true }
 local navigating: any = navigation_asks { data = true }
+local trails: any = simple_trail { data = true }
 local trees: any = tree_asks { data = true }
 local look: any = chat_lookup {}
 local all_chats, entry, kind_of, records, title_of = look.all_chats, look.entry, look.kind_of, look.records, look.title_of
@@ -86,9 +88,9 @@ type State = {
 	chats: { Chat },
 	history: boolean,
 	-- How often ⌘F was pressed over an app.
-	finds: number?,
+	finds: number?, reports: number?,
 	-- The place Earlier Chats opens on, when not the usual one.
-	place: string?,
+	place: string?, listed: string?, ideas_open: boolean?, -- the one it shows, and App ideas
 	words: string?, -- what it opens on a search for
 	palette: boolean?, picks: { [string]: number }?, -- the command palette shows, and what was chosen in it
 	-- The first favorites, offered over a new chat.
@@ -132,8 +134,9 @@ type State = {
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
+	opening: { id: string, chat: string, window: number, source: { [string]: any } }?,
 	-- The window reopens as it was. Not set by a version that didn't.
-	reopens: boolean,
+	reopens: boolean, launches: number?, -- and how often it did
 	-- Why the chat provider would not mark one more favorite, until the user
 	-- does something else.
 	refused: string?,
@@ -166,7 +169,7 @@ local RAIL = 48 -- how wide components/app-rail is
 -- It opens as a launcher, only as high as the field to write in, and grows
 -- to a chat once there is more to show. Over the field, a row of ideas.
 local LAUNCHER = { width = 680, height = 184 }
-local CHAT = { width = 680, height = 480 }
+local CHAT, WELCOME = { width = 680, height = 480 }, { width = 760, height = 516 }
 
 -- Earlier Chats has its folders beside the list.
 local LIST = { width = 860, height = 560 }
@@ -227,16 +230,7 @@ end
 
 -- What the user is asked before an agent does one of those that ask.
 local function question(state: State, app: any, command: string, value: string?): string?
-	local titles = {}
-	for _, one in all_chats(state, app) do
-		titles[`{one.window}:{one.chat}`] = title_of(record(app, one.chat), one)
-	end
-	return (simple_question {
-		command = command,
-		value = value,
-		presets = app.mcp and app.mcp.presets,
-		titles = titles,
-	} :: any).text
+	return (simple_question { app = app, state = state, command = command, value = value } :: any).text
 end
 
 -- The launcher gives back the room Earlier Chats or Tools grew it by, once
@@ -250,32 +244,27 @@ end
 
 -- Leaves Earlier Chats.
 local function close_history(state: State): { any }?
-	if not state.history then
-		return nil
-	end
+	if not state.history then return nil end
 	state.history = false
 	return give_back(state)
 end
 
 -- Opens Earlier Chats on its chats, at `place` if one is named.
 local function open_history(state: State, place: string?): { any }
-	state.app = nil
-	state.history = true
-	state.place, state.words = place, nil
+	state.app, state.history = nil, true
+	state.place, state.words, state.ideas_open = place, nil, nil
 	return { { to = "app:grow", msg = LIST } }
 end
 
 -- Leaves what shows for an empty new chat, which starts from nothing yet.
 local function fresh(state: State)
+	state.loading, state.opening = nil, nil
 	state.home, state.plain = nil, nil
-	state.app = nil
-	state.current = nil
-	state.copy = nil
-	state.example = nil
-	state.opened = nil
+	state.app, state.current = nil, nil
+	state.copy, state.example = nil, nil
+	state.opened, state.back = nil, nil
 	state.seed, state.folder = nil, nil
-	state.back = nil
-	state.loading, state.tools = nil, false
+	state.tools = false
 end
 
 local function go_home(state: State): { any }
@@ -305,7 +294,7 @@ end
 -- one's list, and asks for all of it: its view may be one already there, which
 -- another chat was in, and that asks only as it starts. `room_check` answers
 -- where there is no room for its window.
-local function open(state: State, chat: any, wake: boolean): { any }
+local function open(state: State, chat: any, wake: boolean, loaded: boolean?): { any }
 	for _, kept in state.chats do
 		if kept.chat == chat.chat then
 			chat = kept
@@ -322,12 +311,13 @@ local function open(state: State, chat: any, wake: boolean): { any }
 	state.history = false
 	-- It shows in the room Earlier Chats made, or makes some.
 	state.roomy = true
-	return {
+	local sends: { any } = {
 		{ to = "provider:chat", msg = { focus = chat.chat } },
-		loading(state, chat.chat, wake),
 		{ to = "app:grow", msg = CHAT },
 		{ to = "room-check#room", msg = "open" },
 	}
+	if not loaded then table.insert(sends, 2, loading(state, chat.chat, wake)) end
+	return sends
 end
 
 -- Shows a `copy` someone sent or an `example`, which reads it.
@@ -425,7 +415,7 @@ local function viewing(state: State, sends: { any })
 	table.insert(sends, { to = "provider:boards", msg = { progress = if not state.active then "hide" else { show = if seen and chat then `window-{chat.window}` else "" } } })
 end
 
-local SHELL = { fresh = fresh, open = open, home = ROOM, chat = CHAT, sidebar = SIDEBAR, panel = PANEL }
+local SHELL = { fresh = fresh, open = open, home = ROOM, chat = CHAT, list = LIST, rail = RAIL, sidebar = SIDEBAR, panel = PANEL, give_back = give_back }
 local loaded_mods: { string }? = nil
 local OVER_CHATS = { "alone", "export-debug", "hide-window", "open-copy", "send-copy", "show-tools", "show-window" }
 local function step(state: State, msg: any): (State?, { any }?)
@@ -472,9 +462,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 		local prompt = state.begin
 		state.begin = nil
 		return state, if prompt then { { to = `agent-chat#talk-{state.last + 1}`, msg = { suggest = prompt } } } else nil
-	elseif msg == "room" then
+	elseif msg == "room" or msg == "welcome" then
 		state.roomy = true
-		return state, { { to = "app:grow", msg = CHAT } }
+		return state, { { to = "app:grow", msg = if msg == "room" then CHAT else WELCOME } }
 	elseif msg == "usual-navigation" then
 		simple_navigation { state = state, toggle = true }
 	elseif msg == "mute-popups" then
@@ -509,6 +499,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, nil
 	elseif msg == "open-copy" then
 		return state, { { to = "open-copy#open", msg = "pick" } }
+	elseif msg == "report-issue" then
+		state.roomy, state.reports = true, (state.reports or 0) + 1
+		return state, { { to = "app:grow", msg = CHAT }, { to = "topic:simple/report-issue", msg = { n = state.reports } } }
 	elseif msg == "export-debug" or msg == "send-copy" then
 		local shown = current(state)
 		if shown then
@@ -527,6 +520,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.keep or msg.drop then
 		if msg.drop == state.app then state.app = nil end
 		return state, { { to = "provider:chat", msg = { keep_app = msg.keep, drop_app = msg.drop } } }
+	elseif msg.listed ~= nil then
+		state.listed, state.place, state.ideas_open = msg.listed, msg.picked, msg.ideas or nil
 	elseif msg.panel_chat ~= nil then
 		return state, { { to = "topic:shell/panel-chat", msg = msg.panel_chat } }
 	elseif msg.app_chat then
@@ -553,6 +548,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.reply == "favorites" then
 		state.favorites = if msg.ok then msg.rows or {} else state.favorites
 		return state, nil
+	elseif type(msg.reply) == "string" and string.match(msg.reply, "^open%-link:") then
+		return state, navigating.loaded(state, msg, open)
 	elseif type(msg.reply) == "string" and string.match(msg.reply, "^open%-past:") then
 		-- One for a chat the user has left since says nothing of this one.
 		if state.loading and msg.reply == `open-past:{state.loading}` then
@@ -693,6 +690,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 			chat.room = (chat.room or 0) + 1
 		end
 		return state, nil
+	elseif type(msg.deleted_chats) == "table" then
+		return state, navigating.deleted(state, msg.deleted_chats)
 	elseif msg.action == "keep_chat" then
 		-- What a plugin asked to keep was deleted while it was off.
 		return state, if msg.gone then { { to = "topic:shell/closed-chat", msg = msg.chat } } else nil
@@ -781,14 +780,15 @@ return mod<<State>> {
 			state.history = false
 			state.home = state.start ~= "new"
 		end
-		if restored then state.note = nil end
-		state.place, state.palette = nil, nil
+		if restored then state.note, state.launches = nil, (state.launches or 0) + 1 end
+		state.place, state.ideas_open, state.palette = nil, nil, nil
+		trails.clear()
 		state.placed = state.placed or {}
 		state.seen = state.seen or {}
 		state.usual = state.usual or {}
 		state.favorites = state.favorites or {}
 		state.begin = nil
-		state.loading = nil
+		state.loading, state.opening = nil, nil
 		state.active = true
 		state.viewing, state.behind = nil, nil
 		state.alone = state.alone == true
@@ -816,7 +816,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/arranged", "simple/open", "simple/go", "simple/stage", "app/suggested", "app/show", "app/start-chat", "app/keep-chat", "app/keepers", "app/poke-chat", "app/broken", "work/ask" },
+	subscribe = { "app/window", "simple/arranged", "simple/open", "simple/go", "simple/stage", "app/suggested", "app/show", "app/start-chat", "app/keep-chat", "app/keepers", "app/poke-chat", "app/broken", "work/ask", "app/stop", "app/go" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.
@@ -835,6 +835,7 @@ return mod<<State>> {
 			if msg.progress_front ~= nil then state.progress_front = msg.progress_front; return state end
 			local mine, sends = popups.hear(state, msg)
 			if mine then return state, sends end
+			if trails.stopped(state, msg) then return state end
 		end
 		if type(msg) == "table" and msg.topic == "app/window" then
 			-- Told of every resize too, which may leave no room for the others.
@@ -844,9 +845,11 @@ return mod<<State>> {
 				state.active, state.viewing = active, nil
 			end
 		else
-			local _, sends = palette.hear(state, msg, { step = step, back = give_back, history = open_history, room = CHAT })
+			local went, sends = trails.hear(state, msg, SHELL)
+			if not went then sends = select(2, palette.hear(state, msg, { step = step, back = give_back, history = open_history, room = CHAT })) end
 			shows.tidy(state)
 			layouts.follow(state)
+			trails.follow(state, msg)
 			out = sends or {}
 			table.insert(out, (navigating.told(state)))
 		end
@@ -936,11 +939,12 @@ return mod<<State>> {
 		local swap = navigation.brought ~= nil and not launcher and icon_button { icon = "compass", size = "small", tooltip = if navigation.brought then "Use my usual navigation" else "Use the navigation this chat brings", active = navigation.brought, msg = "usual-navigation" }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
 		local with_panel = math.max(beside_panel, rail + (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
+		local trail = trails.told(state, app, open or { title = title, icon = shown and shown.icon })
 		-- Over the window and the panel alike.
 		local bar = if open
-			then app_bar { app = open, back = state.from, chats_button = left_side.id ~= "icons", lights = ui.row { align = "center", lights, swap }, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats, update = app.update }
+			then app_bar { app = open, trail = trail, back = state.from, chats_button = left_side.id ~= "icons", lights = ui.row { align = "center", lights, swap }, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats, update = app.update }
 			else simple_bar {
-				app = app, back = state.opened and state.from,
+				app = app, trail = trail, back = state.opened and state.from,
 				left = if framed or not sidebar then ui.row { align = "center", lights, toggle, swap } else swap,
 				favorites = if empty and not state.history then state.favorites else nil,
 				title = if custom then custom.name else title,

@@ -67,6 +67,11 @@ impl InertView {
                     button.disabled = true;
                 },
                 Node::Badge(badge) => passive(&mut badge.look, &mut badge.extras),
+                Node::Progress(progress) => {
+                    progress.look.line = None;
+                    progress.look.style.transition = None;
+                    progress.look.style.delay = None;
+                },
                 Node::Icon(icon) => {
                     passive(&mut icon.look, &mut icon.extras);
                     icon.spin = false;
@@ -106,4 +111,30 @@ fn passive(look: &mut Look, extras: &mut Extras) {
         layout: extras.layout.take(),
         ..Default::default()
     };
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::*, crate::Progress};
+
+    #[test]
+    fn inert_preview_projects_progress_into_inert_workspace() {
+        let node = Node::Progress(Progress {
+            look: Look::default(),
+            value: None,
+            busy: true,
+            tone: None,
+            width: Some(200.0),
+            height: Some(6.0),
+            grow: false,
+        });
+        let mut remaining = 16;
+        let projected = InertView::project(node, Rules::default(), &mut remaining).unwrap();
+        let live = Workspace::blank(Roots::new([]), false, None, Default::default(), false);
+        assert!(!live.is_inert());
+        let preview = projected.into_workspace(&live);
+        assert!(preview.is_inert());
+        assert!(matches!(preview.shell().view(), Some(Node::Progress(_))));
+    }
 }

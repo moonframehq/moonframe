@@ -45,6 +45,7 @@ mod fly;
 mod fly_frame_bench;
 mod focus_keys;
 mod guard_visibility;
+mod hold;
 mod host_views;
 mod hover_reveal;
 #[cfg(feature = "messaging")]
@@ -89,6 +90,8 @@ mod pictures_frame_bench;
 mod plugins;
 mod pointer_cancel;
 mod press_starts_chat;
+mod progress;
+mod progress_frame_bench;
 mod project_editor;
 mod question_in_chat;
 #[cfg(all(target_os = "linux", feature = "alacritty"))]

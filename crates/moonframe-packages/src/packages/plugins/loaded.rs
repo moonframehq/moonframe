@@ -85,7 +85,8 @@ impl Loaded {
             around.push(folder.to_owned());
             around.extend(FOLDERS.map(|name| folder.join(name)));
         }
-        for (id, entry) in &List::read(own)?.package {
+        let list = List::read(own)?;
+        for (id, entry) in &list.package {
             if entry.enabled {
                 let folder = entry.folder(own, id);
                 around.extend(folder.parent().map(Path::to_owned));
@@ -93,6 +94,12 @@ impl Loaded {
                 at.push((Source::Package(id.clone()), folder));
                 found.insert(Source::Package(id.clone()), print);
             }
+        }
+        for (id, folder) in super::super::linked_requires::enabled_with_ids(&list, own) {
+            around.extend(folder.parent().map(Path::to_owned));
+            let print = print(&folder)?;
+            at.push((Source::Package(id.clone()), folder));
+            found.insert(Source::Package(id), print);
         }
         for name in own_code(own)? {
             let print = print(&own.join(&name))?;

@@ -107,6 +107,7 @@ return component {
 				opens = state.start,
 				width = width,
 				words = state.words,
+				ideas = state.ideas_open,
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
 			}
@@ -149,6 +150,7 @@ return component {
 				link = "link",
 				tools = state.tools == n,
 				ideas = state.ideas,
+				launches = state.launches,
 				suggested = if suggested and suggested.seat == n then suggested else nil,
 				saved = service and service.saved,
 				folder = if chat then nil else state.folder,

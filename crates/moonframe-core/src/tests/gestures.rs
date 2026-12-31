@@ -21,6 +21,7 @@ fn gestures() -> Gestures {
         smart_zoom: Some(Data::from("tapped")),
         swipe: Some(Data::from("swiped")),
         force: Some(Data::from("forced")),
+        hold: Some(Data::from("held")),
     }
 }
 
@@ -35,7 +36,7 @@ fn fields(msg: Option<Data>) -> BTreeMap<String, Data> {
 fn a_row_reads_its_gestures() {
     let Node::Stack(row) = view_of(
         r#"return mod { view = function() return ui.row {
-            rotate = "turned", smart_zoom = "tapped", swipe = "swiped", force = "forced", to = "other",
+            rotate = "turned", smart_zoom = "tapped", swipe = "swiped", force = "forced", hold = "held", to = "other",
         } end }"#,
     )
     .unwrap() else {

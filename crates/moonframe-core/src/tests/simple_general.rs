@@ -8,7 +8,7 @@ use {
 
 const ITEM: &str = "shell/quick-chat#menu-bar";
 const KEYS: &str = "shell/quick-chat#keys-ctrl-alt-space";
-const PAGE: &str = "settings-general";
+const PAGE: &str = "settings-chats";
 
 fn asks(ws: &mut Workspace, on: bool) {
     asks_with(ws, on, None);
