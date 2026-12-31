@@ -22,7 +22,11 @@ mod window;
 // keep-sorted end
 
 use args::{Command, parse_args, usage};
-pub(crate) use {early::hand_over_if_running, own_options::OWN_OPTIONS, window::framed};
+pub(crate) use {
+    early::hand_over_if_running,
+    own_options::OWN_OPTIONS,
+    window::{framed, placed},
+};
 
 /// Where Developer Mode's choice is kept, the profile's own.
 fn developer_file(profile: Option<&str>) -> PathBuf {
@@ -418,7 +422,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     let links = args.links;
     // An app that runs once: a second launch hands over and quits (unless
     // it did so already, early: `Moonframe::hand_over_if_running`).
-    if launch.single_instance
+    if (launch.single_instance || folders.single_instance())
         && agent_config.is_none()
         && let Some(user) = &folders.user
         && let Some(code) =
@@ -501,6 +505,14 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             let provider_options = window::provider_options(&launch.providers, &folders);
             let chrome = workspace.chrome();
+            // An installed launcher's window opens with no main one.
+            let started_by = (!panel
+                && component.is_none()
+                && launch.capture.is_none()
+                && !crate::launcher::on()
+                && !crate::variants::running())
+            .then(|| crate::app::links::started_by(&folders))
+            .flatten();
             // Before the providers start: a window asks for its days at once.
             #[cfg(feature = "env")]
             crate::signing_dialog::install(cx);
@@ -528,6 +540,45 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             #[cfg(any(feature = "acp", feature = "chat"))]
             crate::agent_access::listen(launch.windows.clone(), &folders);
+            let opened = move |opened: gpui_kit::Result<()>, cx: &mut gpui_kit::App| {
+                if let Err(error) = opened {
+                    eprintln!("{}: unable to open a window: {error}", paths::name());
+                    cx.quit();
+                }
+                if !background && !panel {
+                    cx.activate(true);
+                }
+                // After the window: nothing waits for it, and it takes a while.
+                if let Err(problem) = crate::dock::set_icon(icon.as_deref()) {
+                    tracing::warn!("{problem}");
+                }
+            };
+            let start = crate::app::Start {
+                workspace,
+                chrome,
+                folders,
+                backends,
+                views,
+            };
+            let start = match started_by {
+                Some((link, installed)) => {
+                    let Some(start) = crate::app::start_away(start, &installed, opened.clone(), cx)
+                    else {
+                        return;
+                    };
+                    // Its mod is gone: the shell hears the link and says so.
+                    crate::app::links::opened(vec![link]);
+                    *start
+                },
+                None => start,
+            };
+            let crate::app::Start {
+                workspace,
+                chrome,
+                folders,
+                backends,
+                views,
+            } = start;
             // A panel hangs under its item: no place to remember.
             let placement =
                 placement.filter(|_| chrome.remember != moonframe_core::Remember::Never && !panel);
@@ -535,7 +586,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             let options = WindowOptions {
                 focus: !background && !panel,
                 show: !panel && !crate::variants::hidden(),
-                ..window::placed(chrome, saved, cx)
+                ..placed(chrome, saved, cx)
             };
             let options = crate::launcher::options(options);
             #[cfg(feature = "profiler")]
@@ -579,19 +630,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                         }
                     })
                 },
-                move |opened, cx| {
-                    if let Err(error) = opened {
-                        eprintln!("{}: unable to open a window: {error}", paths::name());
-                        cx.quit();
-                    }
-                    if !background && !panel {
-                        cx.activate(true);
-                    }
-                    // After the window: nothing waits for it, and it takes a while.
-                    if let Err(problem) = crate::dock::set_icon(icon.as_deref()) {
-                        tracing::warn!("{problem}");
-                    }
-                },
+                move |window, cx| opened(window.map(|_| ()), cx),
                 cx,
             );
         });

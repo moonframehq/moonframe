@@ -2,6 +2,7 @@
 //! shell hands the chat provider what the window keeps, gives it back as an
 //! earlier version returns, and starts new chats on a saved one.
 
+mod installed;
 mod received;
 
 use {

@@ -48,7 +48,14 @@ return component {
 			if not (shown and state.place == "saved") then
 				state.refused = if msg.ok then nil else msg.error
 			end
-			return if shown then { { to = pages.PAGE, msg = msg } } else {}
+			local sends: { any } = if shown then { { to = pages.PAGE, msg = msg } } else {}
+			if msg.ok and msg.saved then
+				-- A window of it has nothing left to show, nor would what it
+				-- was installed as.
+				table.insert(sends, { to = "app:window", msg = { close = msg.saved, id = "shown" } })
+				table.insert(sends, { to = "app:launcher", msg = { remove = msg.saved } })
+			end
+			return sends
 		end
 		local reply = msg.reply
 		if type(reply) ~= "table" or not reply.home then

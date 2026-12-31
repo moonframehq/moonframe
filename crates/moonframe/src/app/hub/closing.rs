@@ -9,6 +9,15 @@ use {super::Hub, moonframe_core::Data};
 const TOLD: &[&str] = &["chat", "diskmap", "files", "folders", "metrics"];
 
 impl Hub {
+    /// The app that ran from the window `from` runs from `to` now.
+    pub(in crate::app) fn moved(&mut self, from: gpui::WindowId, to: gpui::WindowId) {
+        for member in &mut self.windows {
+            if member.window == from {
+                member.window = to;
+            }
+        }
+    }
+
     pub(super) fn window_closed(&mut self, id: gpui::WindowId) {
         if let Some(member) = self.windows.iter().find(|member| member.window == id) {
             if member.local_files {

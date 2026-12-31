@@ -57,7 +57,11 @@ impl MoonframeApp {
 
     /// The main window closed: the windows its views were moved to go too.
     pub(super) fn close_panes(&mut self, cx: &mut Context<Self>) {
-        let names: Vec<_> = self.workspace.window_panes().map(str::to_owned).collect();
+        // But for those that stand alone.
+        let names: Vec<_> = (self.workspace.window_panes())
+            .filter(|name| !self.alone.contains_key(*name))
+            .map(str::to_owned)
+            .collect();
         // After any the last update opened.
         let app = cx.entity();
         #[cfg(feature = "connections")]

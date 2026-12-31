@@ -177,7 +177,7 @@ pub(super) fn provider_options(asked: &ProviderOptions, folders: &Folders) -> Pr
 }
 
 /// The frame, size and place `chrome` asks for, or where the window was.
-pub(super) fn placed(chrome: Chrome, saved: Option<&Saved>, cx: &App) -> WindowOptions {
+pub(crate) fn placed(chrome: Chrome, saved: Option<&Saved>, cx: &App) -> WindowOptions {
     let least = chrome.min_size.unwrap_or(moonframe_core::SMALLEST_WINDOW);
     // The shell's size if it asks, kept within the screen.
     let (width, height) = crate::variants::size_asked()

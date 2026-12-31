@@ -422,7 +422,7 @@ fn text(error: io::Error) -> String {
 
 /// The icon at every size Finder and the Dock ask for, with `sips` and
 /// `iconutil`.
-fn icns(png: &[u8], out: &Path) -> Result<(), String> {
+pub(crate) fn icns(png: &[u8], out: &Path) -> Result<(), String> {
     let work = paths::cache().join("bundle-icon");
     remove(&work)?;
     fs::create_dir_all(&work).map_err(text)?;
@@ -503,7 +503,7 @@ fn usages(title: &str, folders: &[PathBuf]) -> String {
         .collect()
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

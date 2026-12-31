@@ -75,6 +75,7 @@ default = [
   "hotkey",
   "html",
   "http",
+  "launchers",
   "location",
   "machine",
   "map",
@@ -191,6 +192,7 @@ herdr-core     = ["moonframe/herdr-core"]
 hotkey         = ["moonframe/hotkey"]
 html           = ["moonframe/html"]
 http           = ["moonframe/http"]
+launchers      = ["moonframe/launchers"]
 machine        = ["moonframe/machine"]
 map            = ["moonframe/map"]
 map-benchmark  = ["moonframe/map-benchmark"]
