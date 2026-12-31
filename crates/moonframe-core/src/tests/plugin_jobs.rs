@@ -19,6 +19,7 @@ const JOBS: Grants = Grants {
     poke_chats: false,
     jobs: true,
     pages: false,
+    trail: false,
 };
 
 /// Asks for a job when told to, and keeps what it is answered.

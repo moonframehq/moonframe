@@ -256,3 +256,43 @@ fn numbers_too_big_for_the_app_are_refused() {
     let error = workspace.style_error().unwrap().to_string();
     assert!(error.contains("finite"), "{error}");
 }
+
+#[test]
+fn each_demo_has_the_limit_to_itself_as_they_open_together() {
+    let dir = app(&[]);
+    let opens = |name: &str, messages: usize| {
+        let component = format!(
+            r#"return component {{ description = "One.", example = {{}}, build = function() return ui.text "{name}" end }}"#
+        );
+        let demo = format!(
+            r#"return mod {{
+              init = function()
+                local sends = {{}}
+                for i = 1, {messages} do table.insert(sends, {{ to = "demo:{name}", msg = i }}) end
+                return {{ heard = 0 }}, sends
+              end,
+              update = function(state) state.heard += 1; return state end,
+              view = function(state) return ui.text(tostring(state.heard)) end,
+            }}"#
+        );
+        write(dir.path(), &format!("components/{name}.luau"), &component);
+        write(dir.path(), &format!("components/demos/{name}.luau"), &demo);
+    };
+    for name in ["one", "three", "two"] {
+        opens(name, 40);
+    }
+    opens("loop", 65);
+    let workspace = Workspace::open(dir.path(), false);
+    let error = |name: &str| {
+        workspace
+            .demo(name)
+            .unwrap()
+            .1
+            .error()
+            .map(ToString::to_string)
+    };
+    for name in ["one", "three", "two"] {
+        assert_eq!(error(name), None);
+    }
+    assert!(error("loop").unwrap().contains("64 messages"));
+}

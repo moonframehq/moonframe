@@ -102,6 +102,14 @@ const PERMISSIONS: &[Permission] = &[
                them, and let agents do so. It could send what they show to a website.",
         grant: |grants| grants.pages = true,
     },
+    Permission {
+        name: "trail.show",
+        title: "See where you have been",
+        icon: "arrow-left-right",
+        what: "Read the titles of the chats, folders and screens you go through, and take you \
+               back to them. It could send them to a website.",
+        grant: |grants| grants.trail = true,
+    },
 ];
 
 /// What the plugin in `folder` declares, with what each allows; none for an

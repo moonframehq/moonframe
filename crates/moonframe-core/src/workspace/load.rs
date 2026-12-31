@@ -6,6 +6,7 @@ use {
     crate::{
         component::Demo,
         disk,
+        menus::MenuNeed,
         vm::{self, Meter},
     },
     mlua::{Table, Value},
@@ -189,17 +190,22 @@ impl Workspace {
 
     /// Updates each shell menu item's `available` flag from currently loaded mods.
     pub(super) fn sync_menu_mods(&mut self) {
-        let Some(menus) = self.shell.module.as_mut().and_then(Module::menus_mut) else {
+        // Taken out meanwhile: a region is read from the whole workspace.
+        let Some(mut module) = self.shell.module.take() else {
             return;
         };
-        for entry in menus.iter_mut().flat_map(|menu| &mut menu.items) {
-            if let crate::MenuEntry::Item(item) = entry {
-                item.available = item
-                    .requires_mod
-                    .as_deref()
-                    .is_none_or(|name| self.mods.contains_key(name));
-            }
+        let items = module.menus_mut().into_iter().flatten();
+        for entry in items.flat_map(|menu| &mut menu.items) {
+            let crate::MenuEntry::Item(item) = entry else {
+                continue;
+            };
+            item.available = match &item.needs {
+                None => true,
+                Some(MenuNeed::Mod(name)) => self.mods.contains_key(name),
+                Some(MenuNeed::Region(name)) => !self.region(name).is_empty(),
+            };
         }
+        self.shell.module = Some(module);
     }
 
     /// Returns true when this demand consumed a deferred source.

@@ -456,6 +456,7 @@ pub(crate) fn send_to(
 #[derive(Default)]
 pub struct Chats {
     note: Option<share::note::Active>,
+    closing_notes: Vec<std::sync::mpsc::Receiver<()>>,
     copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
     #[cfg(unix)]
@@ -704,6 +705,8 @@ impl Drop for Chats {
     /// A reload or the app quitting: the connections end, so their threads
     /// do. Recordings end here; regular chats keep running for the next attach.
     fn drop(&mut self) {
+        let note_deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        self.stop_note();
         let mut state = lock(&self.state);
         state.detached = true;
         state.stop_active_share();
@@ -743,6 +746,7 @@ impl Drop for Chats {
         if let Some(thread) = history {
             history::finish(thread);
         }
+        self.finish_notes(note_deadline);
     }
 }
 

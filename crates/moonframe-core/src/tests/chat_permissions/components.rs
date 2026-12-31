@@ -11,6 +11,7 @@ const READS: Grants = Grants {
     poke_chats: false,
     jobs: false,
     pages: false,
+    trail: false,
 };
 
 /// Draws `who`, in a component with state of its own when it is `kept`.

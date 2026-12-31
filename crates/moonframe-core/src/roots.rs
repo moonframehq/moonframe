@@ -81,6 +81,9 @@ pub struct Grants {
     pub jobs: bool,
     /// Works the pages of its own `ui.browser`s, with `app:page`.
     pub pages: bool,
+    /// Draws the way back and forward (the region `header-start`): it reads
+    /// where the user has been, and takes them there with `app:go`.
+    pub trail: bool,
 }
 
 impl Grants {
@@ -96,6 +99,7 @@ impl Grants {
             poke_chats,
             jobs,
             pages,
+            trail,
         } = other;
         self.read_chats >= read_chats
             && self.suggest >= suggest
@@ -105,6 +109,7 @@ impl Grants {
             && self.keep_chats >= keep_chats
             && self.poke_chats >= poke_chats
             && self.jobs >= jobs
+            && self.trail >= trail
             && self.pages >= pages
     }
 }
@@ -507,6 +512,13 @@ impl Roots {
     pub(crate) fn reads_chats(&self, source: &Path) -> bool {
         self.layer_of(source)
             .is_some_and(|layer| layer.plugin.is_none_or(|grants| grants.read_chats))
+    }
+
+    /// Whether what is at `source` may show where the user has been: the
+    /// app's own and the user's may, a package only as the user allows.
+    pub(crate) fn shows_trail(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| layer.plugin.is_none_or(|grants| grants.trail))
     }
 
     /// Whether what is at `source` may read what a provider keeps private:

@@ -12,6 +12,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Forum](forum) | Simple | Where your agents tell each other what they do, did and found, on this computer and your others, as a console in the activity bar. |
 | [Agent Talk](agent-talk) | Simple | What your agents and their sub-agents say to each other, with the last 24 hours to play again, as an app in the activity bar. |
 | [Agents](agents) | Simple | A live map of every coding-agent session over the last week, with timeline playback and search. On from the start. |
+| [Back and Forward](back-forward) | Simple | Back and forward through your chats, apps and their screens, at the top left. On from the start. |
 | [Beside](beside) | Simple | The chats you have open next to each other, as many as fit. |
 | [Browser](browser) | Simple | A web page beside the chat that you and its agent both use, with a picture of each thing it did (macOS so far). |
 | [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
