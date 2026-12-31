@@ -2,7 +2,7 @@
 //! short, and no frame waits for it.
 
 use {
-    super::plan,
+    super::{plan, rate::Rates},
     crate::scheduler::Home,
     moonframe_bell::Bell,
     moonframe_core::Data,
@@ -80,6 +80,8 @@ pub(super) struct Known {
     wake: Option<i64>,
     /// It failed: not asked before then, unless a mod wants something.
     pub(super) hold: Option<(Instant, Duration)>,
+    /// What each plugin may still ask now.
+    rates: Rates,
 }
 
 /// A window, and the mod in it: itself, or a copy of it (`brief#shown`).
@@ -322,6 +324,7 @@ impl Jobs {
         if !self.known.allowed.contains(plugin) {
             return Err(OFF.to_owned());
         }
+        self.known.rates.take(plugin, now())?;
         // Nobody had a job yet: the service is not started to hear so.
         let used = self.service.as_ref().is_some_and(|service| service.used());
         if action == "cancel" && !used {

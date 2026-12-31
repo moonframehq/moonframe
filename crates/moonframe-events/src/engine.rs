@@ -20,6 +20,10 @@ const MAX_NAME: usize = 64;
 /// Events a mod may publish at once, and how many more each second.
 pub(crate) const BURST: i64 = 100;
 const PER_SECOND: i64 = 5;
+/// The same for all the mods of a plugin together: each event is written to
+/// the disk before it is answered.
+pub(crate) const THEIR_BURST: i64 = 200;
+const THEIR_PER_SECOND: i64 = 10;
 
 /// A message for a mod.
 #[derive(Debug, PartialEq)]
@@ -62,7 +66,7 @@ pub(crate) struct Live {
     look: Option<i64>,
 }
 
-/// What a mod may still publish now.
+/// What a mod, or a plugin, may still publish now.
 struct Allowance {
     left: i64,
     at: i64,
@@ -71,6 +75,7 @@ struct Allowance {
 pub(crate) struct Engine {
     store: Store,
     live: Vec<Live>,
+    /// By mod, and by package: its name in brackets, as no mod's is.
     rates: BTreeMap<String, Allowance>,
     /// Something was published since [`Self::take_news`].
     news: bool,
@@ -231,7 +236,7 @@ impl Engine {
             package: Some(String::new()),
         };
         from_json(&largest.addressed()).map_err(|error| error.to_string())?;
-        self.allow(owner, now)?;
+        self.allow(owner, package, now)?;
         let by = Publisher {
             owner,
             package: package.unwrap_or_default(),
@@ -328,24 +333,38 @@ impl Engine {
         Ok(json!({ "stream": stream }))
     }
 
-    /// Takes one from what `owner` may publish now.
-    fn allow(&mut self, owner: &str, now: i64) -> Result<(), String> {
-        let rate = (self.rates.entry(owner.to_owned())).or_insert(Allowance {
-            left: BURST,
-            at: now,
+    /// Takes one from what `owner`, and the plugin it is of, may publish now.
+    fn allow(&mut self, owner: &str, package: Option<&str>, now: i64) -> Result<(), String> {
+        let own = (owner.to_owned(), BURST, PER_SECOND, "a mod publishes");
+        let theirs = package.map(|package| {
+            let says = "the mods of a plugin together publish";
+            let whose = format!("({package})");
+            (whose, THEIR_BURST, THEIR_PER_SECOND, says)
         });
-        let since = (now - rate.at).max(0);
-        rate.left = (since.saturating_mul(PER_SECOND))
-            .saturating_add(rate.left)
-            .min(BURST);
-        rate.at = now;
-        if rate.left == 0 {
-            return Err(format!(
-                "too many events at once: a mod publishes {PER_SECOND} a second, and up to \
-                 {BURST} in a burst"
-            ));
+        let all: Vec<_> = std::iter::once(own).chain(theirs).collect();
+        for (whose, burst, per_second, says) in &all {
+            let rate = (self.rates.entry(whose.clone())).or_insert(Allowance {
+                left: *burst,
+                at: now,
+            });
+            let since = (now - rate.at).max(0);
+            rate.left = (since.saturating_mul(*per_second))
+                .saturating_add(rate.left)
+                .min(*burst);
+            rate.at = now;
+            if rate.left == 0 {
+                return Err(format!(
+                    "too many events at once: {says} {per_second} a second, and up to {burst} \
+                     in a burst"
+                ));
+            }
         }
-        rate.left -= 1;
+        // Only what goes on is counted, for either.
+        for (whose, ..) in &all {
+            if let Some(rate) = self.rates.get_mut(whose) {
+                rate.left -= 1;
+            }
+        }
         Ok(())
     }
 

@@ -739,9 +739,13 @@ end,
 | A stream keeps | 1000 events, 4 MB, 30 days; always its newest |
 | A mod publishes | on 32 streams, 5 events a second, 100 at once |
 | A mod follows | 64 streams |
+| All mods of a plugin publish | on 64 streams, 10 events a second, 200 at once |
+| All mods of a plugin keep | 16 MB; past that the oldest events go, but the newest of each stream |
+| All mods of a plugin follow | 256 streams |
 
 A plugin that takes the name of one you removed gets neither its events nor its
-place in the streams it followed.
+place in the streams it followed. What a plugin published stays for 90 days after it
+was removed or turned off, for when it is back.
 
 `app.events` is `{ available, error? }`, nil until a mod has used events and in
 Moonframe 1.11.0 and older. [Cups](../examples/plugins/cups) publishes, and
@@ -822,6 +826,7 @@ end,
   you gave. Work without jobs too: the user may not allow them.
 - A mod sees and changes only its own jobs, 32 at most, with 15 KB of `data` each.
   All the mods of a plugin have 50 at most, and all plugins together 200.
+  A plugin sends 5 messages a second, and up to 200 in a burst; more are refused.
   Set `guarded = true`, so no other mod can have yours ask.
 - A window an agent wrote can't have jobs, nor use your mod to get one.
 

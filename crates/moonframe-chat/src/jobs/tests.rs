@@ -518,3 +518,29 @@ fn a_run_that_failed_says_which_attempt_did() {
         "{asked:?}"
     );
 }
+
+/// The service does one thing at a time, for every plugin.
+#[test]
+fn a_plugin_that_asks_too_much_does_not_reach_the_service() {
+    let mut app = App::open(&["brief", "other"]);
+    for n in 0..super::rate::BURST {
+        let answer = app.plugin(json!({ "schedule": "morning", "every": 60, "data": n }));
+        assert_eq!(answer["ok"], true, "{answer}");
+    }
+    app.asked();
+    // A few more may be allowed as the clock goes on, never this many.
+    let refused = (0..100)
+        .map(|_| app.plugin(daily()))
+        .find(|answer| answer["ok"] == false)
+        .unwrap();
+    assert_eq!(
+        (&refused["jobs"], &refused["id"]),
+        (&json!("schedule"), &json!(7))
+    );
+    assert!(refused["error"].as_str().unwrap().contains("at once"));
+    app.asked();
+    let by = json!({ "plugin": "other", "mod": "other" });
+    app.hears("other", &json!({ "by": by, "msg": daily() }));
+    assert_eq!(app.told().pop().unwrap().2["ok"], true);
+    assert!(app.asked().contains(&"jobs_schedule".to_owned()));
+}
