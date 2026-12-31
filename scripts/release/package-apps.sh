@@ -40,6 +40,11 @@ if [[ $(uname -s) == Darwin ]]; then
     codesign --force --sign - "$binary"
 else
     cp "$1" "$binary"
+    # Older Moonframe archives serve MCP through the host itself.
+    helper=$(dirname "$1")/moonframe-mcp
+    if [[ $(uname -s) == Linux && -f $helper ]]; then
+        export MOONFRAME_MCP_BINARY="$helper"
+    fi
 fi
 
 # With a user folder, as a bundle's app is only the app with one; without,

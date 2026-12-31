@@ -3,12 +3,8 @@
 -- provider keeps both as variables (crates/moonframe-env); no private half
 -- ever reaches this.
 
-local checkbox = use "checkbox"
-local given_to_field = use "given-to-field"
 local given_to_pill = use "given-to-pill"
 local icon_button = use "icon-button"
-local menu = use "menu"
-local notice = use "notice"
 
 type Props = { env: any?, agents: { string }?, hosts: boolean? }
 
@@ -108,6 +104,7 @@ local function more(state: State, var: any): any
 	if not open then
 		return button
 	end
+	local menu = use "menu"
 	return ui.popover {
 		open = true,
 		dismiss = "close-menu",
@@ -147,6 +144,8 @@ end
 
 -- Who gets a key, and for a signing key to create, whose commits it signs.
 local function editor(state: State, props: Props, about: string): any
+	local checkbox = use "checkbox"
+	local given_to_field = use "given-to-field"
 	local draft = state.draft :: Draft
 	local new = draft.id == nil
 	return ui.column {
@@ -215,7 +214,7 @@ local function hosts(state: State, var: any): any
 				hug = true,
 				ui.icon { name = "server", size = "small", tone = "muted" },
 				ui.text { host, size = "small", class = "key-card-mono" },
-				ui.row { class = "key-card-remove", tooltip = `Remove {host}`, msg = if busy then nil else { remove_host = host, id = var.id }, ui.icon { name = "x", size = "small" } },
+				ui.row { class = "key-card-remove", tooltip = "Remove host", msg = if busy then nil else { remove_host = host, id = var.id }, ui.icon { name = "x", size = "small" } },
 			}
 		)
 	end
@@ -497,6 +496,7 @@ return component {
 			table.insert(page, signing_request(env.pending_commit))
 		end
 		if env.in_file then
+			local notice = use "notice"
 			table.insert(
 				page,
 				notice {

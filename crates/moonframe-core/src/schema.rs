@@ -55,6 +55,8 @@ pub enum KeyType {
     /// Not described yet: see the docs for the element.
     Any,
     Bool,
+    /// `false` and never `true`: turns off what another type sets.
+    False,
     /// A number, within `min..=max` when known.
     Number {
         min: Option<f64>,
@@ -189,6 +191,7 @@ impl KeyType {
         match self {
             Self::Any => plain("any"),
             Self::Bool => plain("bool"),
+            Self::False => plain("false"),
             Self::Number { min, max } => {
                 let mut entries = vec![("type", "number".into())];
                 entries.extend(min.map(|min| ("min", min.into())));

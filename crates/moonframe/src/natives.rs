@@ -91,7 +91,11 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
                 let chats = moonframe_chat::Chats::with_link_copy(crate::signing_dialog::copy_link);
                 #[cfg(not(feature = "env"))]
                 let chats = moonframe_chat::Chats::default();
-                Box::new(chats.with_helpers(helpers.clone()))
+                Box::new(
+                    chats
+                        .with_helpers(helpers.clone())
+                        .with_window_capabilities(crate::capabilities::compiled),
+                )
             }),
         );
     }
@@ -719,9 +723,11 @@ mod tests {
         let app = crate::Moonframe::new("simple");
         let mut chat = app.natives["chat"]();
         let dir = tempfile::tempdir().unwrap();
+        let stub = dir.path().join("no-acp");
+        std::fs::write(&stub, "").unwrap();
         let settings = moonframe_providers::from_json(&serde_json::json!({
-            "helpers": true, "starters": ["shell"], "store": dir.path().join("chats.json"),
-            "share_relay": {}
+            "helpers": true, "program": stub, "starters": ["shell"],
+            "store": dir.path().join("chats.json"), "share_relay": {}
         }))
         .unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -736,6 +742,12 @@ mod tests {
             }),
         );
         chat.start(&host).unwrap();
+        assert_eq!(
+            app.windows
+                .helpers
+                .propose("window-1", "window-1".into(), vec![]),
+            Err("Only a local Simple chat can ask for helpers".into())
+        );
         // An invalid relay stops setup after the clipboard check, before any dial.
         let start = moonframe_providers::from_json(&serde_json::json!({
             "note": "start", "name": "Anna"

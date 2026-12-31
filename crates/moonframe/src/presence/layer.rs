@@ -10,6 +10,17 @@ use {
 const POINTER: Pixels = px(26.);
 /// Where the icon's tip is in it.
 const TIP: Pixels = px(3.5);
+/// How far from the tip its words are, and the most room they take.
+const BESIDE: Pixels = px(20.);
+const SAID_WIDE: Pixels = px(280.);
+const SAID_HIGH: Pixels = px(130.);
+/// How far what is said of an element is from it, unless it is taller than
+/// that.
+const CLEAR: Pixels = px(12.);
+const TALL: Pixels = px(120.);
+/// How many rings a glow is, and how wide each.
+const GLOWS: usize = 18;
+const GLOW_STEP: Pixels = px(1.);
 /// How far the outline is from the element.
 const OUT: Pixels = px(3.);
 /// How far a pill is from the view's top or foot, how much of its height it
@@ -21,13 +32,14 @@ const PILL_WIDE: Pixels = px(360.);
 const SPREAD: f32 = 12.;
 
 impl MoonframeApp {
-    /// The agents at work in the main window; none draws nothing.
+    /// The agents at work in `window`, over all of it; none draws nothing.
     pub(crate) fn presence_layer(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.presence.is_empty() {
+        let home = self.home(window);
+        if !self.presence.is_in(home) {
             return None;
         }
         let still = cx.reduce_motion();
@@ -35,7 +47,7 @@ impl MoonframeApp {
         let mut moving = false;
         let mut drawn: Vec<AnyElement> = Vec::new();
         let mut pills = Vec::new();
-        for agent in self.presence.agents.borrow().iter() {
+        for agent in (self.presence.agents.borrow().iter()).filter(|agent| agent.home == home) {
             let hold = held::of(&agent.who);
             let looks = looks::of(&agent.who);
             let color = looks.hsla(cx.theme().is_dark());
@@ -46,12 +58,14 @@ impl MoonframeApp {
             let size = window.viewport_size();
             // One held before its element was drawn here is let go on here too.
             let whole = Bounds::new(Point::default(), size);
-            if let Some(area) = agent.area.or(hold.map(|_| whole)) {
+            // One that only points does nothing there is to pause.
+            let works = hold.is_some() || agent.points.is_none();
+            if let Some(area) = agent.area.or(hold.map(|_| whole)).filter(|_| works) {
                 let at = clear(area, agent.pill_on_top, size, &mut pills);
                 drawn.push(agent.pill(at, area.size.width, &looks, color, hold, cx));
             }
             if hold.is_none() {
-                drawn.extend(agent.pointer(&looks, color, now, cx));
+                drawn.extend(agent.pointer(&looks, color, now, size, cx));
             }
         }
         if moving {
@@ -62,7 +76,7 @@ impl MoonframeApp {
         // then is every element's place known.
         let settle = canvas(
             move |_, window, _| {
-                if presence.settle(still) {
+                if presence.settle(home, still) {
                     window.request_animation_frame();
                 }
             },
@@ -128,6 +142,10 @@ impl Agent {
                 .acted
                 .is_some_and(|acted| now.saturating_duration_since(acted) < RING)
             || self.arriving(now) < 1.
+            || self
+                .points
+                .as_ref()
+                .is_some_and(|points| points.breathes(now))
     }
 
     /// How far its outline has faded in, from 0 to 1.
@@ -138,13 +156,12 @@ impl Agent {
         })
     }
 
-    /// The outline of the element, and the ring of a click on it.
-    fn outline(&self, color: Hsla, now: Instant, still: bool, cx: &App) -> Vec<AnyElement> {
-        let Some((bounds, corners)) = self.outlined else {
-            return Vec::new();
-        };
-        let ring = |out: Pixels, width: Pixels, color: Hsla| {
-            let around = bounds.dilate(out);
+    /// The outline of the element, and the ring of a click on it: painted, as
+    /// a box for each ring would be laid out in every frame.
+    fn outline(&self, color: Hsla, now: Instant, still: bool, cx: &App) -> Option<AnyElement> {
+        let (bounds, corners) = self.outlined?;
+        let clear = Hsla::transparent_black();
+        let ring = |out: Pixels, width: Pixels, color: Hsla, inside: Hsla| {
             // A square corner stays square, a pill stays one.
             let most = bounds.size.width.min(bounds.size.height) / 2.;
             let round = |radius: Pixels| {
@@ -154,18 +171,21 @@ impl Agent {
                     px(4.)
                 }
             };
-            div()
-                .absolute()
-                .left(around.origin.x)
-                .top(around.origin.y)
-                .w(around.size.width)
-                .h(around.size.height)
-                .rounded_tl(round(corners.top_left))
-                .rounded_tr(round(corners.top_right))
-                .rounded_br(round(corners.bottom_right))
-                .rounded_bl(round(corners.bottom_left))
-                .border(width)
-                .border_color(color)
+            let corners = Corners {
+                top_left: round(corners.top_left),
+                top_right: round(corners.top_right),
+                bottom_right: round(corners.bottom_right),
+                bottom_left: round(corners.bottom_left),
+            };
+            let edges = Edges::all(width);
+            quad(
+                bounds.dilate(out),
+                corners,
+                inside,
+                edges,
+                color,
+                BorderStyle::Solid,
+            )
         };
         let shown = if still {
             1.
@@ -173,20 +193,47 @@ impl Agent {
             self.arriving(now)
         };
         let edge = cx.theme().background.opacity(shown);
-        let mut drawn = vec![
+        // Rings that fade outwards, as a shadow would also cover the element.
+        let bright = self.points.as_ref().map(|points| points.glow(now, still));
+        let glow = bright.into_iter().flat_map(|bright| {
+            (0..GLOWS).rev().map(move |n| {
+                let left = 1. - n as f32 / GLOWS as f32;
+                (n, 0.8 * bright * shown * left * left)
+            })
+        });
+        let mut rings: Vec<PaintQuad> = glow
+            .map(|(n, alpha)| {
+                let out = OUT + GLOW_STEP * (n + 1) as f32;
+                ring(out, GLOW_STEP, color.opacity(alpha), clear)
+            })
+            .collect();
+        rings.extend([
             // A thin edge of the window's color, for a like-colored element.
-            ring(OUT + px(1.), px(1.), edge).into_any_element(),
-            ring(OUT, px(2.), color.opacity(shown))
-                .bg(color.opacity(0.1 * shown))
-                .into_any_element(),
-        ];
+            ring(OUT + px(1.), px(1.), edge, clear),
+            ring(
+                OUT,
+                px(2.),
+                color.opacity(shown),
+                color.opacity(0.1 * shown),
+            ),
+        ]);
         let past = self.acted.map(|acted| now.saturating_duration_since(acted));
         if let Some(past) = past.filter(|past| *past < RING && !still) {
             let t = past.as_secs_f32() / RING.as_secs_f32();
-            let ring = ring(OUT + px(SPREAD * t), px(2.), color.opacity(0.7 * (1. - t)));
-            drawn.push(ring.into_any_element());
+            let color = color.opacity(0.7 * (1. - t));
+            rings.push(ring(OUT + px(SPREAD * t), px(2.), color, clear));
         }
-        drawn
+        let paint = move |_: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            for ring in rings {
+                window.paint_quad(ring);
+            }
+        };
+        Some(
+            canvas(|_, _, _| (), paint)
+                .absolute()
+                .size_0()
+                .into_any_element(),
+        )
     }
 
     fn pointer(
@@ -194,9 +241,11 @@ impl Agent {
         looks: &looks::Looks,
         color: Hsla,
         now: Instant,
+        window: Size<Pixels>,
         cx: &App,
     ) -> Option<AnyElement> {
         let at = self.glide?.at(now);
+        let says = self.points.as_ref().and_then(|points| points.says.clone());
         let theme = cx.theme();
         let (front, edge) = looks.icons();
         let drawn = |path: String, color: Hsla| {
@@ -208,6 +257,38 @@ impl Agent {
                 .size(POINTER)
                 .text_color(color)
         };
+        // Its words go where the window has room for them.
+        let leftward = at.x > window.width - SAID_WIDE - BESIDE;
+        // What is said of an element leaves it to be seen.
+        let clear = says.as_ref().and(self.outlined).zip(self.glide);
+        let clear = clear.filter(|((element, _), _)| element.size.height <= TALL);
+        let (below, above) = clear.map_or((BESIDE, BESIDE), |((element, _), glide)| {
+            let top = glide.to.y - TIP;
+            (
+                (element.bottom() + CLEAR - top).max(BESIDE),
+                (top + POINTER - element.top() + CLEAR).max(BESIDE),
+            )
+        });
+        let upward = at.y - TIP + below + SAID_HIGH > window.height;
+        let words = div()
+            .absolute()
+            .map(|words| {
+                if leftward {
+                    words.right(BESIDE).items_end()
+                } else {
+                    words.left(BESIDE).items_start()
+                }
+            })
+            .map(|words| {
+                if upward {
+                    words.bottom(above)
+                } else {
+                    words.top(below)
+                }
+            })
+            .flex()
+            .flex_col()
+            .gap_1();
         let pointer = div()
             .absolute()
             .left(at.x - TIP)
@@ -216,21 +297,37 @@ impl Agent {
             .child(drawn(edge, theme.background))
             .child(drawn(front, color))
             .child(
-                div()
-                    .absolute()
-                    .left(px(20.))
-                    .top(px(20.))
-                    .px_2()
-                    .py(px(1.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(theme.background)
-                    .bg(color)
-                    .text_color(theme.background)
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .whitespace_nowrap()
-                    .child(looks.name.clone()),
+                words
+                    .child(
+                        div()
+                            .px_2()
+                            .py(px(1.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.background)
+                            .bg(color)
+                            .text_color(theme.background)
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .whitespace_nowrap()
+                            .child(looks.name.clone()),
+                    )
+                    .children(says.map(|says| {
+                        // As wide as a short line, and no wider than fits.
+                        let wide = px(6.6 * says.chars().count() as f32 + 28.);
+                        div()
+                            .w(wide.min(SAID_WIDE))
+                            .px_3()
+                            .py_2()
+                            .rounded(theme.radius)
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.popover)
+                            .text_color(theme.popover_foreground)
+                            .text_sm()
+                            .shadow_md()
+                            .child(says)
+                    })),
             );
         Some(pointer.into_any_element())
     }

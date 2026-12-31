@@ -50,6 +50,12 @@ impl MoonframeApp {
                 .any(|handle| handle.window_id() == id)
     }
 
+    /// What agents' calls reach the windows by, for a test to call as one.
+    #[cfg(all(test, unix, feature = "markdown", feature = "connections"))]
+    pub(crate) fn windows_for_tests(&self, cx: &App) -> Windows {
+        self.hub.read(cx).windows()
+    }
+
     /// The miniapps outside the app's layers, for a test to add one.
     #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn entries_for_tests(&self, cx: &App) -> moonframe_core::entries::Entries {
@@ -63,9 +69,30 @@ impl MoonframeApp {
     }
 
     /// The main window, the one this app draws.
-    #[cfg(all(test, unix, feature = "markdown"))]
+    #[cfg(any(feature = "connections", all(test, unix, feature = "markdown")))]
     pub(crate) fn main_window_id(&self) -> WindowId {
         self.main_window
+    }
+
+    /// `window` as [`crate::presence`] tells the app's windows apart.
+    pub(crate) fn home(&self, window: &Window) -> crate::presence::Home {
+        (!self.is_main(window)).then(|| window.window_handle().window_id())
+    }
+
+    /// The window other than the main one that draws the mod `name`, if any
+    /// does: one of its own, or that of the mod it is in, or Settings.
+    pub(crate) fn home_of(&self, name: &str, cx: &App) -> crate::presence::Home {
+        let root = self.workspace.window_showing(name)?;
+        let open = |id: &WindowId| cx.windows().iter().any(|window| window.window_id() == *id);
+        let own = self.mod_windows.get(&root).map(|own| own.window_id());
+        own.filter(open).or_else(|| self.settings_open(cx))
+    }
+
+    /// Whether this app's mods draw in the window `id`.
+    pub(crate) fn draws_in(&self, id: WindowId, cx: &App) -> bool {
+        id == self.main_window
+            || (self.mod_windows.values()).any(|window| window.window_id() == id)
+            || self.settings_open(cx) == Some(id)
     }
 
     /// Whether `window` is the main window, not a mod's, the components
@@ -380,6 +407,7 @@ impl MoonframeApp {
         #[cfg(feature = "terminal")]
         self.terminals
             .begin_window_frame(window.window_handle().window_id());
+        let spots = self.presence.wanted(&self.workspace, id);
         let mut painter = Painter::new(
             &self.workspace,
             &mut self.motion,
@@ -391,6 +419,7 @@ impl MoonframeApp {
         )
         .with_browsers(&mut self.browsers)
         .with_views(&mut self.views)
+        .with_spots(spots)
         .in_window(window.window_handle().window_id());
         let content = painter.window(name, cx);
         let frame = painter.finish();
@@ -408,7 +437,7 @@ impl MoonframeApp {
         let problems = self.problems_layer(cx);
         // On the desktop, clicks beside what a mod draws are the desktop's,
         // but not while a menu waits for one or the host draws over it.
-        if catches || inspected || !problems.is_empty() {
+        if catches || inspected || !problems.is_empty() || self.presence.is_in(id) {
             crate::render::solid::fill(window);
         }
         let content = div()
