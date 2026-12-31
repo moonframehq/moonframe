@@ -111,6 +111,6 @@ return component {
 				add(recent, name, false)
 			end
 		end
-		return { kept = kept, recent = recent, removed = removed, all = all, any = #kept + #recent + #removed > 0 }
+		return { kept = kept, recent = recent, removed = removed, all = all, any = true }
 	end,
 }
