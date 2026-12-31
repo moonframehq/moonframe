@@ -35,6 +35,9 @@ use {
     },
 };
 
+/// What agents call the navigation of Settings, which is no mod's.
+pub(crate) const SETTINGS: &str = "app:settings";
+
 /// How long the pointer takes to an element.
 const GLIDE: Duration = Duration::from_millis(280);
 /// How long a click's ring takes to spread.
@@ -161,6 +164,11 @@ impl Presence {
         let agent = &mut agents[at];
         if agent.of != of || agent.home != home {
             agent.of = of.to_owned();
+            if agent.home != home {
+                // One never drawn in that window says nothing of this one.
+                agent.target = None;
+                agent.pill.set(None);
+            }
             agent.home = home;
             agent.glide = None;
             agent.area = None;
@@ -187,9 +195,9 @@ impl Presence {
     /// none, unless an agent is on its way to one there.
     pub(crate) fn wanted(&self, workspace: &Workspace, home: Home) -> Wanted {
         let agents = self.agents.borrow();
-        let mut wanted = Wanted::new();
+        let mut wanted = Wanted::default();
         for agent in agents.iter().filter(|agent| agent.home == home) {
-            wanted.extend(agent.followed(workspace));
+            agent.follows(workspace, &mut wanted);
             let Some(target) = &agent.target else {
                 continue;
             };
@@ -202,8 +210,8 @@ impl Presence {
                 None => workspace.view_spot(of, &reaches, reference),
             };
             if let Ok((node, root)) = found {
-                wanted.push((std::ptr::from_ref(node), target.spot.clone()));
-                wanted.push((std::ptr::from_ref(root), target.area.clone()));
+                wanted.add(node, target.spot.clone());
+                wanted.add(root, target.area.clone());
             }
         }
         wanted
@@ -280,6 +288,12 @@ impl Presence {
     pub(crate) fn on_stop(&self, who: &str, stop: impl FnOnce() + 'static) {
         if let Some(agent) = self.agents.borrow_mut().iter_mut().find(|a| a.who == who) {
             agent.on_stop = Some(Box::new(stop));
+        }
+    }
+
+    fn with(&self, who: &str, change: impl FnOnce(&mut Agent)) {
+        if let Some(agent) = self.agents.borrow_mut().iter_mut().find(|a| a.who == who) {
+            change(agent);
         }
     }
 
@@ -455,11 +469,7 @@ impl crate::app::MoonframeApp {
         let home = self.home_of(&name, cx);
         let told = (self.presence).go(who, (&name, home), (reference, Some(act)), may);
         let around = self.workspace.asks_first(&name);
-        for agent in self.presence.agents.borrow_mut().iter_mut() {
-            if agent.who == who {
-                agent.around = around;
-            }
-        }
+        self.presence.with(who, |agent| agent.around = around);
         cx.notify();
         Ok((plan, told))
     }
@@ -468,7 +478,12 @@ impl crate::app::MoonframeApp {
     /// shows the pill that lets it go on, if the one that did was closed.
     pub(crate) fn agent_waits(&self, who: &str, of: &str, cx: &mut Context<Self>) {
         let shown = self.workspace.agent_view(of);
-        let home = self.home_of(shown.as_deref().unwrap_or(of), cx);
+        let shown = shown.as_deref().unwrap_or(of);
+        let home = match of {
+            SETTINGS => self.settings_open(cx),
+            _ => self.home_of(shown, cx),
+        };
+        let around = self.workspace.asks_first(shown);
         let this = cx.entity_id();
         let others = crate::app::main_windows(cx);
         for who in held::holding(who) {
@@ -480,7 +495,10 @@ impl crate::app::MoonframeApp {
             let mut agents = self.presence.agents.borrow_mut();
             // It may have been at work in a window closed since.
             agents.retain(|agent| agent.who != who);
-            agents.push(Agent::new(&who, of, home));
+            agents.push(Agent {
+                around,
+                ..Agent::new(&who, of, home)
+            });
             drop(agents);
             self.tidy_agents(FORGETS, cx);
             cx.notify();
@@ -707,5 +725,18 @@ mod tests {
                 .collect::<Vec<_>>(),
             [false, true, false]
         );
+    }
+
+    #[test]
+    fn an_agent_never_seen_in_one_window_is_waited_for_in_the_next() {
+        let presence = Presence::default();
+        let go = |home: Option<u64>| {
+            let view = ("tool", home.map(Into::into));
+            presence.go("roams", view, ("e0", None), BTreeSet::new())
+        };
+        assert!(go(None).is_some());
+        assert!(go(None).is_none(), "nobody watches that window");
+        assert!(go(Some(7)).is_some(), "another may well be watched");
+        assert!(go(Some(7)).is_none());
     }
 }

@@ -3,20 +3,25 @@
 //! to it; what a page holds is its own mod's to offer.
 
 use {
-    super::{Act, DRAWN, WAIT, may_act, point, unasked},
+    super::{
+        Act, WAIT, may_act,
+        point::{self, Shown},
+        unasked,
+    },
     crate::{
         app::{Chosen, MoonframeApp, Which, Windows},
         plugins_window::EXTRA,
         settings_window::{self, Page},
     },
     gpui_kit::App as GpuiApp,
+    moonframe_core::AgentView,
     std::{
         fmt::Write as _,
         time::{Duration, Instant},
     },
 };
 
-pub(super) use crate::presence::settings::PART as NAME;
+pub(super) use crate::presence::SETTINGS as NAME;
 
 /// How long the window may take to open.
 const OPENS: Duration = Duration::from_secs(3);
@@ -28,7 +33,8 @@ const TURN: Duration = Duration::from_millis(40);
 struct Row {
     page: Page,
     label: String,
-    /// The mod with its controls, for a page that has one.
+    /// The mod with its controls, for a page that has one and does not keep
+    /// them from agents. One not loaded yet may still turn out to.
     of: Option<String>,
     shown: bool,
 }
@@ -47,8 +53,9 @@ fn rows(app: &MoonframeApp, cx: &GpuiApp) -> Result<Vec<Row>, String> {
             of: match &page {
                 Page::App(name) => Some(name.to_string()),
                 Page::Plugins => app.has_settings_page(EXTRA).then(|| EXTRA.to_owned()),
-                _ => None,
-            },
+                Page::Add | Page::Connections | Page::PluginSettings(_) => None,
+            }
+            .filter(|of| app.workspace.view_access(of) != Some(AgentView::Closed)),
             shown: shown.as_ref() == Some(&page),
             label: label.to_string(),
             page,
@@ -56,10 +63,10 @@ fn rows(app: &MoonframeApp, cx: &GpuiApp) -> Result<Vec<Row>, String> {
         .collect())
 }
 
-fn row(app: &MoonframeApp, label: &str, cx: &GpuiApp) -> Result<Row, String> {
+fn row(app: &MoonframeApp, reference: &str, cx: &GpuiApp) -> Result<Row, String> {
     let mut rows = rows(app, cx)?.into_iter();
-    rows.find(|row| row.label == label)
-        .ok_or_else(|| format!("Settings has no page `{label}`: `look` at `{NAME}` for them"))
+    rows.find(|row| row.page.reference() == reference)
+        .ok_or_else(|| format!("Settings has no page `{reference}`: `look` at `{NAME}` for them"))
 }
 
 /// What `look` with no mod says of it, if the app has it.
@@ -84,7 +91,7 @@ pub(super) fn look(windows: &Windows) -> Result<String, String> {
         if row.shown {
             text.push_str(" selected");
         }
-        let _ = write!(text, " [{}]", row.label);
+        let _ = write!(text, " [{}]", row.page.reference());
         match (&row.of, &row.page) {
             (Some(of), _) if row.shown => {
                 let _ = write!(text, ": its controls are at mod `{of}`");
@@ -112,10 +119,10 @@ fn shown(windows: &Windows) -> Option<Chosen> {
     found.ok()?.0
 }
 
-/// Opens Settings at the page `label`, and waits until it shows, with the
+/// Opens Settings at the page `reference`, and waits until it shows, with the
 /// controls of its mod.
-fn open(windows: &Windows, who: &str, label: &str) -> Result<Row, String> {
-    let (who, asked) = (who.to_owned(), label.to_owned());
+fn open(windows: &Windows, who: &str, reference: &str) -> Result<Row, String> {
+    let (who, asked) = (who.to_owned(), reference.to_owned());
     windows.on(open_or_front(windows), WAIT, move |app, _, cx| {
         crate::presence::still_may_act(&who)?;
         let page = row(app, &asked, cx)?.page;
@@ -124,12 +131,13 @@ fn open(windows: &Windows, who: &str, label: &str) -> Result<Row, String> {
     })?;
     let until = Instant::now() + OPENS;
     let mut opened = None;
+    let mut why = "its window took too long".to_owned();
     while Instant::now() < until {
         std::thread::sleep(TURN);
         let Some(window) = shown(windows) else {
             continue;
         };
-        let asked = label.to_owned();
+        let asked = reference.to_owned();
         let found = windows.on(Which::At(window), WAIT, move |app, _, cx| {
             let row = row(app, &asked, cx)?;
             let drawn = (row.of.as_deref()).is_none_or(|of| app.agent_view(of).is_ok());
@@ -138,27 +146,49 @@ fn open(windows: &Windows, who: &str, label: &str) -> Result<Row, String> {
         match found {
             Ok(((row, true), _)) if row.shown => return Ok(row),
             Ok(((row, false), _)) if row.shown => opened = Some(row),
-            _ => {},
+            Ok(_) => {},
+            Err(error) => why = error,
         }
     }
-    // It offers agents nothing to use, or a question of the app's hides it.
+    // Its mod has drawn nothing yet, or a question of the app's hides it.
     if let Some(row) = opened {
         return Ok(Row { of: None, ..row });
     }
-    Err("Settings did not open in time: look again".to_owned())
+    Err(format!("Settings did not open there: {why}. Look again"))
 }
 
-/// Shows the row of the page `label` with the agent's pointer; whether the
-/// user saw it.
-fn show(windows: &Windows, who: &str, label: &str, say: Option<String>) -> Result<bool, String> {
+/// Shows the row of the page `reference` with the agent's pointer.
+fn show(
+    windows: &Windows,
+    who: &str,
+    reference: &str,
+    say: Option<String>,
+) -> Result<Shown, String> {
     let window = shown(windows).ok_or("Settings is closed")?;
-    let (who, label) = (who.to_owned(), label.to_owned());
+    let (who, reference) = (who.to_owned(), reference.to_owned());
     let (seen, _) = windows.on(Which::At(window), WAIT, move |app, window, cx| {
-        row(app, &label, cx)?;
+        let label = row(app, &reference, cx)?.label;
+        let seen = app.agent_points_at_page(&who, (&reference, &label), say.as_deref(), cx)?;
         point::raise(app, window);
-        app.agent_points_at_page(&who, &label, say.as_deref(), cx)
+        Ok(seen)
     })?;
-    Ok(seen.is_some_and(|seen| seen.recv_timeout(DRAWN).unwrap_or(false)))
+    Ok(Shown::wait(seen))
+}
+
+/// Has the agent's pointer go to the row it is about to click in the open
+/// Settings `window`, and gives the user the time to see it and say no.
+fn goes(windows: &Windows, window: Chosen, who: &str, reference: &str) -> Result<(), String> {
+    let (agent, reference) = (who.to_owned(), reference.to_owned());
+    let (seen, _) = windows.on(Which::At(window), WAIT, move |app, window, cx| {
+        crate::presence::still_may_act(&agent)?;
+        row(app, &reference, cx)?;
+        Ok(app.agent_goes_to_page(&agent, &reference, window, cx))
+    })?;
+    if Shown::wait(seen) == Shown::Drawn {
+        std::thread::sleep(super::pace(who));
+    }
+    crate::presence::may_act(who)?;
+    unasked()
 }
 
 pub(super) fn act(windows: &Windows, who: &str, asked: &Act) -> Result<String, String> {
@@ -167,10 +197,25 @@ pub(super) fn act(windows: &Windows, who: &str, asked: &Act) -> Result<String, S
     }
     may_act(windows, who, open_or_front(windows), NAME.to_owned())?;
     unasked()?;
-    if shown(windows).is_some() && show(windows, who, &asked.reference, None)? {
-        std::thread::sleep(super::pace(who));
-    }
-    let opened = open(windows, who, &asked.reference)?;
+    let reference = &asked.reference;
+    let opened = match shown(windows) {
+        None => open(windows, who, reference)?,
+        Some(window) => {
+            let opened =
+                goes(windows, window, who, reference).and_then(|()| open(windows, who, reference));
+            let (agent, done) = (who.to_owned(), opened.is_ok());
+            // With the window gone, so is the pointer.
+            let _ = windows.on(Which::At(window), WAIT, move |app, _, cx| {
+                if done {
+                    app.agent_opened_page(&agent, cx);
+                } else {
+                    app.agent_rests(cx);
+                }
+                Ok(())
+            });
+            opened?
+        },
+    };
     Ok(match opened.of {
         Some(of) => format!(
             "{} is open. Its controls: `look` at mod `{of}`.",
@@ -182,10 +227,9 @@ pub(super) fn act(windows: &Windows, who: &str, asked: &Act) -> Result<String, S
 
 pub(super) fn point(windows: &Windows, who: &str, asked: point::Point) -> Result<String, String> {
     may_act(windows, who, open_or_front(windows), NAME.to_owned())?;
-    let (label, say) = asked.at();
+    let (reference, say) = asked.at();
     if shown(windows).is_none() {
-        open(windows, who, &label)?;
+        open(windows, who, &reference)?;
     }
-    let seen = show(windows, who, &label, say)?;
-    point::told(seen)
+    point::told(show(windows, who, &reference, say)?)
 }

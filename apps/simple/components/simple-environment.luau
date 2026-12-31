@@ -168,6 +168,19 @@ local function more(state: State, var: any): any
 	}
 end
 
+-- Who gets it, for its row's name. A folder's own name stays on the screen:
+-- agents hear that name too.
+local function given(var: any): string
+	if var.refused then
+		return "Not given"
+	elseif var.scope.kind == "folder" then
+		return "Given in one folder"
+	elseif var.scope.kind == "agents" then
+		return `Given only to {table.concat(var.scope.agents or {}, ", ")}`
+	end
+	return "Given everywhere"
+end
+
 -- A key made for agents: a click opens Security, where it is changed.
 local function row(state: State, var: any): any
 	local made = var.ssh ~= nil or var.gpg ~= nil
@@ -190,7 +203,7 @@ local function row(state: State, var: any): any
 		msg = if made then { open = SECURITY } else { edit = var.id },
 		context = if made then nil else { menu = var.id },
 		-- An agent that points at it hears its name, not what it holds.
-		accessibility_label = if made then `{var.name}{pending}. Change in Security` else `Edit {var.name}` .. (if var.refused then ". Not given" else ""),
+		accessibility_label = if made then `{var.name}{pending}. {given(var)}. Change in Security` else `Edit {var.name}. {given(var)}`,
 		ui.row {
 			width = 200,
 			gap = "small",

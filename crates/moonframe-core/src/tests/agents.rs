@@ -1,7 +1,7 @@
 //! What mods offer agents (`agents`), and what running it sends.
 use {
     super::*,
-    crate::{SHELL, ViewAct},
+    crate::{AgentView, SHELL, ViewAct},
 };
 
 const SHELL_MOD: &str = r#"return mod {
@@ -50,7 +50,10 @@ fn agents_see_only_what_mods_offer_them() {
     let ws = Workspace::open(dir.path(), false);
     let offers = ws.agent_offers();
     let shell = &offers[0];
-    assert_eq!((shell.name.as_str(), shell.view), (SHELL, false));
+    assert_eq!(
+        (shell.name.as_str(), shell.view),
+        (SHELL, AgentView::Closed)
+    );
     assert_eq!(
         shell.tells,
         Ok(Data::map([("count", 0.into()), ("there", false.into())]))
@@ -230,7 +233,7 @@ fn an_agent_uses_the_shell_only_as_the_user_says_yes() {
     let ws = Workspace::open(dir.path(), false);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     let offer = ws.agent_offers().remove(0);
-    assert!(offer.view && offer.asks);
+    assert_eq!(offer.view, AgentView::Ask);
     assert_eq!(ws.agent_view(SHELL).as_deref(), Ok(SHELL));
     // It is not one of those whose messages count as an agent's.
     assert!(!ws.agent_views().contains(SHELL));
@@ -298,7 +301,7 @@ fn an_agent_points_at_a_page_it_may_not_use() {
     assert_eq!(ws.agent_view("keys").as_deref(), Ok("keys"));
     let offers = ws.agent_offers();
     let offer = offers.iter().find(|offer| offer.name == "keys").unwrap();
-    assert!(offer.view && offer.points && !offer.asks);
+    assert_eq!(offer.view, AgentView::Point);
     assert!(ws.guards_view("keys") && !ws.agent_views().contains("keys"));
 
     let own = |owner: &str| owner == "keys";
@@ -323,4 +326,58 @@ fn an_agent_points_at_a_page_it_may_not_use() {
         .find(|name| name.starts_with("garden#"));
     assert_eq!(ws.window_showing(&garden.unwrap()).as_deref(), Some("keys"));
     assert_eq!(ws.window_showing(SHELL), None);
+}
+
+#[test]
+fn ready_made_controls_have_names_on_a_page_that_hides_its_text() {
+    let dir = folder();
+    let components = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/components");
+    std::os::unix::fs::symlink(components, dir.path().join("components")).unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        "return mod { view = function() return ui.text \"\" end }",
+    );
+    let page = r#"local cards, checkbox, menu = use "choice-cards", use "checkbox", use "menu"
+return mod {
+    guarded = true,
+    region = "settings",
+    agents = { view = "point" },
+    view = function()
+        return ui.column {
+            cards { event = "pick", options = { { id = "all", title = "Everywhere", description = "Every agent" }, { id = "one", title = "One folder" } } },
+            checkbox { label = "Ask first", description = "Each time", msg = "ask" },
+            menu { items = { { id = "copy", label = "Copy", detail = "As text" } }, event = "menu" },
+        }
+    end,
+}"#;
+    write(dir.path(), "mods/keys/main.luau", page);
+    let mut ws = Workspace::open(dir.path(), false);
+    ws.set_mod_window("keys", Some(crate::WindowState::default()));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let tree = ws.agent_tree("keys", &|_| true, &|_, _| None).unwrap();
+    for name in [
+        "Everywhere Every agent",
+        "One folder",
+        "Ask first Each time",
+        "Copy As text",
+    ] {
+        assert!(tree.lines().contains(name), "{name}: {}", tree.lines());
+    }
+    assert!(!tree.lines().contains("(unnamed"), "{}", tree.lines());
+}
+
+#[test]
+fn asks_takes_a_question_or_false() {
+    let problems = |asks: &str| {
+        let dir = folder();
+        let main = format!(
+            "return mod {{ view = function() return ui.button {{ \"Go\", msg = \"go\", asks = {asks} }} end }}"
+        );
+        write(dir.path(), "main.luau", &main);
+        format!("{:?}", Workspace::open(dir.path(), false).problems())
+    };
+    assert_eq!(problems("false"), "[]");
+    assert_eq!(problems("\"Sure?\""), "[]");
+    assert!(problems("true").contains("the question, or false"));
 }

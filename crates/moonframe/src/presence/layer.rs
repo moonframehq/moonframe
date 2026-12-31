@@ -156,13 +156,12 @@ impl Agent {
         })
     }
 
-    /// The outline of the element, and the ring of a click on it.
-    fn outline(&self, color: Hsla, now: Instant, still: bool, cx: &App) -> Vec<AnyElement> {
-        let Some((bounds, corners)) = self.outlined else {
-            return Vec::new();
-        };
-        let ring = |out: Pixels, width: Pixels, color: Hsla| {
-            let around = bounds.dilate(out);
+    /// The outline of the element, and the ring of a click on it: painted, as
+    /// a box for each ring would be laid out in every frame.
+    fn outline(&self, color: Hsla, now: Instant, still: bool, cx: &App) -> Option<AnyElement> {
+        let (bounds, corners) = self.outlined?;
+        let clear = Hsla::transparent_black();
+        let ring = |out: Pixels, width: Pixels, color: Hsla, inside: Hsla| {
             // A square corner stays square, a pill stays one.
             let most = bounds.size.width.min(bounds.size.height) / 2.;
             let round = |radius: Pixels| {
@@ -172,18 +171,21 @@ impl Agent {
                     px(4.)
                 }
             };
-            div()
-                .absolute()
-                .left(around.origin.x)
-                .top(around.origin.y)
-                .w(around.size.width)
-                .h(around.size.height)
-                .rounded_tl(round(corners.top_left))
-                .rounded_tr(round(corners.top_right))
-                .rounded_br(round(corners.bottom_right))
-                .rounded_bl(round(corners.bottom_left))
-                .border(width)
-                .border_color(color)
+            let corners = Corners {
+                top_left: round(corners.top_left),
+                top_right: round(corners.top_right),
+                bottom_right: round(corners.bottom_right),
+                bottom_left: round(corners.bottom_left),
+            };
+            let edges = Edges::all(width);
+            quad(
+                bounds.dilate(out),
+                corners,
+                inside,
+                edges,
+                color,
+                BorderStyle::Solid,
+            )
         };
         let shown = if still {
             1.
@@ -199,26 +201,39 @@ impl Agent {
                 (n, 0.8 * bright * shown * left * left)
             })
         });
-        let mut drawn: Vec<AnyElement> = glow
+        let mut rings: Vec<PaintQuad> = glow
             .map(|(n, alpha)| {
                 let out = OUT + GLOW_STEP * (n + 1) as f32;
-                ring(out, GLOW_STEP, color.opacity(alpha)).into_any_element()
+                ring(out, GLOW_STEP, color.opacity(alpha), clear)
             })
             .collect();
-        drawn.extend([
+        rings.extend([
             // A thin edge of the window's color, for a like-colored element.
-            ring(OUT + px(1.), px(1.), edge).into_any_element(),
-            ring(OUT, px(2.), color.opacity(shown))
-                .bg(color.opacity(0.1 * shown))
-                .into_any_element(),
+            ring(OUT + px(1.), px(1.), edge, clear),
+            ring(
+                OUT,
+                px(2.),
+                color.opacity(shown),
+                color.opacity(0.1 * shown),
+            ),
         ]);
         let past = self.acted.map(|acted| now.saturating_duration_since(acted));
         if let Some(past) = past.filter(|past| *past < RING && !still) {
             let t = past.as_secs_f32() / RING.as_secs_f32();
-            let ring = ring(OUT + px(SPREAD * t), px(2.), color.opacity(0.7 * (1. - t)));
-            drawn.push(ring.into_any_element());
+            let color = color.opacity(0.7 * (1. - t));
+            rings.push(ring(OUT + px(SPREAD * t), px(2.), color, clear));
         }
-        drawn
+        let paint = move |_: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+            for ring in rings {
+                window.paint_quad(ring);
+            }
+        };
+        Some(
+            canvas(|_, _, _| (), paint)
+                .absolute()
+                .size_0()
+                .into_any_element(),
+        )
     }
 
     fn pointer(

@@ -93,18 +93,19 @@ impl Agent {
         }
     }
 
-    /// The element it points at, for the next frame to note the place of;
-    /// none once its reference means another.
-    pub(super) fn followed(&self, workspace: &Workspace) -> Wanted {
+    /// Adds the element it points at to those the next frame notes the place
+    /// of, unless its reference means another by now.
+    pub(super) fn follows(&self, workspace: &Workspace, wanted: &mut Wanted) {
         let Some(points) = self.points.as_ref().filter(|_| self.target.is_none()) else {
-            return Wanted::new();
+            return;
         };
         let reaches = |owner: &str| points.reaches.contains(agent_mod(owner));
         let found = workspace.named_spot(&self.of, &reaches, &points.reference);
-        (found.into_iter())
-            .filter(|(_, name)| *name == points.name)
-            .map(|(node, _)| (std::ptr::from_ref(node), points.spot.clone()))
-            .collect()
+        if let Ok(found) = found
+            && found.name == points.name
+        {
+            wanted.add_in(found.node, points.spot.clone(), &found.lists);
+        }
     }
 
     /// Goes with the element it points at, to where the frame drew it.
@@ -146,7 +147,7 @@ impl Presence {
     pub(crate) fn turned(&self, home: Home) {
         let mut agents = self.agents.borrow_mut();
         agents.retain(|agent| {
-            agent.points.is_none() || agent.home != home || agent.of == super::settings::PART
+            agent.points.is_none() || agent.home != home || agent.of == super::SETTINGS
         });
     }
 
@@ -193,7 +194,7 @@ impl MoonframeApp {
         super::still_may_act(who)?;
         let (name, may) = self.agent_view(asked)?;
         let reaches = |owner: &str| may.contains(agent_mod(owner));
-        let (_, called) = self.workspace.named_spot(&name, &reaches, reference)?;
+        let called = self.workspace.named_spot(&name, &reaches, reference)?.name;
         let home = self.home_of(&name, cx);
         let points = Points::new(says, (reference, may.clone()), called);
         Ok(self.agent_shows(who, (&name, home), (reference, may), points, cx))
@@ -208,11 +209,7 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) -> Option<mpsc::Receiver<bool>> {
         let told = self.presence.go(who, of, (reference, None), may);
-        let mut agents = self.presence.agents.borrow_mut();
-        if let Some(agent) = agents.iter_mut().find(|agent| agent.who == who) {
-            agent.points = Some(points);
-        }
-        drop(agents);
+        self.presence.with(who, |agent| agent.points = Some(points));
         self.tidy_agents(STAYS, cx);
         cx.notify();
         told

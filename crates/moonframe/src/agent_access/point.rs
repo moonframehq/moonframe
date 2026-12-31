@@ -6,7 +6,7 @@ use {
     gpui_kit::Window,
     serde::Deserialize,
     serde_json::{Value, json},
-    std::time::Duration,
+    std::{sync::mpsc, time::Duration},
 };
 
 /// How long the user has with one before the agent may point at the next.
@@ -36,20 +36,51 @@ impl Point {
 }
 
 /// Brings a window beside the main one over it: what is in one that the main
-/// window covers is shown to nobody. The app does not come forward itself.
+/// window covers is shown to nobody. The app does not come forward itself, and
+/// the user goes on typing where they were.
 pub(super) fn raise(app: &MoonframeApp, window: &mut Window) {
     if !app.is_main(window) && !window.is_window_active() && !crate::background() {
-        window.activate_window();
+        crate::window_flags::raise(window);
+    }
+}
+
+/// What became of a pointer that set out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Shown {
+    // keep-sorted start block=yes
+    /// The user pressed somewhere, or it was sent elsewhere, before it got
+    /// there.
+    Dismissed,
+    Drawn,
+    /// No frame drew it in time.
+    Unseen,
+    // keep-sorted end
+}
+
+impl Shown {
+    /// Waits for a frame to say; `None` is a window known to draw none.
+    pub(super) fn wait(seen: Option<mpsc::Receiver<bool>>) -> Self {
+        let Some(seen) = seen else {
+            return Self::Unseen;
+        };
+        match seen.recv_timeout(DRAWN) {
+            Ok(true) => Self::Drawn,
+            Ok(false) | Err(mpsc::RecvTimeoutError::Timeout) => Self::Unseen,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Self::Dismissed,
+        }
     }
 }
 
 /// What the agent hears of what it pointed at.
-pub(super) fn told(seen: bool) -> Result<String, String> {
-    if !seen {
-        return Err("the user can't see that now: its window is hidden, or it is not drawn. Say where it is instead".to_owned());
+pub(super) fn told(shown: Shown) -> Result<String, String> {
+    match shown {
+        Shown::Drawn => {
+            std::thread::sleep(SEEN);
+            Ok("It glows, with your pointer on it, until they press somewhere.".to_owned())
+        },
+        Shown::Dismissed => Err("the user pressed somewhere before your pointer got there, so it does not glow. Point again only if they still look for it".to_owned()),
+        Shown::Unseen => Err("the user can't see that now: its window is hidden, or it is not drawn. Say where it is instead".to_owned()),
     }
-    std::thread::sleep(SEEN);
-    Ok("It glows, with your pointer on it, until they press somewhere.".to_owned())
 }
 
 pub(super) fn point(windows: &Windows, who: &str, asked: Point) -> Result<String, String> {
@@ -65,7 +96,7 @@ pub(super) fn point(windows: &Windows, who: &str, asked: Point) -> Result<String
         raise(app, window);
         Ok(seen)
     })?;
-    told(seen.is_some_and(|seen| seen.recv_timeout(DRAWN).unwrap_or(false)))
+    told(Shown::wait(seen))
 }
 
 pub(super) fn schema() -> Value {
@@ -84,4 +115,26 @@ pub(super) fn schema() -> Value {
         },
         "annotations": { "readOnlyHint": true, "openWorldHint": false },
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pointer_the_user_dismissed_is_not_one_they_cannot_see() {
+        let (tell, seen) = mpsc::channel();
+        tell.send(true).unwrap();
+        assert_eq!(Shown::wait(Some(seen)), Shown::Drawn);
+        let (tell, seen) = mpsc::channel();
+        tell.send(false).unwrap();
+        assert_eq!(Shown::wait(Some(seen)), Shown::Unseen);
+        assert_eq!(Shown::wait(None), Shown::Unseen);
+        let (tell, seen) = mpsc::channel();
+        drop(tell);
+        let shown = Shown::wait(Some(seen));
+        assert_eq!(shown, Shown::Dismissed);
+        assert!(told(shown).unwrap_err().contains("pressed somewhere"));
+    }
 }

@@ -91,7 +91,7 @@ impl MoonframeApp {
 #[cfg(not(feature = "connections"))]
 impl MoonframeApp {
     /// The window that shows plugins' settings, while it is open.
-    pub(super) fn settings_open(&self, cx: &App) -> Option<WindowId> {
+    pub(crate) fn settings_open(&self, cx: &App) -> Option<WindowId> {
         let open = self.hub.read(cx).plugins?;
         windows::is_open(open, cx).then(|| open.window_id())
     }
@@ -175,7 +175,7 @@ impl MoonframeApp {
         windows::is_open(window, cx).then(|| window.window_id())
     }
 
-    pub(super) fn settings_open(&self, cx: &App) -> Option<WindowId> {
+    pub(crate) fn settings_open(&self, cx: &App) -> Option<WindowId> {
         self.settings_shown(cx).map(|(window, _)| window)
     }
 

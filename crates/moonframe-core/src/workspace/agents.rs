@@ -3,7 +3,7 @@
 
 use {
     super::Workspace,
-    crate::{AgentCommand, Data, Input, SHELL, module::Module},
+    crate::{AgentCommand, AgentView, Data, Input, SHELL, module::Module},
     std::collections::BTreeSet,
 };
 
@@ -12,12 +12,8 @@ use {
 pub struct AgentOffer {
     /// The mod, or the mounted copy of it that is drawn (`window-7#w7`).
     pub name: String,
-    /// Its view may be read and used.
-    pub view: bool,
-    /// The user is asked before most acts on that view.
-    pub asks: bool,
-    /// Its controls may be pointed at, and no more.
-    pub points: bool,
+    /// What they may do with its view: closed while it does not show.
+    pub view: AgentView,
     pub commands: Vec<AgentCommand>,
     /// What it tells, or what went wrong telling it.
     pub tells: Result<Data, String>,
@@ -62,12 +58,14 @@ impl Workspace {
         self.offered()
             .filter_map(|(name, module)| {
                 let agents = module.agents()?;
-                let view = agents.view && shown.contains(name);
-                (view || !agents.commands.is_empty()).then(|| AgentOffer {
+                let view = if shown.contains(name) {
+                    agents.view
+                } else {
+                    AgentView::Closed
+                };
+                (view != AgentView::Closed || !agents.commands.is_empty()).then(|| AgentOffer {
                     name: name.to_owned(),
                     view,
-                    asks: agents.asks,
-                    points: agents.points,
                     commands: agents.commands.clone(),
                     tells: module
                         .tells(&self.seen_by(name).0)
@@ -128,11 +126,7 @@ impl Workspace {
     /// to the user ([`Self::guards_view`]) is not among them.
     pub fn agent_views(&self) -> BTreeSet<String> {
         self.offered()
-            .filter(|(_, module)| {
-                module
-                    .agents()
-                    .is_some_and(crate::module::agents::Agents::opens)
-            })
+            .filter(|(name, _)| self.view_access(name) == Some(AgentView::Open))
             .map(|(name, _)| name.to_owned())
             .collect()
     }
@@ -141,23 +135,24 @@ impl Workspace {
     /// agent's acts on it (`view = "ask"`), as the shell has: it holds the
     /// answers to agents' own questions.
     pub fn asks_first(&self, owner: &str) -> bool {
-        self.offering(agent_mod(owner))
-            .and_then(Module::agents)
-            .is_some_and(|agents| agents.view && agents.asks)
+        self.view_access(owner) == Some(AgentView::Ask)
     }
 
-    /// Whether agents only point at what the mod that drew `owner`'s view
-    /// shows (`view = "point"`), as a page of secrets has it.
-    pub fn only_points(&self, owner: &str) -> bool {
-        self.offering(agent_mod(owner))
-            .and_then(Module::agents)
-            .is_some_and(|agents| agents.view && agents.points)
+    /// What agents may do with the view of the mod that drew `owner`'s;
+    /// `None` until that mod is loaded.
+    pub fn view_access(&self, owner: &str) -> Option<AgentView> {
+        let module = self.slot(agent_mod(owner))?.module.as_ref()?;
+        Some(
+            module
+                .agents()
+                .map_or(AgentView::Closed, |agents| agents.view),
+        )
     }
 
     /// Whether agents see the view of `owner`'s mod as what there is to use,
     /// and what they do there is the user's to say, or to do.
     pub fn guards_view(&self, owner: &str) -> bool {
-        self.asks_first(owner) || self.only_points(owner)
+        self.view_access(owner).is_some_and(AgentView::is_guarded)
     }
 
     /// The mod and message for `command` of the mod `name`, with what the

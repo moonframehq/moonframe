@@ -16,7 +16,7 @@ mod target;
 #[allow(clippy::unwrap_used)]
 mod tests;
 
-pub use target::ViewTarget;
+pub use target::{NamedSpot, ViewTarget};
 
 use {
     crate::{Action, Data, KeyChord, Node, Workspace},

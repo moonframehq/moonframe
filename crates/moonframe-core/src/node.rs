@@ -299,6 +299,19 @@ impl Node {
     }
 }
 
+/// What a control's `asks` says of an agent's click on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Asks {
+    /// Nothing: the user is asked where its mod's `agents` has them asked
+    /// before each act (`view = "ask"`).
+    #[default]
+    Unsaid,
+    /// `asks = false`: nobody is asked, in such a view too.
+    Never,
+    /// The question the user answers first, whatever the view.
+    First(String),
+}
+
 /// What an element does besides its click: on stacks, buttons and items,
 /// and on texts, badges, icons and images, which take no click.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -322,10 +335,7 @@ pub struct Extras {
     pub accessibility_label: Option<String>,
     /// `asks`: what the app asks the user before an agent clicks it, however
     /// much that agent may do unasked. The user's own click asks nothing.
-    pub asks: Option<String>,
-    /// `asks = false`: an agent clicks it unasked even in a view whose mod
-    /// has the user asked before each act (`view = "ask"` in its `agents`).
-    pub unasked: bool,
+    pub asks: Asks,
     /// `held = true`: a click's `msg` says which keys were held (`shift`,
     /// `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was), as a
     /// list's ⌘-click or ⇧-click selection needs; the press still reaches

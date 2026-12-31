@@ -13,7 +13,7 @@ pub(crate) struct Presence {}
 
 impl Presence {
     pub(crate) fn wanted(&self, _: &Workspace, _: Home) -> Wanted {
-        Wanted::new()
+        Wanted::default()
     }
 
     pub(crate) fn is_in(&self, _: Home) -> bool {

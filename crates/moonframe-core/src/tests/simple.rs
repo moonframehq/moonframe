@@ -390,7 +390,10 @@ fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     let told = |ws: &Workspace| {
         let shell = ws.agent_offers().remove(0);
         // Its view is there to point at, and to use as the user says yes.
-        assert_eq!((shell.name.as_str(), shell.asks), (SHELL, true));
+        assert_eq!(
+            (shell.name.as_str(), shell.view),
+            (SHELL, crate::AgentView::Ask)
+        );
         shell.tells.unwrap()
     };
     let listed = |ws: &Workspace| match told(ws).get("chats") {

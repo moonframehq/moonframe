@@ -64,6 +64,15 @@ pub(crate) struct AppPage {
 }
 
 impl Page {
+    /// What agents call it: its mod, or a name no mod can have.
+    pub(crate) fn reference(&self) -> &str {
+        match self {
+            Self::App(name) => name,
+            Self::Add | Self::Connections => "app:connections",
+            Self::PluginSettings(_) | Self::Plugins => "app:plugins",
+        }
+    }
+
     /// Its name and icon in the navigation, for one the host draws.
     fn shown(&self) -> (&'static str, &'static str) {
         match self {
@@ -373,7 +382,8 @@ impl SettingsWindow {
                     *page == self.page || (*page == Page::Connections && self.page == Page::Add);
                 let selector = format!("settings-{label}");
                 let page = page.clone();
-                let spots = presence.map(|presence| presence.page_spots(Some(id), label));
+                let spots =
+                    presence.map(|presence| presence.page_spots(Some(id), page.reference()));
                 let spots = spots.filter(|spots| !spots.is_empty());
                 div()
                     .id(label.clone())

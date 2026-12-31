@@ -160,7 +160,7 @@ fn by_key(key: &str) -> KeyType {
     use KeyType::*;
     match key {
         "accessibility_label" => String,
-        "asks" => OneOf(vec![String, Bool]),
+        "asks" => OneOf(vec![String, False]),
         "actions" | "overlay" => Elements,
         "align" | "self_align" => Tokens(token_set!(Align)),
         "anchor_clicks" | "backdrop" | "dashed" | "disabled" | "divider" | "drag" | "extended"

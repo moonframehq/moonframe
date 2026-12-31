@@ -41,7 +41,7 @@ use {
         presence,
     },
     gpui_kit::{App as GpuiApp, PromptLevel, Window},
-    moonframe_core::{AgentOffer, Data, ViewAct, agent_mod},
+    moonframe_core::{AgentOffer, AgentView, Data, SHELL, ViewAct, agent_mod},
     moonframe_providers::mcp::{
         pass::{pass, secret, write_private},
         socket::{self, Listening},
@@ -281,7 +281,7 @@ pub(crate) fn answer_to(windows: &Windows, who: String, line: &str) -> Value {
         },
         Asked::Run(asked) => {
             let of = asked.name.clone();
-            let of = of.unwrap_or_else(|| moonframe_core::SHELL.to_owned());
+            let of = of.unwrap_or_else(|| SHELL.to_owned());
             may_act(windows, &who, Which::Front, of).and_then(|()| run(windows, &who, asked))
         },
     });
@@ -306,15 +306,19 @@ fn offers(windows: &Windows) -> Result<String, String> {
 
 fn described(offer: &AgentOffer) -> String {
     let mut text = format!("# {}\n", offer.name);
-    if offer.view {
-        text.push_str(if offer.points {
+    text.push_str(match offer.view {
+        AgentView::Closed => "",
+        AgentView::Point => {
             "Its view: `look` at this mod, then `point` at an element for the user. Only they use it.\n"
-        } else if offer.asks {
+        },
+        AgentView::Ask if offer.name == SHELL => {
             "Its view (of the shell: the bars, buttons and lists around the windows): `look` at this mod, then `point` at an element for the user, or `act` on it. The app asks the user before most acts; prefer a command below where one does it.\n"
-        } else {
-            "Its view: `look` at this mod, then `act` on it, or `point`.\n"
-        });
-    }
+        },
+        AgentView::Ask => {
+            "Its view: `look` at this mod, then `point` at an element for the user, or `act` on it. The app asks the user before most acts; prefer a command below where one does it.\n"
+        },
+        AgentView::Open => "Its view: `look` at this mod, then `act` on it, or `point`.\n",
+    });
     for command in &offer.commands {
         let _ = write!(text, "- run `{}`", command.name);
         if let Some(value) = &command.value {
@@ -450,9 +454,7 @@ fn pace(who: &str) -> Duration {
 }
 
 fn run(windows: &Windows, who: &str, asked: Run) -> Result<String, String> {
-    let name = asked
-        .name
-        .unwrap_or_else(|| moonframe_core::SHELL.to_owned());
+    let name = asked.name.unwrap_or_else(|| SHELL.to_owned());
     let (command, value) = (asked.command, asked.value);
     let (of, about, with) = (name.clone(), command.clone(), value.clone());
     let (question, window) = windows.on(Which::Front, WAIT, move |app, _, _| {
@@ -756,14 +758,14 @@ mod tests {
             value: asks.then(|| "which one".to_owned()),
             asks,
         };
-        let text = described(&AgentOffer {
-            name: "shell".to_owned(),
-            view: true,
-            asks: true,
-            points: false,
+        let mut offer = AgentOffer {
+            name: SHELL.to_owned(),
+            view: AgentView::Ask,
             commands: vec![command("add", false), command("clear", true)],
             tells: Ok(Data::map([("count", 2.into())])),
-        });
+        };
+        let text = described(&offer);
+        assert!(text.contains("of the shell"), "{text}");
         assert!(text.contains("asks the user before most acts"), "{text}");
         assert!(text.contains("- run `add`. Does add."), "{text}");
         assert!(
@@ -773,5 +775,10 @@ mod tests {
             "{text}"
         );
         assert!(text.contains(r#"Now: {"count":2}"#), "{text}");
+        // A page of Settings is not the shell.
+        offer.name = "settings-chats".to_owned();
+        let text = described(&offer);
+        assert!(text.contains("asks the user before most acts"), "{text}");
+        assert!(!text.contains("of the shell"), "{text}");
     }
 }

@@ -281,10 +281,12 @@ fn an_agent_shows_the_way_to_a_page_of_settings(cx: &mut TestAppContext) {
     assert!(offers.contains("# app:settings"), "{offers}");
     let pages = said(asks(&mut window, "look", json!({ "mod": "app:settings" })));
     assert!(pages.contains("Settings is closed"), "{pages}");
-    assert!(pages.contains("[Prefs]: once open"), "{pages}");
+    assert!(pages.contains("[prefs]: once open"), "{pages}");
+    let connections = "[app:connections]: only the user uses it";
+    assert!(pages.contains(connections), "{pages}");
 
     // Pointing opens it first.
-    let args = json!({ "mod": "app:settings", "ref": "Prefs", "say": "In here" });
+    let args = json!({ "mod": "app:settings", "ref": "prefs", "say": "In here" });
     let told = said(asks(&mut window, "point", args));
     assert!(told.contains("It glows"), "{told}");
     let handle = window.cx.update(|_, cx| cx.windows())[1];
@@ -297,10 +299,10 @@ fn an_agent_shows_the_way_to_a_page_of_settings(cx: &mut TestAppContext) {
 
     // A click opens another page, and one there is pointed at like any.
     let to = |page: &str| json!({ "mod": "app:settings", "ref": page, "action": "click" });
-    let told = said(asks(&mut window, "act", to("Connections")));
+    let told = said(asks(&mut window, "act", to("app:connections")));
     assert!(told.contains("Only the user"), "{told}");
     assert!(own.debug_bounds("row-1").is_none());
-    let told = said(asks(&mut window, "act", to("Prefs")));
+    let told = said(asks(&mut window, "act", to("prefs")));
     assert!(told.contains("mod `prefs`"), "{told}");
     let row = reference(&mut window, "prefs", "Row 30");
     let args = json!({ "mod": "prefs", "ref": row });
@@ -310,7 +312,7 @@ fn an_agent_shows_the_way_to_a_page_of_settings(cx: &mut TestAppContext) {
     assert!(glows(&mut window)[0].0.unwrap().intersects(&row));
 
     // One of secrets is there to point at, and its text and clicks are not.
-    let told = said(asks(&mut window, "act", to("Keys")));
+    let told = said(asks(&mut window, "act", to("keys")));
     assert!(told.contains("mod `keys`"), "{told}");
     let told = said(asks(&mut window, "look", json!({ "mod": "keys" })));
     assert!(told.contains("Row 3"), "{told}");
@@ -344,7 +346,7 @@ fn an_agent_shows_the_way_to_a_page_of_settings(cx: &mut TestAppContext) {
 fn agents_show_the_way_to_one_page_together(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let mut window = app(cx);
-    let args = json!({ "mod": "app:settings", "ref": "Prefs" });
+    let args = json!({ "mod": "app:settings", "ref": "prefs" });
     let told = asks(&mut window, "point", args);
     assert!(told["error"].is_null(), "{told}");
     let handle = window.cx.update(|_, cx| cx.windows())[1];
@@ -352,11 +354,81 @@ fn agents_show_the_way_to_one_page_together(cx: &mut TestAppContext) {
     let app = window.app.clone();
     let seen = own.update(|_, cx| {
         app.update(cx, |app, cx| {
-            app.agent_points_at_page("another", "Prefs", None, cx)
+            app.agent_points_at_page("another", ("prefs", "Prefs"), None, cx)
         })
     });
     settle(&mut own);
     assert_eq!(seen.unwrap().unwrap().try_recv(), Ok(true));
     let row = own.debug_bounds("settings-Prefs");
     assert_eq!(glows(&mut window), [(row, None), (row, None)]);
+}
+
+/// Settings opened at Prefs by the agent `guide`.
+#[cfg(feature = "connections")]
+fn at_prefs(window: &mut Window<'_>) -> (VisualTestContext, AnyWindowHandle) {
+    let to = json!({ "mod": "app:settings", "ref": "prefs", "action": "click" });
+    let told = asks(window, "act", to);
+    assert!(told["error"].is_null(), "{told}");
+    let handle = window.cx.update(|_, cx| cx.windows())[1];
+    (VisualTestContext::from_window(handle, window.cx), handle)
+}
+
+#[cfg(feature = "connections")]
+#[gpui_kit::test]
+fn an_agent_opening_a_page_shows_and_can_be_paused(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let mut window = app(cx);
+    let (mut own, _) = at_prefs(&mut window);
+    let app = window.app.clone();
+    let seen = own.update(|own, cx| {
+        app.update(cx, |app, cx| {
+            app.agent_goes_to_page("opens", "keys", own, cx)
+        })
+    });
+    settle(&mut own);
+    assert_eq!(seen.unwrap().try_recv(), Ok(true));
+    assert!(own.debug_bounds("agent-Pause").is_some());
+    let row = own.debug_bounds("row-1").unwrap().center();
+    own.simulate_click(row, Modifiers::default());
+    settle(&mut own);
+    assert!(may_act("opens").unwrap_err().contains("paused"));
+
+    // Its pill is lost with a presence of its own, and comes back there.
+    own.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.presence = crate::presence::Presence::default();
+            app.agent_waits("opens", "app:settings", cx);
+        });
+    });
+    window.settle();
+    settle(&mut own);
+    assert!(!window.shows("agent-Resume"), "Settings has it");
+    let resume = own.debug_bounds("agent-Resume").unwrap().center();
+    own.simulate_click(resume, Modifiers::default());
+    settle(&mut own);
+    assert!(may_act("opens").is_ok());
+}
+
+#[cfg(feature = "connections")]
+#[gpui_kit::test]
+fn pages_with_one_title_are_told_apart(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = folder(OPENS);
+    for name in ["first", "second"] {
+        let place = dir.path().join("mods").join(name);
+        std::fs::create_dir_all(&place).unwrap();
+        let says = r#"agents = { view = true }, region = "settings", tab = { title = "Prefs", icon = "settings" },"#;
+        std::fs::write(
+            place.join("main.luau"),
+            format!("return mod {{ {says}{ROWS}"),
+        )
+        .unwrap();
+    }
+    let mut window = open_in(cx, dir);
+    for name in ["first", "second"] {
+        let to = json!({ "mod": "app:settings", "ref": name, "action": "click" });
+        let told = asks(&mut window, "act", to);
+        let text = told["text"].as_str().unwrap_or_default();
+        assert!(text.contains(&format!("mod `{name}`")), "{told}");
+    }
 }

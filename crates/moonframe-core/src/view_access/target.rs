@@ -6,7 +6,7 @@ use {
         Acting, Flow, Reading, ViewAct, Visited, action, click, copied, disabled_control, fill,
         parse_reference, spare,
     },
-    crate::{Action, Data, Input, Node, Workspace},
+    crate::{Action, AgentView, Asks, Data, Input, List, Node, Workspace},
 };
 
 /// The element an act is for.
@@ -20,6 +20,16 @@ pub struct ViewTarget<'w> {
     pub acting: Acting,
     /// The question (`asks`) the user answers before an agent does this.
     pub asks: Option<String>,
+}
+
+/// An element pointed at, for as long as its reference means the same one.
+#[derive(Clone, Debug)]
+pub struct NamedSpot<'w> {
+    /// The very node that is drawn.
+    pub node: &'w Node,
+    pub name: String,
+    /// The lists it is in, which only build the rows that show.
+    pub lists: Vec<&'w List>,
 }
 
 /// Longest name of a control in the question before an agent uses it.
@@ -86,7 +96,7 @@ impl Workspace {
         reference: &str,
         act: &ViewAct,
     ) -> Result<ViewTarget<'w>, String> {
-        if self.only_points(name) {
+        if self.view_access(name) == Some(AgentView::Point) {
             return Err(
                 "only the user does that here: `point` at it, and say what to press".to_owned(),
             );
@@ -108,18 +118,26 @@ impl Workspace {
         Ok((at.node, root.node))
     }
 
-    /// The element [`Self::view_spot`] finds and what it is called, to tell
+    /// The element [`Self::view_spot`] finds, with what it is called, to tell
     /// whether a reference still means the same one.
     pub fn named_spot<'w>(
         &'w self,
         name: &'w str,
         reaches: &dyn Fn(&str) -> bool,
         reference: &str,
-    ) -> Result<(&'w Node, String), String> {
+    ) -> Result<NamedSpot<'w>, String> {
         let reading = Reading::new(reaches);
         let root = self.view_root(name, &reading)?;
-        let (at, _) = self.referred(&reading, root, name, reference)?;
-        Ok((at.node, self.name(&reading, at)))
+        let (at, around) = self.referred(&reading, root, name, reference)?;
+        let lists = around.iter().filter_map(|outer| match outer.node {
+            Node::List(list) => Some(list),
+            _ => None,
+        });
+        Ok(NamedSpot {
+            node: at.node,
+            name: self.name(&reading, at),
+            lists: lists.collect(),
+        })
     }
 
     /// The question before any act on a view whose mod has the user asked
@@ -143,7 +161,7 @@ impl Workspace {
             .iter()
             .find(|at| action(at.node).is_some() || copied(at.node).is_some());
         let clicks = matches!(act, ViewAct::Click | ViewAct::Select(_));
-        if clicks && clicked.is_some_and(|at| unasked(at.node)) {
+        if clicks && clicked.is_some_and(|at| asks(at.node) == Some(&Asks::Never)) {
             return None;
         }
         let at = if clicks {
@@ -254,7 +272,10 @@ impl Workspace {
             does.is_some_and(|(does, sends)| self.does_same((at.owner, does), (from, sends), field))
                 || (copies.is_some() && copied(at.node) == copies)
         };
-        let asked = |at: &Visited<'_>| asks(at.node).filter(|_| same(at)).cloned();
+        let asked = |at: &Visited<'_>| match asks(at.node) {
+            Some(Asks::First(question)) if same(at) => Some(question.clone()),
+            _ => None,
+        };
         // The element itself first: the rest of a huge view is not all read.
         if let Some(question) = chain.iter().find_map(asked) {
             return Some(question);
@@ -336,20 +357,11 @@ fn says(msg: &Data, sent: &Data) -> bool {
     bare(msg).is_some_and(|msg| Some(msg) == bare(&Input::message(sent, "")))
 }
 
-fn asks(node: &Node) -> Option<&String> {
+fn asks(node: &Node) -> Option<&Asks> {
     match node {
-        Node::Button(button) => button.extras.asks.as_ref(),
-        Node::Item(item) => item.extras.asks.as_ref(),
-        Node::Stack(stack) => stack.extras.asks.as_ref(),
+        Node::Button(button) => Some(&button.extras.asks),
+        Node::Item(item) => Some(&item.extras.asks),
+        Node::Stack(stack) => Some(&stack.extras.asks),
         _ => None,
-    }
-}
-
-fn unasked(node: &Node) -> bool {
-    match node {
-        Node::Button(button) => button.extras.unasked,
-        Node::Item(item) => item.extras.unasked,
-        Node::Stack(stack) => stack.extras.unasked,
-        _ => false,
     }
 }
