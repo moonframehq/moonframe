@@ -426,6 +426,15 @@ impl Workspace {
         Some(Granted::NONE)
     }
 
+    /// Whether the module `key` may send the app's providers what a package
+    /// with only `granted` may not: a click there would lend it that.
+    fn sends_more(&self, key: &str, granted: Granted) -> bool {
+        self.roots.host_permissions().is_some()
+            && self
+                .granted_to(key)
+                .is_none_or(|theirs| !granted.covers(theirs))
+    }
+
     /// The modules a provider in `folder` may neither read nor act on with
     /// `moonframe.view`: for an installed package's, in an app with any, all
     /// but its own and those that get no more than any package. The rest may show a
@@ -458,7 +467,8 @@ impl Workspace {
                 if let Some(source) = self.guarded_source(key) {
                     return self.roots.package_of(source) != Some(plugin.folder);
                 }
-                all != Cut::NONE && !own(key) && self.cut_of(key) != all
+                let reads_more = all != Cut::NONE && self.cut_of(key) != all;
+                (reads_more || self.sends_more(key, plugin.grants.host)) && !own(key)
             })
             .map(str::to_owned)
             .collect()

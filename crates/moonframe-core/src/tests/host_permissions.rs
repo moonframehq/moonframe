@@ -254,3 +254,52 @@ fn a_component_of_the_app_s_lends_a_package_nothing() {
     );
     assert_eq!(sent(&mut ws, mine, "run"), Ok(()));
 }
+
+/// A package's provider acts on views with `moonframe.view`: a click in one
+/// that may send more would send as that one.
+#[test]
+fn a_provider_reaches_no_module_that_may_send_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    write(
+        &app,
+        "main.luau",
+        "return mod { view = function() return ui.text '' end }",
+    );
+    write(&app, "mods/mine/main.luau", SPY);
+    let [less, more] = ["less", "more"].map(|name| {
+        let package = dir.path().join(name);
+        write(&package, &format!("mods/{name}/main.luau"), SPY);
+        package
+    });
+    // Nothing is kept from anyone here but what they send.
+    let named = |name| HostPermission {
+        name,
+        title: name,
+        icon: "eye",
+        what: name,
+    };
+    let list = ["desk.open", "desk.run"].map(named);
+    let sends = Arc::new(HostPermissions::new(list).sending("desk", needs));
+    let only = |names: &[&str]| Grants {
+        host: (names.iter()).fold(crate::Granted::NONE, |all, name| {
+            all.and(sends.granted(name))
+        }),
+        ..Grants::default()
+    };
+    let roots = Roots::with_packages(app, [less.clone(), more.clone()], None);
+    let open = Workspace::open(roots.clone(), false);
+    assert!(open.kept_from_provider(&less).is_empty());
+    let roots = roots
+        .guarding(sends.clone())
+        .granting(&less, only(&["desk.run"]))
+        .granting(&more, only(&["desk.run", "desk.open"]));
+    let ws = Workspace::open(roots, false);
+    let kept = |folder: &Path| {
+        ws.kept_from_provider(folder)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kept(&less), ["mine", "more", SHELL]);
+    assert_eq!(kept(&more), ["mine", SHELL]);
+}
