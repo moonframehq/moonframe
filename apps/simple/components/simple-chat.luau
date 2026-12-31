@@ -767,7 +767,8 @@ return component {
 			voice = voice_chat { id = `voice-{props.seat}`, chat = props.chat, voice = app.voice, window = app.window }
 		end
 		local notes: { string } = {}
-		local blank = props.blank and not windowless and not elsewhere(service, props.chat)
+		local remote = elsewhere(service, props.chat)
+		local blank = props.blank and not windowless and not remote
 		if blank then
 			table.insert(notes, BLANK)
 		elseif props.inside then
@@ -814,7 +815,8 @@ return component {
 			context = if blank or props.chat then together(notes) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
-			agent = service and service.default,
+			agent = service and (service.preferred_agent or service.default),
+			remember_agent = not remote,
 			modes = modes_of(app),
 			started = props.started,
 			sending = props.sending,
@@ -824,7 +826,7 @@ return component {
 			setup = setup,
 			empty = welcome,
 			above = above(props, service),
-			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or elsewhere(service, props.chat) },
+			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or remote },
 			voice = voice and voice.mic,
 			no_agents = true,
 			suggestions = if tree then {} else fitting(offered(props), ((app.window and app.window.width) or 680) - 40),

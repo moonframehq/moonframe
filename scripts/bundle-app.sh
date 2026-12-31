@@ -28,7 +28,8 @@
 # scripts/sign-app.sh signs what it holds.
 #
 # MOONFRAME_BINARY bundles a prebuilt executable (the release's universal
-# one) instead of building for this Mac.
+# one) instead of building for this Mac. For Linux Simple, set
+# MOONFRAME_MCP_BINARY to the moonframe-mcp from the same build.
 #
 # BUILT_APP=DIR is the built-in app as a release of Moonframe already ships
 # it, staged and prebuilt, to use in place of this checkout's.
@@ -66,6 +67,7 @@ fi
 if [ -z "$binary" ]; then
     cargo build --quiet --release --locked -p moonframe-app
     binary="target/release/$exe"
+    MOONFRAME_MCP_BINARY=target/release/moonframe-mcp
     [ "$windows" = false ] || binary="$binary.exe"
 fi
 
@@ -273,6 +275,11 @@ if [ "$(uname)" != Darwin ]; then
     fi
     stage "$bundle/share/$bin"
     chat_program "$bundle/share/$bin" "$bundle/share/$bin"
+    if [ "$profile" = simple ] && [ -n "${MOONFRAME_MCP_BINARY:-}" ]; then
+        install -m 755 "$MOONFRAME_MCP_BINARY" "$bundle/share/$bin/moonframe-mcp"
+        # Only the installer may replace the helper, even with umask 002.
+        chmod go-w "$bundle" "$bundle/bin" "$bundle/bin/$bin" "$bundle/share" "$bundle/share/$bin"
+    fi
     cp "$icon" "$bundle/share/icons/hicolor/512x512/apps/$id.png"
     if [ -n "${MOONFRAME_STAGED_RESOURCES:-}" ]; then
         "$bundle/bin/$bin" --no-user --check

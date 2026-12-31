@@ -2403,6 +2403,7 @@ activity_timeline {
 | `no_agents` | leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself |
 | `placeholder` | the composer's grey text |
 | `recipes` | add layout ideas matching the first local prompt to the brief |
+| `remember_agent` | remember local picks and successful handoffs in `app.chat.preferred_agent` |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |

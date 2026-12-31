@@ -5,10 +5,6 @@
 -- chat provider says how many would go, and nothing changes until the user
 -- confirms. What can only keep more is done at once.
 
-local dropdown = use "dropdown"
-local settings_row = use "settings-row"
-local switch = use "switch"
-
 type Keep = { days: number, favorites: boolean, filed: boolean }
 type State = {
 	-- The list of limits is open.
@@ -20,7 +16,8 @@ type State = {
 	tried: number,
 	problem: string?,
 }
-type Props = { id: string?, keep: any, examples: any, mends: boolean? }
+type Quick = { available: boolean, on: boolean, keys: string?, taken: boolean, recording: boolean }
+type Props = { id: string?, quick: Quick?, problem: string?, keep: any, examples: any, mends: boolean? }
 
 local LIMITS = {
 	{ id = "0", label = "Never" },
@@ -77,6 +74,8 @@ return component<<Props>> {
 	description = "How long Simple keeps chats, which it keeps whatever their age, whether examples show, and whether a window that breaks is repaired. A limit says how many chats it would delete before it is set.",
 	when = "Simple's page of Settings only (mods/settings-chats): the chat provider takes these changes from that mod alone. It hears `look` as the page shows, and `{ agreed = { days?, favorites?, filed? } }`.",
 	props = {
+		["quick"] = "Menu bar and new chat shortcut controls on macOS",
+		["problem"] = "An error changing a quick chat setting",
 		["keep"] = "`app.chat.history.keep`: { days, favorites, filed }",
 		["examples"] = "`app.chat.examples`",
 		["mends"] = "`app.chat.mends`",
@@ -148,6 +147,11 @@ return component<<Props>> {
 	end,
 
 	build = function(props: Props, state: State)
+		-- Only the mounted page draws these. Its parent also loads this file.
+		local dropdown = use "dropdown"
+		local settings_row = use "settings-row"
+		local switch = use "switch"
+		local quick = props.quick
 		local keep = state.wanted or keep_of(props)
 		local examples = props.examples
 		local warning: any = nil
@@ -174,6 +178,30 @@ return component<<Props>> {
 		local never = keep.days == 0
 		return ui.column {
 			gap = "none",
+			-- Keep the shortcut controls with the other rows in this instance.
+			-- The guarded parent still handles the settings and their replies.
+			quick and settings_row {
+				title = "Show in menu bar",
+				description = "Open a new chat window from any app.",
+				switch {
+					accessibility_label = "Show in menu bar",
+					on = quick.on,
+					disabled = not quick.available,
+					to = if quick.available then "parent" else nil,
+					msg = { menu_bar = not quick.on },
+				},
+			},
+			quick and settings_row {
+				title = "New chat shortcut",
+				description = "Opens a new chat window from any app, while Simple is open.",
+				(use "shortcut-field") {
+					accessibility_label = "New chat shortcut",
+					id = "new-chat-keys", event = "keys_field", to = "parent",
+					value = quick.keys, recording = quick.recording, clearable = true, width = 180,
+				},
+			},
+			quick and quick.taken and ui.text { "Another app has this shortcut. Pick another one.", size = "small", tone = "warning", wrap = true },
+			props.problem and ui.text { props.problem, size = "small", tone = "warning", wrap = true },
 			settings_row {
 				title = "Delete old chats",
 				description = "Counted from the last message in each.",
