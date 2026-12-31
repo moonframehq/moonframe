@@ -588,6 +588,21 @@ fn chats_of_another_computer_come_only_when_asked_for() {
         "sync",
     );
     assert_eq!(stop.get("on"), Some(&Data::Bool(false)));
+    let refresh = one(
+        &tell(&mut ws, "provider:past", json!({ "refresh": true })),
+        "past",
+        "hosts",
+    );
+    assert_eq!(refresh.get("watch"), Some(&Data::Bool(true)));
+    let latest = hosts(json!({ "state": "copied", "chats": 3, "at": 123 }));
+    ws.send(
+        "provider:past",
+        &computers,
+        map(&json!({ "reply": "hosts", "ok": true, "hosts": latest })),
+    );
+    let newer = one(&sent(&mut ws), "past", "find");
+    assert_ne!(find.get("id"), newer.get("id"));
+    let find = newer;
     let mut rows = rows.as_array().unwrap().clone();
     rows.push(json!({ "app": "opencode", "name": "OpenCode", "session": "u", "repo": "box:/srv/api", "repo_name": "api on Tower", "host": "Tower", "updated": 2 }));
     says(

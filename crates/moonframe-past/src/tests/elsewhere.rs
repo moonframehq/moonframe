@@ -429,17 +429,59 @@ fn hourly_sync_catches_up_on_restart_and_can_be_stopped() {
 fn a_new_local_chat_wakes_the_watching_list() {
     let mut app = App::new(&["false"]);
     let dir = app.home.path().join(".claude/projects/-srv-shop");
-    app.ask(json!({ "find": true, "watch": true }));
+    let allowed = "window-1/chats-window";
+    let request = json!({ "find": true, "watch": true });
+    assert_eq!(app.asks("untrusted", request.clone())["ok"], false);
+    app.asks(allowed, request);
     fs::create_dir_all(&dir).unwrap();
     let line = json!({ "type": "user", "cwd": PROJECT, "message": { "content": "A later chat" } });
     fs::write(dir.join("new.jsonl"), format!("{line}\n")).unwrap();
     let started = Instant::now();
     while !app.seen.lock().unwrap().iter().any(
-        |event| matches!(event, Event::Published { data, .. } if data.get("revision").is_some()),
+        |event| matches!(event, Event::Sent { to, msg, .. } if to == allowed && msg.as_str() == Some("again")),
     ) {
         assert!(started.elapsed() < Duration::from_secs(10));
         thread::sleep(Duration::from_millis(10));
     }
+    for event in app.seen.lock().unwrap().iter() {
+        match event {
+            Event::Published { data, .. } => {
+                assert!(data.get("revision").is_none());
+                assert!(data.get("copies").is_none());
+            },
+            Event::Sent { to, msg, .. } if msg.as_str() == Some("again") => assert_eq!(to, allowed),
+            _ => {},
+        }
+    }
     let found = app.ask(json!({ "find": true }));
     assert_eq!(found["rows"][0]["session"], "new");
+}
+
+#[test]
+fn a_running_reader_adopts_sync_enabled_elsewhere_without_another_request() {
+    let there = home();
+    let mut app = app(there.path());
+    app.ask(json!({ "import": "Box" }));
+    let folder = app.home.path().join("copies");
+    let about = folder.join("host-_42ox/about.json");
+    let mut metadata: Value = serde_json::from_slice(&fs::read(&about).unwrap()).unwrap();
+    metadata["at"] = json!(0);
+    fs::write(&about, metadata.to_string()).unwrap();
+    app.ask(json!({ "hosts": true, "watch": true }));
+    let peer = Elsewhere::new(folder, &json!({}));
+    peer.sync("Box", true).unwrap();
+    drop(peer);
+    let start = Instant::now();
+    loop {
+        if let Ok(bytes) = fs::read(&about)
+            && serde_json::from_slice::<Value>(&bytes).unwrap()["at"] != 0
+        {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(app.seen.lock().unwrap().iter().any(|event|
+        matches!(event, Event::Sent { to, msg, .. } if to == "shell" && msg.get("refresh") == Some(&Data::Bool(true)))
+    ));
 }

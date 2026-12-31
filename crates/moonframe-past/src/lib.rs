@@ -8,7 +8,7 @@
 //! user before any title is read. `id` is the agent's name for the `chat`
 //! provider. It looks as it starts, at each `list`, and when sent `{ look =
 //! true }`. A `find` with `watch = true` also watches local transcripts,
-//! publishing a new `revision` when they change or a remote copy changes.
+//! sending `"again"` privately to that caller on the next local or copied change.
 //!
 //! `{ list = true, app?, search?, limit?, depth?, id? }` answers `{ reply = id,
 //! action = "list", ok, rows, more, older }`, newest first. A row is `{ app, name, session,
@@ -45,7 +45,7 @@
 //!   it hears `{ carry_on = { app, session, cwd, title } }`.
 //!
 //! Another computer is reached on request or while its hourly sync is enabled:
-//! - `{ hosts = true }`: `{ hosts = { { id, name, state, chats?, agents?, at?,
+//! - `{ hosts = true, watch? }` (watch sends `{ refresh = true }` once on change): `{ hosts = { { id, name, state, chats?, agents?, at?,
 //!   age?, error? } } }`, the computers saved in Sheprd, those the user's SSH
 //!   configuration names, and those of `[settings] machines`. `state` is `"new"`,
 //!   `"copying"` or `"copied"`. That computer needs Python 3;
@@ -133,6 +133,7 @@ enum Heard {
     /// A transcript changed. Rebuild watches if a source folder came or went.
     Changed(bool),
     Copied(String, Option<Question>, Result<(), String>),
+    Shared,
     Stop,
     // keep-sorted end
 }
@@ -230,9 +231,8 @@ impl Native for Past {
             inbox: inbox.clone(),
             list,
             stopped: Arc::clone(&self.stopped),
-            copies: 0,
+            listeners: watch::Listeners::default(),
             next_sync: None,
-            revision: 0,
             told: Value::Null,
             works: VecDeque::new(),
         };
@@ -288,13 +288,12 @@ impl Drop for Past {
 /// The thread that reads, and what it holds.
 struct Reader {
     // keep-sorted start
-    copies: u64,
     elsewhere: Elsewhere,
     host: Handle,
     inbox: Sender<Heard>,
     list: List,
+    listeners: watch::Listeners,
     next_sync: Option<Instant>,
-    revision: u64,
     stopped: Arc<AtomicBool>,
     /// What was published last.
     told: Value,
@@ -305,6 +304,8 @@ struct Reader {
 impl Reader {
     fn serve(mut self, heard: &Receiver<Heard>) {
         let mut watcher = None;
+        let _shared = self.elsewhere.watch(self.inbox.clone());
+        self.elsewhere.changes();
         self.list.copy(self.elsewhere.roots());
         self.schedule();
         self.publish();
@@ -343,22 +344,19 @@ impl Reader {
                         {
                             watcher = self.list.watch(self.inbox.clone());
                         }
+                        self.listeners.register(&question);
                         waiting.push(question);
                     },
                     Heard::Changed(rebuild) => {
                         if rebuild {
                             watcher = self.list.watch(self.inbox.clone());
                         }
-                        self.revision += 1;
+                        self.listeners.chats(&self.host);
                     },
+                    Heard::Shared => self.refresh_copies(false),
                     Heard::Copied(id, question, how) => {
                         self.elsewhere.ended(&id, &how);
-                        self.list.copy(self.elsewhere.roots());
-                        self.copies += 1;
-                        if how.is_ok() {
-                            self.revision += 1;
-                        }
-                        self.schedule();
+                        self.refresh_copies(true);
                         if let Some(question) = question {
                             reply(&self.host, &question, how.map(|()| self.elsewhere.hosts()));
                         }
@@ -406,16 +404,22 @@ impl Reader {
     /// Says which agents have chats here, and how many other computers there
     /// are: not which, as every mod hears it.
     fn publish(&mut self) {
-        let mut now = json!({ "apps": self.list.apps(), "elsewhere": self.elsewhere.many() });
-        if self.revision > 0 {
-            now["revision"] = json!(self.revision);
-        }
-        if self.copies > 0 {
-            now["copies"] = json!(self.copies);
-        }
+        let now = json!({ "apps": self.list.apps(), "elsewhere": self.elsewhere.many() });
         if now != self.told {
             self.host.publish_json(&now);
             self.told = now;
+        }
+    }
+
+    fn refresh_copies(&mut self, finished: bool) {
+        let (chats, settings) = self.elsewhere.changes();
+        if chats {
+            self.list.copy(self.elsewhere.roots());
+            self.listeners.chats(&self.host);
+        }
+        if chats || settings || finished {
+            self.schedule();
+            self.listeners.hosts(&self.host);
         }
     }
 
@@ -513,7 +517,7 @@ impl Reader {
             Some("sync") => {
                 let id = message["sync"].as_str().unwrap_or_default();
                 let result = self.elsewhere.sync(id, message["on"] == true);
-                self.schedule();
+                self.refresh_copies(false);
                 return reply(
                     &self.host,
                     &question,
@@ -523,11 +527,7 @@ impl Reader {
             Some("forget") => {
                 let id = message["forget"].as_str().unwrap_or_default();
                 let how = self.elsewhere.forget(id);
-                list.copy(self.elsewhere.roots());
-                self.copies += 1;
-                self.revision += 1;
-                self.schedule();
-                self.publish();
+                self.refresh_copies(false);
                 return reply(&self.host, &question, how.map(|()| self.elsewhere.hosts()));
             },
             Some("count") => Long::Count(Box::new(Count::new(message, list))),

@@ -51,6 +51,8 @@ pub(crate) struct Elsewhere {
     computers: Computers,
     busy: HashSet<String>,
     failed: HashMap<String, (Instant, String)>,
+    versions: BTreeMap<String, i64>,
+    enabled: HashSet<String>,
 }
 
 /// What copying from one needs, on a thread of its own.
@@ -68,9 +70,61 @@ impl Elsewhere {
             computers: Computers::new(settings, settings["elsewhere"] == true),
             busy: HashSet::new(),
             failed: HashMap::new(),
+            versions: BTreeMap::new(),
+            enabled: HashSet::new(),
         };
         new.mend();
         new
+    }
+
+    /// Listen before taking the initial snapshot, even with no sync deadline.
+    /// A copy is swapped at the top level. Ignore its staging and lock files.
+    pub(super) fn watch(
+        &self,
+        inbox: std::sync::mpsc::Sender<crate::Heard>,
+    ) -> Option<notify::RecommendedWatcher> {
+        use notify::{EventKind, RecursiveMode, Watcher};
+        private(&self.folder).ok()?;
+        let mut watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                let changed = event.map_or(true, |event| {
+                    event.need_rescan()
+                        || (!matches!(event.kind, EventKind::Access(_))
+                            && event.paths.iter().any(|path| {
+                                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                                name.starts_with("host-")
+                                    && (!name.contains('.') || name.ends_with(".sync"))
+                            }))
+                });
+                if changed {
+                    let _ = inbox.send(crate::Heard::Shared);
+                }
+            })
+            .ok()?;
+        watcher
+            .watch(&self.folder, RecursiveMode::NonRecursive)
+            .ok()?;
+        Some(watcher)
+    }
+
+    /// Compare completed snapshots, ignoring repeated notifications from our own writes.
+    pub(super) fn changes(&mut self) -> (bool, bool) {
+        let mut versions = BTreeMap::new();
+        let mut enabled = HashSet::new();
+        for (id, copy) in self.copies() {
+            if self.syncing(&id) {
+                enabled.insert(id.clone());
+            }
+            let at = copy["at"].as_i64().unwrap_or_default();
+            if self.versions.get(&id) != Some(&at) {
+                self.failed.remove(&id);
+            }
+            versions.insert(id, at);
+        }
+        let changed = (versions != self.versions, enabled != self.enabled);
+        self.versions = versions;
+        self.enabled = enabled;
+        changed
     }
 
     /// Puts back the copies an app that died had moved away.

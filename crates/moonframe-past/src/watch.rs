@@ -1,11 +1,14 @@
 //! Coalesce bursts of transcript writes. No timer runs between changes.
 use {
     crate::{
-        Heard,
+        Heard, Question,
         apps::{App, Root},
     },
+    moonframe_core::Data,
+    moonframe_providers::{Handle, Origin},
     notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher},
     std::{
+        collections::BTreeSet,
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -95,4 +98,40 @@ pub(super) fn start(roots: &[Root], inbox: Sender<Heard>) -> Option<RecommendedW
         })
         .ok()?;
     Some(watcher)
+}
+
+// Only questions accepted by Past::receive reach this set. One notification
+// consumes a subscription. A visible component renews it with its next query.
+#[derive(Default)]
+pub(super) struct Listeners {
+    chats: BTreeSet<(Origin, String)>,
+    hosts: BTreeSet<(Origin, String)>,
+}
+
+impl Listeners {
+    pub(super) fn register(&mut self, question: &Question) {
+        let waiting = match question.action() {
+            Some("find") => &mut self.chats,
+            Some("hosts") => &mut self.hosts,
+            _ => return,
+        };
+        let key = (question.origin, question.from.clone());
+        if question.message["watch"] == true {
+            waiting.insert(key);
+        } else {
+            waiting.remove(&key);
+        }
+    }
+
+    pub(super) fn chats(&mut self, host: &Handle) {
+        for (origin, to) in std::mem::take(&mut self.chats) {
+            host.send_to_origin(origin, &to, "again".into());
+        }
+    }
+
+    pub(super) fn hosts(&mut self, host: &Handle) {
+        for (origin, to) in std::mem::take(&mut self.hosts) {
+            host.send_to_origin(origin, &to, Data::map([("refresh", true.into())]));
+        }
+    }
 }

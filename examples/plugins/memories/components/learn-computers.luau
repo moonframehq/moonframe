@@ -2,10 +2,9 @@
 -- can be copied here and learned from too. None is reached before its button is
 -- pressed. The `past` provider copies (crates/moonframe-past/src/elsewhere.rs).
 
-local history_watch = use "history-watch"
 local icon_button = use "icon-button"
 
-type Host = { id: string, name: string, state: string, sync: boolean?, chats: number?, agents: { string }?, age: string?, error: string? }
+type Host = { id: string, name: string, state: string, sync: boolean?, at: number?, chats: number?, agents: { string }?, age: string?, error: string? }
 
 type State = { hosts: { Host }, problem: string? }
 
@@ -14,6 +13,21 @@ type Props = { hosts: { Host }? }
 local PROVIDER = "provider:past"
 -- Agents named in full.
 local NAMED = 3
+
+-- Only completed copy changes affect which projects can be learned from.
+local function changed(before: { Host }, after: { Host }): boolean
+	local times: { [string]: number } = {}
+	for _, host in before do
+		times[host.id] = host.at
+	end
+	for _, host in after do
+		if times[host.id] ~= host.at then
+			return true
+		end
+		times[host.id] = nil
+	end
+	return next(times) ~= nil
+end
 
 local function detail(host: Host): (string, any)
 	if host.state == "copying" then
@@ -56,28 +70,28 @@ return component {
 		if props.hosts then
 			return { hosts = props.hosts }, nil
 		end
-		return previous or { hosts = {} }, { { to = PROVIDER, msg = { hosts = true, id = "hosts" } } }
+		return previous or { hosts = {} }, { { to = PROVIDER, msg = { hosts = true, watch = true, id = "hosts" } } }
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
 		if type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.refresh then
-			return nil, { { to = PROVIDER, msg = { hosts = true, id = "hosts" } } }
-		elseif msg.reply == "sync" then
-			state.problem = if msg.ok then nil else msg.error
+			return nil, { { to = PROVIDER, msg = { hosts = true, watch = true, id = "hosts" } } }
+		elseif msg.reply == "hosts" or msg.reply == "sync" then
+			if msg.reply == "sync" then
+				state.problem = if msg.ok then nil else msg.error
+			end
+			local refresh = msg.hosts and changed(state.hosts, msg.hosts)
 			state.hosts = msg.hosts or state.hosts
-			return state, nil
-		elseif msg.reply == "hosts" then
-			state.hosts = msg.hosts or state.hosts
-			return state, nil
+			return state, if refresh then { { to = "parent", msg = "computers-changed" } } else nil
 		elseif msg.reply == "copied" then
 			if msg.ok then
 				state.hosts = msg.hosts or state.hosts
 				return state, { { to = "parent", msg = "computers-changed" } }
 			end
 			-- Which failed, and why, is said of each.
-			return nil, { { to = PROVIDER, msg = { hosts = true, id = "hosts" } } }
+			return nil, { { to = PROVIDER, msg = { hosts = true, watch = true, id = "hosts" } } }
 		end
 		local host = state.hosts[msg.copy or msg.forget or msg.sync]
 		if not host or host.state == "copying" then
@@ -91,7 +105,7 @@ return component {
 		return state, { { to = PROVIDER, msg = { import = host.id, id = "copied" } } }
 	end,
 
-	build = function(props: Props, state: State, app: any): any
+	build = function(_: Props, state: State): any
 		if #state.hosts == 0 then
 			return ui.row { height = 0, shrink = false }
 		end
@@ -131,7 +145,6 @@ return component {
 		return ui.column {
 			shrink = false,
 			gap = "small",
-			not props.hosts and app.past and app.past.copies and history_watch { id = `copies-{app.past.copies % 97}`, msg = { refresh = true } },
 			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
 			ui.text { "Chats on your other computers", size = "small", tone = "muted", weight = "medium" },
 			ui.column { scroll = true, max_height = 170, shrink = false, gap = "small", table.unpack(rows) },

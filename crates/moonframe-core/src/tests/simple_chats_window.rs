@@ -711,13 +711,14 @@ fn a_project_selected_while_history_loads_filters_the_first_results() {
 }
 
 #[test]
-fn a_past_revision_refreshes_the_current_filter_once() {
+fn a_private_notification_refreshes_the_current_filter_once() {
     let (_dir, mut ws) = open(", days = 30");
     ws.take_outbox();
-    ws.set_host("past", map(&json!({ "revision": 1 })));
+    say(&mut ws, "past", &json!("again"));
     let finds = asked(&mut ws, "past", "find");
     assert_eq!(finds.len(), 1);
     assert_eq!(finds[0].get("days"), Some(&Data::Integer(30)));
-    ws.set_host("past", map(&json!({ "revision": 1, "elsewhere": 2 })));
+    assert_eq!(finds[0].get("watch"), Some(&Data::Bool(true)));
+    ws.set_host("past", map(&json!({ "elsewhere": 2 })));
     assert!(asked(&mut ws, "past", "find").is_empty());
 }
