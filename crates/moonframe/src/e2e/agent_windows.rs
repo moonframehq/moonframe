@@ -3,11 +3,17 @@
 
 use {
     super::*,
-    crate::{agent_access::answer_to, presence::may_act},
+    crate::presence::may_act,
     gpui_kit::{AnyWindowHandle, Bounds, Pixels},
-    moonframe_core::{SHELL, ViewAct},
+    moonframe_core::ViewAct,
+    std::sync::mpsc,
+};
+#[cfg(feature = "connections")]
+use {
+    crate::agent_access::answer_to,
+    moonframe_core::SHELL,
     serde_json::{Value, json},
-    std::{sync::mpsc, time::Duration},
+    std::time::Duration,
 };
 
 const OPENS: &str = r#"
