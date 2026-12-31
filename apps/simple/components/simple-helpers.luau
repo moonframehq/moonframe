@@ -20,6 +20,7 @@ type Props = {
 	fresh: boolean?,
 	begin: boolean?,
 	tight: boolean,
+	beside: number?,
 	keeper: { id: string, chat: string, mod: string, version: string }?,
 	back: { title: string, replaced: string, mended: boolean? }?,
 	asked: { id: string, width: number, height: number }?,
@@ -41,6 +42,7 @@ return component {
 		["fresh"] = "a new chat shows, which offers favorites",
 		["begin"] = "a new chat waits to be asked something as it is drawn",
 		["tight"] = "the chat has no room for a window beside it",
+		["beside"] = "how wide the user's navigation is",
 		["keeper"] = "the chat's window, to keep the state of with its version",
 		["back"] = "the version its window went back to, while that can be undone",
 		["asked"] = "the room an agent asked for",
@@ -61,7 +63,7 @@ return component {
 			-- A few ids, taken in turn: each is kept as saved state.
 			props.fresh and history and history.revision and history_watch { id = `favorites-{history.revision % 97}`, msg = { stale_favorites = true } },
 			props.begin and history_watch { id = "begin", msg = "begun" },
-			room_check { id = "room", tight = props.tight },
+			room_check { id = "room", tight = props.tight, beside = props.beside or 0 },
 			props.asked and make_room(props.asked),
 			service and service.menu_bar and quick_chat { id = "menu-bar", hidden = props.hidden },
 			-- An id for each shortcut, as it is asked for once; not with the

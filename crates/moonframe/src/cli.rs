@@ -242,6 +242,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     let folders = args.folders;
     let editable_entries = crate::agent_entries::selected(&launch.entries, folders.user.as_deref());
     paths::set_user_folder(folders.user.clone());
+    packages::needs::runs(&folders);
     let _ =
         crate::CRASH_DIR.set(paths::state(folders.profile.as_deref()).with_extension("crashes"));
     if cfg!(feature = "crash") {

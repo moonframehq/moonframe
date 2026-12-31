@@ -10,7 +10,7 @@ use {
     super::{
         App, Contents, List, beside,
         contents::Asking,
-        printable,
+        manifest, needs, printable,
         repositories::{self, Origin},
         source::package_name,
     },
@@ -110,6 +110,13 @@ pub struct Listing {
     pub news: Option<String>,
     #[serde(default)]
     pub moonframe: Option<String>,
+    /// The permissions it asks for, by name, as its `moonframe.toml` has
+    /// them: one unknown here is a later Moonframe's (see [`Self::needs`]).
+    #[serde(default)]
+    pub(super) permissions: Vec<String>,
+    /// The oldest version of the apps it is for, by their names.
+    #[serde(default)]
+    pub(super) needs: needs::Apps,
     /// The icon it brings, and its view in miniature for one that brings
     /// none, both made at the review. What this app cannot read is as good
     /// as none: a later Moonframe may have written it.
@@ -157,6 +164,8 @@ impl Listing {
             version: None,
             news: None,
             moonframe: None,
+            permissions: Vec::new(),
+            needs: needs::Apps::new(),
             icon,
             miniature,
             bundled: Some(folder),
@@ -194,7 +203,9 @@ impl Listing {
                 .filter(Miniature::sound),
             version: None,
             news: None,
-            moonframe: None,
+            moonframe: entry.moonframe,
+            permissions: entry.permissions,
+            needs: entry.needs,
             bundled: None,
             origin: Some(origin),
         })
@@ -235,6 +246,18 @@ impl Listing {
         self.bundled.as_deref().map(Made::of)
     }
 
+    /// What it needs that this app is too old for: `Simple 1.12.0`, or `a
+    /// newer Moonframe` where it asks for a permission unknown here. It is
+    /// then shown, but never offered to install.
+    pub fn needs(&self) -> Option<String> {
+        needs::all_unmet(self.moonframe.as_deref(), &self.needs, &self.permissions)
+    }
+
+    /// [`Self::needs`] in words for the user, with what to do about it.
+    pub fn too_new(&self) -> Option<String> {
+        self.needs().as_deref().map(needs::told)
+    }
+
     /// Why it cannot be offered, if it cannot.
     fn check(&self) -> Result<(), &'static str> {
         if !crate::update::valid_repo(&self.repository) {
@@ -261,9 +284,12 @@ impl Listing {
         } else if [&self.version, &self.moonframe]
             .into_iter()
             .flatten()
-            .any(|version| !super::manifest::is_version(version))
+            .chain(self.needs.values())
+            .any(|version| !manifest::is_version(version))
         {
-            Err("`version` and `moonframe` must be versions such as 1.2.0")
+            Err("`version`, `moonframe` and `needs` must be versions such as 1.2.0")
+        } else if self.needs.keys().any(|app| !manifest::valid_name(app)) {
+            Err("`needs` names an app as its `moonframe.toml` does, such as simple")
         } else if self.news.as_deref().is_some_and(|text| !fits(text, NEWS)) {
             Err("`news` must be 1 to 300 plain characters")
         } else {
@@ -473,6 +499,9 @@ pub fn install_with(
     ask: &dyn Fn(Vec<Ask>) -> bool,
     meets: &Meets,
 ) -> Result<(), String> {
+    if let Some(problem) = listing.too_new() {
+        return Err(problem);
+    }
     if let Some(folder) = &listing.bundled {
         return bundled::install(own, shipped, &listing.repository, folder, ask, meets);
     }

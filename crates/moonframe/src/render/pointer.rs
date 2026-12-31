@@ -492,6 +492,10 @@ fn gestures(
         });
     }
     let element = element.child(area);
+    let element = match &wanted.hold {
+        Some(msg) => super::hold::attach(element, msg.clone(), bounds, sender),
+        None => element,
+    };
     if wanted.force.is_none() {
         return element;
     }

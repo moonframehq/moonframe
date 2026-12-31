@@ -3,7 +3,7 @@
 # (release-app.yml) or of them all (release-bundled-apps.yml): nothing of
 # Moonframe's is built, or changed.
 #
-#   released-app.sh check APP              its types, and that it loads
+#   released-app.sh check APP              its types, that it loads, and that its plugins install
 #   released-app.sh package APP VERSION OUT_DIR [TAG]
 #   released-app.sh package-all OUT_DIR TAG
 #
@@ -112,6 +112,12 @@ if [[ $what == check ]]; then
     user=$(mktemp -d)
     "$binary" --user "$user" app link "$folder" --yes
     "$binary" --user "$user" --profile "$app" --check
+    # That does not read the plugins it only offers: one that needs a newer
+    # Moonframe would be listed, and refuse to install.
+    plugins=$(mktemp -d)
+    while read -r path; do
+        [[ $path == "$folder" ]] || "$binary" --user "$plugins" mod link "$path" --yes </dev/null
+    done <<<"$parts"
     exit
 fi
 

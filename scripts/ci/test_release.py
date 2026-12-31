@@ -315,6 +315,37 @@ class Workflow(unittest.TestCase):
         # A product's failure stops no app's release.
         self.assertNotIn("run cancel", self.APPS)
         self.assertIn("actions: write", gate)
+        # Failed or timed-out packaging/SBOM jobs cancel push releases right away.
+        for watcher, upstream in (("stop-failed-package", "package"), ("stop-failed-sbom", "sbom")):
+            with self.subTest(job=watcher):
+                job = self.job(self.RELEASE, watcher)
+                self.assertIn(f"    needs: {upstream}\n", job)
+                self.assertIn("!cancelled() &&", job)
+                self.assertIn(f"(needs.{upstream}.result == 'failure' || needs.{upstream}.result == 'cancelled') &&", job)
+                self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' &&", job)
+                self.assertIn("github.actor == 'penso' && github.triggering_actor == 'penso'", job)
+                self.assertIn("actions: write # cancel this run", job)
+                self.assertNotIn("actions/checkout", job)
+                self.assertNotIn("secrets.", job)
+                self.assertIn('gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"', job)
+        pkg_call = self.job(self.RELEASE, "package")
+        self.assertIn("fail-fast: ${{ github.event_name == 'push' }}\n", pkg_call)
+        self.assertIn("platform: [macos, linux, windows]\n", pkg_call)
+        self.assertIn("fail_fast: ${{ github.event_name == 'push' }}\n", pkg_call)
+        package = (ROOT / ".github/workflows/package.yml").read_text()
+        self.assertIn("format('{0}-{1}', github.run_id, inputs.platforms)", package)
+        self.assertIn("fail-fast: ${{ inputs.fail_fast == true }}\n", package)
+        self.assertNotIn("fail-fast: false", package)
+        self.assertIn("uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]", package)
+        action = (ROOT / ".github/actions/windows-build-env/action.yml").read_text()
+        self.assertIn("Add-MpPreference -ExclusionPath", action)
+        self.assertNotIn("DisableRealtimeMonitoring", action)
+        self.assertIn("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", action)
+        self.assertEqual(action.count("# keep-sorted start"), 2)
+        self.assertEqual(action.count("# keep-sorted end"), 2)
+        iss = (ROOT / "scripts/release/installer.iss").read_text()
+        for directive in ("LZMAUseSeparateProcess=yes\n", "CompressionThreads=auto\n", "LZMANumBlockThreads=4\n"):
+            self.assertIn(directive, iss)
 
     def test_moonframe_ships_without_waiting_for_the_apps(self):
         self.assertIn("part: moonframe\n", self.job(self.RELEASE, "package"))
@@ -377,6 +408,12 @@ class Workflow(unittest.TestCase):
         # Nothing is built or checked with a credential within reach.
         for name in ("check", "package"):
             self.assertNotRegex(self.job(self.APP, name), r"environment:|secrets|: write")
+
+    def test_the_check_installs_every_plugin_the_app_offers(self):
+        script = (ROOT / "scripts/release/released-app.sh").read_text()
+        check = script.split('if [[ $what == check ]]; then')[1].split("\nfi\n")[0]
+        self.assertIn('mod link "$path" --yes', check)
+        self.assertIn('done <<<"$parts"', check)
 
     def test_called_releases_find_the_environments_secrets(self):
         self.assertIn("secrets.MACOS_CERTIFICATE_P12_BASE64", self.PRODUCT)

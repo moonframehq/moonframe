@@ -20,6 +20,7 @@ pub(super) const POINTER: &[&str] = &[
     "smart_zoom",
     "swipe",
     "force",
+    "hold",
 ];
 
 /// Most a range's ends can be, either way.
@@ -45,6 +46,7 @@ impl Pointer {
                 smart_zoom: fields.get("smart_zoom")?,
                 swipe: fields.get("swipe")?,
                 force: fields.get("force")?,
+                hold: fields.get("hold")?,
             },
         };
         if pointer.hover && pointer.press.is_none() {
@@ -98,6 +100,7 @@ impl Pointer {
             "smart_zoom",
             "swipe",
             "force",
+            "hold",
         ]
         .iter()
         .any(|key| fields.raw(key).is_some())

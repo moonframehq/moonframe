@@ -99,10 +99,10 @@ fn first_uses(root: &Path, measure: &mut impl FnMut(&'static str, Instant)) {
     measure("first send", start);
     assert!(brief.contains("tasks.luau"));
     let start = Instant::now();
-    ws.send(SHELL, SHELL, "examples".into());
-    measure("examples", start);
+    ws.send(SHELL, SHELL, "apps".into());
+    measure("apps", start);
     let start = Instant::now();
-    press(&mut ws, HISTORY, "App ideas");
+    press(&mut ws, APPS, "Start a new app");
     measure("app ideas", start);
     let start = Instant::now();
     ws.send(
