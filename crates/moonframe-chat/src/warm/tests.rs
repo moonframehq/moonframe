@@ -268,6 +268,39 @@ fn a_crash_before_its_program_listens_leaves_what_ends_it() {
     }
 }
 
+#[test]
+fn a_quiet_chat_still_starting_as_the_app_quit_ends_at_the_next_launch() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut before, host, _) = chats(dir.path());
+    let ask = json!({ "start": "claude", "quiet": true });
+    send(&mut before, &host, "shell", &ask);
+    let pid = pids(dir.path(), 1)[0];
+    let store = dir.path().join("chats.json");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // This program never listens, so the chat has no number nor endpoint yet.
+    let mut saved = loop {
+        before.tick(&host);
+        let saved = std::fs::read_to_string(&store).unwrap_or_default();
+        let saved: Value = serde_json::from_str(&saved).unwrap_or_default();
+        if saved["chats"][0]["quiet"]["program"]["pid"] == json!(pid) {
+            break saved;
+        }
+        assert!(Instant::now() < deadline, "{saved}");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(saved["chats"][0]["endpoint"], Value::Null);
+    assert!(runs(pid));
+    saved["chats"][0]["quiet"]["app"]["born"] = json!("another day");
+    std::fs::write(&store, saved.to_string()).unwrap();
+    let (_after, _, seen) = chats(dir.path());
+    assert_eq!(published(&seen)["chats"], json!([]));
+    while runs(pid) {
+        assert!(Instant::now() < deadline, "still runs");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// How long the first prompt waits for its agent, with and without one
 /// started ahead. Sends no prompt, so no tokens are spent.
 #[test]
