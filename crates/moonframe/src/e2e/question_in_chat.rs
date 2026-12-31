@@ -13,11 +13,12 @@ use {
 const SHELL: &str = r#"
 local app_question = use "app-question"
 return mod {
-	init = function() return { log = "", chat = true, low = false, thin = false, veil = false } end,
+	init = function() return { log = "", chat = true, low = false, thin = false, veil = false, down = false } end,
 	update = function(state, msg)
 		if msg == "leave" then state.chat = not state.chat
 		elseif msg == "low" then state.low = not state.low
 		elseif msg == "thin" then state.thin = true
+		elseif msg == "down" then state.down = true
 		elseif msg == "veil" then state.veil = true
 		else logged(state, msg) end
 	end,
@@ -26,6 +27,7 @@ return mod {
 		local here = state.chat and q and q.window == "window-3"
 		return shell(state, ui.column { grow = true,
 			ui.column { class = "chat", width = if state.thin then 160 else 500, height = if state.low then 60 else 400, scroll = state.low,
+				ui.column { height = if state.down then 60 else 0, shrink = false },
 				here and ui.column { class = "place", shrink = false, app_question { question = q } } },
 			ui.overlay { open = state.veil, place = "center", dismiss = "veiled",
 				content = ui.column { class = "veil", width = 900, height = 900, ui.button { "Play", msg = "play" } } },
@@ -154,18 +156,24 @@ fn nothing_a_mod_draws_covers_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn it_is_agreed_to_only_once_it_was_in_sight(cx: &mut TestAppContext) {
+fn it_is_agreed_to_only_once_it_stayed_in_sight(cx: &mut TestAppContext) {
     let mut window = asking(cx);
     let mut answer = ask(&mut window, "window-3");
     arm(&mut window);
-    // Out of sight and back before it goes over the window.
-    let app = window.app.clone();
-    window.cx.update(|gpui, cx| {
-        let asked = crate::question::in_chat::hide_for_test(gpui, cx);
-        assert!(asked);
-        app.update(cx, |_, cx| cx.notify());
-    });
-    window.settle();
+    // Under another prompt it was not.
+    let mut other = ask(&mut window, "");
+    assert!(over(&mut window));
+    arm(&mut window);
+    window.keys("escape");
+    assert_eq!(other.try_recv().unwrap(), Some(1));
+    assert!(!over(&mut window));
+    window.click("question-answer-0");
+    assert_eq!(answer.try_recv().unwrap(), None);
+    arm(&mut window);
+    // Nor did it stay where the pointer was.
+    let was = window.bounds("question").origin.y;
+    send(&mut window, "down");
+    assert!(window.bounds("question").origin.y - was >= px(50.));
     window.click("question-answer-0");
     assert_eq!(answer.try_recv().unwrap(), None);
     arm(&mut window);

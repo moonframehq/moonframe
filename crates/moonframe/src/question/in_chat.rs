@@ -47,10 +47,10 @@ struct Asked {
     card: Entity<Card>,
     app: WeakEntity<MoonframeApp>,
     height: Cell<Pixels>,
-    /// All of it was drawn since the app last was.
-    whole: Cell<bool>,
-    /// The card was told that it shows.
-    shows: Cell<bool>,
+    /// Where all of it was drawn since the app last was.
+    whole: Cell<Option<Bounds<Pixels>>>,
+    /// Where it was as the card was told that it shows.
+    shows: Cell<Option<Bounds<Pixels>>>,
     missed: Cell<u32>,
     /// It went over the window, where it stays.
     over: Cell<bool>,
@@ -134,25 +134,25 @@ pub(crate) fn watch(window: &Window, cx: &mut Context<MoonframeApp>) {
     if asked.over.get() {
         return;
     }
-    asked.whole.set(false);
+    asked.whole.set(None);
     cx.defer_in(window, move |app, window, cx| {
         if asked.over.get() {
             return;
         }
-        if asked.whole.get() {
-            asked.missed.set(0);
-            asked.tell_card(true, cx);
+        // Another prompt is over the window, which draws again without it.
+        if window.has_active_prompt() {
+            asked.tell_card(None, cx);
             return;
         }
-        asked.tell_card(false, cx);
+        let whole = asked.whole.get();
+        asked.tell_card(whole, cx);
+        if whole.is_some() {
+            asked.missed.set(0);
+            return;
+        }
         asked.missed.set(asked.missed.get() + 1);
         if asked.missed.get() < MISSES {
             cx.notify();
-            return;
-        }
-        // It would take the place of another: once that is answered the
-        // window draws again.
-        if window.has_active_prompt() {
             return;
         }
         asked.over.set(true);
@@ -212,7 +212,7 @@ impl Render for Place {
                 .w_full()
                 // Over every layer of a mod's: none hides what it asks and
                 // leaves its buttons.
-                .child(deferred(card).with_priority(crate::render::TOAST_LAYER))
+                .child(deferred(card).with_priority(crate::render::QUESTION_LAYER))
                 .child(measure.absolute().top_0().left_0().size_full()),
         )
     }
@@ -238,18 +238,29 @@ impl Asked {
         }
         let shown = bounds.intersect(&window.content_mask().bounds).size;
         let whole = |shown: Pixels, all: Pixels| all - shown < px(1.);
-        self.whole.set(
-            shown.width >= LEAST
-                && whole(shown.width, bounds.size.width)
-                && whole(shown.height, bounds.size.height),
-        );
+        let shows = shown.width >= LEAST
+            && whole(shown.width, bounds.size.width)
+            && whole(shown.height, bounds.size.height);
+        self.whole.set(shows.then_some(bounds));
     }
 
-    /// Tells the card once that it came into sight, or went.
-    fn tell_card(&self, shows: bool, cx: &mut App) {
-        if self.shows.replace(shows) != shows {
-            self.card.update(cx, |card, cx| card.shows(shows, cx));
+    /// Tells the card once that it came into sight, moved under the pointer
+    /// or went.
+    fn tell_card(&self, whole: Option<Bounds<Pixels>>, cx: &mut App) {
+        let stays = match (self.shows.get(), whole) {
+            (None, None) => true,
+            (Some(was), Some(is)) => {
+                let moved = is.origin - was.origin;
+                moved.x.abs() <= px(1.) && moved.y.abs() <= px(1.) && is.size == was.size
+            },
+            _ => false,
+        };
+        if stays {
+            return;
         }
+        self.shows.set(whole);
+        self.card
+            .update(cx, |card, cx| card.shows(whole.is_some(), cx));
     }
 
     /// Whether nobody answered yet.
@@ -259,14 +270,4 @@ impl Asked {
         self.tell.set(tell);
         waits
     }
-}
-
-/// As if a frame had drawn the window's question only in part.
-#[cfg(test)]
-pub(crate) fn hide_for_test(window: &Window, cx: &mut App) -> bool {
-    let asked = asked(window.window_handle().window_id(), cx);
-    asked.is_some_and(|asked| {
-        asked.tell_card(false, cx);
-        true
-    })
 }
