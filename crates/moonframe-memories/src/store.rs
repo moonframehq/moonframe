@@ -201,19 +201,19 @@ impl Store {
     /// best first. A word may be the start of one. Those that wait are only
     /// found with `waiting`.
     pub(crate) fn search(&self, text: &str, most: usize, waiting: bool) -> Told<Vec<Memory>> {
-        let Some(query) = Query::new(text) else {
+        // `Query` keeps `dark_mode` one phrase. Memories are prose, so its words
+        // may be apart in one.
+        let Some(query) = Query::new(&text.replace('_', " ")) else {
             return Ok(Vec::new());
         };
-        for words in query.tries() {
-            let found = self.all(
-                &format!(
-                    "SELECT {FIELDS} FROM memories
-                     JOIN (SELECT rowid AS word, rank FROM memory_words WHERE memory_words MATCH ?3)
-                       ON word = id
-                     WHERE {HERE} AND (?4 OR NOT waiting) ORDER BY rank, id DESC LIMIT ?2"
-                ),
-                params![self.app, limit(most), words, waiting],
-            )?;
+        let select = format!(
+            "SELECT {FIELDS} FROM memories
+             JOIN (SELECT rowid AS word, rank FROM memory_words WHERE memory_words MATCH ?3)
+               ON word = id
+             WHERE {HERE} AND (?4 OR NOT waiting) ORDER BY rank, id DESC LIMIT ?2"
+        );
+        for expression in query.tries() {
+            let found = self.all(&select, params![self.app, limit(most), expression, waiting])?;
             if !found.is_empty() {
                 return Ok(found);
             }

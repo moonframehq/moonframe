@@ -45,7 +45,13 @@ mod tests {
         assert!(clean("password: horsebattery\nfor the shop").is_err());
         assert!(clean("password:\nhunter2x").is_err());
         assert!(clean("Their password manager is Bitwarden").is_ok());
-        // A word that only starts as one does.
+        // Words that only start as one does, or that prose puts after one.
+        for text in [
+            "Deploys to asia-northeast1-docker.pkg.dev/shop",
+            "Grandma's secret: cinnamon",
+        ] {
+            assert_eq!(clean(text).unwrap(), text);
+        }
         assert!(clean("sk-learn is the sk- one they like").is_ok());
     }
 
