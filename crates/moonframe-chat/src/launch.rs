@@ -269,24 +269,35 @@ impl Chats {
         id: &str,
         message: &Value,
     ) -> Result<Option<Value>, String> {
+        let kept = {
+            let state = lock(&self.state);
+            if !(state.chats.iter()).any(|chat| chat.id == id && chat.owner == owner) {
+                return Err("no such chat".to_owned());
+            }
+            state.history.on()
+        };
+        let ask = kept.then(|| Ask::of(host, (from, owner), "close", message));
+        self.end(host, id, ask);
+        // With a history, answered once the chat is gone from that too.
+        Ok((!kept).then(|| json!({ "chat": id })))
+    }
+
+    /// Ends the chat `id` and forgets it; `ask` is answered once the history,
+    /// where there is one, forgot it too.
+    pub(crate) fn end(&mut self, host: &Handle, id: &str, ask: Option<Ask>) {
         let mut state = lock(&self.state);
-        let at = state
-            .chats
-            .iter()
-            .position(|chat| chat.id == id && chat.owner == owner)
-            .ok_or_else(|| "no such chat".to_owned())?;
+        let Some(at) = state.chats.iter().position(|chat| chat.id == id) else {
+            return;
+        };
         state.stop_sharing(id);
         let mut chat = state.chats.remove(at);
         chat.closing = true;
         state.settle(host, id, "the chat was closed");
         state.kept.forget(id);
         state.pokes.forget(id);
-        let kept = state.history.on();
-        if kept {
-            let ask = Ask::of(host, (from, owner), "close", message);
-            state.history.forget(id, Some(ask));
-        }
+        state.history.forget(id, ask);
         state.unsaved |= chat.agent != recording::AGENT;
+        state.dirty = true;
         state.leave(&chat);
         drop(state);
         remote::go_on(&self.state);
@@ -303,8 +314,6 @@ impl Chats {
         {
             self.output_cache = None;
         }
-        // With a history, answered once the chat is gone from that too.
-        Ok((!kept).then(|| json!({ "chat": id })))
     }
 }
 
@@ -341,6 +350,7 @@ mod tests {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            quiet: None,
             host: None,
             past: history::Past::default(),
             ran: Default::default(),

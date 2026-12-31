@@ -15,12 +15,14 @@
 //! `history`, `read_chat` and `search`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
-//! - `{ start = "<agent>", cwd?, load?, context? }` starts a chat in `cwd`
+//! - `{ start = "<agent>", cwd?, load?, context?, quiet? }` starts a chat in `cwd`
 //!   (`user:<path>`: in the user's own folder over the app, made if missing;
 //!   `user:<path>-*`: a new one with the next free number, which replaces
 //!   the `*` where `context` names that folder too; else the app's
 //!   repository), continuing the agent's session `load` if given; answered
 //!   with `chat` and its `cwd`. `context` goes before its first prompt.
+//!   `quiet = true`: nobody sees it, so it ends with the window that started
+//!   it (see `quiet`).
 //!   `mode = "<id>"`, `settings = { [id] = value }` (the model, the effort)
 //!   and `auto_accept = true` pick what it starts with, from the agent's
 //!   `controls`; what is left out stays as the user last picked it. With
@@ -156,6 +158,7 @@ mod program;
 mod project;
 mod publish;
 mod quick;
+mod quiet;
 mod recording;
 mod remote;
 mod room;
@@ -248,6 +251,8 @@ pub(crate) struct Chat {
     pub(crate) closing: bool,
     /// The user keeps it: never dropped for being old.
     pub(crate) favorite: bool,
+    /// The window it goes with, for one nobody sees.
+    pub(crate) quiet: Option<quiet::Tie>,
     /// What the history has of it.
     pub(crate) past: history::Past,
     /// The commands the user ran in it (`bang`).
@@ -285,6 +290,7 @@ impl Chat {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            quiet: None,
             past: history::Past::default(),
             ran: bang::Runs::default(),
         }
@@ -667,6 +673,10 @@ impl Native for Chats {
         }
         if self.heard_hold((host.origin(), from.to_owned()), &message) {
             if message.get("closed").is_some() {
+                // From the app itself, as `heard_hold` has it.
+                if from.is_empty() {
+                    self.end_quiet(host, host.origin());
+                }
                 self.publish(host);
             }
             return;

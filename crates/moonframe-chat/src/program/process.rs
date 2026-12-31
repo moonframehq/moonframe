@@ -17,7 +17,7 @@ pub(crate) fn apart(command: &mut Command) {
 }
 
 /// A process, told apart from a later one of the same number by when it began.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Process {
     pub(crate) pid: u32,
     pub(crate) born: String,

@@ -3,7 +3,7 @@
 use {
     crate::{
         Chat, Chats, Phase, State, attach, bar::Bar, interface::Interface, kept::Kept, lock,
-        program, quick::Quick, recording, remote, wake, warm,
+        program, quick::Quick, quiet, recording, remote, wake, warm,
     },
     herdr_chat_protocol::EndpointId,
     moonframe_providers::Handle,
@@ -27,6 +27,7 @@ impl Chats {
                     "created": chat.created, "pid": chat.pid,
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
                     "session": chat.session, "favorite": chat.favorite,
+                    "quiet": chat.quiet.as_ref().map(quiet::Tie::record),
                     "given": chat.given, "sheprds": chat.sheprds,
                     "host": chat.host.as_ref().map(remote::Host::record),
                     "ended": match &chat.phase {
@@ -79,11 +80,10 @@ impl Chats {
         if let Some(left) = saved.get("warm") {
             warm::end_left(left);
         }
-        let records = saved
-            .get("chats")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let records = saved.get("chats").and_then(Value::as_array);
+        let (left, records): (Vec<Value>, Vec<Value>) =
+            (records.into_iter().flatten().cloned()).partition(quiet::is_left);
+        quiet::end_left(&left);
         let (mut attach_to, mut attach_there) = (Vec::new(), Vec::new());
         let mut state = lock(&self.state);
         let leaving = saved.get("leaving").and_then(Value::as_array);
@@ -93,6 +93,7 @@ impl Chats {
         state.interface = Interface::restore(&saved["interface"]);
         state.quick = Quick::restore(&saved["quick"]);
         state.kept = Kept::restore(&saved["kept"]);
+        quiet::forget_left(&mut state, &left);
         for record in records {
             let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
             let (Some(id), Some(owner), Some(agent), Some(cwd)) =
@@ -142,6 +143,7 @@ impl Chats {
                     .get("sheprds")
                     .map_or(running, |saved| *saved == Value::Bool(true)),
                 favorite: record.get("favorite") == Some(&Value::Bool(true)),
+                quiet: quiet::Tie::restore(&record["quiet"]),
                 ..Chat::starting(id, owner, agent, cwd)
             };
             // Only a chat the history doesn't have yet is told so by this.

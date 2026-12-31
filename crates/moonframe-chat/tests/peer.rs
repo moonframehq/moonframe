@@ -320,6 +320,51 @@ impl App {
     }
 }
 
+/// Its program and the agent under it end, though nobody closes it.
+fn a_quiet_chat_goes_with_its_window_or_its_app(folder: &Path) {
+    let store = folder.join("quiet.json");
+    let settings = json!({
+        "starters": ["shell"], "program": std::env::current_exe().unwrap(),
+        "cwd": folder, "store": store,
+    });
+    for quits in [false, true] {
+        let _ = std::fs::remove_file(folder.join(AGENT));
+        let mut app = App::with(folder, &settings);
+        app.send(&json!({ "start": "claude", "quiet": true }));
+        assert_eq!(app.answer("start")["ok"], true);
+        let agent = app.wait("the quiet agent runs", |_| {
+            std::fs::read_to_string(folder.join(AGENT))
+                .ok()
+                .filter(|agent| answers(agent))
+        });
+        app.wait("the quiet chat is live", |event| match event {
+            Event::Published { data, .. } => {
+                (to_json(data)["chats"][0]["status"] == "live").then_some(())
+            },
+            _ => None,
+        });
+        if quits {
+            drop(app);
+            assert!(answers(&agent), "a reload ended it");
+            // As the next launch finds it: the app that started it is gone.
+            let mut saved: Value =
+                serde_json::from_str(&std::fs::read_to_string(&store).unwrap()).unwrap();
+            saved["chats"][0]["quiet"]["born"] = json!("another day");
+            std::fs::write(&store, saved.to_string()).unwrap();
+            app = App::with(folder, &settings);
+        } else {
+            let closed = from_json(&json!({ "closed": true })).unwrap();
+            app.chats.receive(&app.host, "", closed);
+        }
+        assert_eq!(app.last()["chats"], json!([]));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while answers(&agent) {
+            assert!(Instant::now() < deadline, "its agent still runs");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 fn a_chat_starts_answers_outlives_the_app_and_ends(folder: &Path) {
     #[cfg(unix)]
     let _service = schedules::service(folder);
@@ -373,6 +418,7 @@ fn a_chat_starts_answers_outlives_the_app_and_ends(folder: &Path) {
         thread::sleep(Duration::from_millis(20));
     }
     app.counts(0, 0);
+    a_quiet_chat_goes_with_its_window_or_its_app(folder);
     #[cfg(unix)]
     tools::are_saved_before_a_start_answers(&mut app);
 }
