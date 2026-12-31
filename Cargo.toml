@@ -134,6 +134,7 @@ gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gp
 moonkit-agent-talk = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-host       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-luau       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-memory     = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-page       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-schedule   = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-sqlite     = { branch = "main", features = ["connection"], git = "https://github.com/moonframehq/moonkit" }

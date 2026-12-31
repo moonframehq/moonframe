@@ -24,6 +24,7 @@ use {
     },
 };
 
+pub(super) const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const CONTROL_BURST: u32 = 16;
 const CONTROL_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -65,17 +66,32 @@ impl Server {
     /// Use [`Relay::public`] or only the owner's configured, pinned relay.
     /// An editing route has no dependency on the relay's browser viewer.
     pub async fn listen(relays: Vec<Relay>) -> Result<Self, Error> {
+        let attempts = relays.into_iter().map(|relay| async move {
+            let conn = client::reach_listen(&relay.endpoint, Some(relay.pin), false).await?;
+            Self::start(relay.endpoint, conn).await
+        });
+        Self::first_available(attempts, OPEN_TIMEOUT).await
+    }
+
+    // Reserve time for each remaining relay. Fast failures leave the unused
+    // budget to later attempts, and a single private relay gets the full budget.
+    pub(super) async fn first_available(
+        mut attempts: impl ExactSizeIterator<Item = impl Future<Output = Result<Self, Error>>>,
+        budget: Duration,
+    ) -> Result<Self, Error> {
+        let deadline = Instant::now() + budget;
         let mut last = Error::Setup;
-        for relay in relays {
-            let result = async {
-                let conn = client::reach_listen(&relay.endpoint, Some(relay.pin), false).await?;
-                Self::start(relay.endpoint, conn).await
+        while let Some(attempt) = attempts.next() {
+            let count = u32::try_from(attempts.len() + 1).map_err(|_| Error::Setup)?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::Timeout);
             }
-            .await;
-            match result {
-                Ok(server) => return Ok(server),
-                Err(error) => last = error,
-            }
+            last = match timeout(remaining / count, attempt).await {
+                Ok(Ok(server)) => return Ok(server),
+                Ok(Err(error)) => error,
+                Err(_) => Error::Timeout,
+            };
         }
         Err(last)
     }

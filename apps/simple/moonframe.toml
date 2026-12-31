@@ -16,6 +16,7 @@ plugins = [
   "../../examples/plugins/agent-talk",
   "../../examples/plugins/agents",
   "../../examples/plugins/audio-studio",
+  "../../examples/plugins/back-forward",
   "../../examples/plugins/beside",
   "../../examples/plugins/browser",
   "../../examples/plugins/caffeine",
@@ -70,6 +71,7 @@ plugins_on = [
   # keep-sorted start
   "agent-inbox",
   "agents",
+  "back-forward",
   "calendars",
   "disk-map",
   "feeds",

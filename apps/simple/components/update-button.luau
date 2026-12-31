@@ -96,7 +96,14 @@ local function going(update: Update): { any }
 	local loading = update.step == "downloading"
 	return {
 		heading(if loading then `Downloading {update.version}` else `Installing {update.version}`, if loading and update.percent then `{update.percent}%` else nil),
-		progress { value = if loading and update.percent then update.percent / 100 else nil, busy = not (loading and update.percent), percent = false, width = INNER },
+		progress {
+			value = if loading and update.percent then update.percent / 100 else nil,
+			busy = not (loading and update.percent),
+			percent = false,
+			width = INNER,
+			height = 6,
+			class = "update-progress",
+		},
 		ui.text { "Simple restarts when it is ready. Chats keep working.", size = "small", tone = "muted", wrap = true },
 		loading and ui.row { ui.button { "Cancel", variant = "outline", small = true, msg = "cancel" } },
 	}
@@ -121,6 +128,7 @@ return component {
 		-- In the middle of its first line.
 		[".update-note-dot"] = { radius = 999, background = "accent", margin = { 7, 0, 0, 0 } },
 		[".update-link"] = { gap = 3, color = "accent" },
+		[".update-progress"] = { background = "accent/18", color = "accent", radius = 999 },
 	},
 	example = {
 		id = "example",

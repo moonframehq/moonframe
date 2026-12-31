@@ -200,6 +200,7 @@ mod simple_templates;
 mod simple_terminals;
 mod simple_threads;
 mod simple_tools;
+mod simple_trail;
 mod simple_update;
 mod simple_video;
 mod simple_voice;

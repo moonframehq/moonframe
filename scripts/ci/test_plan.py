@@ -278,14 +278,18 @@ class Selection(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         # A job that runs in a cancelled run keeps the next one waiting.
         self.assertNotRegex(workflow, r"(?m)^    if:.*always\(\)")
-        # Closing a pull request joins its group, and starts no job.
-        self.assertIn("types: [opened, synchronize, reopened, closed]", workflow)
+        # Closing a pull request joins its group, and starts no job; drafts
+        # skip CI until marked ready for review.
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review, closed]", workflow)
         self.assertRegex(workflow, r"group: .*github\.event\.pull_request\.number")
         # Merged, its `github.ref` is main's, which alone cancels nothing.
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' ||", workflow)
         for job in ("changes", "ci-passed"):
             body = workflow.split(f"\n  {job}:\n")[1].split("runs-on:")[0]
             self.assertIn("github.event.action != 'closed'", body)
+            self.assertIn("github.event.pull_request.draft != true", body)
+        self.assertNotIn("DisableRealtimeMonitoring", workflow)
+        self.assertIn("uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]", workflow)
 
     def test_mains_runs_take_turns_but_for_their_slow_tests(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

@@ -16,6 +16,7 @@ const ALLOWED: Grants = Grants {
     poke_chats: false,
     jobs: false,
     pages: false,
+    trail: false,
 };
 
 /// Simple with the plugin, allowed to suggest or not, and its app shown.
