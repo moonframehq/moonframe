@@ -70,6 +70,8 @@ pub(crate) fn is_command(word: &str) -> bool {
 /// What `film` and `check` were asked.
 struct Asked {
     folder: PathBuf,
+    /// The settings of the app's `chat` provider, which say where chats are.
+    chat: Value,
     out: Option<PathBuf>,
     /// How many times faster than it was.
     speed: f64,
@@ -97,6 +99,7 @@ impl Asked {
         let folder = words.next().ok_or(USAGE)?;
         let mut asked = Self {
             folder: PathBuf::from(folder),
+            chat: Value::Null,
             out: None,
             speed: 1.,
             rate: 30,
@@ -140,12 +143,15 @@ impl Asked {
     }
 }
 
-/// `moonframe replay ...`.
-pub(crate) fn run(folders: &Folders, words: &[String]) -> ExitCode {
+/// `moonframe replay ...`, of the app whose `chat` provider has these settings.
+pub(crate) fn run(folders: &Folders, chat: Value, words: &[String]) -> ExitCode {
     let done = || {
         let (command, rest) = words.split_first().ok_or(USAGE)?;
         let command = Command::parse(command).ok_or(USAGE)?;
-        let asked = Asked::read(rest)?;
+        let asked = Asked {
+            chat,
+            ..Asked::read(rest)?
+        };
         match command {
             Command::Check => film::check(folders, &asked),
             Command::Film => film::film(folders, &asked),

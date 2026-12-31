@@ -32,7 +32,7 @@ const CLOSE: u8 = 12;
 
 fn open(folders: &Folders, asked: &Asked) -> Result<Player, String> {
     let mut day = Day::read(&asked.folder)?;
-    let texts = match history(folders.profile.as_deref()) {
+    let texts = match history(&asked.chat, folders.profile.as_deref()) {
         Some(path) => {
             let chats: BTreeSet<&str> = day.said.chats().collect();
             Texts::read(&path, &chats)?
@@ -76,16 +76,14 @@ pub(super) fn take_name(out: &Path) -> io::Result<()> {
     fs::File::create_new(out).map(drop)
 }
 
-/// Where the film `out` is while it is made: nothing can play a part of one.
-fn unfinished(out: &Path) -> PathBuf {
-    out.with_extension("part.mp4")
-}
-
-/// Deletes what there is of `out`, a film that was not made and whose name was
-/// taken for it.
-pub(super) fn give_up(out: &Path) {
-    let _ = fs::remove_file(unfinished(out));
-    let _ = fs::remove_file(out);
+/// A new folder beside the film `out` for it to be in while it is made, which
+/// goes with what is in it: nothing can play a part of a film.
+fn unfinished(out: &Path) -> io::Result<tempfile::TempDir> {
+    let beside = out
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    tempfile::Builder::new().prefix(".film-").tempdir_in(beside)
 }
 
 pub(super) fn film(folders: &Folders, asked: &Asked) -> Result<String, String> {
@@ -95,19 +93,25 @@ pub(super) fn film(folders: &Folders, asked: &Asked) -> Result<String, String> {
         take_name(out).map_err(|error| format!("{}: {error}", out.display()))?;
     }
     let held = record::hold(&asked.folder);
-    let part = unfinished(out);
-    let made = draw(folders, asked, &part).and_then(|made| {
-        fs::rename(&part, out).map_err(|error| format!("{}: {error}", out.display()))?;
-        Ok(format!("{}: {made}", out.display()))
-    });
+    let made = draw_beside(folders, asked, out);
     drop(held);
     if made.is_err() {
-        give_up(out);
+        // Its name was taken for this film.
+        let _ = fs::remove_file(out);
     }
     if asked.once {
         record::forget(&asked.folder)?;
     }
     made
+}
+
+fn draw_beside(folders: &Folders, asked: &Asked, out: &Path) -> Result<String, String> {
+    let failed = |error: io::Error| format!("{}: {error}", out.display());
+    let part = unfinished(out).map_err(failed)?;
+    let film = part.path().join("film.mp4");
+    let made = draw(folders, asked, &film)?;
+    fs::rename(&film, out).map_err(failed)?;
+    Ok(format!("{}: {made}", out.display()))
 }
 
 /// Encodes the pictures sent, on a thread of its own; what came of it. One that
@@ -412,12 +416,27 @@ mod tests {
         fs::write(&out, "another's").unwrap();
         assert!(take_name(&out).is_err());
         assert_eq!(fs::read(&out).unwrap(), b"another's");
-        let own = folder.path().join("own.mp4");
-        take_name(&own).unwrap();
-        fs::write(unfinished(&own), "half").unwrap();
-        give_up(&own);
-        let left = fs::read_dir(folder.path()).unwrap().count();
-        assert_eq!((left, out.exists()), (1, true));
+    }
+
+    #[test]
+    fn a_film_that_fails_deletes_only_what_it_made() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name);
+        fs::write(path("day.part.mp4"), "another's").unwrap();
+        let [none, out] = ["none", "day.mp4"].map(|name| path(name).display().to_string());
+        let words = [none, "--out".to_owned(), out];
+        let asked = Asked::read(&words).unwrap();
+        let nowhere = Folders {
+            builtin: path("app"),
+            host: None,
+            user: None,
+            profile: None,
+            bundled: None,
+        };
+        film(&nowhere, &asked).unwrap_err();
+        let left = fs::read_dir(folder.path()).unwrap().flatten();
+        let left: Vec<_> = left.map(|file| file.file_name()).collect();
+        assert_eq!(left, ["day.part.mp4"]);
     }
 
     #[test]

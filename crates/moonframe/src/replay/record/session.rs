@@ -8,10 +8,7 @@ use {
     },
     crate::{
         app::MoonframeApp,
-        replay::{
-            drive,
-            film::{give_up, take_name},
-        },
+        replay::{drive, film::take_name},
     },
     futures::{StreamExt as _, channel::mpsc::UnboundedSender},
     gpui_kit::{App, AppContext as _, Context, Entity, Task, Window},
@@ -24,7 +21,7 @@ use {
         path::{Path, PathBuf},
         process::Stdio,
         rc::Rc,
-        sync::atomic::Ordering,
+        sync::atomic::{AtomicU64, Ordering},
         time::{Duration, Instant, SystemTime},
     },
 };
@@ -139,6 +136,15 @@ fn with<R>(f: impl FnOnce(&mut Session) -> R) -> R {
 /// What a recording made now is called: when it began.
 fn stamp() -> String {
     chrono::Local::now().format("%Y-%m-%d %H.%M.%S").to_string()
+}
+
+/// A recording's folder, which no other one ever has, whichever window or
+/// process began it in the same second: one that fails is deleted.
+fn folder_name(take: Take) -> String {
+    static BEGUN: AtomicU64 = AtomicU64::new(0);
+    let begun = BEGUN.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
+    format!("{} {process}-{begun} {}", stamp(), name(take))
 }
 
 /// Where the films go: beside the user's own.
@@ -257,7 +263,7 @@ impl MoonframeApp {
     }
 
     fn record(&mut self, take: Take, cx: &mut Context<Self>) {
-        let folder = recordings().join(format!("{} {}", stamp(), name(take)));
+        let folder = recordings().join(folder_name(take));
         self.record_to(take, folder, cx);
     }
 
@@ -439,8 +445,8 @@ fn film(folder: &Path, take: Take, tell: &UnboundedSender<u8>) -> Result<PathBuf
     let film = name_in(&films, &stamp())?;
     let made = film_to(&film, folder, take, tell);
     if made.is_err() {
-        // What the other process had no time to delete.
-        give_up(&film);
+        // The name was taken for it, and the other process may be gone.
+        let _ = fs::remove_file(&film);
     }
     made.map(|()| film)
 }
@@ -515,6 +521,14 @@ fn film_to(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recordings_of_one_second_have_folders_of_their_own() {
+        let (one, other) = (folder_name(Take::Clip), folder_name(Take::Clip));
+        assert_ne!(one, other);
+        // As the sweep of those left behind knows them.
+        assert!(one.ends_with(&format!(" {}", leftover::CLIP)));
+    }
 
     #[test]
     fn films_of_one_second_have_names_of_their_own() {

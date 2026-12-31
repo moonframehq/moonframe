@@ -14,7 +14,9 @@ use {
     },
     serde::Deserialize,
     std::{
+        cell::Cell,
         path::PathBuf,
+        rc::Rc,
         time::{Duration, Instant},
     },
 };
@@ -68,11 +70,20 @@ pub(super) fn start(app: &Entity<MoonframeApp>, window: &mut Window, cx: &mut Ap
         return;
     }
     let every = every.map(Duration::from_millis);
+    // A window behind others is asked for no frames, and what a script does is
+    // to show: it is drawn at every frame, but only while the script plays.
+    let plays = Rc::new(Cell::new(script.is_some()));
+    let playing = plays.clone();
     window
         .spawn(cx, async move |cx| {
             let mut last = Instant::now();
             loop {
-                cx.background_executor().timer(FRAME).await;
+                let wait = match (playing.get(), every) {
+                    (true, _) => FRAME,
+                    (false, Some(every)) => every,
+                    (false, None) => return,
+                };
+                cx.background_executor().timer(wait).await;
                 let due = every.is_some_and(|every| last.elapsed() >= every);
                 if due {
                     last = Instant::now();
@@ -100,19 +111,22 @@ pub(super) fn start(app: &Entity<MoonframeApp>, window: &mut Window, cx: &mut Ap
                 let text = std::fs::read_to_string(&script).map_err(|error| error.to_string())?;
                 serde_json::from_str::<Vec<Step>>(&text).map_err(|error| error.to_string())
             });
-            let steps = match read.await {
-                Ok(steps) => steps,
-                Err(error) => return eprintln!("MOONFRAME_RECORD_SCRIPT: {error}"),
-            };
-            let mut at = point(px(640.), px(400.));
-            for step in steps {
-                if play(step.clone(), &mut at, &app, cx).await.is_none() {
-                    eprintln!("the script stopped at {step:?}");
-                    return;
-                }
+            match read.await {
+                Ok(steps) => play_all(steps, &app, cx).await,
+                Err(error) => eprintln!("MOONFRAME_RECORD_SCRIPT: {error}"),
             }
+            plays.set(false);
         })
         .detach();
+}
+
+async fn play_all(steps: Vec<Step>, app: &WeakEntity<MoonframeApp>, cx: &mut AsyncWindowContext) {
+    let mut at = point(px(640.), px(400.));
+    for step in steps {
+        if play(step.clone(), &mut at, app, cx).await.is_none() {
+            return eprintln!("the script stopped at {step:?}");
+        }
+    }
 }
 
 async fn pause(cx: &AsyncWindowContext, time: Duration) {

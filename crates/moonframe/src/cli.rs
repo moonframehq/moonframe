@@ -379,7 +379,11 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     }
     #[cfg(all(feature = "replay", target_os = "macos"))]
     if let Some(Command::Replay(words)) = args.command {
-        return on_a_view_stack(move || crate::replay::run(&folders, &words));
+        let roots = launch.entries.apply(folders.roots());
+        let chat = moonframe_providers::chat_settings(&roots, &launch.providers.capabilities);
+        return on_a_view_stack(move || {
+            crate::replay::run(&folders, chat.unwrap_or_default(), &words)
+        });
     }
     if args.check {
         let roots = launch.entries.apply(folders.roots());

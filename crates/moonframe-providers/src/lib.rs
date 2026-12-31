@@ -122,7 +122,7 @@ pub use {
     tokio,
 };
 pub use {
-    builds::agents_build,
+    builds::{agents_build, chat_settings},
     builtin::BUILTIN,
     capability::{
         Bounds, Caller, Capabilities, HostCallLimits, HostCapability, MOONFRAME_CAPABILITIES,

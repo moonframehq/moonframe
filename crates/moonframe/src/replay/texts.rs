@@ -3,6 +3,7 @@
 use {
     moonframe_chat::Message,
     moonframe_replay::said::{self, By, Hash, Mark, Part},
+    serde_json::Value,
     std::{
         collections::{BTreeSet, HashMap},
         path::{Path, PathBuf},
@@ -20,13 +21,10 @@ pub(super) const CUT: said::Cut = said::Cut {
 #[derive(Default)]
 pub(super) struct Texts(HashMap<String, HashMap<(By, Hash), String>>);
 
-/// Where the chats of `profile` are kept.
-pub(super) fn history(profile: Option<&str>) -> Option<PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/state")))?;
-    let name = profile.unwrap_or("default");
-    Some(state.join("moonframe/chat").join(format!("{name}.sqlite")))
+/// Where the chats of `profile` are kept, with the `settings` of the app's
+/// `chat` provider.
+pub(super) fn history(settings: &Value, profile: Option<&str>) -> Option<PathBuf> {
+    moonframe_chat::store_of(settings, profile).map(|store| moonframe_chat::history_of(&store))
 }
 
 impl Texts {
@@ -77,5 +75,14 @@ mod tests {
         let chats = BTreeSet::from(["a"]);
         let texts = Texts::read(&folder.path().join("none.sqlite"), &chats).unwrap();
         assert!(texts.0.is_empty());
+    }
+
+    #[test]
+    fn the_history_is_where_the_provider_keeps_it() {
+        let settings = serde_json::json!({ "store": "/elsewhere/chats.json" });
+        let path = history(&settings, Some("simple")).unwrap();
+        assert_eq!(path, Path::new("/elsewhere/chats.sqlite"));
+        let path = history(&Value::Null, Some("simple")).unwrap();
+        assert!(path.ends_with("moonframe/chat/simple.sqlite"));
     }
 }
