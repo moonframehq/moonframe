@@ -39,7 +39,7 @@ fn a_plugin_s_page_shows_beside_the_chats_it_names() {
         matches!(
             request,
             Request::Grow(Room::AtLeast {
-                width: 1180.0,
+                width: 1228.0,
                 height: 760.0
             })
         )

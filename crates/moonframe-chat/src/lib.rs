@@ -66,6 +66,9 @@
 //!   the chat's `view.opened`, until `{ close_subagent = "<call id>", chat }`.
 //! - `{ agent = "<agent>", chat }` hands the conversation to another
 //!   installed agent while the chat is idle (a new chat offers them all).
+//!   With `remember_agent = true`, remember a local handoff on acceptance.
+//! - `{ prefer_agent = "<agent>" }` remembers the choice for new chats as
+//!   `app.chat.preferred_agent` while installed, across windows and launches.
 //! - `{ auto = bool, chat }` has it send what its agent suggests next by
 //!   itself (see `auto`, and `app.chat.auto`).
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
@@ -152,6 +155,7 @@ mod output;
 mod own;
 mod place;
 mod poke;
+mod preference;
 mod program;
 mod project;
 mod publish;
@@ -312,6 +316,9 @@ pub(crate) struct State {
     pub(crate) warm: Option<warm::Warm>,
     pub(crate) pending: HashMap<CommandId, Pending>,
     pub(crate) agents: Vec<String>,
+    preferred_agent: Option<String>,
+    /// Local handoffs awaiting acceptance, in the order the user chose them.
+    pending_preferences: Vec<(CommandId, herdr_chat_protocol::Agent)>,
     /// What each agent offers a new chat, and that as `app.chat.controls`,
     /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
@@ -408,6 +415,7 @@ impl State {
         let Some(pending) = self.pending.remove(&id) else {
             return;
         };
+        self.finish_preference(id, false);
         self.pokes.rejected(&pending.chat, id);
         let answer = json!({
             "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
@@ -819,6 +827,7 @@ impl Chats {
                 message,
             ),
             "look_host" => self.look_host(message),
+            "prefer_agent" => lock(&self.state).prefer_agent(text(action)),
             "prompt" if self.runs && bang::typed(message).is_some() => {
                 self.shell(host, owner, message)
             },
@@ -884,15 +893,17 @@ impl Chats {
                     });
                     commands::command(action, message, frame)
                 });
-                match command {
-                    Ok(command) => {
-                        let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
-                        let sent = self.command(from, id, command, reply, action);
-                        self.runs_told(id, sent.is_ok(), ran);
-                        sent
-                    },
-                    Err(error) => Err(error),
-                }
+                command.and_then(|command| {
+                    let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+                    if let Command::SetAgent { agent } = command
+                        && message.get("remember_agent") == Some(&Value::Bool(true))
+                    {
+                        return lock(&self.state).handoff(from, id, agent, reply);
+                    }
+                    let sent = self.command(from, id, command, reply, action);
+                    self.runs_told(id, sent.is_ok(), ran);
+                    sent
+                })
             },
         };
         Some((action, result))

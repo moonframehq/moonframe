@@ -33,6 +33,7 @@ export type Entry = {
 local ITEMS: { [string]: { icon: string, first: boolean?, words: string?, chat: boolean? } } = {
 	-- keep-sorted start
 	["Agents"] = { icon = "waypoints", words = "map sessions" },
+	["Apps"] = { icon = "blocks", first = true, words = "ideas examples start improve build" },
 	["Earlier Chats"] = { icon = "history", first = true, words = "past history" },
 	["Minimize"] = { icon = "minus", words = "window" },
 	["Mute Agent Popups"] = { icon = "bell-off", words = "notifications silence" },

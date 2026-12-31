@@ -229,7 +229,11 @@ fn the_clock_says_how_long_the_turn_and_activities_have_run() {
     let view = prepare(&chat, &Limits::FULL);
     assert!(!ticking(&view), "an idle chat has no clock");
     chat.status = Status::Working;
-    chat.turn = Some(Turn { started_ms: 1_000 });
+    chat.turn = Some(Turn {
+        started_ms: 1_000,
+        automated: false,
+        answered: false,
+    });
     chat.activities.push(Activity {
         call_id: "a1".to_owned(),
         detail: None,
