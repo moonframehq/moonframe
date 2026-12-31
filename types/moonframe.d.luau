@@ -2872,6 +2872,22 @@ export type HatchProps = {
 	grow: boolean?,
 }
 
+-- A horizontal progress bar: filled smoothly to `value` (0 to 1), or a
+-- continuous sweeping indicator when `busy` is true or `value` is unset.
+-- Styled by `progress`: `background` is the track, `color` (or `gradient`)
+-- the fill, `radius` the corner rounding, and `transition` the determinate
+-- easing duration.
+export type ProgressProps = {
+	class: Class?,
+	style: Style?,
+	value: number?,
+	busy: boolean?,
+	tone: Tone?,
+	width: number?,
+	height: number?,
+	grow: boolean?,
+}
+
 -- Markdown the host renders: headings, emphasis, lists, task lists, tables,
 -- quotes, GitHub alerts, footnotes, frontmatter and highlighted code with a
 -- copy button, up to 1 MiB; math too in a build with `math`. The `markdown`
@@ -3927,6 +3943,7 @@ declare ui: {
 	cells: (props: CellsProps) -> Element,
 	revision_timeline: (props: RevisionTimelineProps) -> Element,
 	hatch: (props: HatchProps) -> Element,
+	progress: (props: ProgressProps) -> Element,
 	map: (props: MapProps) -> Element,
 	terminal: (props: string | TerminalProps) -> Element,
 	browser: (props: string | BrowserProps) -> Element,
@@ -8851,6 +8868,8 @@ type UseProgressProps = {
 	read width: number?,
 	read height: number?,
 	read percent: boolean?,
+	read class: string?,
+	read style: Style?,
 }
 type UseProjectCardProps = {
 	read name: string,
