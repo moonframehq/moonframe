@@ -58,6 +58,10 @@ return mod<<State>> {
 			}
 		end,
 		question = function(_, _, command: string, value: string?): string?
+			if command == "delete_old_chats" then
+				local age = AGES[value or ""]
+				return if age then `Delete chats {age} after their last message, starting now?` elseif value == "never" then "Stop deleting old chats?" else nil
+			end
 			local what = if command == "always_keep_favorites" then "favorites" else "chats in folders"
 			return if value == "on" then `Always keep {what}, however old?` elseif value == "off" then `Let {what} be deleted when old, like other chats?` else nil
 		end,

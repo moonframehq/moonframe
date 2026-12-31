@@ -212,6 +212,20 @@ fn an_agent_sets_what_chats_are_kept_only_after_a_yes() {
         heard(sent, "chat", "keep_chats").unwrap()
     };
     // What it leaves alone goes along as it is: the provider wants it whole.
+    // Each says what it does, above all the one that deletes.
+    for (command, value, told) in [
+        ("delete_old_chats", "30", "Delete chats 30 days after"),
+        ("delete_old_chats", "never", "Stop deleting old chats"),
+        ("always_keep_favorites", "off", "Let favorites be deleted"),
+        (
+            "always_keep_chats_in_folders",
+            "on",
+            "Always keep chats in folders",
+        ),
+    ] {
+        let (question, _) = ws.agent_question(page, command, Some(value)).unwrap();
+        assert!(question.contains(told), "{question}");
+    }
     let days = keep(&agent(&mut ws, page, "delete_old_chats", "30"));
     assert_eq!(days.get("days"), Some(&Data::Integer(30)));
     assert_eq!(days.get("favorites"), Some(&true.into()));
