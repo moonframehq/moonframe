@@ -70,17 +70,39 @@ fn times(day: &Day, asked: &Asked) -> Vec<u64> {
     times
 }
 
+/// Takes the name `out` for a film, with an empty file: whoever made it may
+/// delete it, and nobody else has that name.
+pub(super) fn take_name(out: &Path) -> io::Result<()> {
+    fs::File::create_new(out).map(drop)
+}
+
+/// Where the film `out` is while it is made: nothing can play a part of one.
+fn unfinished(out: &Path) -> PathBuf {
+    out.with_extension("part.mp4")
+}
+
+/// Deletes what there is of `out`, a film that was not made and whose name was
+/// taken for it.
+pub(super) fn give_up(out: &Path) {
+    let _ = fs::remove_file(unfinished(out));
+    let _ = fs::remove_file(out);
+}
+
 pub(super) fn film(folders: &Folders, asked: &Asked) -> Result<String, String> {
     let out = asked.out.as_ref().ok_or("say where: --out FILE.mp4")?;
-    if out.exists() {
-        return Err(format!("{} is already there", out.display()));
+    // The app that asks took the name.
+    if !asked.taken {
+        take_name(out).map_err(|error| format!("{}: {error}", out.display()))?;
     }
     let held = record::hold(&asked.folder);
-    let made = draw(folders, asked, out);
+    let part = unfinished(out);
+    let made = draw(folders, asked, &part).and_then(|made| {
+        fs::rename(&part, out).map_err(|error| format!("{}: {error}", out.display()))?;
+        Ok(format!("{}: {made}", out.display()))
+    });
     drop(held);
     if made.is_err() {
-        // Nothing can play the part of it there is.
-        let _ = fs::remove_file(out);
+        give_up(out);
     }
     if asked.once {
         record::forget(&asked.folder)?;
@@ -192,10 +214,9 @@ fn draw(folders: &Folders, asked: &Asked, out: &Path) -> Result<String, String> 
     );
     let count = times.len();
     Ok(format!(
-        "{}: {:.1} s of film for {:.1} s of log, {:.1} MB\n\
+        "{:.1} s of film for {:.1} s of log, {:.1} MB\n\
          made in {:.1} s (opening {:.1}): views {:.1}, {} frames {:.1}, pictures {:.1}\n\
          {count} pictures, {alike} same as the one before; {missing} messages without their text",
-        out.display(),
         count as f64 / asked.rate as f64,
         player.day().end as f64 / 1000.,
         size as f64 / 1e6,
@@ -382,6 +403,21 @@ mod tests {
         ] {
             assert!(picture_path(folder, name).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn a_film_s_name_is_taken_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let out = folder.path().join("2026-12-30 10.00.00.mp4");
+        fs::write(&out, "another's").unwrap();
+        assert!(take_name(&out).is_err());
+        assert_eq!(fs::read(&out).unwrap(), b"another's");
+        let own = folder.path().join("own.mp4");
+        take_name(&own).unwrap();
+        fs::write(unfinished(&own), "half").unwrap();
+        give_up(&own);
+        let left = fs::read_dir(folder.path()).unwrap().count();
+        assert_eq!((left, out.exists()), (1, true));
     }
 
     #[test]

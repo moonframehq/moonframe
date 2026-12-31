@@ -6,9 +6,11 @@
 //! One window is recorded at a time, the app's main one, and all of this but
 //! the writing happens on the main thread.
 
+// keep-sorted start
 mod leftover;
 mod session;
 mod writing;
+// keep-sorted end
 
 pub(crate) use session::start;
 pub(super) use {
@@ -370,6 +372,12 @@ pub(crate) fn field(window: &Window, key: &str, value: &str) {
     tell_of(window, || {
         Heard::Event(Event::Field(key.to_owned(), value.to_owned()))
     });
+}
+
+/// The words a text field of the recorded window holds, as a recording begins
+/// or goes on. The same goes for it as for [`field`].
+fn words_of(key: String, words: String) {
+    tell(|| Heard::Event(Event::Field(key, words)));
 }
 
 pub(super) fn picture(picture: RgbaImage) {

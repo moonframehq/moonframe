@@ -3,8 +3,16 @@
 //! stands: the shell draws its mark from that, so nothing records unseen.
 
 use {
-    super::{RECORDER, RECORDING, Recorder, Stopping, Told, begin, leftover, lock, recorder},
-    crate::{app::MoonframeApp, replay::drive},
+    super::{
+        RECORDER, RECORDING, Recorder, Stopping, Told, begin, leftover, lock, recorder, words_of,
+    },
+    crate::{
+        app::MoonframeApp,
+        replay::{
+            drive,
+            film::{give_up, take_name},
+        },
+    },
     futures::{StreamExt as _, channel::mpsc::UnboundedSender},
     gpui_kit::{App, AppContext as _, Context, Entity, Task, Window},
     moonframe_core::{Data, Record},
@@ -12,7 +20,7 @@ use {
     std::{
         cell::RefCell,
         fs,
-        io::{BufRead as _, BufReader, Read as _},
+        io::{BufRead as _, BufReader, ErrorKind, Read as _},
         path::{Path, PathBuf},
         process::Stdio,
         rc::Rc,
@@ -28,6 +36,9 @@ const TICK: Duration = Duration::from_secs(1);
 const DAY_FILM: [&str; 6] = ["--speed", "10", "--quiet", "2", "--rate", "30"];
 /// A short one's: as it was, and smooth.
 const CLIP_FILM: [&str; 3] = ["--rate", "60", "--once"];
+
+/// The most films that begin in one second.
+const NAMES: usize = 99;
 
 thread_local! {
     static SESSION: RefCell<Session> = RefCell::default();
@@ -212,7 +223,7 @@ impl MoonframeApp {
                 if let Some(recorder) = resumed {
                     recorder.resume();
                     // What changed meanwhile.
-                    self.workspace.witness(Box::new(Told));
+                    self.tell_all(cx);
                     super::reloaded();
                 }
             },
@@ -234,6 +245,17 @@ impl MoonframeApp {
         self.tell_recording(cx);
     }
 
+    /// Tells what records now all the window is drawn from, and from here on
+    /// what changes of it.
+    pub(crate) fn tell_all(&mut self, cx: &mut Context<Self>) {
+        self.workspace.witness(Box::new(Told));
+        for (key, owner, words) in self.inputs.recordable(self.main_window(), cx) {
+            if self.workspace.is_kept(&owner) {
+                words_of(key, words);
+            }
+        }
+    }
+
     fn record(&mut self, take: Take, cx: &mut Context<Self>) {
         let folder = recordings().join(format!("{} {}", stamp(), name(take)));
         self.record_to(take, folder, cx);
@@ -252,7 +274,7 @@ impl MoonframeApp {
                 return self.tell_recording(cx);
             },
         };
-        self.workspace.witness(Box::new(Told));
+        self.tell_all(cx);
         let tick = cx.spawn(async move |app, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
@@ -413,14 +435,45 @@ impl MoonframeApp {
 fn film(folder: &Path, take: Take, tell: &UnboundedSender<u8>) -> Result<PathBuf, String> {
     let films = films()?;
     fs::create_dir_all(&films).map_err(|error| format!("{}: {error}", films.display()))?;
-    let film = films.join(format!("{}.mp4", stamp()));
+    let film = name_in(&films, &stamp())?;
+    let made = film_to(&film, folder, take, tell);
+    if made.is_err() {
+        // What the other process had no time to delete.
+        give_up(&film);
+    }
+    made.map(|()| film)
+}
+
+/// A film's name in `films` that nothing has, taken: `stamp`, or that with a
+/// number when another app began one in the same second.
+fn name_in(films: &Path, stamp: &str) -> Result<PathBuf, String> {
+    let names = std::iter::once(stamp.to_owned())
+        .chain((2..=NAMES).map(|number| format!("{stamp} {number}")));
+    for name in names {
+        let film = films.join(format!("{name}.mp4"));
+        match take_name(&film) {
+            Ok(()) => return Ok(film),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("{}: {error}", film.display())),
+        }
+    }
+    Err(format!("too many films of {stamp} in {}", films.display()))
+}
+
+/// Has the other process make `film`, whose name is taken.
+fn film_to(
+    film: &Path,
+    folder: &Path,
+    take: Take,
+    tell: &UnboundedSender<u8>,
+) -> Result<(), String> {
     let mut command = crate::variants::Run::this_run()?.again();
     command
         .args(["replay", "film"])
         .arg(folder)
         .arg("--out")
-        .arg(&film)
-        .arg("--progress")
+        .arg(film)
+        .args(["--taken", "--progress"])
         .args(match take {
             Take::Clip => CLIP_FILM.as_slice(),
             Take::Day => DAY_FILM.as_slice(),
@@ -451,10 +504,24 @@ fn film(folder: &Path, take: Take, tell: &UnboundedSender<u8>) -> Result<PathBuf
     let ended = child.wait().map_err(|error| error.to_string())?;
     let said = said.join().unwrap_or_default();
     if ended.success() {
-        return Ok(film);
+        return Ok(());
     }
-    // One it had no time to remove.
-    let _ = fs::remove_file(&film);
     let last = said.lines().rfind(|line| !line.trim().is_empty());
     Err(last.unwrap_or("the film was not made").trim().to_owned())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn films_of_one_second_have_names_of_their_own() {
+        let films = tempfile::tempdir().unwrap();
+        let first = name_in(films.path(), "now").unwrap();
+        let second = name_in(films.path(), "now").unwrap();
+        assert_eq!(first, films.path().join("now.mp4"));
+        assert_eq!(second, films.path().join("now 2.mp4"));
+        assert!(name_in(&films.path().join("none"), "now").is_err());
+    }
 }

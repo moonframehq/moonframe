@@ -5,8 +5,10 @@
 //! and asked is in no history: it is left out, and a replay shows only that it
 //! did.
 
+// keep-sorted start
 mod prose;
 mod put_back;
+// keep-sorted end
 
 pub use put_back::{Back, Said, Texts};
 

@@ -201,3 +201,36 @@ fn only_the_shell_and_its_components_are_the_shells() {
     assert!(!shells("#one") && !shells("#theirs"));
     assert!(!ws.is_shells("part") && !ws.is_shells("nobody"));
 }
+
+#[test]
+fn the_next_to_hear_is_told_of_what_went_meanwhile() {
+    let (_dir, mut live) = app();
+    let kept = Kept::default();
+    live.set_host("label", "seen".into());
+    live.set_host("stays", "x".into());
+    live.witness(Box::new(kept.clone()));
+    live.end_witness();
+    live.clear_host("label", None);
+    assert!(kept.0.borrow().contains_key("host label"));
+    live.witness(Box::new(kept.clone()));
+    assert!(!kept.0.borrow().contains_key("host label"));
+    assert!(kept.0.borrow().contains_key("host stays"));
+}
+
+#[test]
+fn what_an_unsaved_mod_draws_is_told_without_its_state() {
+    let (dir, _) = app();
+    let shell = SHELL_SOURCE
+        .replace("return mod {", "return mod { saved = false,")
+        .replace("ui.mount \"part\"", "ui.mount { \"part\", id = \"one\" }");
+    fs::write(dir.path().join("main.luau"), shell).unwrap();
+    let mut live = Workspace::open(dir.path(), false);
+    let part = live.instances.keys().next().cloned().unwrap();
+    let kept = Kept::default();
+    live.witness(Box::new(kept.clone()));
+    let told = |kept: &Kept| kept.0.borrow().get(&format!("state {part}")).cloned();
+    assert_eq!(told(&kept), Some(Data::Nil));
+    live.send("test", &part, "hunter2".into());
+    assert!(format!("{:?}", drawn(&live)).contains("hunter2"));
+    assert_eq!(told(&kept), Some(Data::Nil));
+}

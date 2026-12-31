@@ -196,6 +196,8 @@ pub struct Workspace {
     persist: Option<Box<dyn Persist>>,
     /// Who hears what the window is drawn from.
     witness: Option<witness::Watching>,
+    /// The keys of `host` the last one who heard knew of.
+    heard: Vec<String>,
     /// It only shows what was recorded.
     replayed: Option<witness::Replayed>,
     /// What instances start from next (`app:window-restore`), by key.
@@ -520,6 +522,7 @@ impl Workspace {
                 .unwrap_or_default(),
             persist,
             witness: None,
+            heard: Vec::new(),
             replayed: None,
             returned: sent_state::Returned::default(),
             app: Rc::new(AppData::new()),
@@ -551,10 +554,11 @@ impl Workspace {
     /// Saves every module's state that changed since it was last saved.
     fn save(&mut self) {
         self.witness_look();
-        let (persist, watching) = (&self.persist, &self.witness);
-        if persist.is_none() && watching.is_none() {
+        let (persist, watched) = (&self.persist, self.witness.is_some());
+        if persist.is_none() && !watched {
             return;
         }
+        let mut told = Vec::new();
         let slots = std::iter::once((SHELL, &mut self.shell))
             .chain(
                 self.mods
@@ -587,11 +591,14 @@ impl Workspace {
                 if let Some(persist) = persist {
                     persist.save_state(&state_key(name), &state);
                 }
-                if let Some(watching) = watching {
-                    watching.witness.state(name, &state);
+                if watched {
+                    told.push((name.to_owned(), state.clone()));
                 }
                 slot.saved = Some(state);
             }
+        }
+        for (name, state) in told {
+            self.witness_state(&name, &state);
         }
     }
 

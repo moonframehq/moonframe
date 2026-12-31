@@ -43,7 +43,10 @@ pub(super) struct Day {
     coming: Vec<(u64, u64)>,
     /// From when to when there is nothing worth showing, in order.
     skipped: Vec<(u64, u64)>,
-    /// When something the user did or could see happened.
+    /// When the user did something, an answer came or a mod changed: a film's
+    /// pauses are between those. Other data of the host's is no part of it: what
+    /// the app takes of memory changes every few seconds with nobody there, so
+    /// no pause would be left. What it came to shows once the film goes on.
     pub(super) busy: Vec<u64>,
     pub(super) end: u64,
     pub(super) look: Look,

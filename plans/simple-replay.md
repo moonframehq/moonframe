@@ -39,6 +39,12 @@ film's own clock, one sixtieth of a second a picture. It ends at the click that
 opened the button's panel, so that stopping is not in it; a pause is cut the same
 way.
 
+A day's film cuts what is between two things that happened: a click, a key, a
+mod's change, an answer. A provider's data alone is none of those. Memory, usage
+and the clock change every few seconds with nobody there, so counting them would
+leave no pause to cut. They still change in the film: what they came to by then
+shows when it goes on.
+
 ## What is recorded
 
 | Track | Holds |

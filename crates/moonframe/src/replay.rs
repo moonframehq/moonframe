@@ -40,11 +40,14 @@ const PROGRESS: &str = "progress ";
 /// A word after `moonframe replay`.
 #[derive(Clone, Copy)]
 enum Command {
+    // keep-sorted start
     /// Draws the pictures kept in a recording again, and compares.
     Check,
+    /// Saves it as a film.
     Film,
     /// Says what a recording holds.
     Stats,
+    // keep-sorted end
 }
 
 impl Command {
@@ -76,13 +79,15 @@ struct Asked {
     quiet: u64,
     /// Says how much of the film is made, for another process.
     progress: bool,
+    /// `out` is there, empty: whoever asks took the name.
+    taken: bool,
     /// Deletes the recording then, whatever came of it: this app may have quit
     /// by now, and a clip's holds what was said.
     once: bool,
 }
 
 const USAGE: &str =
-    "usage: moonframe replay film FOLDER --out FILE.mp4 [--speed 10] [--rate 30] [--quiet SECONDS] [--progress] [--once]
+    "usage: moonframe replay film FOLDER --out FILE.mp4 [--speed 10] [--rate 30] [--quiet SECONDS] [--progress] [--taken] [--once]
        moonframe replay check FOLDER --out FOLDER
        moonframe replay stats FOLDER";
 
@@ -97,12 +102,17 @@ impl Asked {
             rate: 30,
             quiet: u64::MAX,
             progress: false,
+            taken: false,
             once: false,
         };
         while let Some(word) = words.next() {
             match word.as_str() {
                 "--progress" => {
                     asked.progress = true;
+                    continue;
+                },
+                "--taken" => {
+                    asked.taken = true;
                     continue;
                 },
                 "--once" => {

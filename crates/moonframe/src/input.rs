@@ -507,6 +507,22 @@ impl Inputs {
         field.map(|field| field.editor.clone())
     }
 
+    /// What the fields of `window` hold that a recording may keep, whether
+    /// drawn now or not: each one's key, whose it is, and its words.
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    pub(crate) fn recordable(&self, window: WindowId, cx: &App) -> Vec<(String, String, String)> {
+        let registry = self.0.borrow();
+        let fields = registry.fields.iter().filter(|(_, field)| {
+            !field.wiring.unrecorded && (field.window == window || field.seen.contains_key(&window))
+        });
+        fields
+            .map(|(key, field)| {
+                let words = field.editor.value(cx).to_string();
+                (key.clone(), field.wiring.owner.clone(), words)
+            })
+            .collect()
+    }
+
     /// Puts `text` in the field at `key`, as a replay does. False without one.
     #[cfg(all(feature = "replay", target_os = "macos"))]
     pub(crate) fn replay(&self, key: &str, text: &str, window: &mut Window, cx: &mut App) -> bool {

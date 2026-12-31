@@ -267,15 +267,18 @@ pub(super) fn parse_args(
                 }
                 command = Some(Command::Variants(rest));
             },
-            // Like `app`, a folder's name too: the command only before its words.
+            // A folder's name too, unless DIR is there already: the command only
+            // before its words. After DIR as the app itself asks for a film.
             #[cfg(all(feature = "replay", target_os = "macos"))]
-            "replay" if builtin.is_none() => {
+            "replay" => {
                 let rest: Vec<String> = args.by_ref().collect();
                 if rest
                     .first()
                     .is_some_and(|word| crate::replay::is_command(word))
                 {
                     command = Some(Command::Replay(rest));
+                } else if builtin.is_some() {
+                    return Err(format!("unexpected argument: {arg}"));
                 } else {
                     builtin = Some(PathBuf::from(&arg));
                     args = rest.into_iter();
@@ -398,5 +401,25 @@ mod tests {
         assert!(!opens(&["--check"]));
         assert!(!opens(&["pane", "list"]));
         assert!(!opens(&["config", "show_unread_count", "true"]));
+    }
+
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    #[test]
+    fn a_film_is_asked_for_with_the_app_s_folder_or_without() {
+        let parsed = |words: &[&str]| {
+            let argv = words.iter().map(|word| (*word).to_owned()).collect();
+            parse_args(argv, None, &[], None)
+        };
+        let replays = |words: &[&str]| match parsed(words).unwrap().unwrap().command {
+            Some(super::Command::Replay(words)) => words,
+            _ => Vec::new(),
+        };
+        let film = ["film", "/day", "--out", "/film.mp4"];
+        assert_eq!(replays(&[&["replay"], &film[..]].concat()), film);
+        let within = ["--user", "/own", "apps/simple", "replay"];
+        assert_eq!(replays(&[&within, &film[..]].concat()), film);
+        // A folder of that name, and one word too many.
+        assert!(replays(&["replay"]).is_empty());
+        assert!(parsed(&["apps/simple", "replay"]).is_err());
     }
 }

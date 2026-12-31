@@ -19,7 +19,8 @@ pub trait Witness {
     /// `app.<key>` is gone.
     fn host_gone(&self, key: &str);
     /// The state of a mod, or of an instance, by its key. `Nil` for one that
-    /// says `saved = false`: what must not reach a disk is not told either.
+    /// says `saved = false`, or is drawn in one that does: what must not reach
+    /// a disk is not told either.
     fn state(&self, module: &str, state: &Data);
     /// The window itself changed.
     fn look(&self, look: &WitnessedLook);
@@ -66,27 +67,27 @@ impl Workspace {
     /// Tells `witness` everything the window is drawn from, now and as it
     /// changes. Previews and scratch windows are left out.
     pub fn witness(&mut self, witness: Box<dyn Witness>) {
-        for (key, value) in &self.host {
-            witness.host(key, Witnessed(value.clone()));
+        self.witness = Some(Watching {
+            witness,
+            look: None,
+        });
+        // What went while nobody heard.
+        for key in std::mem::take(&mut self.heard) {
+            if !self.host.contains_key(&key) {
+                self.witness_host(&key);
+            }
+        }
+        for key in self.host.keys() {
+            self.witness_host(key);
         }
         let slots = self
             .listeners()
             .filter(|(key, _)| !scratch(key) && !key.starts_with(DEMO));
         for (key, slot) in slots {
-            match slot.module.as_ref() {
-                Some(module) if !module.is_saved() => witness.state(key, &Data::Nil),
-                Some(module) => {
-                    if let Ok(state) = module.state() {
-                        witness.state(key, &state);
-                    }
-                },
-                None => {},
+            if let Some(Ok(state)) = slot.module.as_ref().map(Module::state) {
+                self.witness_state(key, &state);
             }
         }
-        self.witness = Some(Watching {
-            witness,
-            look: None,
-        });
         self.witness_look();
     }
 
@@ -109,9 +110,12 @@ impl Workspace {
         }
     }
 
-    /// Tells nobody from here on.
+    /// Tells nobody from here on. The next to hear is told of what is gone by
+    /// then, too: it may go on with what this one heard.
     pub fn end_witness(&mut self) {
-        self.witness = None;
+        if self.witness.take().is_some() {
+            self.heard = self.host.keys().cloned().collect();
+        }
     }
 
     /// Whether `module` is the shell, or a component of the shell's own: none in
@@ -135,6 +139,21 @@ impl Workspace {
             Some(value) => watching.witness.host(key, Witnessed(value.clone())),
             None => watching.witness.host_gone(key),
         }
+    }
+
+    pub(super) fn witness_state(&self, module: &str, state: &Data) {
+        let Some(watching) = &self.witness else {
+            return;
+        };
+        let kept = self.is_kept(module);
+        (watching.witness).state(
+            module,
+            if kept {
+                state
+            } else {
+                &Data::Nil
+            },
+        );
     }
 
     pub(super) fn witness_look(&mut self) {
