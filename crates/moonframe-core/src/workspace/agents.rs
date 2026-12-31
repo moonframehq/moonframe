@@ -3,7 +3,7 @@
 
 use {
     super::Workspace,
-    crate::{AgentCommand, Data, Input, SHELL, chat_window, module::Module},
+    crate::{AgentCommand, AgentView, Data, Input, SHELL, chat_window, module::Module},
     std::collections::BTreeSet,
 };
 
@@ -12,8 +12,8 @@ use {
 pub struct AgentOffer {
     /// The mod, or the mounted copy of it that is drawn (`window-7#w7`).
     pub name: String,
-    /// Its view may be read and used.
-    pub view: bool,
+    /// What they may do with its view: closed while it does not show.
+    pub view: AgentView,
     pub commands: Vec<AgentCommand>,
     /// What it tells, or what went wrong telling it.
     pub tells: Result<Data, String>,
@@ -108,8 +108,12 @@ impl Workspace {
         self.offered()
             .filter_map(|(name, module)| {
                 let agents = module.agents()?;
-                let view = agents.view && shown.contains(name);
-                (view || !agents.commands.is_empty()).then(|| AgentOffer {
+                let view = if shown.contains(name) {
+                    agents.view
+                } else {
+                    AgentView::Closed
+                };
+                (view != AgentView::Closed || !agents.commands.is_empty()).then(|| AgentOffer {
                     name: name.to_owned(),
                     view,
                     commands: agents.commands.clone(),
@@ -125,7 +129,7 @@ impl Workspace {
     /// shows, else the one copy of it that does, as a shell mounts one.
     pub fn agent_view(&self, asked: &str) -> Result<String, String> {
         let name = self.shown_as(asked)?;
-        if !self.agent_views().contains(&name) {
+        if !self.guards_view(&name) && !self.agent_views().contains(&name) {
             return Err(format!(
                 "`{name}` does not offer its view to agents (`agents = true` in its mod)"
             ));
@@ -168,12 +172,37 @@ impl Workspace {
     }
 
     /// The mods whose view agents may read and use. What another mod draws
-    /// inside one is that one's to offer.
+    /// inside one is that one's to offer. One that keeps what agents do there
+    /// to the user ([`Self::guards_view`]) is not among them.
     pub fn agent_views(&self) -> BTreeSet<String> {
         self.offered()
-            .filter(|(_, module)| module.agents().is_some_and(|agents| agents.view))
+            .filter(|(name, _)| self.view_access(name) == Some(AgentView::Open))
             .map(|(name, _)| name.to_owned())
             .collect()
+    }
+
+    /// Whether the mod that drew `owner`'s view has the user asked before an
+    /// agent's acts on it (`view = "ask"`), as the shell has: it holds the
+    /// answers to agents' own questions.
+    pub fn asks_first(&self, owner: &str) -> bool {
+        self.view_access(owner) == Some(AgentView::Ask)
+    }
+
+    /// What agents may do with the view of the mod that drew `owner`'s;
+    /// `None` until that mod is loaded.
+    pub fn view_access(&self, owner: &str) -> Option<AgentView> {
+        let module = self.slot(agent_mod(owner))?.module.as_ref()?;
+        Some(
+            module
+                .agents()
+                .map_or(AgentView::Closed, |agents| agents.view),
+        )
+    }
+
+    /// Whether agents see the view of `owner`'s mod as what there is to use,
+    /// and what they do there is the user's to say, or to do.
+    pub fn guards_view(&self, owner: &str) -> bool {
+        self.view_access(owner).is_some_and(AgentView::is_guarded)
     }
 
     /// The mod and message for `command` of the mod `name`, with what the

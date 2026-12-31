@@ -6,7 +6,9 @@ use {
         Acting, Flow, Reading, ViewAct, Visited, action, click, copied, disabled_control, fill,
         parse_reference, spare,
     },
-    crate::{Action, Data, Input, Node, Workspace, workspace::agents::yes_says},
+    crate::{
+        Action, AgentView, Asks, Data, Input, List, Node, Workspace, workspace::agents::yes_says,
+    },
 };
 
 /// The element an act is for.
@@ -23,6 +25,19 @@ pub struct ViewTarget<'w> {
     /// What the button that agrees says: what the control that asks does.
     pub yes: Option<String>,
 }
+
+/// An element pointed at, for as long as its reference means the same one.
+#[derive(Clone, Debug)]
+pub struct NamedSpot<'w> {
+    /// The very node that is drawn.
+    pub node: &'w Node,
+    pub name: String,
+    /// The lists it is in, which only build the rows that show.
+    pub lists: Vec<&'w List>,
+}
+
+/// Longest name of a control in the question before an agent uses it.
+const MAX_ASKED: usize = 80;
 
 impl Workspace {
     /// The element of the mod `name`'s view that doing `act` to `reference`
@@ -68,6 +83,7 @@ impl Workspace {
         };
         let (asks, yes) = self
             .asked_before(name, reaches, &chain, act, &acting)
+            .or_else(|| Some((self.asked_anyway(&reading, &chain, act, &acting)?, None)))
             .unzip();
         Ok(ViewTarget {
             node,
@@ -75,6 +91,103 @@ impl Workspace {
             asks,
             yes: yes.flatten(),
             acting,
+        })
+    }
+
+    /// [`Self::view_target`] for an agent: refused in a view it only points
+    /// at.
+    pub fn agent_target<'w>(
+        &'w self,
+        name: &'w str,
+        reaches: &dyn Fn(&str) -> bool,
+        reference: &str,
+        act: &ViewAct,
+    ) -> Result<ViewTarget<'w>, String> {
+        if self.view_access(name) == Some(AgentView::Point) {
+            return Err(
+                "only the user does that here: `point` at it, and say what to press".to_owned(),
+            );
+        }
+        self.view_target(name, reaches, reference, act)
+    }
+
+    /// The element `reference` of the mod `name`'s view, for an agent to
+    /// point at, and the whole of that view. Nothing is sent.
+    pub fn view_spot<'w>(
+        &'w self,
+        name: &'w str,
+        reaches: &dyn Fn(&str) -> bool,
+        reference: &str,
+    ) -> Result<(&'w Node, &'w Node), String> {
+        let reading = Reading::new(reaches);
+        let root = self.view_root(name, &reading)?;
+        let (at, _) = self.referred(&reading, root, name, reference)?;
+        Ok((at.node, root.node))
+    }
+
+    /// The element [`Self::view_spot`] finds, with what it is called, to tell
+    /// whether a reference still means the same one.
+    pub fn named_spot<'w>(
+        &'w self,
+        name: &'w str,
+        reaches: &dyn Fn(&str) -> bool,
+        reference: &str,
+    ) -> Result<NamedSpot<'w>, String> {
+        let reading = Reading::new(reaches);
+        let root = self.view_root(name, &reading)?;
+        let (at, around) = self.referred(&reading, root, name, reference)?;
+        let lists = around.iter().filter_map(|outer| match outer.node {
+            Node::List(list) => Some(list),
+            _ => None,
+        });
+        Ok(NamedSpot {
+            node: at.node,
+            name: self.name(&reading, at),
+            lists: lists.collect(),
+        })
+    }
+
+    /// The question before any act on a view whose mod has the user asked
+    /// first, but a click on a control that says `asks = false`. A key goes
+    /// where the view sends it, so one always asks.
+    fn asked_anyway(
+        &self,
+        reading: &Reading<'_>,
+        chain: &[Visited<'_>],
+        act: &ViewAct,
+        acting: &Acting,
+    ) -> Option<String> {
+        let (Acting::Send { owner, .. }
+        | Acting::Fill { owner, .. }
+        | Acting::Copy { owner, .. }
+        | Acting::FieldKey { owner, .. }) = acting;
+        if !self.asks_first(owner) {
+            return None;
+        }
+        let clicked = chain
+            .iter()
+            .find(|at| action(at.node).is_some() || copied(at.node).is_some());
+        let clicks = matches!(act, ViewAct::Click | ViewAct::Select(_));
+        if clicks && clicked.is_some_and(|at| asks(at.node) == Some(&Asks::Never)) {
+            return None;
+        }
+        let at = if clicks {
+            clicked
+        } else {
+            chain.first()
+        };
+        let name = at.map(|at| self.name(reading, *at)).unwrap_or_default();
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = super::cut(&name, MAX_ASKED);
+        let what = if name.is_empty() {
+            "something with no name".to_owned()
+        } else {
+            format!("\u{201c}{name}\u{201d}")
+        };
+        Some(match act {
+            ViewAct::Click | ViewAct::Select(_) => format!("Let the agent click {what}?"),
+            ViewAct::Fill(_) => format!("Let the agent type in {what}?"),
+            ViewAct::Press(key) => format!("Let the agent press {key} on {what}?"),
         })
     }
 
@@ -168,7 +281,9 @@ impl Workspace {
                 || (copies.is_some() && copied(at.node) == copies)
         };
         let asked = |at: &Visited<'_>| {
-            let question = asks(at.node).filter(|_| same(at))?;
+            let Some(Asks::First(question)) = asks(at.node).filter(|_| same(at)) else {
+                return None;
+            };
             let yes = match at.node {
                 Node::Button(button) => yes_says(at.owner, &button.label),
                 Node::Item(item) => yes_says(at.owner, &item.label),
@@ -257,11 +372,11 @@ fn says(msg: &Data, sent: &Data) -> bool {
     bare(msg).is_some_and(|msg| Some(msg) == bare(&Input::message(sent, "")))
 }
 
-fn asks(node: &Node) -> Option<&String> {
+fn asks(node: &Node) -> Option<&Asks> {
     match node {
-        Node::Button(button) => button.extras.asks.as_ref(),
-        Node::Item(item) => item.extras.asks.as_ref(),
-        Node::Stack(stack) => stack.extras.asks.as_ref(),
+        Node::Button(button) => Some(&button.extras.asks),
+        Node::Item(item) => Some(&item.extras.asks),
+        Node::Stack(stack) => Some(&stack.extras.asks),
         _ => None,
     }
 }

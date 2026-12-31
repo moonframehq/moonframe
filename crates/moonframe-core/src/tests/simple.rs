@@ -347,6 +347,17 @@ fn the_user_is_asked_about_a_command_by_the_names_they_know() {
             "Add the MCP server https://a.test for every chat?",
         ),
         ("delete_chat", "1:a", "Delete the chat “Runs”?"),
+        // Each message after costs what the choice does.
+        (
+            "set_model",
+            "1:a opus",
+            "Switch “Runs” to opus? It may cost more.",
+        ),
+        (
+            "set_effort",
+            "1:a high",
+            "Change the effort of “Runs” to high? It may cost more.",
+        ),
         // Of what is no longer there, only what the agent wants to run.
         (
             "delete_chat",
@@ -364,8 +375,6 @@ fn the_user_is_asked_about_a_command_by_the_names_they_know() {
         "remove_app",
         "set_navigation",
         "set_layout",
-        "set_model",
-        "set_effort",
     ] {
         assert!(
             ws.agent_question(SHELL, command, Some("x")).is_none(),
@@ -383,7 +392,11 @@ fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     );
     let told = |ws: &Workspace| {
         let shell = ws.agent_offers().remove(0);
-        assert_eq!((shell.name.as_str(), shell.view), (SHELL, false));
+        // Its view is there to point at, and to use as the user says yes.
+        assert_eq!(
+            (shell.name.as_str(), shell.view),
+            (SHELL, crate::AgentView::Ask)
+        );
         shell.tells.unwrap()
     };
     let listed = |ws: &Workspace| match told(ws).get("chats") {
@@ -409,7 +422,9 @@ fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     // Once more is the same chat, not another row for it.
     run(&mut ws, "show_chat", Some("2:b"), false).unwrap();
     assert_eq!(listed(&ws).len(), 2);
-    let sent = run(&mut ws, "set_model", Some("2:b opus"), false).unwrap();
+    // What spends more waits for the user.
+    assert!(run(&mut ws, "set_model", Some("2:b opus"), false).is_err());
+    let sent = run(&mut ws, "set_model", Some("2:b opus"), true).unwrap();
     assert_eq!(sent[0].2.get("value"), Some(&"opus".into()));
     assert_eq!(sent[0].2.get("chat"), Some(&"b".into()));
     assert_eq!(sent[0].2.get("setting"), Some(&"model".into()));
@@ -422,7 +437,8 @@ fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     for command in ["answer", "mode", "set_mode", "auto_accept"] {
         assert!(run(&mut ws, command, Some("x"), true).is_err(), "{command}");
     }
-    assert!(ws.agent_view(SHELL).is_err());
+    // It may point at them all; a click asks the user, but on ways around.
+    assert!(ws.asks_first(SHELL) && !ws.agent_views().contains(SHELL));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 

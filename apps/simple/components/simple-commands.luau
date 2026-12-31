@@ -31,7 +31,7 @@ local MENUS: { { title: string, items: { any } } } = {
 }
 
 -- Only what cannot be taken back asks the user (`asks`): what deletes for good,
--- or lets something new into every chat. The rest is done as the agent runs it.
+-- lets something new into every chat, or may cost more with each message. The rest is done as the agent runs it.
 local COMMANDS: { AgentCommand } = {
 	{ name = "new_chat", about = "Show a new, empty chat. This one goes on in the list.", msg = "new" },
 	{ name = "show_chat", about = "Show another chat.", msg = "show-chat", value = "a chat's `id` in `chats`" },
@@ -55,8 +55,8 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "remove_favorite", about = "Make a chat no longer a favorite.", msg = "remove-favorite", value = "a chat's `id` in `chats`" },
 	{ name = "move_chat", about = "Put a chat in one of the user's folders, or in none.", msg = "move-chat", value = "a chat's `id` in `chats`, a space, and a folder's `id` in `folders`, or `none`" },
 	{ name = "new_folder", about = "Make a folder for chats, in Earlier Chats.", msg = "new-folder", value = "its name, one or two words" },
-	{ name = "set_model", about = "Change the model a chat runs on. Only when the user asks for it.", msg = "set-model", value = "a chat's `id`, a space, and a choice's `id` in `model.choices`" },
-	{ name = "set_effort", about = "Change how hard a chat's model thinks. Only when the user asks for it.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`" },
+	{ name = "set_model", about = "Change the model a chat runs on. Only when the user asks for it.", msg = "set-model", value = "a chat's `id`, a space, and a choice's `id` in `model.choices`", asks = true },
+	{ name = "set_effort", about = "Change how hard a chat's model thinks. Only when the user asks for it.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
 	{ name = "keep_app", about = "Keep a window as an app in the activity bar, on the left of the app's window. Only when the user asks for it.", msg = "keep-app", value = "a chat's `window` in `chats`, such as window-3, or an app's `id` in `apps`" },
 	{ name = "remove_app", about = "Take an app off the activity bar. Its files stay. Only when the user asks for it.", msg = "remove-app", value = "an app's `id` in `apps`" },
 	{ name = "set_navigation", about = "Make a navigation the user's own everywhere: what shows on the left in every chat. For this chat alone, set `navigation` in its window's `props` instead. Only when the user asks for it.", msg = "set-navigation", value = "an `id` in `navigation.styles`, or a chat's `window` that draws its own, such as window-3" },

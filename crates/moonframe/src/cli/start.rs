@@ -106,6 +106,13 @@ pub(super) fn settle(folders: &Folders, release: Option<bool>) {
         let _ = crate::update::SOURCE.set(folders.updates());
         crate::update::load_beta(folders.profile.as_deref());
         crate::update::load_later(folders.profile.as_deref());
+        // A run from source, or without the user's folder, is no update.
+        if crate::update::checks_by_itself()
+            && folders.user.is_some()
+            && let Some(source) = crate::update::source()
+        {
+            crate::update::load_seen(folders.profile.as_deref(), &source.version);
+        }
     }
     crate::dock::set_name(&crate::title());
     tracing::info!(

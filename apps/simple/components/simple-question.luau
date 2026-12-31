@@ -14,6 +14,17 @@ type Props = {
 	state: any,
 }
 
+-- The choice `id` of a chat's model or effort, by its name.
+local function named(live: any, setting: string, id: string): string
+	local control = live and live.view and live.view[setting]
+	for _, choice in (control and control.choices) or {} do
+		if choice.id == id then
+			return choice.name or id
+		end
+	end
+	return id
+end
+
 local function question(props: Props): (string?, string?)
 	local app, state = props.app, props.state
 	local command, value = props.command, props.value or ""
@@ -26,11 +37,21 @@ local function question(props: Props): (string?, string?)
 		end
 		return `Add the MCP server {target} for every chat?`, "Add"
 	end
-	if command == "delete_chat" then
-		for _, one in look.all_chats(state, app) do
-			if `{one.window}:{one.chat}` == value then
-				return `Delete the chat “{look.title_of(look.record(app, one.chat), one)}”?`, "Delete"
-			end
+	local id, choice = string.match(value, "^(%S+)%s*(.*)$")
+	for _, one in look.all_chats(state, app) do
+		if `{one.window}:{one.chat}` ~= id then
+			continue
+		end
+		local live = look.record(app, one.chat)
+		local title = look.title_of(live, one)
+		if command == "delete_chat" then
+			return `Delete the chat “{title}”?`, "Delete"
+		elseif not choice or choice == "" then
+			return nil, nil
+		elseif command == "set_model" then
+			return `Switch “{title}” to {named(live, "model", choice)}? It may cost more.`, "Switch"
+		elseif command == "set_effort" then
+			return `Change the effort of “{title}” to {named(live, "effort", choice)}? It may cost more.`, "Change"
 		end
 	end
 	return nil, nil

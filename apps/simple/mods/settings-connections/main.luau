@@ -56,6 +56,8 @@ return mod {
 	-- chat more, or cannot be taken back. Adding a
 	-- server is the shell's `add_mcp_server`.
 	agents = {
+		-- What it shows is there to point at; a click there asks the user.
+		view = "ask",
 		commands = {
 			{ name = "sign_out", about = "Sign out of an account: no chat can use it until the user signs in again.", msg = "sign-out", value = "a service's `id`", asks = true },
 			{ name = "take_back_account", about = "Stop a chat from using an account.", msg = "revoke", value = "a `party` in `grants`, a space, and its `account`" },

@@ -28,6 +28,8 @@ return mod<<State>> {
 	styles = { [".settings-body"] = { padding = { 20, 24 } } },
 
 	agents = {
+		-- What it shows is there to point at; a click there asks the user.
+		view = "ask",
 		commands = {
 			{ name = "set_menu_bar", about = "Show Simple in the macOS menu bar, to open a new chat window from any app, or take it away.", msg = "menu-bar", value = "on or off" },
 			{ name = "set_new_chat_shortcut", about = "Set the shortcut that opens a new chat window from any app (macOS). Look again after: `shortcut_state` says if another app has it, `problem` why it was refused.", msg = "shortcut", value = "two modifiers of ctrl, alt, shift and cmd with a key, such as ctrl-alt-n, or a function key such as f6; or off" },
