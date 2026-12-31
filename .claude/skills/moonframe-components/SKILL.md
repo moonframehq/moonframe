@@ -1930,6 +1930,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `accessibility_label` | what it sets, for a screen reader and for agents, where its name is beside it, as in a `settings-row` |
 | `align` | "start" (default) or "end": which edge of the button the menu lines up with |
 | `chevron` | icon at the button's end (default "chevron-down"; "chevrons-up-down" for a select) |
 | `disabled` | greys the button out and ignores clicks |
@@ -2085,6 +2086,7 @@ A whole mod using it, with state: `app/components/demos/huddle-bar.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `active` | show it pressed, for a toggle that is on |
+| `asks` | what the app asks the user before an agent clicks it; false for nothing, in a mod that asks about the rest |
 | `badge` | a small count or dot text beside the icon |
 | `command` | an app command to run instead of `msg` |
 | `context` | message a right-click sends |
@@ -6658,6 +6660,7 @@ A whole mod using it, with state: `app/components/demos/settings-row.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `accessibility_label` | what it sets, for a screen reader and for agents, where its name is beside it, as in a `settings-row` |
 | `clearable` | show a × while it has a value |
 | `event` | key of its messages, default "shortcut": { shortcut = "record" } on a click, { shortcut = "set", keys = "cmd-shift-p" } for the chord pressed, { shortcut = "cancel" } on Escape or leaving the field, { shortcut = "clear" } from the × |
 | `id` | keeps the field apart from another (default "shortcut") |
@@ -6802,6 +6805,7 @@ A whole mod using it, with state: `app/components/demos/swatches.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `accessibility_label` | what it switches, for a screen reader and for agents, where its name is beside it and not in `label`, as in a `settings-row` |
 | `description` | muted line under the label |
 | `disabled` | greys it out and ignores clicks |
 | `label` | text beside the switch |
