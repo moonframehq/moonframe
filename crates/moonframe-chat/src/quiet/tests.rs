@@ -42,7 +42,7 @@ fn a_quiet_chat_an_app_left_ends_at_the_next_launch() {
     let dir = tempfile::tempdir().unwrap();
     let here = Tie::to(Some(1).into()).record();
     let mut gone = here.clone();
-    gone["born"] = json!("another day");
+    gone["app"]["born"] = json!("another day");
     let saved = [
         ("1000-1", here),
         ("1000-2", gone),
@@ -84,4 +84,24 @@ fn only_a_chat_on_this_computer_is_quiet() {
     assert!(asked(json!({ "quiet": true })).unwrap().is_some());
     assert!(asked(json!({ "quiet": true, "host": "mini" })).is_err());
     assert!(asked(json!({ "quiet": "yes" })).is_err());
+}
+
+/// A crashed program leaves its socket, and its number to any other.
+#[cfg(unix)]
+#[test]
+fn the_next_launch_ends_only_the_program_it_was() {
+    let mut command = std::process::Command::new("sleep");
+    crate::program::apart(command.arg("60"));
+    let mut child = command.spawn().unwrap();
+    let program = Process::of(child.id()).unwrap();
+    let left = |born: &str| {
+        let program = json!({ "pid": program.pid, "born": born });
+        [json!({ "id": "1000-1", "pid": child.id(), "quiet": { "program": program } })]
+    };
+    let (other, same) = (left("another day"), left(&program.born));
+    end_left(&other);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(child.try_wait().unwrap().is_none(), "ended another's");
+    end_left(&same);
+    assert!(!child.wait().unwrap().success());
 }

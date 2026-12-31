@@ -4,11 +4,7 @@
 //! as it closes or, when the app quit first, as the next launch finds it.
 
 use {
-    crate::{
-        Chats, State, lock,
-        program::{Process, end_program},
-    },
-    herdr_chat_protocol::EndpointId,
+    crate::{Chats, State, lock, program::Process},
     moonframe_providers::{Handle, Origin},
     serde_json::{Value, json},
     std::sync::OnceLock,
@@ -20,6 +16,9 @@ use {
 pub(crate) struct Tie {
     window: Origin,
     app: Option<Process>,
+    /// The chat's program, from the moment it runs: the next launch ends it
+    /// though it never listened, and no other that has its number since.
+    pub(crate) program: Option<Process>,
 }
 
 /// This app, asked of the system once: it does not change.
@@ -33,6 +32,7 @@ impl Tie {
         Self {
             window,
             app: this_app().cloned(),
+            program: None,
         }
     }
 
@@ -52,31 +52,24 @@ impl Tie {
     pub(crate) fn record(&self) -> Value {
         json!({
             "window": self.window.window(),
-            "pid": self.app.as_ref().map(|app| app.pid),
-            "born": self.app.as_ref().map(|app| &app.born),
+            "app": self.app.as_ref().map(Process::record),
+            "program": self.program.as_ref().map(Process::record),
         })
     }
 
     /// The tie a chat was saved with; none for a chat that is not quiet.
     pub(crate) fn restore(saved: &Value) -> Option<Self> {
-        let saved = saved.as_object()?;
-        let number = |key: &str| saved.get(key).and_then(Value::as_u64);
-        let pid = number("pid").and_then(|pid| u32::try_from(pid).ok());
-        let born = saved.get("born").and_then(Value::as_str);
-        Some(Self {
-            window: number("window").into(),
-            app: pid.zip(born).map(|(pid, born)| Process {
-                pid,
-                born: born.to_owned(),
-            }),
+        saved.is_object().then(|| Self {
+            window: saved["window"].as_u64().into(),
+            app: Process::restore(&saved["app"]),
+            program: Process::restore(&saved["program"]),
         })
     }
 
     /// Whether the app its window is in still runs.
     fn holds(&self) -> bool {
-        self.app.as_ref().is_some_and(|app| {
-            this_app() == Some(app) || Process::of(app.pid).as_ref() == Some(app)
-        })
+        let app = self.app.as_ref();
+        app.is_some_and(|app| this_app() == Some(app) || app.runs())
     }
 }
 
@@ -88,13 +81,9 @@ pub(crate) fn is_left(record: &Value) -> bool {
 /// Ends the chats of `records`, which an app that quit left. It waits on their
 /// programs, so with the state unlocked.
 pub(crate) fn end_left(records: &[Value]) {
-    for record in records {
-        let endpoint = record["endpoint"].as_str();
-        let endpoint = endpoint.and_then(|endpoint| endpoint.parse::<EndpointId>().ok());
-        let pid = record["pid"]
-            .as_u64()
-            .and_then(|pid| u32::try_from(pid).ok());
-        end_program(endpoint.as_ref(), pid);
+    let ties = records.iter().filter_map(|it| Tie::restore(&it["quiet"]));
+    for program in ties.filter_map(|tie| tie.program) {
+        program.end();
     }
 }
 
@@ -106,14 +95,24 @@ pub(crate) fn forget_left(state: &mut State, records: &[Value]) {
     state.unsaved |= !records.is_empty();
 }
 
+impl State {
+    /// Whether the next launch may have to end the program of chat `id`, so
+    /// which process that is has to be known.
+    pub(crate) fn keeps_process(&self, id: &str) -> bool {
+        self.is_warm(id) || self.chat(id).is_some_and(|chat| chat.quiet.is_some())
+    }
+}
+
 impl Chats {
     /// `window` closed: ends the quiet chats it started.
     pub(crate) fn end_quiet(&mut self, host: &Handle, window: Origin) {
-        let tie = Tie::to(window);
         let ids: Vec<String> = lock(&self.state)
             .chats
             .iter()
-            .filter(|chat| chat.quiet.as_ref() == Some(&tie))
+            .filter(|chat| {
+                let tie = chat.quiet.as_ref();
+                tie.is_some_and(|tie| tie.window == window && tie.app.as_ref() == this_app())
+            })
             .map(|chat| chat.id.clone())
             .collect();
         for id in ids {

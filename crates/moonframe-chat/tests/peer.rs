@@ -349,7 +349,7 @@ fn a_quiet_chat_goes_with_its_window_or_its_app(folder: &Path) {
             // As the next launch finds it: the app that started it is gone.
             let mut saved: Value =
                 serde_json::from_str(&std::fs::read_to_string(&store).unwrap()).unwrap();
-            saved["chats"][0]["quiet"]["born"] = json!("another day");
+            saved["chats"][0]["quiet"]["app"]["born"] = json!("another day");
             std::fs::write(&store, saved.to_string()).unwrap();
             app = App::with(folder, &settings);
         } else {

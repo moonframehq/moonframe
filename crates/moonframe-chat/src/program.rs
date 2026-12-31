@@ -35,14 +35,8 @@ pub(super) fn end_chat(chat: &mut crate::Chat) {
         writer.close();
     }
     let here = chat.endpoint.as_ref().filter(|_| chat.host.is_none());
-    end_program(here, chat.pid);
-}
-
-/// Ends the program `pid` while it is what listens at `endpoint`.
-pub(crate) fn end_program(endpoint: Option<&EndpointId>, pid: Option<u32>) {
-    if endpoint.is_some_and(alive)
-        && let Some(pid) = pid
-    {
+    let running = here.is_some_and(alive);
+    if running && let Some(pid) = chat.pid {
         end(pid);
     }
 }

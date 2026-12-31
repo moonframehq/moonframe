@@ -137,7 +137,7 @@ impl Chats {
                         {
                             birth = moonframe_env::signing_birth(pid);
                         }
-                        if !lock(&shared).is_warm(&id) {
+                        if !lock(&shared).keeps_process(&id) {
                             return;
                         }
                         let process = program::Process::of(pid);
@@ -146,9 +146,15 @@ impl Chats {
                             && warm.chat.id == id
                         {
                             warm.process = process;
-                            state.unsaved = true;
-                            host.wake();
+                        } else if let Some(chat) = state.chat_mut(&id)
+                            && let Some(tie) = &mut chat.quiet
+                        {
+                            tie.program = process;
+                        } else {
+                            return;
                         }
+                        state.unsaved = true;
+                        host.wake();
                     },
                     cancelled,
                 );

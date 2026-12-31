@@ -181,7 +181,8 @@ impl Chats {
         let ask = self.ask(message, "start")?;
         let quiet = Tie::asked(message, host.origin())?;
         let shared = Arc::clone(&self.state);
-        if ask.load.is_none() && ask.host.is_none() {
+        // The one started ahead is for the user's next chat, not a quiet one.
+        if ask.load.is_none() && ask.host.is_none() && quiet.is_none() {
             let ahead = lock(&shared).warm_folder(owner, &ask);
             if let Some(cwd) = ahead {
                 give_servers(Path::new(&cwd), &ask)?;
@@ -190,7 +191,7 @@ impl Chats {
             // is in neither place.
             let mut state = lock(&shared);
             if let Some(chat) = state.take_warm(owner, &ask) {
-                return Ok(self.list(&mut state, Chat { quiet, ..chat }, &ask));
+                return Ok(self.list(&mut state, chat, &ask));
             }
         }
         let chat = Chat {
