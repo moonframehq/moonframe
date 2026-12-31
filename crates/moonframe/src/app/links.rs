@@ -83,9 +83,29 @@ pub(super) fn opens_window(links: &[String]) -> bool {
         })
 }
 
-/// The launcher that started the app, if that is what did: the only link
-/// waiting is its own, which this takes. Reads a file, before any window.
-pub(crate) fn started_by(folders: &Folders) -> Option<(String, crate::launchers::Installed)> {
+/// The link of the launcher that started the app, if one did.
+pub(crate) struct Started {
+    url: String,
+    link: Data,
+}
+
+impl Started {
+    /// The launcher it is, and its link. One that is gone leaves the link to
+    /// the main window. Reads a file: not for the main thread.
+    pub(crate) fn launcher(
+        self,
+        folders: &Folders,
+    ) -> Option<(String, crate::launchers::Installed)> {
+        let Some(installed) = launchers::linked(folders, &self.link) else {
+            opened(vec![self.url]);
+            return None;
+        };
+        Some((self.url, installed))
+    }
+}
+
+/// Takes the only link waiting, if it opens a window of its own.
+pub(crate) fn started_by() -> Option<Started> {
     let mut waiting = Vec::new();
     if let Some(opened) = OPENED.lock().ok()?.as_mut() {
         while let Ok(url) = opened.try_recv() {
@@ -94,9 +114,10 @@ pub(crate) fn started_by(folders: &Folders) -> Option<(String, crate::launchers:
     }
     if let [url] = waiting.as_slice()
         && let Some(link) = read(url, SCHEMES.get()?)
-        && let Some(installed) = launchers::linked(folders, &link)
+        && crate::launchers::opens(&link).is_some()
     {
-        return Some((url.clone(), installed));
+        let url = url.clone();
+        return Some(Started { url, link });
     }
     opened(waiting);
     None

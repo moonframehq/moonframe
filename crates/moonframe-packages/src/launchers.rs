@@ -316,28 +316,32 @@ impl Launchers {
         )
     }
 
-    /// A bundled app is opened as the Finder would, and brought forward if it
-    /// runs; one run from its executable is run again, and hands over.
     fn script(&self, of: &str) -> String {
         let app = self
             .program
             .first()
             .and_then(|exe| relaunch::bundle(Path::new(exe)));
-        let command = match app.as_deref().and_then(Path::to_str) {
-            Some(app) => format!(
-                "/usr/bin/open -a {} {}",
-                shell_word(app),
-                shell_word(&self.link(of))
-            ),
-            None => self
-                .program
-                .iter()
-                .chain([&self.link(of)])
-                .map(|word| shell_word(word))
-                .collect::<Vec<_>>()
-                .join(" "),
+        self.script_for(app.as_deref().and_then(Path::to_str), of)
+    }
+
+    /// A bundled app is opened as the Finder would, and brought forward if it
+    /// runs. One that takes arguments to be this app (`--profile`) is started
+    /// again with them, as one run from its executable is, and hands over:
+    /// the bundle that runs already may be another app.
+    fn script_for(&self, bundle: Option<&str>, of: &str) -> String {
+        let link = self.link(of);
+        let arguments = self.program.get(1..).unwrap_or_default();
+        let before: &[&str] = match bundle {
+            Some(app) if arguments.is_empty() => &["/usr/bin/open", "-a", app],
+            Some(app) => &["/usr/bin/open", "-n", "-a", app, "--args"],
+            None => &[self.program.first().map_or("", String::as_str)],
         };
-        format!("#!/bin/sh\nexec {command}\n")
+        let words: Vec<String> = (before.iter().copied())
+            .chain(arguments.iter().map(String::as_str))
+            .chain([link.as_str()])
+            .map(shell_word)
+            .collect();
+        format!("#!/bin/sh\nexec {}\n", words.join(" "))
     }
 }
 
@@ -487,6 +491,24 @@ mod tests {
         assert_eq!(
             launchers(dir.path()).script("saved-3"),
             "#!/bin/sh\nexec '/opt/my apps/simple' '--profile' 'a$b' 'simple://window/saved-3'\n"
+        );
+    }
+
+    #[test]
+    fn a_bundled_app_is_opened_with_the_arguments_that_make_it_this_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut launchers = launchers(dir.path());
+        let bundle = Some("/Applications/Moonframe.app");
+        assert_eq!(
+            launchers.script_for(bundle, "saved-3"),
+            "#!/bin/sh\nexec '/usr/bin/open' '-n' '-a' '/Applications/Moonframe.app' '--args' \
+             '--profile' 'a$b' 'simple://window/saved-3'\n"
+        );
+        launchers.program.truncate(1);
+        assert_eq!(
+            launchers.script_for(bundle, "saved-3"),
+            "#!/bin/sh\nexec '/usr/bin/open' '-a' '/Applications/Moonframe.app' \
+             'simple://window/saved-3'\n"
         );
     }
 

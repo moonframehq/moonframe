@@ -491,7 +491,16 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             .as_ref()
             .filter(|_| !crate::variants::running())
             .and_then(|_| crate::persist::open(&backends, folders.profile.as_deref()));
-        window::once_read(ahead, cx, move |ahead, cx| {
+        // An installed launcher's window opens with no main one.
+        let started = (!panel
+            && component.is_none()
+            && launch.capture.is_none()
+            && !crate::launcher::on()
+            && !crate::variants::running())
+        .then(crate::app::links::started_by)
+        .flatten()
+        .map(|started| (started, folders.clone()));
+        window::once_read(ahead, started, cx, move |ahead, started_by, cx| {
             // The shell says what window it wants, so it loads first.
             let (workspace, found) = window::load(
                 ahead,
@@ -505,14 +514,6 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             let provider_options = window::provider_options(&launch.providers, &folders);
             let chrome = workspace.chrome();
-            // An installed launcher's window opens with no main one.
-            let started_by = (!panel
-                && component.is_none()
-                && launch.capture.is_none()
-                && !crate::launcher::on()
-                && !crate::variants::running())
-            .then(|| crate::app::links::started_by(&folders))
-            .flatten();
             // Before the providers start: a window asks for its days at once.
             #[cfg(feature = "env")]
             crate::signing_dialog::install(cx);
