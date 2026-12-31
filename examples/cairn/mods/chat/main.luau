@@ -6,6 +6,7 @@
 -- those runs as `app.acp` shares them, live: the tools the agent used, its
 -- answer, and any permission question, which waits on the user here.
 
+local chat_colors: any = use "chat-colors"
 local chat_markdown = use "chat-markdown"
 local dictation = use "dictation"
 local dialog = use "dialog"
@@ -102,7 +103,7 @@ local function send(state: State, text: string): (State, { any })
 	for _, run in session_runs(state.runs, session.id) do
 		table.insert(said, { request = run.text, answer = run.message or run.error or run.status })
 	end
-	local instructions = INSTRUCTIONS
+	local instructions = `{INSTRUCTIONS}\n\n{chat_colors {}}`
 	local context: { [string]: any } = {}
 	if #said > 0 then
 		instructions ..= FOLLOW_UP
