@@ -271,3 +271,12 @@ impl Asked {
         waits
     }
 }
+
+/// Answers the question in the chat of `window` as the user would, with a no.
+#[cfg(test)]
+pub(crate) fn refuse(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    if let Some(asked) = asked(id, cx) {
+        asked.card.update(cx, |card, cx| card.answer(card.no(), cx));
+    }
+}
