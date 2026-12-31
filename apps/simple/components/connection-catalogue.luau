@@ -2,13 +2,6 @@
 -- MCP servers it knows, those other apps here have, and any other by hand.
 -- What is added already is in the list Settings draws, not here.
 
-local account_row = use "account-row"
-local mcp_add = use "mcp-add"
-local own_app = use "own-app"
-local search_field = use "search-field"
-local sign_in = use "sign-in"
-local telegram_setup = use "telegram-setup"
-
 type Props = { accounts: any?, mcp: any?, telegram: any? }
 
 -- How connecting Telegram stands, with its link: never in the state, which
@@ -72,7 +65,7 @@ local function finish_form(one: any): any
 	else
 		methods = { { kind = "token", placeholder = if one.keys then one.keys[1] else "Token" } }
 	end
-	return sign_in {
+	return (use "sign-in") {
 		id = `finish-{one.name}`,
 		name = one.name,
 		icon = "globe",
@@ -202,8 +195,10 @@ return component {
 
 	build = function(props: Props, state: State): any
 		if state.telegram and props.telegram then
-			return telegram_setup { id = "telegram", stands = telegram, leave = { setup = false } }
+			return (use "telegram-setup") { id = "telegram", stands = telegram, leave = { setup = false } }
 		end
+		local account_row = use "account-row"
+		local search_field = use "search-field"
 		local accounts: any = props.accounts or {}
 		local mcp: any = props.mcp or {}
 		local found: { any } = {}
@@ -242,7 +237,7 @@ return component {
 					auth = service.auth,
 					open = open,
 					msg = { service = service.id },
-					open and sign_in {
+					open and (use "sign-in") {
 						id = service.id,
 						name = service.name,
 						icon = service.icon,
@@ -270,7 +265,7 @@ return component {
 					auth = { status = "signed_out" },
 					open = open,
 					msg = { service = preset.id },
-					open and own_app { id = preset.id, service = preset.id, name = preset.name, app = preset.own_app, busy = state.busy },
+					open and (use "own-app") { id = preset.id, service = preset.id, name = preset.name, app = preset.own_app, busy = state.busy },
 				})
 			else
 				local about = if preset.needs then `Needs {preset.needs}` else preset.about or preset.target
@@ -321,7 +316,7 @@ return component {
 				class = "catalogue-own",
 				ui.text { "Something else", size = "small", weight = "semibold" },
 				ui.text { "Any MCP server, by its address or a command. Every chat in Simple can use it.", size = "small", tone = "muted", wrap = true },
-				mcp_add { id = "own", options = true },
+				(use "mcp-add") { id = "own", options = true },
 			},
 			mcp.error and ui.text { mcp.error, class = "catalogue-note", size = "small", tone = "danger", wrap = true },
 		}

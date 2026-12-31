@@ -1,10 +1,6 @@
 -- Each mounted browser has its own VM. Keep listings, history, other tabs,
 -- queries and pending edits here, out of saved state and out of the window
 -- that mounted us. Only the active tab asks for listings and thumbnails.
-local contents = use "folder-contents"
-local controls = use "folder-controls"
-local empty_state = use "empty-state"
-local icon_button = use "icon-button"
 
 type Props = { id: string, path: string, mode: string? }
 type State = { asked: string?, at: string?, root: string?, hidden: boolean, mode: string, heard: number }
@@ -472,6 +468,7 @@ local function update(state: State, msg: any): { any }
 end
 
 local function status(): Element
+	local icon_button = use "icon-button"
 	local dir = directory(t.at)
 	local count = dir and dir.entries and #dir.entries or 0
 	local items = if count == 1 then "1 item" else `{count} items`
@@ -494,6 +491,7 @@ local function status(): Element
 end
 
 local function notice(icon: string, title: string, message: string, action: string): Element
+	local empty_state = use "empty-state"
 	return ui.column {
 		grow = true, align = "center", justify = "center",
 		empty_state { icon = icon :: any, title = title, message = message, action = action, msg = "look" },
@@ -535,6 +533,8 @@ return mod<<State>> {
 			return notice("folder", "This folder was not looked at for a while", "Others were opened since.", "Show It Again")
 		end
 		if not fs or not t then return ui.column { grow = true } end
+		local contents = use "folder-contents"
+		local controls = use "folder-controls"
 		local folders = chain()
 		return ui.column {
 			grow = true, gap = "none",

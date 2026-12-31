@@ -313,6 +313,7 @@ pub(crate) struct Pending {
 
 #[derive(Default)]
 pub(crate) struct State {
+    window_capabilities: Option<fn() -> std::collections::BTreeMap<String, bool>>,
     teams: helpers::Teams,
     sharing: share::Sharing,
     #[cfg(unix)]

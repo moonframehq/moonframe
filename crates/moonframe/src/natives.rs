@@ -92,7 +92,11 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
                 let chats = moonframe_chat::Chats::with_link_copy(crate::signing_dialog::copy_link);
                 #[cfg(not(feature = "env"))]
                 let chats = moonframe_chat::Chats::default();
-                Box::new(chats.with_helpers(helpers.clone()))
+                Box::new(
+                    chats
+                        .with_helpers(helpers.clone())
+                        .with_window_capabilities(crate::capabilities::compiled),
+                )
             }),
         );
     }

@@ -11,7 +11,7 @@ pub(super) struct App {
 
 /// Parses a TOML string array `key = [...]` (single-line or multi-line) inside
 /// `[section]` without pulling `toml` into `moonframe-core`'s dev-dependencies.
-fn string_list(text: &str, section: &str, key: &str) -> Result<Vec<String>, String> {
+pub(super) fn string_list(text: &str, section: &str, key: &str) -> Result<Vec<String>, String> {
     let mut in_section = false;
     let mut collecting = false;
     let mut raw = String::new();
