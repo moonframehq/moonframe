@@ -7,7 +7,10 @@ use {
     moonframe_events::{Event as Published, News},
     std::{
         collections::BTreeMap,
-        sync::{Arc, Mutex},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
     },
 };
 
@@ -67,7 +70,8 @@ pub(in super::super) fn weather(home: &Home) -> (Streams, Store) {
     let home = home.clone();
     let tell = Box::new(move |op: &str, args| home.tell_streams(op, &args));
     let news = mpsc::channel().1;
-    (Streams::with(Box::new(store), tell, news), kept)
+    let on = Box::new(|| true);
+    (Streams::with(Box::new(store), tell, on, news), kept)
 }
 
 /// A store, the service's side of what it was told, and the way to publish.
@@ -78,6 +82,8 @@ struct Rig {
     streams: Streams,
     /// The packages another copy of the app tells the service of next.
     elsewhere: Arc<Mutex<Option<V>>>,
+    /// Whether the user has schedules on.
+    on: Arc<AtomicBool>,
 }
 
 fn rig(watched: &'static [&'static str]) -> Rig {
@@ -102,13 +108,21 @@ fn rig(watched: &'static [&'static str]) -> Rig {
         }
         Ok(json!({"watched":watched,"refused":refused}))
     };
-    let streams = Streams::with(Box::new(store.clone()), Box::new(service), published);
+    let on = Arc::new(AtomicBool::new(true));
+    let is_on = Arc::clone(&on);
+    let streams = Streams::with(
+        Box::new(store.clone()),
+        Box::new(service),
+        Box::new(move || is_on.load(Ordering::Acquire)),
+        published,
+    );
     Rig {
         store,
         told,
         publish,
         streams,
         elsewhere,
+        on,
     }
 }
 
@@ -283,4 +297,43 @@ fn what_another_copy_of_the_app_published_is_handed_over_at_once() {
     let (op, said) = rig.next();
     assert_eq!(op, "streams");
     assert!(said["streams"].to_string().contains("other/news"));
+}
+
+/// The stream may be quiet for days after it, and a check looks but once.
+#[test]
+fn what_could_not_be_handed_over_is_tried_again_without_news() {
+    let rig = rig(&["weather/reading"]);
+    held(&rig.store.0).push(event("weather/reading", 1));
+    rig.streams.sync().unwrap();
+    rig.next();
+    rig.next();
+    rig.store.fails(true);
+    rig.event("weather/reading", 2);
+    // It tried, and more than once.
+    assert_eq!(rig.next().0, "streams");
+    assert_eq!(rig.next().0, "streams");
+    rig.store.fails(false);
+    let told = std::iter::from_fn(|| Some(rig.next())).find(|(op, _)| op == "stream");
+    assert_eq!(told.unwrap().1["seq"], 2);
+    // Then it rests.
+    assert!(rig.told.recv_timeout(Duration::from_secs(3)).is_err());
+
+    // As with the first look, when nothing is known of the service yet.
+    rig.store.fails(true);
+    assert!(rig.streams.sync().is_err());
+    rig.next();
+    rig.store.fails(false);
+    let told = std::iter::from_fn(|| Some(rig.next())).find(|(op, _)| op == "stream");
+    assert_eq!(told.unwrap().1["seq"], 2);
+}
+
+#[test]
+fn nothing_is_tried_again_once_schedules_are_off() {
+    let rig = rig(&["weather/reading"]);
+    held(&rig.store.0).push(event("weather/reading", 1));
+    rig.store.fails(true);
+    rig.on.store(false, Ordering::Release);
+    assert!(rig.streams.sync().is_err());
+    rig.next();
+    assert!(rig.told.recv_timeout(Duration::from_secs(3)).is_err());
 }
