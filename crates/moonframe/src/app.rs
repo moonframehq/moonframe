@@ -114,7 +114,7 @@ pub(crate) use {
 
 pub use hub::open_main_window;
 pub(crate) use {
-    hub::{Hub, Launch, every as main_windows},
+    hub::{Hub, Launch, every as main_windows, front as front_app},
     listeners::display_number,
     main_window::MainWindow,
     window_state::{main_state, window_state, window_state_under},

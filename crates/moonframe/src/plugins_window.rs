@@ -296,7 +296,6 @@ impl PluginsWindow {
     }
 
     /// As a page of Settings, which draws the bar.
-    #[cfg(feature = "connections")]
     pub(crate) fn within(mut self) -> Self {
         self.within = true;
         self

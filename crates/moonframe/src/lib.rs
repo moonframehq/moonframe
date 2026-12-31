@@ -115,6 +115,7 @@ mod placement;
 mod plugin_icon;
 mod plugin_index;
 mod plugin_tests;
+mod plugins_page;
 mod plugins_window;
 #[cfg_attr(
     not(any(feature = "acp", feature = "chat")),
@@ -227,6 +228,7 @@ pub use {
         check_entry, to_json,
         window_agent::{AgentClient, EditPermission, WindowAgent},
     },
+    plugins_page::PluginsPage,
     rust_embed,
 };
 

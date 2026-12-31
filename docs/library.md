@@ -439,6 +439,81 @@ app](wasm-providers.md#compile-it-into-the-app)). `Handle::host_call` and
 `Handle::system_load` give any native provider the capabilities its
 provider.toml declares.
 
+### An app's own permissions
+
+A plugin the user installs can read what every provider publishes and send any
+of them messages, but for [what Moonframe guards itself](plugins.md#your-chats).
+Where that would let it read or do too much in your app, declare permissions
+of your own, once, as the app starts:
+
+```rust
+use moonframe::{Data, HostPermission, HostPermissions, Needs};
+
+fn needs(message: &Data) -> Needs {
+    match message.get("kind") {
+        Some(Data::String(kind)) if &**kind == "find" => Needs::Nothing,
+        Some(Data::String(kind)) if &**kind == "open" => Needs::Click("index.open"),
+        // The app's own mods only.
+        _ => Needs::Never,
+    }
+}
+
+let permissions = HostPermissions::new([
+    HostPermission {
+        name: "index.read",
+        title: "Read your index",
+        icon: "eye",
+        what: "Read the names of your files. It could send them to a website.",
+    },
+    HostPermission {
+        name: "index.open",
+        title: "Open files",
+        icon: "file",
+        what: "Open a file when you click something it drew.",
+    },
+])
+.reading("index", "index.read")
+.sending("index", needs);
+
+moonframe::Moonframe::new("notes")
+    .native("index", Index::default)
+    .permissions(permissions)
+```
+
+- A plugin lists the ones it wants in its `moonframe.toml`, beside
+  Moonframe's. The user is asked in the words of `what`, so say there what
+  could go wrong. Changing `what` asks everyone again.
+- Without a permission `.reading` names for a provider, a plugin gets
+  `{ private = true }` as its `app.<name>`, hears nothing on
+  `provider/<name>`, and can't read what the app draws. Named twice, either
+  permission does.
+- `Needs::Click` also takes the user's own click in what the plugin drew: a
+  timer, a provider's news and an agent's press don't count.
+- A component runs for whoever drew it, so one of the app's gives a plugin
+  nothing more. A refused message is the mod's error.
+- The app's own mods, those it ships turned on, and the user's need none.
+- Start the names with your app's (`notes.read`): Moonframe's own are taken.
+  32 at most.
+
+### The Plugins page in your own Settings
+
+An app with a Settings window of its own can show Moonframe's Plugins page in
+it: the list, each plugin's switch and settings, and installing from a Git
+repository.
+
+```rust
+moonframe::Moonframe::new("notes").plugins_in_settings(|plugin, cx| {
+    // Open Settings on its Plugins page; keep `plugin` for `show`.
+})
+
+// In that window, whose root is `gpui_kit::component::Root`:
+let page = moonframe::PluginsPage::new(window, cx); // none in a sealed build
+page.update(cx, |page, cx| page.show(plugin, window, cx));
+```
+
+**Plugins…** and a plugin that opens its settings then go to your window. Call
+`hide` as you turn to another page and keep this one, so nothing hidden runs.
+
 ### Connections
 
 With the `connections` feature the app has **Settings…** (⌘,): what it is

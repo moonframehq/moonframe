@@ -93,7 +93,6 @@ impl PluginsWindow {
     }
 
     /// Shows the settings the mod `name` draws, once the plugins are read.
-    #[cfg(feature = "connections")]
     pub(crate) fn ask_page(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.page.hidden = false;
         self.close_page(cx);
@@ -176,7 +175,6 @@ impl PluginsWindow {
 
     /// Settings switched to another page: stop hearing the app and leave any
     /// shown mod so nothing hidden redraws.
-    #[cfg(feature = "connections")]
     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) {
         self.leave_page(cx);
         self.page = Page {

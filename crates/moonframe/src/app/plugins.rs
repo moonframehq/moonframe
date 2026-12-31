@@ -56,6 +56,9 @@ impl MoonframeApp {
         if cfg!(feature = "sealed") {
             return;
         }
+        if crate::plugins_page::open_in_host(None, cx) {
+            return;
+        }
         self.show_plugins_in(packages::plugins::list_file(), cx);
     }
 
@@ -89,6 +92,11 @@ impl MoonframeApp {
 }
 
 impl MoonframeApp {
+    /// The folders it was opened from.
+    pub(crate) fn folders(&self) -> &Folders {
+        &self.folders
+    }
+
     /// The mod that draws the settings of the installed plugin in `folder`:
     /// its own, of the `settings` region.
     pub(crate) fn plugin_settings(&self, folder: &Path) -> Option<&str> {
@@ -154,6 +162,15 @@ impl MoonframeApp {
         page: crate::settings_window::Page,
         cx: &mut Context<Self>,
     ) {
+        use crate::{plugins_page::open_in_host, settings_window::Page};
+        let is_shown = match &page {
+            Page::Plugins => open_in_host(None, cx),
+            Page::PluginSettings(name) => open_in_host(Some(name), cx),
+            _ => false,
+        };
+        if is_shown {
+            return;
+        }
         self.show_settings_with(page, packages::plugins::list_file(), cx);
     }
 
