@@ -301,6 +301,33 @@ fn at_most_four_show_whole_those_in_one_column_too() {
 }
 
 /// What an agent asks is never wider than what shows of it.
+/// The cards of a new chat fit its own place, not that of all there are.
+#[test]
+fn a_new_chat_beside_others_offers_apps_only_with_room_of_its_own() {
+    let (_dir, mut ws) = with("stacked", 2);
+    send(&mut ws, "new".into());
+    sized(&mut ws, 1200, 800);
+    let offers = |ws: &Workspace| {
+        ws.slot("shell/agent-chat#talk-3/app-doors#doors-3")
+            .is_some()
+    };
+    assert!(drawn(&ws).len() > 1);
+    assert!(!offers(&ws));
+    // Beside a narrow one there is room, and not with half the height.
+    answer(
+        &mut ws,
+        json!([{ "chats": [1], "width": 300 }, { "chats": [3], "width": 850 }]),
+    );
+    assert_eq!(drawn(&ws), [1, 3]);
+    assert!(offers(&ws));
+    answer(&mut ws, json!([{ "chats": [2, 3], "width": 1150 }]));
+    assert_eq!(drawn(&ws), [2, 3]);
+    assert!(!offers(&ws));
+    publish(&mut ws, None);
+    assert_eq!(drawn(&ws), [3]);
+    assert!(offers(&ws));
+}
+
 #[test]
 fn the_current_chat_and_one_that_asks_are_laid_out_as_wide_as_they_show() {
     let (_dir, mut ws) = with("stacked", 2);

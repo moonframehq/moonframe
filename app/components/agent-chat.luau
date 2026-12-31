@@ -17,6 +17,7 @@ type Props = {
 	asks: boolean?,
 	chat: string?,
 	agent: string?,
+	remember_agent: boolean?,
 	cwd: string?,
 	context: string?,
 	brief: string?,
@@ -93,9 +94,6 @@ local ROW = 90
 -- Prompts the composer recalls.
 local HISTORY = 100
 
--- The agents with an icon of their own, `agent-<name>`.
-local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "kimi", "muse", "omp", "opencode", "pi", "qwen" }
-
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"
 local chat_connect = use "chat-connect"
@@ -112,6 +110,7 @@ local chat_mark = use "chat-mark"
 local chat_next = use "chat-next"
 local chat_notice = use "chat-notice"
 local chat_picks: any = use "chat-picks" {}
+local agent_icon = chat_picks.agent_icon
 local chat_prompt = use "chat-prompt"
 local chat_tool_ask = use "chat-tool-ask"
 local chat_pulls = use "chat-pulls"
@@ -125,11 +124,6 @@ local connect_card = use "connect-card"
 local dropdown = use "dropdown"
 local thinking = use "thinking"
 local tool_group = use "tool-group"
-
-local function agent_icon(agent: string?): any
-	local name = string.lower(agent or "")
-	return if table.find(AGENTS, name) then `agent-{name}` else "bot"
-end
 
 -- The chat this instance draws, from the stand-in or `app.chat`.
 local function find(props: Props, state: State, app: any): any
@@ -412,12 +406,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		keys = { escape = "stop" }
 	end
 	local compact = props.compact == true
-	-- Before the first prompt, which agent it starts; after, the agent the
-	-- conversation is handed to, once its turn has ended.
-	local agents: { any } = {}
 	local agent = state.agent or props.agent or (service and service.default) or "claude"
-	local agent_event = "pick_agent"
-	local agent_name: string? = nil
 	-- What there is to pick is what the computer picked has.
 	local machine = if chat then nil else machine_of(props, state, service)
 	local source = machine or service or {}
@@ -425,27 +414,12 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if machine and state.agent == nil and #choices > 0 and not table.find(choices, agent) then
 		agent = choices[1]
 	end
-	local offered = offers[agent]
-	if chat == nil and (#choices > 1 or (#choices == 1 and (compact or machine or choices[1] ~= agent))) then
-		for _, name in choices do
-			local offer = offers[name]
-			table.insert(agents, { id = name, label = if offer then offer.name else name, icon = agent_icon(name) })
-		end
-		agent_name = offered and offered.name
-	elseif view and #(view.agents or {}) > 1 then
-		agent_event = "switch_agent"
-		agents = (if working then { { heading = "Once this turn ends" } } else {}) :: { any }
-		for _, choice in view.agents do
-			table.insert(agents, { id = choice.id, label = choice.name, icon = agent_icon(choice.id), disabled = working })
-			if choice.current then
-				agent, agent_name = choice.id, choice.name
-			end
-		end
-	end
+	local show = chat == nil and (#choices > 1 or (#choices == 1 and (compact or machine or choices[1] ~= agent)))
+	local agents, selected, agent_name, agent_event = chat_picks.agents(agent, if show then choices else nil, offers, view)
 	-- Of the running chat, else of the one the first prompt starts.
 	local controls = view
 	if chat == nil and state.waiting == nil then
-		controls = offered
+		controls = offers[agent]
 	end
 	local field = ui.input {
 		id = "prompt",
@@ -471,9 +445,9 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		class = "agent-chat-field",
 	}
 	local picker = #agents > 0 and dropdown {
-		icon = agent_icon(agent),
-		value = agent_name or agent,
-		selected = agent,
+		icon = agent_icon(selected),
+		value = agent_name or selected,
+		selected = selected,
 		options = agents,
 		open = state.open == "agent",
 		toggle = { open = if state.open == "agent" then "" else "agent" },
@@ -547,6 +521,7 @@ return component {
 		["id"] = "the instance's id (one per chat drawn)",
 		["chat"] = "the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which",
 		["agent"] = "the agent a new chat starts (default `app.chat.default`); the composer offers the others",
+		["remember_agent"] = "remember local picks and successful handoffs in `app.chat.preferred_agent`",
 		["cwd"] = "the folder a new chat starts in (default the provider's)",
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
@@ -801,9 +776,12 @@ end
 		elseif type(msg) == "table" and msg.pick_agent then
 			state.open = ""
 			state.agent = msg.pick_agent
+			if props.remember_agent and not host_of(props, state) then
+				table.insert(sends, tell(props, { prefer_agent = msg.pick_agent }))
+			end
 		elseif type(msg) == "table" and msg.switch_agent then
 			state.open = ""
-			chat_msg({ agent = msg.switch_agent, id = "agent-chat" })
+			chat_msg({ agent = msg.switch_agent, remember_agent = props.remember_agent, id = "agent-chat" })
 		elseif type(msg) == "table" and msg.answer_question then
 			if id then
 				table.insert(sends, tell(props, { answer = id, permission = msg.answer_question, answers = msg.answers, id = "agent-chat" }))

@@ -1,5 +1,8 @@
 -- The shell owns both round trips. The bookmark and Saved UIs may be gone
 -- before a window snapshot or the provider's answer comes back.
+local apps_asks = use "apps-asks"
+local pages: any = apps_asks { data = true }
+
 type Props = { state: any, msg: any }
 
 return component {
@@ -40,11 +43,12 @@ return component {
 			if msg.ok and msg.saved == state.start then
 				state.start = "home"
 			end
-			if state.history then
-				return { { to = "chat-history#list", msg = msg } }
+			local shown = pages.shown(state)
+			-- The saved UIs say themselves why one is still there.
+			if not (shown and state.place == "saved") then
+				state.refused = if msg.ok then nil else msg.error
 			end
-			state.refused = if msg.ok then nil else msg.error
-			return {}
+			return if shown then { { to = pages.PAGE, msg = msg } } else {}
 		end
 		local reply = msg.reply
 		if type(reply) ~= "table" or not reply.home then

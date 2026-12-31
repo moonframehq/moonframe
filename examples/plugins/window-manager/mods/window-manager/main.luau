@@ -216,7 +216,7 @@ end
 local function navigate(target: any): { any }?
 	if type(target) ~= "table" then return nil end
 	if type(target.saved) == "string" and string.match(target.saved, "^saved%-%d+$") then
-		notice = "If this window is unavailable, check Saved UIs in Earlier Chats."
+		notice = "If this window is unavailable, check Saved UIs on the Apps page."
 		return { { to = "topic:simple/go", msg = { saved = target.saved } } }
 	elseif type(target.app) == "string" and target.app ~= "window-manager" then
 		notice = "If this app is hidden, add it back to the activity bar."
