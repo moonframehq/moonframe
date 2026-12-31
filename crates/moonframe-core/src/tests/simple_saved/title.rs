@@ -97,14 +97,13 @@ fn a_chat_goes_in_a_folder_there_is_or_a_new_one() {
     ws.send(BOOKMARK, BOOKMARK, name);
     ws.send(BOOKMARK, BOOKMARK, "file".into());
     let sent = settle(&mut ws);
-    assert_eq!(
-        find(&sent, "new_folder").get("new_folder"),
-        Some(&"Sport".into())
-    );
+    // With the chat, which may not show anymore when the answer comes.
+    let ask = map([("new_folder", "Sport".into()), ("chat", "a".into())]);
+    assert_eq!(find(&sent, "new_folder"), &ask);
     let made = answer("new_folder", [("folder", "folder-2".into())]);
     ws.send(BOOKMARK, BOOKMARK, made);
-    let sent = settle(&mut ws);
-    assert_eq!(find(&sent, "move").get("folder"), Some(&"folder-2".into()));
+    find(&settle(&mut ws), "about_chat");
+    assert_eq!(state(&ws, "filing"), None);
 }
 
 #[test]

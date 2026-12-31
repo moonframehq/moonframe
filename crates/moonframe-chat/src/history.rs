@@ -16,7 +16,8 @@
 //!   not draw: none of them is deleted for being old;
 //! - `about_chat` and `rename_chat`, as `names` has them;
 //! - `read`, `move`, `new_folder`, `rename_folder`, `delete_folder` and
-//!   `keep_chats`, as `folders` and `retention` have them.
+//!   `keep_chats`, as `folders` and `retention` have them. With a `chat`,
+//!   `new_folder` puts it in the folder it makes.
 //!
 //! The components `[settings] components` names, each `<mod>/<component>` and
 //! drawn by that mod itself, may send [`READS`] too: a window an agent wrote

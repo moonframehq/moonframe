@@ -544,7 +544,14 @@ impl Worker {
                 answer
             },
             "new_folder" => {
-                let id = self.db.new_folder(named()?)?;
+                let name = named()?;
+                let id = match message.get("chat") {
+                    None => self.db.new_folder(name)?,
+                    Some(Value::String(chat)) => {
+                        self.db.new_folder_of(&ask.owner, chat, name, now)?
+                    },
+                    Some(_) => return Err("`chat` is a chat's id".into()),
+                };
                 self.changed = true;
                 json!({ "folder": pages::folder_name(id) })
             },

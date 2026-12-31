@@ -576,6 +576,22 @@ fn a_closed_window_shows_no_chat() {
 }
 
 #[test]
+fn a_folder_made_for_a_chat_has_it_or_is_not_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ids) = filled(dir.path(), 2);
+    for chat in [json!("gone"), json!(false)] {
+        let refused = app.ask(json!({ "new_folder": "Trips", "chat": chat }));
+        assert_eq!(refused["ok"], false, "{refused}");
+    }
+    // Nothing is left of those refused: the name is free.
+    let made = app.ask(json!({ "new_folder": "Trips", "chat": ids[0] }));
+    assert_eq!(made["ok"], true, "{made}");
+    let folder = |app: &mut App, id: &Value| app.ask(json!({ "about_chat": id }))["folder"].clone();
+    assert_eq!(folder(&mut app, &json!(ids[0])), made["folder"]);
+    assert_ne!(folder(&mut app, &json!(ids[1])), made["folder"]);
+}
+
+#[test]
 fn folders_hold_chats_and_let_them_go() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ids) = filled(dir.path(), 5);

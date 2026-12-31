@@ -130,7 +130,8 @@ local function form(state: State, msg: any, props: Props): { any }?
 		end
 		-- The field stays until there is one, for a name that is refused.
 		state.making, state.problem = name, nil
-		return { chat { new_folder = name } }
+		-- In one go: this chat may not show anymore once there is a folder.
+		return { chat { new_folder = name, chat = props.chat } }
 	elseif type(msg) ~= "table" then
 		return nil
 	elseif msg.msg == "called" then
@@ -166,7 +167,6 @@ local function form(state: State, msg: any, props: Props): { any }?
 		state.problem = nil
 		if msg.action == "new_folder" then
 			state.filing = nil
-			return { chat { move = props.chat, folder = msg.folder } }
 		end
 		return { chat { about_chat = props.chat } }
 	else
