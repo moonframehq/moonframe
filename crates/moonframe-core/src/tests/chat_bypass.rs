@@ -5,7 +5,8 @@ use super::*;
 const CHAT: &str = "shell/agent-chat#a";
 const LABEL: &str = "Bypass permissions in this chat";
 
-/// Two chats whose agents ask, each with `view` over the usual fields.
+/// Two chats whose agents ask, each with `view` over the usual fields, and a
+/// third, `c`, once `app.late` is there.
 fn asking(view: &str) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let main = r#"local chat = use "agent-chat"
@@ -21,20 +22,30 @@ local function talk(id)
     for key, value in (VIEW) :: any do view[key] = value or nil end
     return chat { id = id, view = { id = id, status = "live", view = view } }
 end
-return mod { view = function() return ui.row { talk "a", talk "b" } end }"#;
+return mod { view = function(_, app) return ui.row { talk "a", talk "b", app.late and talk "c" } end }"#;
     write(dir.path(), "main.luau", &main.replace("VIEW", view));
+    let workspace = launch(dir.path(), &Memory::default());
+    (dir, workspace)
+}
+
+/// Opens the app in `dir` with what `memory` kept.
+fn launch(dir: &Path, memory: &Memory) -> Workspace {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
     let app = crate::AppLayer {
-        path: dir.path().into(),
+        path: dir.into(),
         keep: vec![],
     };
-    let workspace = Workspace::open(crate::Roots::bundled(root, vec![], app), false);
+    let workspace = Workspace::open_with(
+        crate::Roots::bundled(root, vec![], app),
+        false,
+        Some(Box::new(memory.clone())),
+    );
     assert!(
         workspace.problems().is_empty(),
         "{:?}",
         workspace.problems()
     );
-    (dir, workspace)
+    workspace
 }
 
 /// What a click on the button in `node` sends.
@@ -91,6 +102,18 @@ fn an_agent_without_such_a_mode_is_accepted_by_itself() {
     assert_eq!(told(&mut ws, "auto_accept"), [true.into()]);
 }
 
+/// A request that can only be allowed for good.
+const ALWAYS: &str =
+    r#"options = { { id = "always", name = "Always", kind = "allow_always", allows = true } }"#;
+
+#[test]
+fn auto_accept_is_offered_where_it_can_only_allow_for_good() {
+    let (_dir, ws) = asking(&format!(
+        "{{ mode = false, permissions = {{ {{ id = 7, title = \"Go\", {ALWAYS} }} }} }}"
+    ));
+    assert!(offered(&ws).is_some());
+}
+
 #[test]
 fn only_an_agents_request_offers_it() {
     let one = |more: &str| {
@@ -112,9 +135,16 @@ fn only_an_agents_request_offers_it() {
         (
             "a plan's answers",
             one(
-                "options = { { id = \"default\", name = \"Yes\", kind = \"allow_once\", allows = true } }",
+                "picks_mode = true, options = { { id = \"plan-default\", name = \"Yes\", kind = \"allow_once\", allows = true } }",
             ),
         ),
+        (
+            "what only the user may allow",
+            one(
+                "options = { { id = \"turn\", name = \"Yes\", kind = \"other\", allows = false } }",
+            ),
+        ),
+        ("what a mode does not allow for good", one(ALWAYS)),
         ("a request not shown whole", one(&long)),
     ] {
         let (_dir, ws) = asking(&view);
@@ -140,10 +170,31 @@ fn the_note_shows_until_the_first_question_is_answered() {
     assert!(note(&ws, CHAT).is_some());
     ws.send(CHAT, CHAT, answer(false));
     assert!(note(&ws, CHAT).is_none());
-    // The other chat heard, and so does one opened later.
+    // The other chat heard.
     assert!(note(&ws, other).is_none());
     // The button stays.
     assert!(offered(&ws).is_some());
+}
+
+#[test]
+fn a_chat_opened_later_shows_no_note_either() {
+    let late = "shell/agent-chat#c";
+    // Before anything is known, it does.
+    let (dir, mut ws) = asking("{}");
+    ws.set_host("late", true.into());
+    assert!(note(&ws, late).is_some());
+
+    let memory = Memory::default();
+    let mut ws = launch(dir.path(), &memory);
+    let close = note(&ws, CHAT).unwrap();
+    ws.dispatch(CHAT, &close);
+    // The first launch never draws `c`, so only the topic can tell it.
+    drop(ws);
+    let mut ws = launch(dir.path(), &memory);
+    assert!(note(&ws, CHAT).is_none());
+    ws.set_host("late", true.into());
+    assert!(offered(&ws).is_some(), "they still ask");
+    assert!(note(&ws, late).is_none());
 }
 
 #[test]

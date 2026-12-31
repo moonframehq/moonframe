@@ -35,21 +35,27 @@ local function offer(view: any): any
 	return { msg = { auto_accept = true } }
 end
 
+-- Whether what `bypass` turns on answers `permission` too, going by the kinds
+-- of its options: a mode only ever allows once, auto-accept also for good.
+-- Kind "other" is an answer only the user may give.
+local function answers(bypass: any, permission: any): boolean
+	for _, option in permission.options or {} do
+		if option.kind == "allow_once" or (option.kind == "allow_always" and bypass.msg.auto_accept) then
+			return true
+		end
+	end
+	return false
+end
+
 -- What to offer beside the answers to `permission`. Nothing for a guest's
 -- prompt or a question with choices, which only the user answers, nor where
 -- the answers pick a mode themselves, as those to a plan do.
 local function beside(view: any, permission: any): any
-	if permission == nil or permission.guest or permission.question then
+	if permission == nil or permission.guest or permission.question or permission.picks_mode then
 		return nil
 	end
-	for _, option in permission.options or {} do
-		for _, choice in (view.mode and view.mode.choices) or {} do
-			if option.id == choice.id then
-				return nil
-			end
-		end
-	end
-	return offer(view)
+	local bypass = offer(view)
+	return if bypass and answers(bypass, permission) then bypass else nil
 end
 
 -- Whether the note shows: an agent asks, and the user never met that.
