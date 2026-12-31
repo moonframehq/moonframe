@@ -452,8 +452,20 @@ fn the_list_comes_back_with_the_search_it_opened_on() {
     chat(&mut ws, "b", 2);
     back(&mut ws);
     assert_eq!(query(&ws), "foo");
+    // Another place picked in it is on no search, and going back is on it again.
+    press(&mut ws, LIST, json!({ "go": "favorites" }));
+    assert_eq!(query(&ws), "");
     back(&mut ws);
+    assert_eq!(query(&ws), "foo");
+    forward(&mut ws);
+    assert_eq!(query(&ws), "");
+    chat(&mut ws, "b", 2);
     back(&mut ws);
+    assert_eq!(state(&ws, "place"), Some("favorites".into()));
+    assert_eq!(query(&ws), "");
+    for _ in 0..3 {
+        back(&mut ws);
+    }
     assert_eq!(state(&ws, "history"), Some(true.into()));
     assert_eq!(query(&ws), "");
 }

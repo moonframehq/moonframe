@@ -698,7 +698,12 @@ local function step(state: State, msg: any, props: Props): { any }
 	elseif type(msg) ~= "table" then
 		return {}
 	elseif msg.go ~= nil then
-		return go(state, props, msg.go, msg.ideas)
+		local sends = go(state, props, msg.go, msg.ideas)
+		if msg.words then
+			state.query = msg.words
+			table.insert(sends, search(state)[1])
+		end
+		return sends
 	elseif msg.open and (state.picking or msg.secondary or msg.shift) then
 		toggle(state, props, msg.open, msg.shift)
 	elseif msg.open then

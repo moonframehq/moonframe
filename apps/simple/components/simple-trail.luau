@@ -154,12 +154,15 @@ local function prune(state: any)
 end
 
 local function add(state: any, kind: Kind, id: string?)
+	-- A place picked in the list, open already, is on no search.
+	local here = stops[at]
+	local within = here and (here.kind == "list" or here.kind == "ideas")
 	for index = #stops, at + 1, -1 do
 		table.remove(stops, index)
 	end
 	last += 1
 	local usual = if kind == "list" and not id then state.listed else nil
-	local words = if state.history then state.words else nil
+	local words = if state.history and not within then state.words else nil
 	table.insert(stops, { n = last, kind = kind, id = id, usual = usual, was = shows.place(state), words = words, title = "", icon = "app-window" })
 	if #stops > KEPT then
 		table.remove(stops, 1)
@@ -281,7 +284,7 @@ local function hear(state: any, msg: any, shell: any): (boolean, { any }?)
 	elseif state.history then
 		table.insert(sends, { to = "app:grow", msg = shell.list })
 		if listed then
-			table.insert(sends, { to = "chat-history#list", msg = { go = state.place or "", ideas = state.ideas_open } })
+			table.insert(sends, { to = "chat-history#list", msg = { go = state.place or "", ideas = state.ideas_open, words = stop.words } })
 		end
 	elseif state.home then
 		table.insert(sends, { to = "app:grow", msg = shell.home })

@@ -5,7 +5,7 @@ use {
     super::pointer::Sender,
     gpui_kit::{
         Bounds, Div, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-        MouseUpEvent, Pixels, Stateful, Styled as _, canvas,
+        MouseUpEvent, ParentElement as _, Pixels, Stateful, Styled as _, WeakEntity, canvas,
     },
     moonframe_core::Data,
     std::{
@@ -57,6 +57,10 @@ pub(super) fn ends() -> bool {
     HELD.get()
 }
 
+/// Lives as long as an element is drawn with a `hold`, frame after frame: one
+/// removed or disabled meanwhile has none.
+struct Shown;
+
 /// `element`, sending `msg` once a press has stayed on it.
 pub(super) fn attach(
     element: Stateful<Div>,
@@ -65,23 +69,40 @@ pub(super) fn attach(
     sender: &Sender,
 ) -> Stateful<Div> {
     let (bounds, sender) = (bounds.clone(), sender.clone());
-    element.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-        // The innermost hears a press first, and it is that one's.
-        if WAIT.with_borrow(Option::is_some) {
-            return;
-        }
-        let (msg, bounds, sender) = (msg.clone(), bounds.clone(), sender.clone());
-        let wait = window.spawn(cx, async move |cx| {
-            cx.background_executor().timer(HOLD).await;
-            let _ = cx.update(|window, cx| {
-                // Dragged off it, the press asks for nothing.
-                if !bounds.get().contains(&window.mouse_position()) {
-                    return;
-                }
-                HELD.set(true);
-                sender.send(msg, window, cx);
+    let shown = Rc::new(RefCell::new(WeakEntity::<Shown>::new_invalid()));
+    let mark = {
+        let shown = shown.clone();
+        canvas(
+            move |_, window, cx| {
+                let state = window.use_keyed_state("hold", cx, |_, _| Shown);
+                shown.replace(state.downgrade());
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0()
+    };
+    element
+        .child(mark)
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            // The innermost hears a press first, and it is that one's.
+            if WAIT.with_borrow(Option::is_some) {
+                return;
+            }
+            let (msg, bounds, sender) = (msg.clone(), bounds.clone(), sender.clone());
+            let shown = shown.borrow().clone();
+            let wait = window.spawn(cx, async move |cx| {
+                cx.background_executor().timer(HOLD).await;
+                let _ = cx.update(|window, cx| {
+                    // Gone meanwhile, or dragged off, the press asks for nothing.
+                    if shown.upgrade().is_none() || !bounds.get().contains(&window.mouse_position())
+                    {
+                        return;
+                    }
+                    HELD.set(true);
+                    sender.send(msg, window, cx);
+                });
             });
-        });
-        WAIT.set(Some(wait));
-    })
+            WAIT.set(Some(wait));
+        })
 }

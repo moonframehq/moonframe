@@ -16,6 +16,7 @@ return mod {
 				ui.row { class = "beside", width = 60, height = 30, ui.text "Beside" },
 			},
 			not string.find(state.log, "goes") and ui.row { class = "goes", msg = "gone", hold = "goes", width = 60, height = 30, ui.text "Goes" },
+			not string.find(state.log, "off") and ui.row { class = "off", hold = "late", width = 60, height = 30, ui.text "Off" },
 			ui.row { class = "other", msg = "other", width = 60, height = 30, ui.text "Other" },
 		})
 	end,
@@ -89,4 +90,38 @@ fn a_long_press_on_what_is_then_gone_takes_no_later_click(cx: &mut TestAppContex
     assert_eq!(window.log(), "|goes");
     press(&mut window, "other", "other", HOLD / 2);
     assert_eq!(window.log(), "|goes|other");
+}
+
+/// Presses `what` for long enough, and halfway the shell hears `news`, as it
+/// would from a provider.
+fn interrupted(window: &mut Window<'_>, what: &'static str, news: &'static str) {
+    let at = window.bounds(what).center();
+    let none = Modifiers::none();
+    window.cx.simulate_mouse_move(at, None, none);
+    window.cx.simulate_mouse_down(at, MouseButton::Left, none);
+    window.cx.executor().advance_clock(HOLD / 2);
+    let app = window.app.clone();
+    app.update(window.cx, |app, cx| {
+        app.workspace.send("shell", "shell", news.into());
+        cx.notify();
+    });
+    window.settle();
+    window.cx.executor().advance_clock(HOLD);
+    window.settle();
+    window.cx.simulate_mouse_up(at, MouseButton::Left, none);
+    window.settle();
+}
+
+#[gpui_kit::test]
+fn a_press_on_what_goes_before_it_is_long_sends_nothing(cx: &mut TestAppContext) {
+    let mut window = open(cx, SHELL);
+    interrupted(&mut window, "off", "off");
+    assert_eq!(window.log(), "|off");
+}
+
+#[gpui_kit::test]
+fn a_press_goes_on_while_what_it_is_on_is_drawn_again(cx: &mut TestAppContext) {
+    let mut window = open(cx, SHELL);
+    interrupted(&mut window, "back", "news");
+    assert_eq!(window.log(), "|news|hold");
 }
