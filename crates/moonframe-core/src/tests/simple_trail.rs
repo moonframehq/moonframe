@@ -239,7 +239,8 @@ fn each_place_of_earlier_chats_is_a_stop() {
     send(&mut ws, json!("history"));
     press(&mut ws, LIST, json!({ "go": "favorites" }));
     press(&mut ws, LIST, json!({ "go": "work" }));
-    press(&mut ws, LIST, json!("recipes"));
+    // App ideas are on the Apps page, a stop of its own.
+    send(&mut ws, json!({ "apps": "new" }));
     let all = ["Work", "Favorites", "Recent", "Lisbon", "New chat"];
     assert_eq!(listed(&mut ws, "back"), all);
     back(&mut ws);
@@ -423,12 +424,39 @@ fn two_alike_with_nothing_between_them_are_one() {
 }
 
 #[test]
+fn each_place_of_the_apps_page_is_a_stop() {
+    let page = "shell/apps-page#apps";
+    let (_dir, mut ws) = simple(true);
+    chat(&mut ws, "a", 1);
+    send(&mut ws, json!("apps"));
+    press(&mut ws, page, json!({ "go": "improve" }));
+    send(&mut ws, json!("history"));
+    assert_eq!(listed(&mut ws, "back"), [
+        "Improve an app",
+        "Apps",
+        "Lisbon",
+        "New chat"
+    ]);
+    // Back from Earlier Chats onto the page, and within it.
+    back(&mut ws);
+    assert_eq!(state(&ws, "place"), Some("improve".into()));
+    assert!(ws.slot(page).is_some());
+    back(&mut ws);
+    assert_eq!(state(&ws, "place"), Some("apps".into()));
+    forward(&mut ws);
+    assert_eq!(state(&ws, "place"), Some("improve".into()));
+    forward(&mut ws);
+    assert!(ws.slot(page).is_none() && ws.slot(LIST).is_some());
+    assert_eq!(listed(&mut ws, "back")[0], "Improve an app");
+}
+
+#[test]
 fn a_deleted_folder_is_gone_from_it() {
     let (_dir, mut ws) = simple(true);
     send(&mut ws, json!("history"));
     press(&mut ws, LIST, json!({ "go": "favorites" }));
     press(&mut ws, LIST, json!({ "go": "work" }));
-    press(&mut ws, LIST, json!({ "go": "saved" }));
+    send(&mut ws, json!("show-saved"));
     history(&mut ws, 3, json!([]));
     assert_eq!(listed(&mut ws, "back"), ["Favorites", "Recent", "New chat"]);
     back(&mut ws);
@@ -440,7 +468,8 @@ fn earlier_chats_shows_the_usual_place_until_one_is_picked() {
     let (_dir, mut ws) = simple(true);
     history(&mut ws, 0, json!([]));
     send(&mut ws, json!("history"));
-    assert_eq!(state(&ws, "listed"), Some("examples".into()));
+    // Examples are on the Apps page: with no chat yet, it is Recent too.
+    assert_eq!(state(&ws, "listed"), Some("recent".into()));
     // The first chats arrive.
     history(&mut ws, 3, json!([]));
     press(&mut ws, LIST, json!("find"));

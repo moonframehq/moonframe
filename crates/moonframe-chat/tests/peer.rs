@@ -217,6 +217,7 @@ fn serve(args: &[String]) {
                             endpoint: expected,
                             key,
                             idle_only,
+                            by_hand: _,
                             text,
                         },
                 } => {

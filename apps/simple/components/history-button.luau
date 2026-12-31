@@ -1,5 +1,5 @@
 -- Only the user's unread chats mark Earlier Chats. Unread examples
--- have their own mark on the Examples row.
+-- have their own mark on the Apps page.
 
 local count_bubble = use "count-bubble"
 local icon_button = use "icon-button"
