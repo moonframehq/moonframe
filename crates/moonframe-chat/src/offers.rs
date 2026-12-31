@@ -256,11 +256,12 @@ impl Chats {
         let shared = Arc::clone(&self.state);
         let path = self.path.clone();
         let host = host.clone();
-        let (look, tools) = {
+        let (look, tools, recent) = {
             let mut state = lock(&shared);
             // Shown only while no agent is known: this runs at every draft.
             state.dirty |= state.agents.is_empty();
-            (state.setup.look(), state.setup.tools)
+            let recent = state.wants_recent().filter(|_| !offers_mockup);
+            (state.setup.look(), state.setup.tools, recent)
         };
         let _ = thread::Builder::new()
             .name("chat-agents".to_owned())
@@ -279,8 +280,15 @@ impl Chats {
                 if offers_mockup {
                     agents.push(recording::AGENT.into());
                 }
+                // Before they are shared, so the default does not change as
+                // the user looks at it.
+                let used = recent.map(|used| used()).unwrap_or_default();
                 let mut state = lock(&shared);
-                let told = state.setup.looked(look, Some(&agents), installable);
+                let mut told = state.setup.looked(look, Some(&agents), installable);
+                if state.recent.keep(&used, &agents) {
+                    state.unsaved = true;
+                    told = true;
+                }
                 state.dirty |= told;
                 if state.agents == agents && state.offers == offers {
                     drop(state);

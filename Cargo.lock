@@ -9533,6 +9533,7 @@ dependencies = [
  "moonframe-core",
  "moonframe-env",
  "moonframe-packages",
+ "moonframe-past",
  "moonframe-providers",
  "moonframe-reach",
  "moonframe-scheduler",

@@ -73,12 +73,16 @@ mod apps;
 mod elsewhere;
 mod find;
 mod gather;
+mod latest;
 mod list;
 mod repo;
 mod text;
 // keep-sorted end
 
-pub use text::{content, typed};
+pub use {
+    latest::latest,
+    text::{content, typed},
+};
 
 use {
     elsewhere::Elsewhere,

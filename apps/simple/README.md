@@ -10,8 +10,11 @@ moonframe --profile simple
 
 Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
 inside it; a linked one uses the one Sheprd installed. It needs an agent,
-such as Claude Code, signed in. New chats start with Claude, or while that is
-not installed, with the first agent that is.
+such as Claude Code, signed in. The first time it runs, Simple looks for the
+agent you had a chat with last on this computer, in any app, and new chats start
+with that one. It can tell for Claude Code, Codex, Copilot, Gemini, OpenCode and
+Pi. If you used none of them, chats start with Claude, or while that is not
+installed, with the first agent that is.
 
 Until you have a chat of your own, a new one says what Simple does and shows
 three examples to open: the agent factory, and two that turn to others, one

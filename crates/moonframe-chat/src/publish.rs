@@ -1,7 +1,7 @@
 //! What the provider shares as `app.chat`.
 
 use {
-    crate::{Chats, auto, lock, missing, now_ms, project, room, versions},
+    crate::{Chats, auto, lock, now_ms, project, room, versions},
     moonframe_core::Data,
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -32,7 +32,7 @@ impl Chats {
             "commands": state.commands,
             "program": program,
             "agents": state.agents,
-            "default": missing::default(&self.default_agent, &state.agents),
+            "default": state.default_agent(&self.default_agent),
             "cwd": self.cwd.display().to_string(),
             "chats": [],
             "examples": state.examples.shared(),

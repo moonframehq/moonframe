@@ -107,7 +107,8 @@
 //! `{ id, name, state, error?, agents?, controls? }`, with `state` `"unknown"
 //! "looking" "failed" "ready"`. `default` is the agent a new
 //! chat starts with: `[settings] agent`, or while that is not installed here
-//! the first that is (see `missing`). `[settings] keep` is how many
+//! the first that is (see `missing`); `"recent"` is the one the user had a
+//! chat with last as the app first ran (see `recent`). `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
 //! When all of them are more than one publish holds, those not shown
 //! last share less, the oldest first: a `view` without `rows`, at worst none.
@@ -156,6 +157,7 @@ mod program;
 mod project;
 mod publish;
 mod quick;
+mod recent;
 mod recording;
 mod remote;
 mod room;
@@ -312,6 +314,7 @@ pub(crate) struct State {
     pub(crate) warm: Option<warm::Warm>,
     pub(crate) pending: HashMap<CommandId, Pending>,
     pub(crate) agents: Vec<String>,
+    pub(crate) recent: recent::Recent,
     /// What each agent offers a new chat, and that as `app.chat.controls`,
     /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
@@ -557,6 +560,7 @@ impl Native for Chats {
         self.default_agent = settings
             .get("agent")
             .and_then(Value::as_str)
+            .filter(|agent| *agent != recent::RECENT)
             .unwrap_or("claude")
             .to_owned();
         match recording::configure(&settings, host.dir(), self.program.as_deref()) {
@@ -572,6 +576,7 @@ impl Native for Chats {
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
         let saved = self.saved();
+        lock(&self.state).recent = recent::Recent::restore(&settings, &saved["recent_agent"]);
         lock(&self.state).shown = shown::Shown::restore(&saved["shown"]);
         // Where the chats that are not loaded work, unless nobody can tell.
         let unloaded = if on("history") {

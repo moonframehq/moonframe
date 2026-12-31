@@ -38,9 +38,9 @@ impl Chats {
         let host = text("host").filter(|host| !host.is_empty());
         let agent = match (text(action).filter(|agent| !agent.is_empty()), host) {
             (Some(agent), _) => agent.to_owned(),
-            (None, None) => {
-                missing::default(&self.default_agent, &lock(&self.state).agents).to_owned()
-            },
+            (None, None) => lock(&self.state)
+                .default_agent(&self.default_agent)
+                .to_owned(),
             (None, Some(host)) => {
                 let prefers = text("prefers").unwrap_or(&self.default_agent);
                 let state = lock(&self.state);
