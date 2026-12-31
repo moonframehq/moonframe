@@ -103,6 +103,7 @@ fn front(ws: &Workspace) -> Option<String> {
 #[test]
 fn each_plugin_is_a_tab() {
     let (dir, mut ws) = simple(&["right"]);
+    sized(&mut ws, 728, 480);
     let second = "return mod { region = 'right', tab = { title = 'My Notes' }, view = function() return ui.text 'n' end }";
     write(&dir.path().join("plugin"), "mods/notes/main.luau", second);
     ws.reload();
@@ -185,6 +186,7 @@ fn tabs_stay_where_the_user_drags_them() {
 #[test]
 fn plugins_keep_their_order_in_every_chat() {
     let (dir, mut ws) = simple(&["right"]);
+    sized(&mut ws, 728, 480);
     let second = "return mod { region = 'right', tab = { title = 'Notes' }, view = function() return ui.text 'n' end }";
     write(&dir.path().join("plugin"), "mods/notes/main.luau", second);
     ws.reload();
@@ -215,7 +217,7 @@ fn a_chat_can_have_tabs_and_no_window() {
     let source = window(BUDGET, "window = false");
     let (_dir, mut ws) = on_chat(&[], Some(&source));
     assert!(ws.slot("window-7#shown").is_none());
-    // Only as much room as the panel takes.
+    // Only as much room as the activity bar and the panel take.
     let asked: Vec<_> = (ws.take_requests().into_iter())
         .map(|(_, request)| request)
         .collect();
@@ -223,20 +225,20 @@ fn a_chat_can_have_tabs_and_no_window() {
         matches!(
             request,
             Request::Grow(Room::AtLeast {
-                width: 1000.0,
+                width: 1048.0,
                 height: 480.0
             })
         )
     };
     assert!(asked.iter().any(room), "{asked:?}");
-    sized(&mut ws, 1000, 480);
+    sized(&mut ws, 1048, 480);
     assert_eq!(shown(&ws), ["right"]);
 }
 
 #[test]
 fn a_chat_without_tabs_shows_the_panel_only_when_asked() {
     let (_dir, mut ws) = on_chat(&[], None);
-    sized(&mut ws, 1000, 480);
+    sized(&mut ws, 1048, 480);
     assert_eq!(shown(&ws), Vec::<String>::new());
     ws.send(SHELL, SHELL, Data::map([("panel", true.into())]));
     assert_eq!(shown(&ws), ["right"]);
@@ -423,7 +425,7 @@ fn an_agent_asks_for_room_for_the_panel_too() {
             matches!(asked[..], [(
                 _,
                 Request::Grow(Room::AtLeast {
-                    width: 1500.0,
+                    width: 1548.0,
                     height: 760.0
                 })
             )]),

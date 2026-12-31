@@ -55,7 +55,7 @@ fn window(source: &str) -> Files {
 
 #[test]
 fn headless_check_reports_only_the_generated_window() {
-    let check = |source| validate(&app(), "window-2", &window(source)).unwrap();
+    let check = |source| validate(&app(), "window-2", &window(source), Default::default()).unwrap();
     assert_eq!(
         check(r#"return mod {view=function() return ui.text "Okay" end}"#),
         None
@@ -78,6 +78,25 @@ fn headless_check_reports_only_the_generated_window() {
         let error = check(source).unwrap();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[test]
+fn generated_windows_see_the_hosts_feature_gated_components() {
+    let files = window(
+        r#"local conversations = use "conversation-list"
+        return mod { view = function() return ui.text "Okay" end }"#,
+    );
+    let check = |enabled| {
+        validate(
+            &app(),
+            "window-2",
+            &files,
+            BTreeMap::from([("messaging".into(), enabled)]),
+        )
+        .unwrap()
+    };
+    assert_eq!(check(true), None);
+    assert!(check(false).unwrap().contains("conversation-list"));
 }
 
 #[test]
@@ -187,7 +206,7 @@ fn validate_saved_windows() {
             .unwrap()
             .unwrap();
         let began = std::time::Instant::now();
-        let error = validate(&app(), "window-1", &source).unwrap();
+        let error = validate(&app(), "window-1", &source, Default::default()).unwrap();
         elapsed.push(began.elapsed());
         if error.is_some() {
             rejected.push(case.file_name().unwrap().to_string_lossy().into_owned());

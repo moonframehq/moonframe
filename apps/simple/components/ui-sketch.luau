@@ -49,11 +49,12 @@ return component {
 		["width"] = "pixels",
 		["height"] = "pixels",
 		["icon"] = "stands for a window not pictured yet",
-		["state"] = "`on` for the one shown now",
+		["state"] = "`on` for the one shown now, `bare` without a border, inside a card that has one",
 	},
 	styles = {
 		[".ui-sketch"] = { background = "background", border = "all", border_color = "border", radius = 7, clip = true },
 		[".ui-sketch:on"] = { border_color = "accent" },
+		[".ui-sketch:bare"] = { border = "none", radius = 0 },
 	},
 	example = {
 		width = 176,
@@ -79,8 +80,9 @@ return component {
 			height = props.height,
 			align = if empty then "center" else nil,
 			justify = if empty then "center" else nil,
+			-- Not `app-window`: `app-` names are an app's own icons, not Lucide's.
 			if empty
-				then ui.icon { name = (props.icon or "app-window") :: any, tone = "muted" }
+				then ui.icon { name = (props.icon or "panels-top-left") :: any, tone = "muted" }
 				else ui.paths { width = props.width, height = props.height, paths = drawn(sketch, scale) },
 			block and ui.row {
 				float = { left = block.x * scale - 8, top = block.y * scale - 8 },

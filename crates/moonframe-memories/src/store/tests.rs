@@ -82,6 +82,15 @@ fn a_search_wants_every_word_else_any() {
     assert_eq!(found("tuesday hotel"), ["Runs on Tuesday"]);
     assert_eq!(found("train").len(), 2);
     assert!(found("hotel").is_empty() && found("\"*").is_empty());
+    // The words of a name may be apart, or not all there.
+    assert_eq!(found("to_train"), ["Takes the train to Évora"]);
+    assert_eq!(found("tuesday_hotel"), ["Runs on Tuesday"]);
+    // A symbol the index leaves out does not loosen the search.
+    assert_eq!(found("train evora \u{1f170}"), ["Takes the train to Évora"]);
+    // What the search language would read as its own is a word like others.
+    assert_eq!(found("tuesday OR NOT"), ["Runs on Tuesday"]);
+    assert_eq!(found("runs AND (tuesday"), ["Runs on Tuesday"]);
+    assert_eq!(found("text:tuesday"), ["Runs on Tuesday"]);
 }
 
 #[test]

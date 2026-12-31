@@ -154,7 +154,11 @@ fn the_running_group_is_live_and_the_last_answer_streams() {
         )),
     ]);
     running.status = Status::Working;
-    running.turn = Some(Turn { started_ms: 1000 });
+    running.turn = Some(Turn {
+        started_ms: 1000,
+        automated: false,
+        answered: false,
+    });
     let view = prepare(&running, &Limits::FULL);
     let tools = group(&view.rows[1]);
     assert!(tools.live);

@@ -74,6 +74,25 @@ fn only_the_guarded_picker_receives_its_page_in_its_own_window() {
         .send_for(NAME, OWNER, 7, request(json!({"action":"refresh"})))
         .unwrap();
     assert_eq!(receive(7)["page"]["rows"], json!([["Cairo", "9"]]));
+    given::give(OWNER, &picked.canonicalize().unwrap());
+    providers
+        .send_for(
+            NAME,
+            OWNER,
+            8,
+            request(json!({"action":"open","path":picked})),
+        )
+        .unwrap();
+    assert_eq!(receive(8)["page"]["rows"], json!([["Cairo", "9"]]));
+    providers
+        .send_for(NAME, "", 8, request(json!({"closed":true})))
+        .unwrap();
+    providers.send_for(NAME, OWNER, 8, page.clone()).unwrap();
+    assert_eq!(receive(8)["problem"], MISSING);
+    providers
+        .send_for(NAME, OWNER, 7, request(json!({"action":"refresh"})))
+        .unwrap();
+    assert_eq!(receive(7)["page"]["rows"], json!([["Cairo", "9"]]));
     providers
         .send_for(NAME, OWNER, 7, request(json!({"action":"close"})))
         .unwrap();

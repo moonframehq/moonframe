@@ -173,6 +173,12 @@ impl Native for Edits {
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        if from.is_empty() && message.get("closed").and_then(Data::as_bool) == Some(true) {
+            if let (Some(studio), Some(window)) = (&mut self.private, host.origin().window()) {
+                studio.close(window);
+            }
+            return;
+        }
         if let Some(studio) = &mut self.private {
             return studio.receive(host, from, message);
         }

@@ -8,6 +8,7 @@
 -- `note` is what the note says, `front` the plugin whose tab was asked for (and
 -- `at`, the chat it was asked in: others keep the tab they show),
 -- and `plain` has Home show the plugins though a saved UI is the user's Home.
+-- `place` and `back` are for components/simple-trail too.
 
 -- What the shell lends: its own ways to leave what shows, and to open a chat.
 type Shell = {
@@ -75,17 +76,17 @@ local function go(state: any, ask: any, shell: Shell): (string?, { any })
 	elseif region == "activity" then
 		state.app, state.from, state.history = ask.mod, nil, false
 		state.seen[ask.mod] = true
-		return `Opened {ask.title}`, { grow(chat, 48), { to = "app-chat#app-chat", msg = "rekey" } }
+		return `Opened {ask.title}`, { grow(chat), { to = "app-chat#app-chat", msg = "rekey" } }
 	elseif region == "right" then
 		to_chat(state, shell)
 		state.panel = true
 		state.fronts = (state.fronts or 0) + 1
 		state.front, state.fronted = { n = state.fronts, mod = ask.mod, at = state.current }, state.fronts
-		return "Opened the panel", { grow(chat, 48 + (if state.sidebar then shell.sidebar else 0) + shell.panel) }
+		return "Opened the panel", { grow(chat, (if state.sidebar then shell.sidebar else 0) + shell.panel) }
 	elseif region == "sidebar" then
 		to_chat(state, shell)
 		state.sidebar = true
-		return "Opened the sidebar", { grow(chat, 48 + shell.sidebar) }
+		return "Opened the sidebar", { grow(chat, shell.sidebar) }
 	elseif region == "header" then
 		state.app = nil
 		return "Opened from the header", {}
@@ -147,6 +148,10 @@ local function back(state: any, was: any, shell: Shell): { any }
 			state[key] = was[key]
 		end
 	end
+	-- The app before it holds no key that works for this one (app-chat).
+	if state.app then
+		table.insert(sends, { to = "app-chat#app-chat", msg = "rekey" })
+	end
 	if was.copy or was.example then
 		local kind = if was.copy then "copy" else "example"
 		table.insert(sends, { to = "provider:chat", msg = { [`show_{kind}`] = was[kind] } })
@@ -179,7 +184,7 @@ local function yield(state: any)
 	state.front, state.fronted = nil, nil
 end
 
-local all = { show = show, heard = heard, tidy = tidy, yield = yield }
+local all = { BESIDE = BESIDE, place = place, back = back, show = show, heard = heard, tidy = tidy, yield = yield }
 
 return component {
 	title = "Plugin Show",
