@@ -203,6 +203,9 @@ impl Launchers {
     /// Takes the launcher of the mod `of` away; one that is gone already is
     /// no problem.
     pub fn remove(&self, of: &str) -> Result<(), String> {
+        if !moonframe_core::entries::module_name(of) {
+            return Err(format!("`{of}` is not a mod's name"));
+        }
         if let Some(installed) = self.installed(of) {
             remove(&installed.path)?;
         }
@@ -511,6 +514,17 @@ mod tests {
         assert_eq!(fs::read_dir(&launchers.place).unwrap().count(), 0);
         assert_eq!(fs::read_dir(&launchers.kept).unwrap().count(), 0);
         launchers.remove("saved-3").unwrap();
+    }
+
+    #[test]
+    fn nothing_outside_its_folder_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let launchers = launchers(dir.path());
+        fs::create_dir_all(&launchers.kept).unwrap();
+        let other = launchers.kept.join("../notes.json");
+        fs::write(&other, "{}").unwrap();
+        assert!(launchers.remove("../notes").is_err());
+        assert!(other.exists());
     }
 
     #[test]
