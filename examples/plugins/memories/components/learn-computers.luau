@@ -4,7 +4,7 @@
 
 local icon_button = use "icon-button"
 
-type Host = { id: string, name: string, state: string, sync: boolean?, at: number?, chats: number?, agents: { string }?, age: string?, error: string? }
+type Host = { id: string, name: string, state: "new" | "copying" | "copied", sync: boolean?, at: number?, chats: number?, agents: { string }?, age: string?, error: string? }
 
 type State = { hosts: { Host }, problem: string? }
 
@@ -70,7 +70,7 @@ return component {
 		if props.hosts then
 			return { hosts = props.hosts }, nil
 		end
-		return previous or { hosts = {} }, { { to = PROVIDER, msg = { hosts = true, watch = true, id = "hosts" } } }
+		return previous or { hosts = {} }, { { to = PROVIDER, msg = { hosts = true, watch = true, id = if previous then "hosts" else "initial-hosts" } } }
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
@@ -78,11 +78,11 @@ return component {
 			return nil, nil
 		elseif msg.refresh then
 			return nil, { { to = PROVIDER, msg = { hosts = true, watch = true, id = "hosts" } } }
-		elseif msg.reply == "hosts" or msg.reply == "sync" then
+		elseif msg.reply == "initial-hosts" or msg.reply == "hosts" or msg.reply == "sync" then
 			if msg.reply == "sync" then
 				state.problem = if msg.ok then nil else msg.error
 			end
-			local refresh = msg.hosts and changed(state.hosts, msg.hosts)
+			local refresh = msg.reply ~= "initial-hosts" and msg.hosts and changed(state.hosts, msg.hosts)
 			state.hosts = msg.hosts or state.hosts
 			return state, if refresh then { { to = "parent", msg = "computers-changed" } } else nil
 		elseif msg.reply == "copied" then
@@ -93,11 +93,21 @@ return component {
 			-- Which failed, and why, is said of each.
 			return nil, { { to = PROVIDER, msg = { hosts = true, watch = true, id = "hosts" } } }
 		end
-		local host = state.hosts[msg.copy or msg.forget or msg.sync]
+		local id = msg.copy or msg.forget or msg.sync
+		local host: Host? = nil
+		for _, candidate in state.hosts do
+			if candidate.id == id then
+				host = candidate
+				break
+			end
+		end
 		if not host or host.state == "copying" then
 			return nil, nil
 		elseif msg.sync then
-			return nil, { { to = PROVIDER, msg = { sync = host.id, on = not host.sync, id = "sync" } } }
+			if host.state ~= "copied" or type(msg.on) ~= "boolean" or msg.on == (host.sync == true) then
+				return nil, nil
+			end
+			return nil, { { to = PROVIDER, msg = { sync = host.id, on = msg.on, id = "sync" } } }
 		elseif msg.forget then
 			return nil, { { to = PROVIDER, msg = { forget = host.id, id = "copied" } } }
 		end
@@ -110,7 +120,7 @@ return component {
 			return ui.row { height = 0, shrink = false }
 		end
 		local rows: { any } = {}
-		for index, host in state.hosts do
+		for _, host in state.hosts do
 			local copied = host.chats ~= nil
 			local said, tone = detail(host)
 			table.insert(rows, ui.row {
@@ -130,15 +140,15 @@ return component {
 					small = true,
 					variant = "outline",
 					disabled = host.state == "copying",
-					msg = { sync = index },
+					msg = { sync = host.id, on = not host.sync },
 				},
-				copied and host.state ~= "copying" and icon_button { icon = "trash-2", size = "small", tooltip = "Delete the copy on this computer", msg = { forget = index } },
+				copied and host.state ~= "copying" and icon_button { icon = "trash-2", size = "small", tooltip = "Delete the copy on this computer", msg = { forget = host.id } },
 				ui.button {
 					if host.state == "copying" then "Copying…" elseif copied then "Update" else "Import",
 					small = true,
 					variant = "outline",
 					disabled = host.state == "copying",
-					msg = { copy = index },
+					msg = { copy = host.id },
 				},
 			})
 		end

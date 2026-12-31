@@ -8,7 +8,7 @@
 //! user before any title is read. `id` is the agent's name for the `chat`
 //! provider. It looks as it starts, at each `list`, and when sent `{ look =
 //! true }`. A `find` with `watch = true` also watches local transcripts,
-//! sending `"again"` privately to that caller on the next local or copied change.
+//! sending `"past-changed"` privately to that caller on the next local or copied change.
 //!
 //! `{ list = true, app?, search?, limit?, depth?, id? }` answers `{ reply = id,
 //! action = "list", ok, rows, more, older }`, newest first. A row is `{ app, name, session,
@@ -83,7 +83,7 @@ mod watch;
 pub use text::{content, typed};
 
 use {
-    elsewhere::Elsewhere,
+    elsewhere::{CopyError, Elsewhere},
     find::{Count, Find, Step},
     gather::Gather,
     list::{Ask, List},
@@ -126,13 +126,19 @@ const SHELL: &str = "shell";
 /// Who has chats copied from other computers, or deletes a copy.
 const COPIES: &[&str] = &["forget", "hosts", "import", "sync"];
 
+#[derive(Clone)]
+enum CopyRequest {
+    Manual(Question),
+    Scheduled,
+}
+
 /// What the thread that reads hears.
 enum Heard {
     // keep-sorted start
     Asked(Question),
     /// A transcript changed. Rebuild watches if a source folder came or went.
     Changed(bool),
-    Copied(String, Option<Question>, Result<(), String>),
+    Copied(String, CopyRequest, Result<(), CopyError>),
     Shared,
     Stop,
     // keep-sorted end
@@ -304,19 +310,24 @@ struct Reader {
 impl Reader {
     fn serve(mut self, heard: &Receiver<Heard>) {
         let mut watcher = None;
+        let mut release = None;
         let _shared = self.elsewhere.watch(self.inbox.clone());
         self.elsewhere.changes();
         self.list.copy(self.elsewhere.roots());
         self.schedule();
         self.publish();
         loop {
+            if release.is_some_and(|at| at <= Instant::now()) {
+                watcher = None;
+                release = None;
+            }
             if self.next_sync.is_some_and(|at| at <= Instant::now()) {
                 self.schedule();
             }
             // Sleeps unless something is left to look through.
             let mut all: Vec<Heard> = heard.try_iter().collect();
             if self.works.is_empty() && all.is_empty() {
-                let first = if let Some(at) = self.next_sync {
+                let first = if let Some(at) = self.next_sync.into_iter().chain(release).min() {
                     match heard.recv_timeout(at.saturating_duration_since(Instant::now())) {
                         Ok(event) => event,
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -349,7 +360,8 @@ impl Reader {
                     },
                     Heard::Changed(rebuild) => {
                         if rebuild {
-                            watcher = self.list.watch(self.inbox.clone());
+                            // The next watched query reinstalls the roots before scanning.
+                            watcher = None;
                         }
                         self.listeners.chats(&self.host);
                     },
@@ -357,8 +369,13 @@ impl Reader {
                     Heard::Copied(id, question, how) => {
                         self.elsewhere.ended(&id, &how);
                         self.refresh_copies(true);
-                        if let Some(question) = question {
-                            reply(&self.host, &question, how.map(|()| self.elsewhere.hosts()));
+                        if let CopyRequest::Manual(question) = question {
+                            reply(
+                                &self.host,
+                                &question,
+                                how.map_err(CopyError::message)
+                                    .map(|()| self.elsewhere.hosts()),
+                            );
                         }
                     },
                     Heard::Stop => return,
@@ -384,6 +401,13 @@ impl Reader {
                 if !waiting.iter().any(again) {
                     self.take(question);
                 }
+            }
+            // Allow a visible window to renew its one-shot subscription without
+            // installing thousands of recursive watches again after every write.
+            if self.listeners.watching() || watcher.is_none() {
+                release = None;
+            } else if release.is_none() {
+                release = Some(Instant::now() + std::time::Duration::from_secs(1));
             }
             // Each in turn, a chat at a time.
             if let Some(mut work) = self.works.pop_front() {
@@ -427,7 +451,7 @@ impl Reader {
         self.next_sync = None;
         for (id, delay) in self.elsewhere.schedule() {
             if delay.is_zero() {
-                self.import(&id, None);
+                self.import(&id, CopyRequest::Scheduled);
             } else {
                 let at = Instant::now() + delay;
                 self.next_sync = Some(self.next_sync.map_or(at, |other| other.min(at)));
@@ -435,16 +459,18 @@ impl Reader {
         }
     }
 
-    fn import(&mut self, id: &str, question: Option<Question>) {
+    fn import(&mut self, id: &str, question: CopyRequest) {
         let errand = match self.elsewhere.begin(id) {
             Ok(errand) => errand,
             Err(why) => {
-                if let Some(question) = question {
+                if let CopyRequest::Manual(question) = question {
                     reply(&self.host, &question, Err(why));
                 } else {
-                    let _ = self
-                        .inbox
-                        .send(Heard::Copied(id.to_owned(), None, Err(why)));
+                    let _ = self.inbox.send(Heard::Copied(
+                        id.to_owned(),
+                        CopyRequest::Scheduled,
+                        Err(why.into()),
+                    ));
                 }
                 return;
             },
@@ -454,7 +480,7 @@ impl Reader {
         // The question goes with it, and answers once it is done.
         let request = question.clone();
         let work = move || {
-            let how = errand.run(&stopped, question.is_none());
+            let how = errand.run(&stopped, &question);
             let _ = inbox.send(Heard::Copied(errand.id.clone(), question, how));
         };
         let begun = thread::Builder::new()
@@ -463,7 +489,7 @@ impl Reader {
         if let Err(error) = begun {
             let _ = self
                 .inbox
-                .send(Heard::Copied(id, request, Err(error.to_string())));
+                .send(Heard::Copied(id, request, Err(error.to_string().into())));
         }
     }
 
@@ -512,7 +538,7 @@ impl Reader {
             Some("hosts") => return reply(host, &question, Ok(self.elsewhere.hosts())),
             Some("import") => {
                 let id = message["import"].as_str().unwrap_or_default().to_owned();
-                return self.import(&id, Some(question));
+                return self.import(&id, CopyRequest::Manual(question));
             },
             Some("sync") => {
                 let id = message["sync"].as_str().unwrap_or_default();

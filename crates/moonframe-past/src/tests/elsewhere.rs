@@ -438,7 +438,7 @@ fn a_new_local_chat_wakes_the_watching_list() {
     fs::write(dir.join("new.jsonl"), format!("{line}\n")).unwrap();
     let started = Instant::now();
     while !app.seen.lock().unwrap().iter().any(
-        |event| matches!(event, Event::Sent { to, msg, .. } if to == allowed && msg.as_str() == Some("again")),
+        |event| matches!(event, Event::Sent { to, msg, .. } if to == allowed && msg.as_str() == Some("past-changed")),
     ) {
         assert!(started.elapsed() < Duration::from_secs(10));
         thread::sleep(Duration::from_millis(10));
@@ -449,7 +449,9 @@ fn a_new_local_chat_wakes_the_watching_list() {
                 assert!(data.get("revision").is_none());
                 assert!(data.get("copies").is_none());
             },
-            Event::Sent { to, msg, .. } if msg.as_str() == Some("again") => assert_eq!(to, allowed),
+            Event::Sent { to, msg, .. } if msg.as_str() == Some("past-changed") => {
+                assert_eq!(to, allowed)
+            },
             _ => {},
         }
     }
@@ -468,7 +470,10 @@ fn a_running_reader_adopts_sync_enabled_elsewhere_without_another_request() {
     metadata["at"] = json!(0);
     fs::write(&about, metadata.to_string()).unwrap();
     app.ask(json!({ "hosts": true, "watch": true }));
-    let peer = Elsewhere::new(folder, &json!({}));
+    let peer = Elsewhere::new(
+        folder,
+        &json!({"machines":[{"id":"Box","command":command(there.path())}]}),
+    );
     peer.sync("Box", true).unwrap();
     drop(peer);
     let start = Instant::now();
@@ -484,4 +489,72 @@ fn a_running_reader_adopts_sync_enabled_elsewhere_without_another_request() {
     assert!(app.seen.lock().unwrap().iter().any(|event|
         matches!(event, Event::Sent { to, msg, .. } if to == "shell" && msg.get("refresh") == Some(&Data::Bool(true)))
     ));
+}
+
+#[test]
+fn sync_consent_is_specific_to_the_command_even_for_queued_copies() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().to_owned();
+    write(
+        &folder,
+        "host-_42ox/about.json",
+        r#"{"id":"Box","at":0}"#,
+        0,
+    );
+    let profile = |program: &str| {
+        Elsewhere::new(
+            folder.clone(),
+            &json!({
+                "machines": [{"id":"Box", "command":[program]}]
+            }),
+        )
+    };
+    let mut first = profile("missing-program-one");
+    let second = profile("missing-program-two");
+    fs::write(folder.join("host-_42ox.sync"), []).unwrap();
+    assert!(first.schedule().is_empty());
+    first.sync("Box", true).unwrap();
+    assert_eq!(first.schedule(), [("Box".to_owned(), Duration::ZERO)]);
+    assert!(second.schedule().is_empty());
+    assert_eq!(second.hosts()["hosts"][0]["sync"], false);
+    let queued = first.begin("Box").unwrap();
+    second.sync("Box", true).unwrap();
+    // Trying to run either nonexistent command would fail.
+    queued
+        .run(&AtomicBool::new(false), &CopyRequest::Scheduled)
+        .unwrap();
+    assert_eq!(second.schedule(), [("Box".to_owned(), Duration::ZERO)]);
+    first.forget("Box").unwrap();
+    assert!(!folder.join("host-_42ox.sync").exists());
+}
+
+#[test]
+fn a_busy_copy_is_retried_soon_unless_a_peer_finishes_first() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path();
+    write(folder, "host-_42ox/about.json", r#"{"id":"Box","at":0}"#, 0);
+    let mut copies = Elsewhere::new(
+        folder.into(),
+        &json!({
+            "machines": [{"id":"Box", "command":["unused"]}]
+        }),
+    );
+    copies.sync("Box", true).unwrap();
+    copies.changes();
+    let lock = fs::File::open(folder.join("host-_42ox.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let result = copies
+        .begin("Box")
+        .unwrap()
+        .run(&AtomicBool::new(false), &CopyRequest::Scheduled);
+    assert!(matches!(result, Err(CopyError::Busy)));
+    copies.ended("Box", &result);
+    let retry = copies.schedule()[0].1;
+    assert!(!retry.is_zero() && retry <= Duration::from_secs(5));
+    assert!(copies.hosts()["hosts"][0]["error"].is_null());
+    let metadata = json!({"id":"Box","at":chrono::Utc::now().timestamp_millis()});
+    fs::write(folder.join("host-_42ox/about.json"), metadata.to_string()).unwrap();
+    drop(lock);
+    assert!(copies.changes().0);
+    assert!(copies.schedule()[0].1 > Duration::from_secs(3500));
 }

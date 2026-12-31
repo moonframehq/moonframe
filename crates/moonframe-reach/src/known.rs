@@ -3,6 +3,7 @@
 use {
     crate::{Fault, Machine, ScriptLimits, machine::Reach, ssh_config},
     serde_json::Value,
+    sha2::{Digest, Sha256},
     sheprd_client::{SavedHost, relay_host},
     std::{
         io,
@@ -59,6 +60,28 @@ impl Computers {
         let saved = saved.into_iter().map(|host| (host.id, host.label));
         all.splice(at..at, saved);
         all
+    }
+
+    /// Bind unattended access to the configured target without storing command
+    /// arguments in the shared cache. A saved host's current route may change.
+    pub fn sync_identity(&self, id: &str) -> Option<[u8; 32]> {
+        let target = if let Some(machine) = self.machines.iter().find(|machine| machine.id == id) {
+            let Reach::Command(argv) = &machine.reach else {
+                return None;
+            };
+            serde_json::to_vec(&("command", id, argv))
+        } else if !self.own {
+            return None;
+        } else if let Some(alias) = id.strip_prefix(SSH) {
+            let host = ssh_config::hosts(moonframe_providers::program::home().as_deref())
+                .into_iter()
+                .find(|host| host.alias == alias)?;
+            serde_json::to_vec(&("ssh", id, host.address, host.user))
+        } else {
+            let host = saved().into_iter().find(|host| host.id == id)?;
+            serde_json::to_vec(&("saved", id, host.target))
+        };
+        Some(Sha256::digest(target.ok()?).into())
     }
 
     /// The computer `id` and the way to it that works now.

@@ -60,6 +60,8 @@ type View = {
 	progress: any,
 	-- What is shown is of an older question, until the first answer.
 	stale: boolean,
+	scan: ("running" | "dirty" | "stopped")?,
+	replace_others: boolean?,
 	loaded: boolean,
 	problem: string?,
 	wrong: string?,
@@ -143,14 +145,26 @@ local function ask_own(state: State, view: View, after: string?): any
 	return { to = "provider:chat", msg = dated(state, msg) }
 end
 
-local function ask(state: State, view: View): { any }
+local function ask_past(state: State, view: View): any
 	state.seq += 1
+	view.scan, view.replace_others = "running", true
+	return { to = "provider:past", msg = dated(state, { find = true, watch = true, words = if searching(view) then view.words else nil, id = `others:{state.seq}` }) }
+end
+
+local function ask(state: State, view: View): { any }
 	view.stale, view.progress, view.problem, view.counting = true, nil, nil, {}
 	view.own_known, view.own_next, view.own_last = false, nil, 0
-	return {
-		ask_own(state, view),
-		{ to = "provider:past", msg = dated(state, { find = true, watch = true, words = if searching(view) then view.words else nil, id = `others:{state.seq}` }) },
-	}
+	return { ask_own(state, view), ask_past(state, view) }
+end
+
+-- Continuous writes must let the current scan reach its oldest matches.
+local function finished(state: State, view: View, asks: { any }): { any }
+	if view.scan == "dirty" then
+		table.insert(asks, ask_past(state, view))
+	else
+		view.scan = nil
+	end
+	return asks
 end
 
 -- What the props ask for, where they changed.
@@ -292,11 +306,15 @@ local function answered(state: State, view: View, msg: any): { any }?
 			table.insert(asks, ask_own(state, view, view.own_next))
 		end
 		return asks
-	elseif msg.reply == `others:{state.seq}` then
+	elseif msg.reply == `others:{state.seq}` and view.scan ~= "stopped" then
 		if not msg.ok then
-			return nil
+			return finished(state, view, {})
 		end
 		begin(view)
+		if view.replace_others then
+			view.held.others, view.held.floor, view.counting = {}, nil, {}
+			view.replace_others = false
+		end
 		view.held.today = msg.today or view.held.today
 		view.progress = { looked = msg.looked, total = msg.total, reached = msg.reached, done = msg.done, more = msg.more }
 		for _, row in msg.rows or {} do
@@ -315,7 +333,7 @@ local function answered(state: State, view: View, msg: any): { any }?
 			view.progress.done = true
 			table.insert(asks, { to = "provider:past", msg = { stop = true } })
 		end
-		return asks
+		return if view.progress.done then finished(state, view, asks) else asks
 	elseif msg.action == "count" and msg.ok then
 		for _, chat in view.held.others do
 			chat.messages = msg.counts[chat.id] or chat.messages
@@ -519,7 +537,15 @@ return component {
 	update = function(state: State, msg: any, props: Props): (State, { any }?)
 		local view = view_of(state, props)
 		state.heard += 1
-		if msg == "again" then
+		if msg == "past-changed" then
+			if view.scan == "stopped" then
+				return state, nil
+			elseif view.scan then
+				view.scan = "dirty"
+				return state, nil
+			end
+			return state, { ask_past(state, view) }
+		elseif msg == "again" then
 			if state.asked ~= wanted(props) then
 				follow(state, props)
 			end
@@ -536,6 +562,7 @@ return component {
 			settle(state, view)
 			return state, count(view)
 		elseif msg == "stop" then
+			view.scan = "stopped"
 			if view.progress then
 				view.progress.done = true
 			end

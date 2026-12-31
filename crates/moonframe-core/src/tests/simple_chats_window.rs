@@ -233,6 +233,8 @@ fn words_are_searched_everywhere_and_a_later_question_wins() {
     // Stopped, it says so to the provider; other words drop a late answer.
     told(&mut ws, json!("stop"));
     assert_eq!(asked(&mut ws, "past", "stop").len(), 1);
+    say(&mut ws, "past", &json!("past-changed"));
+    assert!(asked(&mut ws, "past", "find").is_empty());
     told(&mut ws, json!({ "field": "words", "value": "redirects" }));
     say(
         &mut ws,
@@ -714,11 +716,25 @@ fn a_project_selected_while_history_loads_filters_the_first_results() {
 fn a_private_notification_refreshes_the_current_filter_once() {
     let (_dir, mut ws) = open(", days = 30");
     ws.take_outbox();
-    say(&mut ws, "past", &json!("again"));
+    let initial = seq(&ws);
+    let own = turn(&ws);
+    for _ in 0..3 {
+        say(&mut ws, "past", &json!("past-changed"));
+        assert_eq!(seq(&ws), initial);
+    }
+    answer(&mut ws, true);
+    assert_eq!(turn(&ws), own);
     let finds = asked(&mut ws, "past", "find");
     assert_eq!(finds.len(), 1);
     assert_eq!(finds[0].get("days"), Some(&Data::Integer(30)));
     assert_eq!(finds[0].get("watch"), Some(&Data::Bool(true)));
+    let refresh = seq(&ws);
+    say(
+        &mut ws,
+        "past",
+        &json!({"reply":format!("others:{refresh}"), "action":"find", "ok":true, "rows":[], "done":true}),
+    );
+    assert_eq!(listed(&ws), ["Fix the build", "A trip to Lisbon"]);
     ws.set_host("past", map(&json!({ "elsewhere": 2 })));
     assert!(asked(&mut ws, "past", "find").is_empty());
 }

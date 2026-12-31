@@ -9,6 +9,7 @@ use {
     notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher},
     std::{
         collections::BTreeSet,
+        path::PathBuf,
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -36,39 +37,18 @@ pub(super) fn start(roots: &[Root], inbox: Sender<Heard>) -> Option<RecommendedW
     let paths = dirs.clone();
     let rebuild = Arc::new(AtomicBool::new(false));
     let topology = Arc::clone(&rebuild);
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        let Ok(event) = event else {
-            return;
-        };
-        if !matches!(
-            event.kind,
-            EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
-        ) {
-            return;
-        }
-        for path in event.paths {
-            if paths.iter().any(|(dir, _)| dir.starts_with(&path)) {
+    let mut watcher = RecommendedWatcher::new(
+        move |event| {
+            let Some(rebuild) = change(event, &paths) else {
+                return;
+            };
+            if rebuild {
                 topology.store(true, Ordering::Relaxed);
-            } else if !paths.iter().any(|(dir, mode)| {
-                if *mode == RecursiveMode::NonRecursive {
-                    path.parent() == Some(dir.as_path())
-                        && matches!(
-                            path.file_name().and_then(|s| s.to_str()),
-                            Some("opencode.db" | "opencode.db-wal")
-                        )
-                } else {
-                    path.starts_with(dir)
-                        && (matches!(
-                            path.extension().and_then(|s| s.to_str()),
-                            Some("json" | "jsonl")
-                        ) || path.is_dir())
-                }
-            }) {
-                continue;
             }
             let _ = changed.try_send(());
-        }
-    })
+        },
+        notify::Config::default().with_follow_symlinks(false),
+    )
     .ok()?;
     for (dir, mode) in dirs {
         if let Some(parent) = dir.ancestors().find(|path| path.is_dir()) {
@@ -87,7 +67,9 @@ pub(super) fn start(roots: &[Root], inbox: Sender<Heard>) -> Option<RecommendedW
         .spawn(move || {
             while events.recv().is_ok() {
                 thread::sleep(Duration::from_secs(2));
-                let _ = events.try_recv();
+                if matches!(events.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
+                    return;
+                }
                 if inbox
                     .send(Heard::Changed(rebuild.swap(false, Ordering::Relaxed)))
                     .is_err()
@@ -98,6 +80,55 @@ pub(super) fn start(roots: &[Root], inbox: Sender<Heard>) -> Option<RecommendedW
         })
         .ok()?;
     Some(watcher)
+}
+
+/// None for unrelated writes, true when the watched paths may have changed.
+fn change(
+    event: notify::Result<notify::Event>,
+    paths: &[(PathBuf, RecursiveMode)],
+) -> Option<bool> {
+    let Ok(event) = event else {
+        return Some(true);
+    };
+    if event.need_rescan() {
+        return Some(true);
+    }
+    let vanished = match event.kind {
+        EventKind::Remove(_) | EventKind::Modify(notify::event::ModifyKind::Name(_)) => true,
+        EventKind::Create(_) | EventKind::Modify(_) => false,
+        _ => return None,
+    };
+    if event
+        .paths
+        .iter()
+        .any(|path| paths.iter().any(|(dir, _)| dir.starts_with(path)))
+    {
+        return Some(true);
+    }
+    event
+        .paths
+        .iter()
+        .any(|path| {
+            paths.iter().any(|(dir, mode)| match mode {
+                RecursiveMode::NonRecursive => {
+                    path.parent() == Some(dir.as_path())
+                        && matches!(
+                            path.file_name().and_then(|s| s.to_str()),
+                            Some("opencode.db" | "opencode.db-wal")
+                        )
+                },
+                RecursiveMode::Recursive => {
+                    path.starts_with(dir)
+                        && (vanished
+                            || matches!(
+                                path.extension().and_then(|s| s.to_str()),
+                                Some("json" | "jsonl")
+                            )
+                            || path.is_dir())
+                },
+            })
+        })
+        .then_some(false)
 }
 
 // Only questions accepted by Past::receive reach this set. One notification
@@ -123,9 +154,13 @@ impl Listeners {
         }
     }
 
+    pub(super) fn watching(&self) -> bool {
+        !self.chats.is_empty()
+    }
+
     pub(super) fn chats(&mut self, host: &Handle) {
         for (origin, to) in std::mem::take(&mut self.chats) {
-            host.send_to_origin(origin, &to, "again".into());
+            host.send_to_origin(origin, &to, "past-changed".into());
         }
     }
 
@@ -133,5 +168,63 @@ impl Listeners {
         for (origin, to) in std::mem::take(&mut self.hosts) {
             host.send_to_origin(origin, &to, Data::map([("refresh", true.into())]));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::*,
+        notify::{
+            Event,
+            event::{Flag, ModifyKind, RemoveKind, RenameMode},
+        },
+    };
+
+    #[test]
+    fn vanished_directories_and_lost_events_refresh() {
+        let roots = [(PathBuf::from("/sessions"), RecursiveMode::Recursive)];
+        for kind in [
+            EventKind::Remove(RemoveKind::Folder),
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+        ] {
+            let event = Event::new(kind).add_path("/sessions/missing".into());
+            assert_eq!(change(Ok(event), &roots), Some(false));
+        }
+        let rescan = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert_eq!(change(Ok(rescan), &roots), Some(true));
+        assert_eq!(
+            change(Err(notify::Error::generic("lost")), &roots),
+            Some(true)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linked_folders_outside_the_tree_are_not_watched() -> std::io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        std::os::unix::fs::symlink(outside.path(), root.path().join("linked"))?;
+        let (tx, rx) = mpsc::channel();
+        let _watch = start(
+            &[Root {
+                app: App::Claude,
+                dir: root.path().into(),
+                host: None,
+            }],
+            tx,
+        )
+        .ok_or_else(|| std::io::Error::other("no watcher"))?;
+        std::fs::write(outside.path().join("chat.jsonl"), "outside")?;
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(3)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        std::fs::write(root.path().join("chat.jsonl"), "inside")?;
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)),
+            Ok(Heard::Changed(_))
+        ));
+        Ok(())
     }
 }

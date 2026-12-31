@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 moonframe-providers.workspace = true
 serde_json.workspace          = true
+sha2.workspace                = true
 sheprd-client.workspace       = true
 tracing.workspace             = true
 

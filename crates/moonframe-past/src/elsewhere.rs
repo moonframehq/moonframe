@@ -23,6 +23,7 @@ use {
     },
 };
 
+const RETRY_BUSY: Duration = Duration::from_secs(5);
 const HOUR: Duration = Duration::from_secs(3600);
 const TELL: &str = include_str!("elsewhere/tell.py");
 /// The most one computer may send, compressed, in bytes.
@@ -45,12 +46,45 @@ pub(crate) struct Host {
     pub(crate) home: String,
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum CopyError {
+    Busy,
+    Failed(String),
+}
+
+impl From<String> for CopyError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl CopyError {
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::Busy => "It is being copied from now.".to_owned(),
+            Self::Failed(message) => message,
+        }
+    }
+}
+
+fn consent(folder: &Path, computers: &Computers, id: &str) -> bool {
+    let marker = place(folder, id).with_extension("sync");
+    let Ok(file) = File::open(marker) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    file.take(33).read_to_end(&mut bytes).is_ok()
+        && computers
+            .sync_identity(id)
+            .is_some_and(|identity| bytes == identity)
+}
+
 pub(crate) struct Elsewhere {
     /// The folder with a copy for each computer.
     folder: PathBuf,
     computers: Computers,
     busy: HashSet<String>,
-    failed: HashMap<String, (Instant, String)>,
+    failed: HashMap<String, (Instant, CopyError)>,
     versions: BTreeMap<String, i64>,
     enabled: HashSet<String>,
 }
@@ -170,7 +204,7 @@ impl Elsewhere {
                 let now = chrono::Utc::now().timestamp_millis();
                 host["age"] = json!(list::age(copy["at"].as_i64().unwrap_or(now), now));
             }
-            if let Some((_, why)) = self.failed.get(&id) {
+            if let Some((_, CopyError::Failed(why))) = self.failed.get(&id) {
                 host["error"] = json!(why);
             }
             if self.busy.contains(&id) {
@@ -230,7 +264,7 @@ impl Elsewhere {
         })
     }
 
-    pub(crate) fn ended(&mut self, id: &str, how: &Result<(), String>) {
+    pub(crate) fn ended(&mut self, id: &str, how: &Result<(), CopyError>) {
         self.busy.remove(id);
         if let Err(why) = how {
             self.failed
@@ -239,18 +273,29 @@ impl Elsewhere {
     }
 
     fn syncing(&self, id: &str) -> bool {
-        place(&self.folder, id).with_extension("sync").is_file()
+        consent(&self.folder, &self.computers, id)
     }
 
     pub(crate) fn sync(&self, id: &str, on: bool) -> Result<(), String> {
-        let _only = only(&self.folder, id)?;
+        let _only = only(&self.folder, id).map_err(CopyError::message)?;
         let copy = place(&self.folder, id);
         if !copy.join(ABOUT).is_file() {
             return Err("Import this computer first.".to_owned());
         }
         let marker = copy.with_extension("sync");
         if on {
-            File::create(marker).map_err(|error| error.to_string())?;
+            let identity = self
+                .computers
+                .sync_identity(id)
+                .ok_or("There is no such computer any more.")?;
+            let pending = copy.with_extension("sync-new");
+            if pending.exists() {
+                fs::remove_file(&pending).map_err(|error| error.to_string())?;
+            }
+            File::create_new(&pending)
+                .and_then(|mut file| file.write_all(&identity))
+                .and_then(|()| fs::rename(pending, marker))
+                .map_err(|error| error.to_string())?;
         } else if marker.exists() {
             fs::remove_file(marker).map_err(|error| error.to_string())?;
         }
@@ -265,10 +310,12 @@ impl Elsewhere {
                 if !self.syncing(&id) || self.busy.contains(&id) {
                     return None;
                 }
-                let wait = if let Some((at, _)) = self.failed.get(&id) {
-                    HOUR.saturating_sub(at.elapsed())
-                } else {
-                    until_due(&copy)
+                let wait = match self.failed.get(&id) {
+                    Some((at, CopyError::Busy)) => RETRY_BUSY
+                        .saturating_sub(at.elapsed())
+                        .max(until_due(&copy)),
+                    Some((at, CopyError::Failed(_))) => HOUR.saturating_sub(at.elapsed()),
+                    None => until_due(&copy),
                 };
                 Some((id, wait))
             })
@@ -277,8 +324,8 @@ impl Elsewhere {
 
     /// Deletes what was copied from the computer `id`.
     pub(crate) fn forget(&mut self, id: &str) -> Result<(), String> {
-        let _only = only(&self.folder, id)?;
-        if self.syncing(id) {
+        let _only = only(&self.folder, id).map_err(CopyError::message)?;
+        if place(&self.folder, id).with_extension("sync").exists() {
             fs::remove_file(place(&self.folder, id).with_extension("sync"))
                 .map_err(|error| error.to_string())?;
         }
@@ -295,7 +342,11 @@ fn until_due(copy: &Value) -> Duration {
 
 impl Errand {
     /// Asks the computer, and keeps what it tells. It waits on the network.
-    pub(crate) fn run(&self, stopped: &AtomicBool, automatic: bool) -> Result<(), String> {
+    pub(crate) fn run(
+        &self,
+        stopped: &AtomicBool,
+        request: &crate::CopyRequest,
+    ) -> Result<(), CopyError> {
         let told = |fault: Fault| match fault {
             Fault::Missing => format!("{} has no Python 3, which copying needs.", self.name),
             fault => fault.told(&self.name),
@@ -303,9 +354,9 @@ impl Errand {
         // Another of the user's apps may copy from it too.
         let _only = only(&self.folder, &self.id)?;
         // A second app may have updated or forgotten the copy while queued.
-        if automatic {
+        if matches!(request, crate::CopyRequest::Scheduled) {
             let copy = place(&self.folder, &self.id);
-            if !copy.with_extension("sync").is_file() {
+            if !consent(&self.folder, &self.computers, &self.id) {
                 return Ok(());
             }
             let about = fs::read(copy.join(ABOUT)).map_err(|error| error.to_string())?;
@@ -320,7 +371,7 @@ impl Errand {
         let half = to.with_extension("new");
         clear(&half)?;
         private(&half).map_err(kept)?;
-        let done = (|| {
+        let done: Result<(), String> = (|| {
             let packed = half.join("told");
             let file = File::create_new(&packed).map_err(kept)?;
             let limits = ScriptLimits {
@@ -349,7 +400,7 @@ impl Errand {
             // What it told is not left behind.
             let _ = clear(&half);
         }
-        done
+        done.map_err(CopyError::from)
     }
 
     fn about(&self, dir: &Path, home: &str) -> Value {
@@ -422,7 +473,7 @@ impl Drop for CopyLock {
 
 /// Held while the copy of the computer `id` changes: the user's apps share it.
 /// It ends with the file, also when the app dies.
-fn only(folder: &Path, id: &str) -> Result<CopyLock, String> {
+fn only(folder: &Path, id: &str) -> Result<CopyLock, CopyError> {
     let kept = |error: std::io::Error| format!("The copy could not be changed: {error}");
     private(folder).map_err(kept)?;
     let to = place(folder, id);
@@ -432,9 +483,9 @@ fn only(folder: &Path, id: &str) -> Result<CopyLock, String> {
     match lock.try_lock() {
         Ok(()) => {},
         Err(TryLockError::WouldBlock) => {
-            return Err("It is being copied from now.".to_owned());
+            return Err(CopyError::Busy);
         },
-        Err(TryLockError::Error(error)) => return Err(kept(error)),
+        Err(TryLockError::Error(error)) => return Err(kept(error).into()),
     }
     let lock = CopyLock(lock);
     // An app that died between the two moves of a swap left it so.
