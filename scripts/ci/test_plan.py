@@ -429,7 +429,8 @@ jq --arg status "${status:-}" --arg now "${now:-}" '(.workflow_runs[]?.status | 
                      "docs/screenshots/apps/commonplace-demo.mp4", "apps/moonmail/design/stop-sync/spec.md"):
             jobs = plan([path])
             self.assertFalse(jobs["products"] or jobs["smoke"] or jobs["build"] or jobs["swift"] or jobs["kotlin"], path)
-        for path in ("scripts/explorer/authoring/starter.luau", "scripts/explorer/raw/two-inbox.json",
+        for path in ("scripts/test_simple_worker.py", "scripts/explorer/authoring/starter.luau",
+                     "scripts/explorer/raw/two-inbox.json",
                      "scripts/atlasbench/trace.json", "design/cabinet/atlas/collection.js",
                      "docs/screenshots/document/light.png"):
             jobs = plan([path])

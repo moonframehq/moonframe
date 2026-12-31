@@ -336,6 +336,8 @@ def plan(files=None, *, nightly=False, release=False):
             flags.update(["build", "features"])
         elif path == "scripts/check-rune.sh":
             flags.add("rune")
+        elif path == "scripts/test_simple_worker.py":
+            flags.add("build")
         elif path in {"scripts/test_t3_provider.py", "app/providers/t3/t3.py"}:
             flags.update(["lint", "t3"])
         elif path in {"scripts/test_footprint_provider.py", "scripts/test_machines_provider.py"}:

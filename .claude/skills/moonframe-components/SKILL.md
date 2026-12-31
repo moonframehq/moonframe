@@ -521,6 +521,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-tools`](#chat-tools) | Data | `chat-machine` draws it for a chat of the `chat` provider with a `host` that has `tools`. |
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
 | [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
+| [`chat-worker`](#chat-worker) | Data | Above a remote chat composer in the app shell. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
 | [`clip-editor`](#clip-editor) | Data | Show or make a video: a recording of what an agent changed, a demo cut from several. Beside a chat, give it the whole window. For frames another process makes live use `video-viewer`; for sound use `audio-clip`. Needs the `media` provider (macOS), and the mod that draws it in that provider's `components`. |
 | [`clip-notes`](#clip-notes) | Data | Notes on moments of a video. `clip-editor` draws it already. |
@@ -2417,6 +2418,7 @@ activity_timeline {
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
 | `voice` | with `compact`, an element beside Send, such as a mic; `{ spoken = text }` it sends its parent is sent as a prompt, and what is typed stays |
 | `warm` | starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types |
+| `workers` | let the shell choose one worker ID for a new remote chat |
 
 **Styles:** `text-mark` `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-transcript`
 
@@ -3216,6 +3218,24 @@ chat_waiting { chat = "example", plan_open = false, view = { can_steer = true, p
 local chat_warm = use "chat-warm"
 
 chat_warm { agent = "claude", id = "example", to = "parent" }
+```
+
+#### `chat-worker`
+
+**Chat Worker.** Choose a worker by ID when starting a remote chat, or show the one bound to it.
+
+**When:** Above a remote chat composer in the app shell.
+
+| Prop | Meaning |
+| --- | --- |
+| `bound` | show a saved worker without an editor |
+| `machine` | the name of the computer running the agent |
+| `worker` | the worker ID entered or saved |
+
+```lua
+local chat_worker = use "chat-worker"
+
+chat_worker { machine = "Studio", worker = "linux-1" }
 ```
 
 #### `chat-working`
