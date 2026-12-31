@@ -765,7 +765,7 @@ window on screen to show. CI packages it beside the GPUI build, as
 | `just bundle` | builds `target/bundle/Moonframe.app` |
 | `just bundle-app NAME` | builds the profile NAME's app as a standalone release |
 | `just signed-app [NAME]` | on macOS, builds that app (default `simple`) able to use the Keychain, signed with your Developer ID from `pass`; on its first launch it moves sign-ins an unsigned build kept in a private file into the Keychain |
-| `eval "$(just signing-env)"` | reads that certificate from `pass` once, so later `just signed-app` runs do not; anything else run in that shell, a `cargo build`'s scripts included, can read the key, so close it when done |
+| `eval "$(just signing-env)"` | reads that certificate from `pass` once, so later `just signed-app` runs do not; anything else run in that shell, this build's scripts included, can read the key, so prefer letting `just signed-app` ask `pass`, and close the shell when done |
 | `just check-examples` | loads and type-checks the Luau apps in `apps/` and `examples/` |
 | `just demo` | opens the gallery of every example app, to open and compare them |
 | `just app` | lists the example apps; `just app NAME` opens one, and `just pilot` opens Pilot |

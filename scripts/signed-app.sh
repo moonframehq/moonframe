@@ -12,8 +12,9 @@
 # The certificate comes from `pass` and lives in a throwaway keychain, so
 # nothing is added to yours and codesign never prompts. With
 # MACOS_CERTIFICATE_P12_BASE64 and MACOS_CERTIFICATE_PASSWORD set, as after
-# `eval "$(just signing-env)"`, `pass` is not asked. It is not notarized: for
-# this Mac only.
+# `eval "$(just signing-env)"`, `pass` is not asked; but then the build can read
+# both (see below), so let this ask `pass` unless you build again and again. It
+# is not notarized: for this Mac only.
 #
 # target/signed changes only once the new app is signed: a run that fails
 # leaves the last one that worked.
@@ -29,7 +30,10 @@ if [[ -z ${MACOS_CERTIFICATE_P12_BASE64:-} || -z ${MACOS_CERTIFICATE_PASSWORD:-}
     eval "$exports"
     unset exports
 fi
-# Out of the environment before the build: it runs other people's code.
+# Out of what the build inherits: it runs other people's code. When they came
+# from your shell, this script and `just` still started with them, and any
+# program of yours can look that up (`ps -E`). Read from `pass`, they never were
+# in any program's environment.
 certificate=$MACOS_CERTIFICATE_P12_BASE64
 passphrase=$MACOS_CERTIFICATE_PASSWORD
 unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
@@ -45,6 +49,10 @@ rm "$tmp/certificate.p12"
 
 export MOONFRAME_SIGNED_BUILD=1
 cargo build --release --locked -p moonframe-app
+# Another build in this checkout may replace it, with one that can't use the
+# Keychain.
+program=$tmp/moonframe
+cp target/release/moonframe "$program"
 
 keychain=$tmp/signing.keychain-db
 # The keychain search list is one for all of the user's programs, saved below
@@ -70,14 +78,16 @@ trap cleanup EXIT
 
 # As the release does, the app is found through a user folder of its own.
 folder=$(python3 -B scripts/profiles.py find "$profile")
-target/release/moonframe --user "$tmp/user" app link "$folder" --yes >/dev/null
+"$program" --user "$tmp/user" app link "$folder" --yes >/dev/null
 rm -rf -- "$staging"
-built=$(MOONFRAME_BINARY=target/release/moonframe MOONFRAME_USER=$tmp/user \
+built=$(MOONFRAME_BINARY=$program MOONFRAME_USER=$tmp/user \
     scripts/bundle-app.sh "$staging" "$profile" 9>&- | tail -1)
 # The program too goes by the app's name, not `moonframe`: it is what macOS
 # shows for the process, and in a Terminal.
 title=$(basename "$built" .app)
 mv "$built/Contents/MacOS/moonframe" "$built/Contents/MacOS/$title"
+# Homebrew's `simple` command and the plugin skill start it by the old name.
+ln -s "$title" "$built/Contents/MacOS/moonframe"
 plutil -replace CFBundleExecutable -string "$title" "$built/Contents/Info.plist"
 
 # Only now, with all that runs other people's code done: from here to the end
@@ -85,31 +95,38 @@ plutil -replace CFBundleExecutable -string "$title" "$built/Contents/Info.plist"
 umask 077
 printf '%s' "$certificate" | base64 -D > "$tmp/certificate.p12"
 unset certificate
-password=$(/usr/bin/openssl rand -hex 32)
-security create-keychain -p "$password" "$keychain"
-# codesign looks identities up in the user search list.
+# codesign looks identities up in the user search list. Yours is put back from
+# this copy, so without one nothing is changed.
+search_list=$(security list-keychains -d user)
 original_keychains=()
 while IFS= read -r line; do
     [[ $line =~ \"(.*)\" ]] && original_keychains+=("${BASH_REMATCH[1]}")
-done < <(security list-keychains -d user)
+done <<< "$search_list"
+((${#original_keychains[@]})) || { echo "could not read your keychain search list" >&2; exit 1; }
+
+# Runs one `security` command given on stdin: `ps` shows arguments to anyone.
+security_quietly() {
+    printf '%s\n' "$1" | security -i >/dev/null
+}
+password=$(/usr/bin/openssl rand -hex 32)
+security_quietly "create-keychain -p $password '$keychain'"
 listed=true
 security list-keychains -d user -s "$keychain" "${original_keychains[@]}"
 security set-keychain-settings -lut 3600 "$keychain"
-security unlock-keychain -p "$password" "$keychain"
-# `security` takes a passphrase only as an argument, which `ps` shows to anyone
-# on this Mac: give the certificate a throwaway one. Yours goes to openssl on
-# stdin, and the key stays encrypted on the way. The system's openssl writes
-# what `security` reads.
-THROWAWAY=$(/usr/bin/openssl rand -hex 32)
-export THROWAWAY
-printf '%s\n' "$passphrase" |
-    /usr/bin/openssl pkcs12 -in "$tmp/certificate.p12" -passin stdin -passout env:THROWAWAY -out "$tmp/certificate.pem"
-/usr/bin/openssl pkcs12 -export -in "$tmp/certificate.pem" -passin env:THROWAWAY -passout env:THROWAWAY -out "$tmp/throwaway.p12"
-export -n THROWAWAY
+security_quietly "unlock-keychain -p $password '$keychain'"
+# `security` reads a passphrase as a word of its command: give the certificate a
+# throwaway one that needs no quoting. The key stays encrypted on the way, and
+# both passphrases go through pipes. The system's openssl writes what
+# `security` reads.
+throwaway=$(/usr/bin/openssl rand -hex 32)
+/usr/bin/openssl pkcs12 -in "$tmp/certificate.p12" -out "$tmp/certificate.pem" \
+    -passin fd:3 -passout fd:4 3< <(printf '%s\n' "$passphrase") 4< <(printf '%s\n' "$throwaway")
+/usr/bin/openssl pkcs12 -export -in "$tmp/certificate.pem" -out "$tmp/throwaway.p12" \
+    -passin fd:3 -passout fd:4 3< <(printf '%s\n' "$throwaway") 4< <(printf '%s\n' "$throwaway")
 unset passphrase
-security import "$tmp/throwaway.p12" -k "$keychain" -P "$THROWAWAY" -T /usr/bin/codesign >/dev/null
-unset THROWAWAY
-security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+security_quietly "import '$tmp/throwaway.p12' -k '$keychain' -P $throwaway -T /usr/bin/codesign"
+unset throwaway
+security_quietly "set-key-partition-list -S apple-tool:,apple:,codesign: -s -k $password '$keychain'"
 unset password
 rm "$tmp/certificate.p12" "$tmp/certificate.pem" "$tmp/throwaway.p12"
 # By hash: the same certificate may also be in your login keychain, and its
