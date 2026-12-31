@@ -111,7 +111,7 @@ impl<'w> Draw<'w> for Stack {
                 ends,
                 self.direction,
                 &self.frame,
-                &handle,
+                handle.as_ref()?,
                 painter,
                 place,
                 cx,
@@ -125,7 +125,7 @@ impl<'w> Draw<'w> for Stack {
                 super::reach_end::reader(
                     reach,
                     super::ends::axes(self.direction, &self.frame),
-                    &handle,
+                    handle.as_ref()?,
                     super::reach_end::ContentLength::Children(drawn),
                     super::reach_end::items(&self.children, painter, place.owner),
                     painter,
@@ -137,18 +137,22 @@ impl<'w> Draw<'w> for Stack {
             Some(fit) => vec![super::fit::row(self, fit, children, &look.base)],
             None => children,
         };
-        let element = element.children(children).scrollbars(
-            &self.frame,
-            self.direction,
-            &handle,
-            place.part("scrollbar").id(),
-        );
+        let element = element.children(children);
+        let element = match &handle {
+            Some(handle) => element.scrollbars(
+                &self.frame,
+                self.direction,
+                handle,
+                place.part("scrollbar").id(),
+            ),
+            None => element,
+        };
         // Last, after the scrollbar, so no child's index moves.
         let element = element.children(self.measure.as_ref().and_then(|measure| {
             super::stack_measure::reader(
                 measure,
                 self.direction,
-                &handle,
+                handle.as_ref()?,
                 drawn,
                 painter,
                 place,
@@ -206,7 +210,10 @@ impl<'w> Draw<'w> for Stack {
             Some(pointer) => super::carry::attach(element, pointer, painter, place, cx),
             None => element.into_any_element(),
         };
-        let element = super::anchor::wrap(element, anchoring, &handle, painter, place);
+        let element = match &handle {
+            Some(handle) => super::anchor::wrap(element, anchoring, handle, painter, place),
+            None => element,
+        };
         // Inside what flies, so that its box is where it is on its way.
         let element = match &painter.solid {
             Some(notes) => notes.noting_stack(element, self, &look, place, cx),
@@ -305,7 +312,6 @@ impl<'w> Draw<'w> for Panel {
                 .children(actions)
         });
         let body_place = place.part("body");
-        let handle = painter.motion.scroll(&body_place.path);
         let body = div()
             .id(body_place.id())
             .flex()
@@ -317,13 +323,19 @@ impl<'w> Draw<'w> for Panel {
                 Direction::Column,
                 (Space::Normal, Space::Normal),
             )
-            .children(children)
-            .scrollbars(
+            .children(children);
+        let body = match painter
+            .motion
+            .frame_scroll(&body_place.path, self.frame.scroll)
+        {
+            Some(handle) => body.scrollbars(
                 &self.frame,
                 Direction::Column,
                 &handle,
                 body_place.part("scrollbar").id(),
-            );
+            ),
+            None => body,
+        };
         // Padding and gap belong to the body, under the header.
         let mut outer = look.clone();
         outer.base.padding = Sides::default();
@@ -493,7 +505,7 @@ impl<'w> Draw<'w> for Button {
         let copy = self.extras.copy.clone();
         if send.is_some() || copy.is_some() {
             element = element.on_click(move |event, window, cx| {
-                if let Some(text) = &copy {
+                if let Some(text) = copy.as_ref().filter(|_| !super::hold::ends()) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 }
                 if let Some(send) = &send {

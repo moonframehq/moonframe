@@ -14,7 +14,7 @@ use {
         vm::{self, CachedChunk, Meter},
     },
     mlua::{Lua, Table, Value},
-    std::{collections::BTreeMap, path::PathBuf, thread},
+    std::{collections::BTreeMap, path::PathBuf, sync::Arc, thread},
 };
 
 struct MetaJob<'a> {
@@ -35,6 +35,49 @@ fn worker_prelude() -> Option<CachedChunk> {
     CachedChunk::get(include_str!("../../prelude.luau"))
 }
 
+fn workers(count: usize) -> usize {
+    let limit = (count / 24).min(8);
+    if limit >= 2 && count <= vm::MAX_COMPILED {
+        thread::available_parallelism().map_or(1, |n| n.get().min(limit))
+    } else {
+        1
+    }
+}
+
+/// Cold, off-thread read-ahead. Compile in parallel, then evaluate the
+/// same batches in order here. Interleaving long-lived catalogue entries
+/// and bytecode with temporary Luau pages on every worker otherwise pins
+/// their heaps even after the workers and their VMs have gone.
+pub(in crate::workspace) fn catalogue_for_window(
+    library: &Library,
+    sheet: &Stylesheet,
+    names: &[String],
+    modules: &[Arc<str>],
+) -> Vec<Component> {
+    let workers = workers(names.len());
+    let components = names.iter().filter_map(|name| library.source_text(name));
+    let sources = modules.iter().chain(components);
+    if !vm::compile_ahead(sources, workers) {
+        for source in modules {
+            vm::compile(source);
+        }
+        return catalogue_without_previews(library, sheet, names);
+    }
+
+    let mut entries = Vec::with_capacity(names.len());
+    for batch in names.chunks(names.len().div_ceil(workers)) {
+        // Preserve per-batch isolation, cached imports and OOM retries.
+        let mut shared = None;
+        for name in batch {
+            let Some(path) = library.file(name) else {
+                continue;
+            };
+            entries.push(eval_one(library, name, path, sheet, &mut shared));
+        }
+    }
+    entries
+}
+
 /// Evaluates `title`, `tab`, and `styles` for every component in `library`,
 /// parallelizing across worker threads when the library is large enough to
 /// amortize thread setup.
@@ -50,12 +93,7 @@ pub(in crate::workspace) fn catalogue_without_previews(
     if items.is_empty() {
         return Vec::new();
     }
-    let limit = (items.len() / 24).min(8);
-    let workers = if limit >= 2 && items.len() <= vm::MAX_COMPILED {
-        thread::available_parallelism().map_or(1, |n| n.get().min(limit))
-    } else {
-        1
-    };
+    let workers = workers(items.len());
     if workers == 1 && names.len() == library.names().len() {
         return library.catalogue_without_previews(sheet);
     }
@@ -330,6 +368,9 @@ mod tests {
                 );
             }
         }
+        crate::vm::clear_compiled_cache();
+        let cold = super::catalogue_for_window(&lib, &sheet, &names, &[]);
+        assert_eq!(parallel, cold);
     }
 
     #[test]
@@ -359,5 +400,8 @@ mod tests {
         let parallel = catalogue_without_previews(&lib, &sheet, &names);
         let serial = lib.catalogue_without_previews(&sheet);
         assert_eq!(parallel, serial);
+        crate::vm::clear_compiled_cache();
+        let cold = super::catalogue_for_window(&lib, &sheet, &names, &[]);
+        assert_eq!(parallel, cold);
     }
 }

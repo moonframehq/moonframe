@@ -21,7 +21,7 @@ mod launcher_apps;
 mod tailscale;
 // keep-sorted end
 
-pub(crate) fn natives() -> Natives {
+pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
         ("about", about),
@@ -31,6 +31,7 @@ pub(crate) fn natives() -> Natives {
         ("audio", audio),
         ("boards", boards),
         ("calendars", calendars),
+        #[cfg(not(feature = "chat"))]
         ("chat", chat),
         ("clock", moonframe_providers::clock::native),
         ("connections", connections),
@@ -81,13 +82,30 @@ pub(crate) fn natives() -> Natives {
         ("words", words),
         // keep-sorted end
     ];
-    built_in
-        .iter()
-        .map(|&(name, make)| {
-            let factory: Arc<dyn Fn() -> Box<dyn Native> + Send + Sync> = Arc::new(make);
-            (name.to_owned(), factory)
-        })
-        .collect()
+    let mut natives = Natives::default();
+    natives.extend(built_in.iter().map(|&(name, make)| {
+        let factory: Arc<dyn Fn() -> Box<dyn Native> + Send + Sync> = Arc::new(make);
+        (name.to_owned(), factory)
+    }));
+    #[cfg(feature = "chat")]
+    {
+        let helpers = _windows.helpers.clone();
+        natives.insert(
+            "chat".into(),
+            Arc::new(move || {
+                #[cfg(feature = "env")]
+                let chats = moonframe_chat::Chats::with_link_copy(crate::signing_dialog::copy_link);
+                #[cfg(not(feature = "env"))]
+                let chats = moonframe_chat::Chats::default();
+                Box::new(
+                    chats
+                        .with_helpers(helpers.clone())
+                        .with_window_capabilities(crate::capabilities::compiled),
+                )
+            }),
+        );
+    }
+    natives
 }
 
 #[cfg(feature = "accounts")]
@@ -154,16 +172,6 @@ fn calendars() -> Box<dyn Native> {
 #[cfg(not(feature = "calendars"))]
 fn calendars() -> Box<dyn Native> {
     Box::new(LeftOut)
-}
-
-#[cfg(feature = "chat")]
-fn chat() -> Box<dyn Native> {
-    #[cfg(feature = "env")]
-    return Box::new(moonframe_chat::Chats::with_link_copy(
-        crate::signing_dialog::copy_link,
-    ));
-    #[cfg(not(feature = "env"))]
-    moonframe_chat::native()
 }
 
 #[cfg(feature = "connections")]
@@ -659,6 +667,46 @@ mod tests {
         std::sync::{Arc, Mutex},
     };
 
+    #[cfg(feature = "chat")]
+    #[test]
+    fn desktop_advertises_shared_notes_only_with_clipboard_and_shell_access() {
+        let app = crate::Moonframe::new("simple");
+        for starter in ["shell", "other"] {
+            let mut chat = app.natives["chat"]();
+            let dir = tempfile::tempdir().unwrap();
+            let settings = moonframe_providers::from_json(&serde_json::json!({
+                "helpers": true, "starters": [starter], "store": dir.path().join("chats.json")
+            }))
+            .unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let host = Handle::new(
+                "chat",
+                dir.path(),
+                settings,
+                Arc::new(move |event| {
+                    if let Event::Published { data, .. } = event {
+                        let _ = tx.send(moonframe_providers::to_json(&data));
+                    }
+                }),
+            );
+            chat.start(&host).unwrap();
+            // With no chats the bound bridge reaches State::parent and refuses
+            // the request. An unattached bridge would report disabled helpers.
+            assert_eq!(
+                app.windows
+                    .helpers
+                    .propose("missing", String::new(), Vec::new())
+                    .unwrap_err(),
+                "Only a local Simple chat can ask for helpers"
+            );
+            let published = rx.try_iter().last().expect("initial chat state");
+            assert_eq!(
+                published["shared_notes"] == true,
+                cfg!(feature = "env") && starter == "shell"
+            );
+        }
+    }
+
     #[test]
     fn a_left_out_provider_stays_quiet_until_asked() {
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -675,9 +723,44 @@ mod tests {
         assert!(matches!(&seen.lock().unwrap()[..], [Event::Failed { .. }]));
     }
 
+    #[cfg(all(feature = "chat", feature = "env"))]
+    #[test]
+    fn desktop_helpers_keep_the_invitation_clipboard() {
+        let app = crate::Moonframe::new("simple");
+        let mut chat = app.natives["chat"]();
+        let dir = tempfile::tempdir().unwrap();
+        let settings = moonframe_providers::from_json(&serde_json::json!({
+            "helpers": true, "starters": ["shell"], "store": dir.path().join("chats.json"),
+            "share_relay": {}
+        }))
+        .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let host = Handle::new(
+            "chat",
+            dir.path(),
+            settings,
+            Arc::new(move |event| {
+                if let Event::Sent { msg, .. } = event {
+                    let _ = tx.send(moonframe_providers::to_json(&msg));
+                }
+            }),
+        );
+        chat.start(&host).unwrap();
+        // An invalid relay stops setup after the clipboard check, before any dial.
+        let start = moonframe_providers::from_json(&serde_json::json!({
+            "note": "start", "name": "Anna"
+        }))
+        .unwrap();
+        chat.receive(&host, "shell/shared-note#live", start);
+        assert_eq!(
+            rx.try_recv().unwrap()["failed"],
+            "Check your private relay settings."
+        );
+    }
+
     #[test]
     fn every_built_in_native_is_registered() {
-        let natives = natives();
+        let natives = natives(&crate::app::Windows::default());
         for name in [
             "about",
             "accounts",

@@ -470,6 +470,7 @@ fn describe(node: &Node) -> String {
             timeline.entries.len()
         ),
         Node::Hatch(hatch) => format!("hatch{}", classes(&hatch.look)),
+        Node::Progress(progress) => format!("progress{}", classes(&progress.look)),
         Node::Map(map) => format!("map{} {}", classes(&map.look), map.provider.name()),
         Node::Terminal(terminal) => format!(
             "terminal{} {} ({})",
@@ -585,6 +586,7 @@ fn line(node: &Node) -> Option<u32> {
         Node::Cells(cells) => cells.look.line,
         Node::RevisionTimeline(timeline) => timeline.look.line,
         Node::Hatch(hatch) => hatch.look.line,
+        Node::Progress(progress) => progress.look.line,
         Node::Map(map) => map.look.line,
         Node::Terminal(terminal) => terminal.look.line,
         Node::Browser(browser) => browser.look.line,

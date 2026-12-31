@@ -13,6 +13,7 @@ pub(super) struct Access {
     readers: Option<BTreeSet<String>>,
     writers: Option<BTreeSet<String>>,
     watching: BTreeMap<(Origin, String), u64>,
+    generation: u64,
 }
 
 impl Access {
@@ -33,7 +34,7 @@ impl Access {
         Self {
             readers: names("readers"),
             writers: names("writers"),
-            watching: BTreeMap::new(),
+            ..Self::default()
         }
     }
 
@@ -56,16 +57,33 @@ impl Access {
     }
 
     pub(super) fn watch(&mut self, origin: Origin, from: &str) {
-        self.watching.entry((origin, from.to_owned())).or_default();
+        self.watching
+            .entry((origin, from.to_owned()))
+            .or_insert(self.generation);
+    }
+
+    pub(super) fn idle(&self) -> bool {
+        self.private() && self.watching.is_empty()
+    }
+
+    pub(super) fn unwatch(&mut self, origin: Origin, from: &str) {
+        let reader = from
+            .strip_suffix("/documents-presence#screen")
+            .unwrap_or(from);
+        self.watching
+            .retain(|(window, name), _| *window != origin || (!from.is_empty() && name != reader));
+        // A remount must never accept a delayed edit from the previous field.
+        self.generation += 1;
     }
 
     /// Keep the writer's editor and undo history stable across its own saves.
     /// Other editors must reopen on the next snapshot, and queued saves
     /// from their old fields must stop working immediately, before debounce.
     pub(super) fn edited(&mut self, origin: Origin, from: &str) {
+        self.generation += 1;
         for ((window, name), generation) in &mut self.watching {
             if *window != origin || name != from {
-                *generation += 1;
+                *generation = self.generation;
             }
         }
     }
