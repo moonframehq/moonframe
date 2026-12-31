@@ -71,6 +71,7 @@ local AGENT_ICONS = {
 	gemini = "agent-gemini",
 	kimi = "agent-kimi",
 	muse = "agent-muse",
+	omp = "agent-omp",
 	opencode = "agent-opencode",
 	pi = "agent-pi",
 }

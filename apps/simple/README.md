@@ -29,6 +29,10 @@ installed in a click, **Copy command** gives its maker's own. What you typed
 meanwhile stays in the box for you to send. A chat whose agent is signed out
 offers the same sign-in over its message box.
 
+For [Oh My Pi](https://github.com/can1357/oh-my-pi), use **Copy command** to
+install `omp`, run `omp login`, then choose **Look again**. Pick **OMP** under
+the message box. Its built-in server runs as `omp acp`.
+
 - The [Schedules plugin](../../examples/plugins/schedules) comes turned on.
   On macOS or Linux, choose **View → Schedules → Enable schedules**. In a
   new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
