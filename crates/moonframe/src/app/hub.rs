@@ -15,17 +15,20 @@
 //! active last.
 //!
 //! Only the first window keeps its mods' state across launches. Another
-//! starts from the mods' own, saves nothing, and its terminals are local
-//! shells that end with it, as two windows keeping the same state would
-//! overwrite each other's.
+//! starts from the mods' own (or the front window's), saves nothing, and its
+//! terminals are local shells that end with it, as two windows keeping the
+//! same state would overwrite each other's.
 
 // keep-sorted start
 mod budget;
 mod closing;
 mod dispatch;
 mod files;
+mod open;
 mod scheduler;
 // keep-sorted end
+
+pub use open::{MainWindowOptions, open_main_window, open_main_window_with};
 
 use {
     super::*,
@@ -40,8 +43,6 @@ use {
     std::collections::BTreeMap,
 };
 
-/// How far another window opens from the front one.
-const CASCADE: Pixels = px(28.);
 /// How often a notification click waiting for a main window looks for one.
 const CLICK_WAIT: Duration = Duration::from_millis(100);
 
@@ -486,6 +487,21 @@ impl Hub {
                 self.observe_tailor_published(&provider, &data);
                 self.share(provider, data)
             },
+            // One window's own: nothing for the others, nor for one that
+            // opens later.
+            Event::PublishedTo {
+                provider,
+                window,
+                data,
+            } => self
+                .windows
+                .iter()
+                .find(|member| member.id == window)
+                .map(|member| {
+                    let share = Delivery::Share(provider, data, None);
+                    vec![(member.app.clone(), share)]
+                })
+                .unwrap_or_default(),
             // The newest there is by now, not what was first sent.
             Event::Newest { provider, newest } => newest
                 .take_causal()
@@ -703,116 +719,6 @@ fn on_every(cx: &mut App, f: impl Fn(&mut MoonframeApp, &mut Context<MoonframeAp
     for app in every(cx) {
         app.update(cx, &f);
     }
-}
-
-/// Opens another main window of the app, with its own copy of the
-/// layout, sharing the app's providers: what File > New Window does. It
-/// opens a little below and right of the front main window, and keeps no
-/// state across launches (only the first window does). Does nothing
-/// before the app has started. A window hidden in place of closing
-/// (`stay_open`) comes back instead.
-pub fn open_main_window(cx: &mut App) {
-    if staying::show(cx) {
-        return;
-    }
-    // After any window still opening, which this one cascades from.
-    crate::opening::settled(open_settled, cx);
-}
-
-fn open_settled(cx: &mut App) {
-    let Some(hub) = hub_of(cx) else {
-        tracing::warn!("no window opened: the app has not started");
-        return;
-    };
-    let launch = hub.read(cx).launch.clone();
-    let mut workspace = crate::capabilities::open_for_window(
-        launch.entries.apply(launch.folders.roots()),
-        cx.theme().is_dark(),
-        None,
-    );
-    workspace.set_visible_mods_only(hub.read(cx).visible_mods_only);
-    if let Some(report) = &launch.providers.on_entry_status {
-        workspace.on_entry_status(report.clone());
-    }
-    if let Some(report) = &launch.view_diagnostics {
-        workspace.on_view_diagnostic(report.clone());
-    }
-    workspace.share_views(launch.entries.clone());
-    let bounds = cascaded(launch.chrome, cx);
-    let least = launch
-        .chrome
-        .min_size
-        .unwrap_or(moonframe_core::SMALLEST_WINDOW);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(least.0), px(least.1))),
-        app_id: Some(crate::app_id()),
-        ..crate::cli::framed(launch.chrome)
-    };
-    crate::opening::window(
-        options,
-        move |window, cx| {
-            let app = cx.new(|cx| {
-                MoonframeApp::new(
-                    workspace,
-                    launch.chrome,
-                    launch.folders,
-                    launch.backends,
-                    launch.views,
-                    window,
-                    cx,
-                )
-            });
-            // It cascades rather than reopening where it was: only the first
-            // window's place is kept.
-            let view = cx.new(|cx| MainWindow::new(app, None, window, cx));
-            cx.new(|cx| Root::new(view, window, cx))
-        },
-        |opened, cx| match opened {
-            Ok(_) => cx.activate(true),
-            Err(error) => tracing::warn!("cannot open another window: {error}"),
-        },
-        cx,
-    );
-}
-
-/// Where another window opens: below and right of the front main window,
-/// back at its screen's corner when that would leave the screen; at the
-/// shell's size, centered, when there is none. As large as that window, or
-/// at the shell's size when windows are to open at it (`remember`).
-fn cascaded(chrome: Chrome, cx: &mut App) -> Bounds<Pixels> {
-    let front = front(cx).map(|app| app.read(cx).main_window);
-    let placed = front
-        .and_then(|id| {
-            cx.windows()
-                .into_iter()
-                .find(|window| window.window_id() == id)
-        })
-        .and_then(|handle| {
-            handle
-                .update(cx, |_, window, cx| {
-                    (
-                        window.bounds(),
-                        window.display(cx).map(|display| display.bounds()),
-                    )
-                })
-                .ok()
-        });
-    let Some((bounds, screen)) = placed else {
-        let (width, height) = chrome.size.unwrap_or((1280., 820.));
-        return Bounds::centered(None, size(px(width), px(height)), cx);
-    };
-    let opens = match chrome.new_window_size() {
-        Some((width, height)) => size(px(width), px(height)),
-        None => bounds.size,
-    };
-    let mut origin = bounds.origin + point(CASCADE, CASCADE);
-    if let Some(screen) = screen
-        && (origin.x + opens.width > screen.right() || origin.y + opens.height > screen.bottom())
-    {
-        origin = screen.origin + point(CASCADE, CASCADE);
-    }
-    Bounds::new(origin, opens)
 }
 
 /// Takes a snapshot of each folder kept, saying `reason`, off the UI

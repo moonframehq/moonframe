@@ -190,6 +190,12 @@ pub(crate) struct Message {
 pub enum Event {
     /// Data to share as `app.<provider>`.
     Published { provider: String, data: Data },
+    /// The same, as `app.<provider>` in the main window `window` alone.
+    PublishedTo {
+        provider: String,
+        window: u64,
+        data: Data,
+    },
     /// A `publish = "latest"` provider has something new: what to share is
     /// whatever [`Newest::take`] gives when this is handled.
     Newest { provider: String, newest: Newest },

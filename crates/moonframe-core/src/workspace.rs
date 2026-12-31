@@ -21,6 +21,7 @@ mod context;
 mod diagnose;
 mod explain;
 mod gallery;
+mod handover;
 mod history;
 mod incremental;
 mod kept;
@@ -546,7 +547,7 @@ impl Workspace {
 
     /// Saves every module's state that changed since it was last saved.
     fn save(&mut self) {
-        let Some(persist) = &self.persist else {
+        let Some(persist) = self.persist.as_ref().filter(|kept| kept.keeps()) else {
             return;
         };
         let slots = std::iter::once((SHELL, &mut self.shell))

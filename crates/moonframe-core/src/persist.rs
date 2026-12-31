@@ -30,6 +30,11 @@ pub trait Persist {
     fn save_topic(&self, name: &str, value: &Data);
     /// Waits until every save so far is kept: for quitting.
     fn flush(&self) {}
+    /// Whether it keeps what it is given: with `false`, mods start from its
+    /// states and nothing is saved.
+    fn keeps(&self) -> bool {
+        true
+    }
 }
 
 /// The topics saved, without those cleared since.

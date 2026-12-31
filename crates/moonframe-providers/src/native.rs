@@ -224,6 +224,28 @@ impl Handle {
         }
     }
 
+    /// Shares `data` as `app.<name>` in the main window numbered `window`
+    /// alone ([`Origin::window`]), for what each window shows its own of. A
+    /// window hears nothing of the others', one that opens later included,
+    /// so publish to each as it opens. Every one is delivered, whatever
+    /// `publish` in provider.toml says.
+    pub fn publish_to(&self, window: u64, data: Data) {
+        moonframe_core::perf::mark("publish", &self.name);
+        (self.events)(Event::PublishedTo {
+            provider: self.name.clone(),
+            window,
+            data,
+        });
+    }
+
+    /// [`Self::publish_to`] for JSON, bounded as [`Self::publish_json`] is.
+    pub fn publish_json_to(&self, window: u64, value: &serde_json::Value) {
+        match json::from_json(value) {
+            Ok(data) => self.publish_to(window, data),
+            Err(problem) => self.fail(problem.to_string()),
+        }
+    }
+
     /// Sends `msg` to the mod `to`, whose `update` gets it as any message.
     pub fn send(&self, to: &str, msg: Data) {
         (self.events)(Event::Sent {
