@@ -3,12 +3,8 @@
 -- provider keeps both as variables (crates/moonframe-env); no private half
 -- ever reaches this.
 
-local checkbox = use "checkbox"
-local given_to_field = use "given-to-field"
 local given_to_pill = use "given-to-pill"
 local icon_button = use "icon-button"
-local menu = use "menu"
-local notice = use "notice"
 
 type Props = { env: any?, agents: { string }?, hosts: boolean? }
 
@@ -111,6 +107,7 @@ local function more(state: State, var: any): any
 	if not open then
 		return button
 	end
+	local menu = use "menu"
 	return ui.popover {
 		open = true,
 		dismiss = "close-menu",
@@ -150,6 +147,8 @@ end
 
 -- Who gets a key, and for a signing key to create, whose commits it signs.
 local function editor(state: State, props: Props, about: string): any
+	local checkbox = use "checkbox"
+	local given_to_field = use "given-to-field"
 	local draft = state.draft :: Draft
 	local new = draft.id == nil
 	return ui.column {
@@ -584,6 +583,7 @@ return component {
 			table.insert(page, signing_request(env.pending_commit))
 		end
 		if env.in_file then
+			local notice = use "notice"
 			table.insert(
 				page,
 				notice {

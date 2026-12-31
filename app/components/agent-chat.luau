@@ -22,7 +22,7 @@ type Props = {
 	context: string?,
 	brief: string?,
 	recipes: boolean?,
-	modes: { [string]: string }?,
+	modes: { [string]: string }?, host_modes: { [string]: { [string]: string } }?,
 	compact: boolean?,
 	machines: boolean?,
 	remote_brief: string?,
@@ -218,9 +218,9 @@ local function start_of(props: Props, state: State): any
 	return {
 		host = host,
 		prefers = if host then props.agent else nil,
-		modes = if host then props.modes else nil,
+		modes = if host then chat_picks.modes(props, host) else nil,
 		cwd = props.cwd,
-		mode = picks.mode or (props.modes or {})[agent],
+		mode = picks.mode or chat_picks.modes(props, host)[agent],
 		settings = picks.settings,
 		auto_accept = picks.auto_accept,
 	}
@@ -467,7 +467,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	}
 	local settings = chat_controls {
 		controls = controls,
-		picks = if view then nil else chat_picks.start((state.picks or {})[new_agent(props, state)], (props.modes or {})[agent]),
+		picks = if view then nil else chat_picks.start((state.picks or {})[new_agent(props, state)], chat_picks.modes(props, host_of(props, state))[agent]),
 		agent = if view then nil else agent,
 		open = state.open,
 		compact = compact,
@@ -527,6 +527,7 @@ return component {
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
 		["recipes"] = "add layout ideas matching the first local prompt to the brief",
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
+		["host_modes"] = "the same for each other computer, by its id; `modes` where one is left out",
 		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
 		["sending"] = "sent to the mod as a first prompt asks for a new chat, before `started` says it did",

@@ -4083,7 +4083,7 @@ export type AwakeState = {
 
 -- A newer release of the app, in `app.update`: offered by the check it makes
 -- by itself, or being installed.
-export type AppUpdate = {
+export type AppUpdateOffer = {
 	step: "offered" | "downloading" | "installing",
 	version: string,
 	-- The version running.
@@ -4097,6 +4097,25 @@ export type AppUpdate = {
 	-- How much is downloaded, once the server has said how large it is.
 	percent: number?,
 }
+
+-- With nothing to offer, in `app.update`: a newer version runs than the one
+-- whose news the user last saw.
+export type AppUpdateNews = {
+	step: "updated",
+	-- The version running, and the one last seen.
+	version: string,
+	since: string,
+	-- The page of all releases.
+	page: string,
+	-- The GitHub repository (`owner/repo`), and what the tag of a release may
+	-- start with, before its version; empty where it may be the version alone.
+	repo: string,
+	tags: { string },
+	installs: boolean,
+	notes: { string },
+}
+
+export type AppUpdate = AppUpdateOffer | AppUpdateNews
 
 -- The last run's panic, in `app.crash`.
 export type CrashReport = {
@@ -4901,7 +4920,7 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
-	-- Nil with nothing to offer. The shell answers it, or draws it in place
+	-- Nil with nothing to offer or tell. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,
 	-- Whether the user lets the app post notifications (`app:notify`);
@@ -6423,7 +6442,7 @@ type UseAgentChatProps = {
 	read context: string?,
 	read brief: string?,
 	read recipes: boolean?,
-	read modes: { [string]: string }?,
+	read modes: { [string]: string }?, read host_modes: { [string]: { [string]: string } }?,
 	read compact: boolean?,
 	read machines: boolean?,
 	read remote_brief: string?,

@@ -116,11 +116,13 @@ fn with_simples_button() -> TempDir {
         let entry = entry.unwrap();
         std::os::unix::fs::symlink(entry.path(), components.join(entry.file_name())).unwrap();
     }
-    std::os::unix::fs::symlink(
-        apps.join("apps/simple/components/update-button.luau"),
-        components.join("update-button.luau"),
-    )
-    .unwrap();
+    for name in ["update-button.luau", "whats-new.luau"] {
+        std::os::unix::fs::symlink(
+            apps.join("apps/simple/components").join(name),
+            components.join(name),
+        )
+        .unwrap();
+    }
     dir
 }
 
@@ -200,6 +202,72 @@ fn nowhere(folder: &TempDir) -> crate::update::Source {
     }
     .updates()
     .unwrap()
+}
+
+/// What is new shows while nothing is offered, and once seen in one window is
+/// gone from all.
+#[gpui_kit::test]
+fn news_wait_for_the_offer_and_end_in_every_window(cx: &mut TestAppContext) {
+    let mut window = open_in(cx, with_simples_button());
+    window.cx.update(|_, cx| crate::open_main_window(cx));
+    window.settle();
+    let told = |window: &Window<'_>| -> Vec<String> {
+        window.cx.read(|cx| {
+            let apps = crate::app::main_windows(cx);
+            let told = apps.iter().map(|app| app.read(cx).told_update());
+            told.map(|data| match data.get("step") {
+                Some(step) => format!("{step:?}"),
+                None => "nothing".to_owned(),
+            })
+            .collect()
+        })
+    };
+    assert_eq!(told(&window), ["nothing", "nothing"]);
+
+    let source = nowhere(&window._folder);
+    window.cx.update(|_, cx| {
+        for app in crate::app::main_windows(cx) {
+            app.update(cx, |app, cx| app.pretend_news(source.clone(), "0.0.1", cx));
+        }
+    });
+    window.settle();
+    assert!(window.shows("update-news-ask"), "{}", window.view());
+    let app = window.app.clone();
+    let news = window.cx.read(|cx| app.read(cx).told_update());
+    assert_eq!(news.get("since"), Some(&"0.0.1".into()));
+    assert_eq!(news.get("repo"), Some(&source.repo().into()));
+
+    // An offer goes first. Its card closes with it, and the news are back.
+    let mut found = release("9.5.0");
+    found.notes = vec!["Faster".to_owned()];
+    app.update(window.cx, |app, cx| app.offer_update(found, cx));
+    window.settle();
+    assert!(!window.shows("update-news-ask"));
+    window.click("update-button");
+    assert!(window.shows("update-card"));
+    app.update(window.cx, |app, cx| {
+        app.pretend_download(42, cx);
+        app.end_download(cx);
+    });
+    window.settle();
+    assert!(window.shows("update-news-ask"), "{}", window.view());
+    let open = window.cx.read(|cx| {
+        let slot = app.read(cx).workspace.slot("shell/update-button#update");
+        format!("{:?}", slot.and_then(|slot| slot.state()))
+    });
+    assert!(open.contains("Bool(false)"), "{open}");
+
+    // Not for a plugin, or an agent's window, to put away.
+    for (from, left) in [("window-1", "updated"), ("shell", "nothing")] {
+        app.update(window.cx, |app, cx| {
+            app.update_request(from, moonframe_core::Update::Seen, cx);
+        });
+        window.settle();
+        let told = told(&window);
+        assert_eq!(told.len(), 2);
+        assert!(told.iter().all(|step| step.contains(left)), "{told:?}");
+    }
+    assert!(!window.shows("update-news-ask"));
 }
 
 /// The card open as an install fails closes with it: the next check's offer
