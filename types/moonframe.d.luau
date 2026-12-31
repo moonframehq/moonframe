@@ -6900,6 +6900,7 @@ type UseChatMarkdownProps = {
 }
 type UseChatMarkdownSpan = any
 type UseChatMarkdownOpen = any
+type UseChatMarkdownStart = any
 type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,

@@ -4,10 +4,10 @@
 -- `**`, `_` or backtick not closed yet in the last paragraph already styles
 -- what follows it, so an answer reads right as it grows, and a dot follows the
 -- last word. What an agent told of Sheprd's chat marks writes reads too:
--- `:big[214 of 214]` is drawn larger, `:green[pass]` in color. A line that is only a link to a
--- Sheprd virtual machine, `[vm-ubuntu](machine:default)`, shows its screen
--- there, live while it is on screen (`machine-screen`), when the answer has
--- an `id` of its own.
+-- `:big[214 of 214]` is drawn larger, `:green[pass]` in color. A line that is
+-- only a link to a Sheprd virtual machine, `[vm-ubuntu](machine:default)`,
+-- shows its screen there, live while it is on screen (`machine-screen`), when
+-- the answer has an `id` of its own.
 
 local chat_colors: any = use "chat-colors"
 
@@ -29,6 +29,16 @@ local SIZES: { [string]: boolean } = { small = true, big = true, huge = true, gi
 local COLORS: { [string]: boolean } = {}
 for _, name in chat_colors { names = true } do
 	COLORS[name] = true
+end
+
+-- What a known name may still be cut to while it is written: `gre` of `green`.
+local STARTS: { [string]: boolean } = { [""] = true }
+for _, names in { SIZES, COLORS } do
+	for name in names do
+		for to = 1, #name do
+			STARTS[string.sub(name, 1, to)] = true
+		end
+	end
 end
 
 -- Marks a chat may play as an effect: here a line of its own that is one is
@@ -67,48 +77,141 @@ local function look_of(spans: { Span }): (string, boolean)
 	return size or color or "", color ~= nil
 end
 
+-- Where `text` has emphasis marks to take out, by position: only ones that
+-- pair up, so `__init__`, `*.rs` and `2 * 3` keep theirs. A `**` may close in
+-- a later piece of the span, unless this one is its end (`closed`). Tells
+-- too whether a `**` is still open after it.
+local function emphasis(text: string, open: Open, closed: boolean): ({ [number]: string }, boolean)
+	local marks: { [number]: string } = {}
+	local bold = open.bold
+	local opener: number? = nil
+	local waiting: { [string]: number } = {}
+	local i = 1
+	while true do
+		local at = string.find(text, "[\\*_~]", i)
+		if not at then
+			break
+		end
+		local c = string.sub(text, at, at)
+		if c == "\\" then
+			i = at + 2
+			continue
+		end
+		local run = string.match(text, `^%{c}+`, at) :: string
+		i = at + #run
+		local before, after = string.sub(text, at - 1, at - 1), string.sub(text, i, i)
+		local letter = if c == "_" then "[%w\128-\255]" else "%w"
+		local opens = string.find(after, "%S") ~= nil and not string.find(before, letter)
+		local closes = string.find(before, "%S") ~= nil and not string.find(after, letter)
+		if c == "*" and (#run == 2 or #run == 3) then
+			-- What it opens or closes may be in the piece before or after.
+			if bold and (closes or (at == 1 and not string.find(after, letter))) then
+				marks[at] = run
+				bold, opener = false, nil
+			elseif not bold and (opens or (after == "" and not closed)) then
+				marks[at] = run
+				bold, opener = true, at
+			end
+		elseif #run == (if c == "~" then 2 else 1) then
+			local from = waiting[c]
+			if from and closes then
+				marks[from], marks[at] = run, run
+				waiting[c] = nil
+			elseif opens then
+				waiting[c] = at
+			end
+		end
+	end
+	if opener and closed then
+		marks[opener] = nil
+		bold = false
+	end
+	return marks, bold
+end
+
+-- `body`, which starts at `at` in its text, as a picture's words: without its
+-- `marks`, and with what markdown would read in it escaped.
+local function worded(body: string, at: number, marks: { [number]: string }): string
+	if not string.find(body, "[%p]") then
+		return body
+	end
+	local out: { string } = {}
+	local i = 1
+	while i <= #body do
+		local mark = marks[at + i - 1]
+		if mark then
+			i += #mark
+			continue
+		end
+		local c = string.sub(body, i, i)
+		if c == "\\" and string.find(body, "^%p", i + 1) then
+			table.insert(out, string.sub(body, i, i + 1))
+			i += 2
+			continue
+		end
+		if c == "_" then
+			-- Inside a word it is no mark, and an address keeps it bare.
+			local run = string.match(body, "^_+", i) :: string
+			local inside = string.find(string.sub(body, i - 1, i - 1), "%w") and string.find(body, "^%w", i + #run)
+			table.insert(out, if inside then run else string.rep("\\_", #run))
+			i += #run
+			continue
+		end
+		table.insert(out, if string.find(c, "[\\%[%]$<*~]") then "\\" .. c else c)
+		i += 1
+	end
+	return table.concat(out)
+end
+
 -- Words as one picture each, which the host draws in the line at the size
 -- and in the color of `look`. One in color stays bold where it was.
-local function words(text: string, open: Open): string
+local function words(text: string, open: Open, closed: boolean): string
 	local look, colored = look_of(open.spans)
-	local function word(space: string, body: string, after: string): string
-		local plain, stars = string.gsub(body, "%*%*", "")
-		local strong = open.bold or stars > 0
-		if stars % 2 == 1 then
-			open.bold = not open.bold
-		end
-		plain = string.gsub(plain, "%*+", "")
-		plain = string.gsub(string.gsub(plain, "^_+", ""), "_+$", "")
-		plain = string.gsub(plain, "~~", "")
-		if plain == "" then
-			return space
-		end
-		plain = string.gsub(plain, "([%[%]$])", "\\%1")
-		local weight = if colored and strong then ".bold" else ""
-		local more = if string.find(after, "%S") then "+" else ""
-		return `{space}![{plain}](size:{look}{weight}{more} "size")`
-	end
+	local marks, still = emphasis(text, open, closed)
+	local bold = open.bold
 	local out: { string } = {}
 	local at = 1
 	while true do
-		local from, to, space, body = string.find(text, "(%s*)(%S+)", at)
+		local from, to, space = string.find(text, "(%s*)%S+", at)
 		if not from or not to then
 			break
 		end
-		table.insert(out, word(space :: string, body :: string, string.sub(text, to + 1)))
+		local start = from + #(space :: string)
+		local strong = bold
+		if next(marks) then
+			for i = start, to do
+				if marks[i] and #marks[i] > 1 and string.sub(marks[i], 1, 1) == "*" then
+					bold = not bold
+					strong = true
+				end
+			end
+		end
+		local plain = worded(string.sub(text, start, to), start, marks)
+		table.insert(out, space :: string)
+		if plain ~= "" then
+			local weight = if colored and strong then ".bold" else ""
+			local more = if string.find(text, "%S", to + 1) then "+" else ""
+			table.insert(out, `![{plain}](size:{look}{weight}{more} "size")`)
+		end
 		at = to + 1
 	end
+	open.bold = still
 	return table.concat(out) .. string.sub(text, at)
 end
 
--- A span's text drawn as the open `spans` ask. A link, code or math in it
--- keeps its own look.
-local function styled(text: string, open: Open): string
-	if open.plain or string.find(text, "`", 1, true) or string.find(text, "](", 1, true)
-		or string.find(text, "%$[^$]*[^%s$]%$") then
+-- Whether `text` holds math. Two prices, `$12-$15`, are none: what closes math
+-- has no digit after it.
+local function has_math(text: string): boolean
+	return string.find(text, "$", 1, true) ~= nil and string.find(text .. " ", "%$[^$]*[^%s$]%$%D") ~= nil
+end
+
+-- A span's text drawn as the open `spans` ask; `closed` when the outermost
+-- ends with it. A link, code or math in it keeps its own look.
+local function styled(text: string, open: Open, closed: boolean): string
+	if open.plain or string.find(text, "`", 1, true) or string.find(text, "](", 1, true) or has_math(text) then
 		return text
 	end
-	return words(text, open)
+	return words(text, open, closed)
 end
 
 -- `line` with its sizes and colors drawn; a span may be `open` from the line
@@ -120,10 +223,10 @@ local function sizes(line: string, open: Open): string
 	end
 	local out: { string } = {}
 	local from, i, length = 1, 1, #line
-	local function flush(to: number)
+	local function flush(to: number, closed: boolean)
 		if to >= from then
 			local piece = string.sub(line, from, to)
-			table.insert(out, if #spans > 0 then styled(piece, open) else piece)
+			table.insert(out, if #spans > 0 then styled(piece, open, closed) else piece)
 		end
 	end
 	while i <= length do
@@ -138,7 +241,7 @@ local function sizes(line: string, open: Open): string
 		elseif c == ":" and not string.match(string.sub(line, i - 1, i - 1), "[%w/]") then
 			local name = string.match(line, "^:(%l+)%[", i)
 			if name and (SIZES[name] or COLORS[name]) and #spans < 8 then
-				flush(i - 1)
+				flush(i - 1, false)
 				if #spans == 0 then
 					open.bold = false
 				end
@@ -153,7 +256,7 @@ local function sizes(line: string, open: Open): string
 			i += 1
 		elseif span and c == "]" then
 			if span.depth == 1 then
-				flush(i - 1)
+				flush(i - 1, #spans == 1)
 				table.remove(spans)
 				from = i + 1
 			else
@@ -164,7 +267,7 @@ local function sizes(line: string, open: Open): string
 			i += 1
 		end
 	end
-	flush(length)
+	flush(length, false)
 	return table.concat(out)
 end
 
@@ -186,8 +289,8 @@ end
 
 -- Tells, line by line, which are code by their indent: four columns more than
 -- what they are in, a list item or nothing, and not going on a paragraph.
-local function indented_code(): (string) -> boolean
-	local items: { number } = {}
+-- `items` are the indents of the list items open where it starts, kept up.
+local function indented_code(items: { number }): (string) -> boolean
 	local paragraph = false
 	return function(line: string): boolean
 		if not string.find(line, "%S") then
@@ -213,16 +316,36 @@ local function indented_code(): (string) -> boolean
 	end
 end
 
+-- Whether `line` starts a block of its own, which no span runs on into: a list
+-- item, a heading, a quote or a table row.
+local function starts_block(line: string): boolean
+	return string.find(line, "^%s*[-*+]%s") ~= nil or string.find(line, "^%s*%d+[.)]%s") ~= nil
+		or string.find(line, "^%s*#+%s") ~= nil or string.find(line, "^%s*[>|]") ~= nil
+end
+
+-- The start of an answer up to a blank line outside code, `source`, as
+-- `drawn`, and what the rest needs of it: no span runs on past one.
+type Start = { source: string, drawn: string, blocks: number, items: { number } }
+
 -- `text` with the marks an agent in a chat writes beside markdown drawn as
 -- markdown: sizes, colors, action buttons as links, and effects left out. Code, and
--- a name that is none of them, stays as written.
-local function rewritten(text: string, plain: boolean): string
+-- a name that is none of them, stays as written. Goes on `from` the start of it
+-- already drawn, if given, and returns the longest start there is now.
+local function rewritten(text: string, plain: boolean, from: Start?): (string, Start?)
 	local lines: { string } = {}
 	local open: Open = { spans = {}, bold = false, plain = plain }
 	local fence: string? = nil
-	local blocks = 0
-	local is_code = indented_code()
-	for _, line in string.split(text, "\n") do
+	local blocks = if from then from.blocks else 0
+	local items = if from then table.clone(from.items) else {}
+	local is_code = indented_code(items)
+	local rest = if from then string.sub(text, #from.source + 1) else text
+	local split = string.split(rest, "\n")
+	local read = 0
+	-- The last blank line to start again after: how many lines and bytes.
+	local cut, cut_read, cut_blocks = 0, 0, 0
+	local cut_items: { number } = {}
+	for index, line in split do
+		read += #line + 1
 		local mark = string.match(line, "^%s*(```+)") or string.match(line, "^%s*(~~~+)")
 		if fence then
 			if mark and string.sub(mark, 1, 1) == string.sub(fence, 1, 1) and #mark >= #fence
@@ -242,6 +365,14 @@ local function rewritten(text: string, plain: boolean): string
 		end
 		if not string.find(line, "%S") then
 			table.clear(open.spans)
+			table.insert(lines, line)
+			-- The last line may still grow into another.
+			if index < #split then
+				cut, cut_read, cut_blocks, cut_items = index, read, blocks, table.clone(items)
+			end
+			continue
+		elseif #open.spans > 0 and starts_block(line) then
+			table.clear(open.spans)
 		end
 		local name, title = string.match(line, "^%s*:::(%l+)%s*(.-)%s*$")
 		local effect = string.match(line, "^%s*::(%l+)%f[%s\0]")
@@ -259,7 +390,17 @@ local function rewritten(text: string, plain: boolean): string
 		end
 		table.insert(lines, sizes(line, open))
 	end
-	return table.concat(lines, "\n")
+	local before = if from then from.drawn else ""
+	local start = from
+	if cut > 0 then
+		start = {
+			source = string.sub(text, 1, #text - #rest + cut_read),
+			drawn = `{before}{table.concat(lines, "\n", 1, cut)}\n`,
+			blocks = cut_blocks,
+			items = cut_items,
+		}
+	end
+	return before .. table.concat(lines, "\n"), start
 end
 
 -- Whether `text` may hold any of them: most answers don't, and each view asks
@@ -279,27 +420,63 @@ local function has_marks(text: string): boolean
 	return false
 end
 
--- What the last answers with marks were rewritten to, as views draw the same
--- ones again.
-local KEPT = 64
-local kept: { [string]: string } = {}
-local count = 0
+-- How many answers a memory holds before the older half may go: more than a
+-- view draws, as one over it misses some at each pass.
+local KEPT = 128
 
-local function marked(text: string): string
+-- `make` for answers with marks, remembering the last ones, as views draw the
+-- same again. Two halves, so what is still drawn outlives a full one.
+local function remembered(make: (string) -> string): (string) -> string
+	local fresh: { [string]: string }, old: { [string]: string } = {}, {}
+	local count = 0
+	return function(text: string): string
+		if not has_marks(text) then
+			return text
+		end
+		local found = fresh[text]
+		if found then
+			return found
+		end
+		found = old[text] or make(text)
+		if count >= KEPT then
+			fresh, old, count = {}, fresh, 0
+		end
+		fresh[text] = found
+		count += 1
+		return found
+	end
+end
+
+local marked = remembered(function(text)
+	return (rewritten(text, false))
+end)
+local unmarked = remembered(function(text)
+	return (rewritten(text, true))
+end)
+
+-- The starts of the last few answers still being written, so each word one
+-- grows by costs its last block, not all of it.
+local GROWING = 4
+local starts: { Start } = {}
+
+local function marked_growing(text: string): string
 	if not has_marks(text) then
 		return text
 	end
-	local found = kept[text]
-	if not found then
-		if count >= KEPT then
-			table.clear(kept)
-			count = 0
+	local from: number? = nil
+	for index, start in starts do
+		if string.sub(text, 1, #start.source) == start.source and (not from or #start.source > #starts[from].source) then
+			from = index
 		end
-		found = rewritten(text, false)
-		kept[text] = found
-		count += 1
 	end
-	return found
+	local drawn, start = rewritten(text, false, if from then starts[from] else nil)
+	if start and not (from and starts[from] == start) then
+		if from or #starts >= GROWING then
+			table.remove(starts, from or 1)
+		end
+		table.insert(starts, start)
+	end
+	return drawn
 end
 
 -- The marks a paragraph leaves open, closed in order, innermost first.
@@ -390,6 +567,8 @@ local function growing(text: string): string
 	if open then
 		return text
 	end
+	-- A mark's name still being written, `:gre`, waits for its `[`.
+	local before, name = string.match(string.sub(text, -8), "^(.-):(%l*)$")
 	local kept = string.gsub(text, "%s+$", "")
 	if closed then
 		return `{kept}\n\n[](cursor:)`
@@ -401,6 +580,9 @@ local function growing(text: string): string
 	-- A `*` alone at the start of a line is a list about to begin.
 	if string.match(last, "^%s*[%*%-%+]%s*$") then
 		closing = ""
+	end
+	if name and STARTS[name] and not string.find(before or "", "[%w/:]$") and not string.find(closing, "`", 1, true) then
+		kept = string.gsub(string.sub(kept, 1, -#name - 2), "%s+$", "")
 	end
 	return `{kept}{closing} [](cursor:)`
 end
@@ -427,7 +609,7 @@ local function machine_parts(text: string): { Part }?
 	local links: { string } = {}
 	local notes: { string } = {}
 	-- Code stays code, as `rewritten` reads it: fenced, or indented.
-	local is_code = indented_code()
+	local is_code = indented_code({})
 	for _, line in string.split(text, "\n") do
 		local mark = string.match(line, "^%s*(```+)") or string.match(line, "^%s*(~~~+)")
 		local label, name = string.match(line, "^%s*%[([^%]]*)%]%(machine:(%w[%w%._%-]*)%)%s*$")
@@ -488,8 +670,8 @@ end
 -- `text` as the host draws it, growing when it is the `last` piece of an
 -- answer still being written.
 local function markdown_of(props: Props, text: string, last: boolean): any
-	text = marked(text)
 	local grows = props.cursor and last
+	text = if grows then marked_growing(text) else marked(text)
 	return ui.markdown {
 		class = "chat-markdown",
 		text = if grows then growing(text) else text,
@@ -537,7 +719,7 @@ return component {
 
 	build = function(props: Props): any
 		if props.plain then
-			return if has_marks(props.plain) then rewritten(props.plain, true) else props.plain
+			return unmarked(props.plain)
 		end
 		local text = props.text or ""
 		-- Screens only for an answer with an id of its own: two answers

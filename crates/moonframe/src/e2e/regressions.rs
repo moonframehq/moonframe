@@ -304,6 +304,93 @@ fn the_marks_of_an_agent_in_a_chat_read_as_markdown() {
     }
 }
 
+/// What a picture of each word in `source` says once parsed, as drawn.
+fn pictured(source: &str) -> Vec<String> {
+    fn gather(node: &markdown::mdast::Node, into: &mut Vec<String>) {
+        if let markdown::mdast::Node::Image(image) = node {
+            into.push(image.alt.clone());
+        }
+        for child in node.children().into_iter().flatten() {
+            gather(child, into);
+        }
+    }
+    let mut words = Vec::new();
+    let root = markdown::to_mdast(source, &markdown::ParseOptions::gfm()).unwrap();
+    gather(&root, &mut words);
+    words
+}
+
+#[test]
+fn a_colored_word_keeps_every_character_that_is_no_mark() {
+    for (text, words) in [
+        ("__init__", vec!["__init__"]),
+        ("_private", vec!["_private"]),
+        ("MAX_SIZE_", vec!["MAX_SIZE_"]),
+        ("*.rs and *.toml", vec!["*.rs", "and", "*.toml"]),
+        ("**kwargs", vec!["**kwargs"]),
+        ("2 * 3", vec!["2", "*", "3"]),
+        ("2**8", vec!["2**8"]),
+        ("Vec<T>", vec!["Vec<T>"]),
+        ("$12-$15", vec!["$12-$15"]),
+        (r"a\]b \*c\*", vec!["a]b", "*c*"]),
+        (r"C:\dir\ x", vec![r"C:\dir\", "x"]),
+        ("https://x.y/a_b", vec!["https://x.y/a_b"]),
+        // Marks that pair up go.
+        ("_all_ **is** ~~not~~ *well*", vec![
+            "all", "is", "not", "well",
+        ]),
+        ("***both***", vec!["both"]),
+    ] {
+        let source = chat_source(&format!(":blue[{text}]"));
+        assert_eq!(pictured(&source), words, "{text}: {source}");
+    }
+}
+
+#[test]
+fn a_color_left_open_ends_where_the_next_block_starts() {
+    for next in ["- next", "2. next", "# next", "> next", "| next |"] {
+        assert_eq!(
+            chat_source(&format!("- :green[done\n{next}")),
+            format!("- ![done](size:green \"size\")\n{next} [](cursor:)")
+        );
+    }
+}
+
+#[test]
+fn a_mark_still_being_written_is_not_shown() {
+    for text in ["Tests :", "Tests :gre", "Tests :green", "Tests :green["] {
+        assert_eq!(chat_source(text), "Tests [](cursor:)", "{text}");
+    }
+    for text in ["The result:", "Tests :beig", "Tests `:gre"] {
+        assert!(chat_source(text).starts_with(text), "{text}");
+    }
+}
+
+#[test]
+fn an_answer_reads_the_same_streamed_as_whole() {
+    let text = "Intro :green[**a b**]\n\n- one\n\n      :big[code]\n\n- :red[two\n- three]\n\n```\n:blue[x]\n\n:blue[y]\n```\n\n:::slam T\nx :big[y]\n\n:::\n\n1. a\n\n    :green[in item] _x_ $5\n\n:orange[$12] end";
+    // Draws it at each length, so each goes on from what the last one kept.
+    let main = format!(
+        r#"local markdown: any = use "chat-markdown"
+local TEXT = {}
+return mod {{ view = function()
+    local streamed = ""
+    for to = 1, #TEXT do
+        streamed = markdown {{ text = string.sub(TEXT, 1, to), cursor = true }}.text
+    end
+    return ui.markdown {{ text = tostring(streamed == markdown {{ text = TEXT }}.text .. " [](cursor:)") }}
+end }}"#,
+        serde_json::to_string(text).unwrap(),
+    );
+    let dir = folder(&main);
+    let workspace = Workspace::open(dir.path(), false);
+    let slot = workspace.slot("shell").unwrap();
+    let Some(moonframe_core::Node::Markdown(doc)) = slot.view() else {
+        panic!("expected markdown: {:?}", slot.error());
+    };
+    assert_eq!(doc.text, "true");
+}
+
 #[test]
 fn an_answer_kept_as_a_file_loses_its_marks_but_not_in_code() {
     let code = "```lua\nlocal label = ':green[pass]'\n```\n\nSet `:red[x]` or \\:red[x].\n\n    :blue[code]";

@@ -52,8 +52,8 @@ fn markdown_view_cost() {
 }
 
 /// Microseconds for an update and view of 50 chat answers of `text`, each
-/// about 2 KB.
-fn per_answer_view(text: &str) -> f64 {
+/// about 2 KB; with `streams`, of one of 18 KB that grows at each.
+fn per_answer_view(text: &str, streams: bool) -> f64 {
     let dir = tempfile::tempdir().unwrap();
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/components");
     // chat-markdown reads chat-colors, and draws a machine's screen with
@@ -65,18 +65,23 @@ fn per_answer_view(text: &str) -> f64 {
             &fs::read_to_string(app.join(format!("{name}.luau"))).unwrap(),
         );
     }
+    let rows = if streams {
+        r#"table.insert(rows, markdown { text = string.rep(TEXT, 9) .. string.rep("more ", state.n), cursor = true })"#
+    } else {
+        "for i = 1, 50 do table.insert(rows, markdown { text = TEXT }) end"
+    };
     write(
         dir.path(),
         "main.luau",
         &format!(
             r#"local markdown = use "chat-markdown"
-local TEXT = string.rep("A line of an answer: some **bold** words, and `code`.\n\n", 36) .. "{text}"
+local TEXT = string.rep("A line of an answer: some **bold** words, and `code`.\n\n", 36) .. "{text}\n\n"
 return mod {{
     init = function() return {{ n = 0 }} end,
     update = function(state) state.n += 1 end,
     view = function(state)
         local rows = {{ ui.text(tostring(state.n)) }}
-        for i = 1, 50 do table.insert(rows, markdown {{ text = TEXT }}) end
+        {rows}
         return ui.column(rows)
     end,
 }}"#
@@ -105,6 +110,10 @@ fn chat_answer_view_cost() {
         ("with a size", "Tests :big[pass]."),
         ("with a color", "Tests :green[**pass**]."),
     ] {
-        println!("50 answers, {name}: {:.0} us/view", per_answer_view(text));
+        println!(
+            "50 answers, {name}: {:.0} us/view; one streaming: {:.0} us/view",
+            per_answer_view(text, false),
+            per_answer_view(text, true)
+        );
     }
 }

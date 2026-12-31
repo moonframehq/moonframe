@@ -58,17 +58,11 @@ const STEPS: &[Step] = &[
     },
 ];
 
-/// A word at the size of the text around it.
-const PLAIN: Step = Step {
-    name: "",
-    scale: 1.0,
-    line: 1.0,
-};
-
 #[derive(Clone)]
 struct Word {
     text: SharedString,
-    step: Step,
+    /// None at the size of the text around it.
+    step: Option<&'static Step>,
     hue: Option<Hue>,
     bold: bool,
     /// Another word of the span follows: the space between them grows too.
@@ -90,7 +84,7 @@ fn word(node: &Node) -> Option<Word> {
     };
     let mut word = Word {
         text: image.alt.clone().into(),
-        step: PLAIN,
+        step: None,
         hue: None,
         bold: false,
         more,
@@ -101,7 +95,7 @@ fn word(node: &Node) -> Option<Word> {
         } else if let Some(hue) = Hue::named(part) {
             word.hue = Some(hue);
         } else {
-            word.step = *STEPS.iter().find(|step| step.name == part)?;
+            word.step = Some(STEPS.iter().find(|step| step.name == part)?);
         }
     }
     Some(word)
@@ -139,14 +133,15 @@ impl MarkdownPlugin for Sized {
     ) -> Option<InlineElement> {
         let word = node.data::<Word>()?;
         let style = context.text_style();
-        let size = context.font_size() * word.step.scale;
-        let line = if word.step == PLAIN {
-            context.line_height()
-        } else {
-            (size * word.step.line).round()
+        let (size, line) = match word.step {
+            Some(step) => {
+                let size = context.font_size() * step.scale;
+                (size, (size * step.line).round())
+            },
+            None => (context.font_size(), context.line_height()),
         };
         let mut font = style.font();
-        if word.step.scale > 1.0 {
+        if word.step.is_some_and(|step| step.scale > 1.0) {
             font.weight = FontWeight(font.weight.0.max(FontWeight::SEMIBOLD.0));
         }
         if word.bold {
@@ -188,7 +183,7 @@ impl MarkdownPlugin for Sized {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{super::hue::Hue, PLAIN, STEPS, word},
+        super::{super::hue::Hue, STEPS, word},
         gpui_kit::component::text::markdown_ast::{Image, Node},
     };
 
@@ -205,16 +200,19 @@ mod tests {
     fn a_word_is_drawn_at_a_named_step_only() {
         for step in STEPS {
             let sized = word(&picture(&format!("size:{}", step.name), Some("size"))).unwrap();
-            assert_eq!(sized.step, *step);
+            assert_eq!(sized.step, Some(step));
             assert!(!sized.more);
         }
         assert!(word(&picture("size:big+", Some("size"))).unwrap().more);
         let word_of = |url| word(&picture(url, Some("size"))).unwrap();
         let green = word_of("size:green.bold+");
-        assert_eq!((green.step, green.hue), (PLAIN, Hue::named("green")));
+        assert_eq!((green.step, green.hue), (None, Hue::named("green")));
         assert!(green.bold && green.more);
         let both = word_of("size:big.red");
-        assert_eq!((both.step.name, both.hue), ("big", Hue::named("red")));
+        assert_eq!(
+            (both.step.map(|step| step.name), both.hue),
+            (Some("big"), Hue::named("red"))
+        );
         assert!(!both.bold);
         for (url, title) in [
             ("size:", Some("size")),
