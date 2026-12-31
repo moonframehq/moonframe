@@ -214,7 +214,8 @@ pub use {
     hosted::{HostView, Messenger, ViewInit},
     launch::{AppOptions, EmbeddedEntries, LogLayer, Moonframe, OptionTakes, app_options},
     moonframe_core::{
-        self, Data, ListSource, SCHEMA_VERSION, Schema, SharedList, ViewDiagnostic, ViewLevel,
+        self, Data, HostPermission, HostPermissions, ListSource, Needs, SCHEMA_VERSION, Schema,
+        SharedList, ViewDiagnostic, ViewLevel,
         entries::{
             BuildPolicy, CheckOptions, Diagnostic, Entries, Entry, EntryFiles, EntryKind,
             EntryState, EntryStatus, RootPolicy, Severity, ViewSnapshot,

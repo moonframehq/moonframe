@@ -386,6 +386,16 @@ impl Moonframe {
         self
     }
 
+    /// Permissions of the app's own for the plugins people install, beside
+    /// Moonframe's (`chats.read`, ...): what each says to the user, whose data
+    /// it lets a plugin read, and what each message to a native provider
+    /// takes. A plugin names them in its `moonframe.toml`, and the user is
+    /// asked as it is installed. The app's own mods need none. Called once.
+    pub fn permissions(self, permissions: moonframe_core::HostPermissions) -> Self {
+        crate::packages::declare_permissions(permissions);
+        self
+    }
+
     /// What the app is connected to beyond Moonframe's own, such as the
     /// accounts its server keeps: Settings lists `service`'s connections and
     /// who may read each, and [`connections::shared`](crate::connections::shared)

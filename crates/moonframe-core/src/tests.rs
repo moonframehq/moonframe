@@ -69,6 +69,7 @@ mod font_size;
 mod gestures;
 mod guarded_components;
 mod history;
+mod host_permissions;
 mod hover_within;
 mod icon_view_cost;
 mod input_caret;

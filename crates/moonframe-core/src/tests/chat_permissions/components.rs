@@ -11,6 +11,7 @@ const READS: Grants = Grants {
     poke_chats: false,
     pages: false,
     trail: false,
+    host: crate::Granted::NONE,
 };
 
 /// Draws `who`, in a component with state of its own when it is `kept`.
