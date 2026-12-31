@@ -170,9 +170,18 @@ impl Card {
     /// while again before it is agreed to.
     fn leaves_chat(&mut self, cx: &mut Context<Self>) {
         self.in_chat = false;
-        self.armed = false;
-        self._arms = Self::arms(cx);
+        self.shows(true, cx);
         cx.notify();
+    }
+
+    /// All of it came into sight, or no longer is: only one that stayed there
+    /// for [`ARMS`] is agreed to.
+    fn shows(&mut self, whole: bool, cx: &Context<Self>) {
+        self.armed = false;
+        self._arms = match whole {
+            true => Self::arms(cx),
+            false => Task::ready(()),
+        };
     }
 
     fn arms(cx: &Context<Self>) -> Task<()> {
@@ -437,7 +446,11 @@ impl Render for Card {
             );
         if in_chat {
             // A press on it is no press on what an agent works in.
-            return card.occlude().cursor_default().into_any_element();
+            return card
+                .occlude()
+                .cursor_default()
+                .child(crate::browser::cover())
+                .into_any_element();
         }
         // Outside the window's own root, which sets these for all else.
         div()

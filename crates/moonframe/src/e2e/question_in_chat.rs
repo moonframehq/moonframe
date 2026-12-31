@@ -13,11 +13,12 @@ use {
 const SHELL: &str = r#"
 local app_question = use "app-question"
 return mod {
-	init = function() return { log = "", chat = true, low = false, thin = false } end,
+	init = function() return { log = "", chat = true, low = false, thin = false, veil = false } end,
 	update = function(state, msg)
 		if msg == "leave" then state.chat = not state.chat
 		elseif msg == "low" then state.low = not state.low
 		elseif msg == "thin" then state.thin = true
+		elseif msg == "veil" then state.veil = true
 		else logged(state, msg) end
 	end,
 	view = function(state, app)
@@ -26,6 +27,8 @@ return mod {
 		return shell(state, ui.column { grow = true,
 			ui.column { class = "chat", width = if state.thin then 160 else 500, height = if state.low then 60 else 400, scroll = state.low,
 				here and ui.column { class = "place", shrink = false, app_question { question = q } } },
+			ui.overlay { open = state.veil, place = "center", dismiss = "veiled",
+				content = ui.column { class = "veil", width = 900, height = 900, ui.button { "Play", msg = "play" } } },
 			ui.row { class = "else", width = 80, ui.button { "Else", msg = "else" } },
 		})
 	end,
@@ -134,4 +137,38 @@ fn one_whose_chat_does_not_show_it_whole_is_over_the_window(cx: &mut TestAppCont
             send(&mut window, room);
         }
     }
+}
+
+#[gpui_kit::test]
+fn nothing_a_mod_draws_covers_it(cx: &mut TestAppContext) {
+    let mut window = asking(cx);
+    send(&mut window, "veil");
+    assert!(window.shows("veil"));
+    let mut answer = ask(&mut window, "window-3");
+    assert!(!over(&mut window));
+    arm(&mut window);
+    // The click lands on the card, not on what is drawn over its place.
+    window.click("question-answer-0");
+    assert_eq!(answer.try_recv().unwrap(), Some(0));
+    assert!(!window.log().contains("veiled"), "{}", window.log());
+}
+
+#[gpui_kit::test]
+fn it_is_agreed_to_only_once_it_was_in_sight(cx: &mut TestAppContext) {
+    let mut window = asking(cx);
+    let mut answer = ask(&mut window, "window-3");
+    arm(&mut window);
+    // Out of sight and back before it goes over the window.
+    let app = window.app.clone();
+    window.cx.update(|gpui, cx| {
+        let asked = crate::question::in_chat::hide_for_test(gpui, cx);
+        assert!(asked);
+        app.update(cx, |_, cx| cx.notify());
+    });
+    window.settle();
+    window.click("question-answer-0");
+    assert_eq!(answer.try_recv().unwrap(), None);
+    arm(&mut window);
+    window.click("question-answer-0");
+    assert_eq!(answer.try_recv().unwrap(), Some(0));
 }

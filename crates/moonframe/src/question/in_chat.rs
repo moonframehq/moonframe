@@ -3,10 +3,11 @@
 //! rest of the window stays theirs to use.
 //!
 //! The app tells the shell of it as `app.question`, and the shell gives it a
-//! place, a `ui.view` named [`VIEW`] (`use "app-question"`). The card there is the app's own: no mod
-//! draws it, hears of its answer or can press it, and only the shell's place
-//! shows it. After each frame that drew the app it is looked for. Where all of
-//! it does not show, as the user went to another chat, it goes over the window.
+//! place, a `ui.view` named [`VIEW`] (`use "app-question"`). The card there is
+//! the app's own: no mod draws it, hears of its answer or can press it. Only
+//! the shell's place shows it, above all a mod can draw. After each frame that
+//! drew the app it is looked for: where all of it does not show, as the user
+//! went to another chat, it goes over the window.
 
 use {
     super::{Card, Question},
@@ -48,6 +49,8 @@ struct Asked {
     height: Cell<Pixels>,
     /// All of it was drawn since the app last was.
     whole: Cell<bool>,
+    /// The card was told that it shows.
+    shows: Cell<bool>,
     missed: Cell<u32>,
     /// It went over the window, where it stays.
     over: Cell<bool>,
@@ -87,6 +90,7 @@ impl Question {
         let card = cx.new(|cx| {
             let mut card = Card::new(self, id, cx);
             card.in_chat = true;
+            card.shows(false, cx);
             card
         });
         let answered = cx.subscribe(&card, move |app, _, PromptResponse(answer), cx| {
@@ -110,6 +114,7 @@ impl Question {
             app: cx.weak_entity(),
             height: Cell::new(FIRST),
             whole: Cell::default(),
+            shows: Cell::default(),
             missed: Cell::default(),
             over: Cell::default(),
             tell: Cell::new(Some(tell)),
@@ -136,8 +141,10 @@ pub(crate) fn watch(window: &Window, cx: &mut Context<MoonframeApp>) {
         }
         if asked.whole.get() {
             asked.missed.set(0);
+            asked.tell_card(true, cx);
             return;
         }
+        asked.tell_card(false, cx);
         asked.missed.set(asked.missed.get() + 1);
         if asked.missed.get() < MISSES {
             cx.notify();
@@ -203,7 +210,9 @@ impl Render for Place {
                 .top_0()
                 .left_0()
                 .w_full()
-                .child(card)
+                // Over every layer of a mod's: none hides what it asks and
+                // leaves its buttons.
+                .child(deferred(card).with_priority(crate::render::TOAST_LAYER))
                 .child(measure.absolute().top_0().left_0().size_full()),
         )
     }
@@ -236,6 +245,13 @@ impl Asked {
         );
     }
 
+    /// Tells the card once that it came into sight, or went.
+    fn tell_card(&self, shows: bool, cx: &mut App) {
+        if self.shows.replace(shows) != shows {
+            self.card.update(cx, |card, cx| card.shows(shows, cx));
+        }
+    }
+
     /// Whether nobody answered yet.
     fn tell_waits(&self) -> bool {
         let tell = self.tell.take();
@@ -243,4 +259,14 @@ impl Asked {
         self.tell.set(tell);
         waits
     }
+}
+
+/// As if a frame had drawn the window's question only in part.
+#[cfg(test)]
+pub(crate) fn hide_for_test(window: &Window, cx: &mut App) -> bool {
+    let asked = asked(window.window_handle().window_id(), cx);
+    asked.is_some_and(|asked| {
+        asked.tell_card(false, cx);
+        true
+    })
 }
