@@ -57,6 +57,10 @@ const OF_CHAT: &[&str] = &["cancel_sign_in", "sign_in", "sign_in_code"];
 /// How long the provider waits, as it ends, for what it stopped.
 const STOPPING: Duration = Duration::from_millis(500);
 
+/// The line of a recipe that brings Node.js, or fails where it can't. One that
+/// only adds to what it installed when there is an npm has another.
+const NEEDS_NPM: &str = "if ! command -v npm >/dev/null 2>&1; then";
+
 /// What setting up does on this computer, so a test can do none of it.
 #[derive(Clone, Copy)]
 pub(crate) struct Tools {
@@ -199,7 +203,7 @@ pub(crate) fn installable(tools: Tools, path: &OsStr) -> Vec<&'static str> {
         .iter()
         .filter(|agent| {
             (tools.script)(**agent)
-                .is_some_and(|script| node || !script.lines().any(|line| line == "ensure_npm"))
+                .is_some_and(|script| node || !script.lines().any(|line| line == NEEDS_NPM))
         })
         .map(|agent| agent.name())
         .collect()
