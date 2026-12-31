@@ -174,12 +174,14 @@ end
 local function row(state: State, var: any): any
 	local made = var.ssh ~= nil or var.gpg ~= nil
 	local shown = if var.gpg then var.gpg.email else var.shown
+	local pending = ""
 	if var.ssh then
 		local waiting = #(var.ssh.waiting or {})
 		shown = if waiting > 0
 			then (if waiting == 1 then "1 host to confirm" else `{waiting} hosts to confirm`)
 			elseif #var.ssh.hosts > 0 then table.concat(var.ssh.hosts, ", ")
 			else "Not on a host yet"
+		pending = if waiting > 0 then `. {shown}` else ""
 	end
 	return ui.row {
 		key = `var-{var.id}`,
@@ -190,7 +192,7 @@ local function row(state: State, var: any): any
 		msg = if made then { open = SECURITY } else { edit = var.id },
 		context = if made then nil else { menu = var.id },
 		-- An agent that points at it hears its name, not what it holds.
-		accessibility_label = if made then `{var.name}. Change in Security` else `Edit {var.name}` .. (if var.refused then ". Not given" else ""),
+		accessibility_label = if made then `{var.name}{pending}. Change in Security` else `Edit {var.name}` .. (if var.refused then ". Not given" else ""),
 		ui.row {
 			width = 200,
 			gap = "small",

@@ -278,7 +278,10 @@ fn an_agents_key_is_a_row_that_opens_security() {
     tell(&mut ws, Data::map([("edit", Data::Integer(9))]));
     assert!(!lines(&ws).contains("Save"));
     ws.take_requests();
-    pick(&mut ws, "AGENT_SSH_KEY 1 host to confirm Everywhere");
+    pick(
+        &mut ws,
+        "AGENT_SSH_KEY. 1 host to confirm. Change in Security",
+    );
     let asked = ws.take_requests();
     assert!(
         format!("{asked:?}").contains("settings-security"),

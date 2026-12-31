@@ -2881,7 +2881,9 @@ return mod {
   for an agent to click it unasked; `icon-button` passes it on.
 - `view = "point"` is for a page of secrets or keys, as Simple's Security:
   agents see its controls and point at them, and never act there. The name of a
-  control is read, so give a row that shows a value an `accessibility_label`.
+  control is read: keep values out of its label and tooltip.
+- In both, a clickable row with no `accessibility_label` or `tooltip` reads as
+  "(unnamed row)", not as the words in it.
 - A `guarded` mod can offer its view in those two ways only.
 - Unset, agents can't touch the mod.
 - What another mod draws inside this one is that mod's to offer.

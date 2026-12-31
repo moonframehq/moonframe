@@ -39,7 +39,7 @@ const ROWS: &str = r#"
 	view = function(state)
 		local rows = {}
 		for i = 1, 40 do
-			table.insert(rows, ui.row { class = `row-{i}`, height = 30, shrink = false, msg = `{i},`, ui.text(`Row {i}`) })
+			table.insert(rows, ui.row { class = `row-{i}`, height = 30, shrink = false, msg = `{i},`, accessibility_label = `Row {i}`, ui.text(`Row {i}`) })
 		end
 		return ui.column { grow = true, scroll = true,
 			ui.input { id = "note", placeholder = "Note", change = "note" },
