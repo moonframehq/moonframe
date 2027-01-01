@@ -17,7 +17,8 @@ pub trait Persist {
         BTreeMap::new()
     }
     /// A handle that reads saved states by prefix on a background thread, so
-    /// the window's thread never waits on SQLite or disk.
+    /// the window's thread never waits on SQLite or disk. It sees every save
+    /// made before it was.
     fn prefix_reader(&self) -> Option<PrefixReader> {
         None
     }

@@ -195,7 +195,11 @@ fn a_window_started_from_another_goes_on_from_its_own_state() {
     let saves = memory.0.borrow().1;
 
     let every = Workspace::window_state_prefix("");
-    let start = Box::new(front.handover(crate::Persist::states_with_prefix(&memory, &every)));
+    let start = Box::new(
+        front
+            .handover()
+            .or_saved(crate::Persist::states_with_prefix(&memory, &every)),
+    );
     let mut other = Workspace::open_with(dir.path(), false, Some(start));
     assert_eq!(instance_text(&other, "tally#kept"), "? 1");
     other.send("tally#kept", "tally#kept", Data::from("add"));
@@ -213,11 +217,25 @@ fn a_window_started_from_another_goes_on_from_its_own_state() {
 
     // One closed in the front window goes on from what it saved there.
     front.send(SHELL, SHELL, Data::from("flip"));
-    let start = Box::new(front.handover(crate::Persist::states_with_prefix(&memory, &every)));
+    let start = Box::new(
+        front
+            .handover()
+            .or_saved(crate::Persist::states_with_prefix(&memory, &every)),
+    );
     let mut other = Workspace::open_with(dir.path(), false, Some(start));
     assert!(other.slot("tally#kept").is_none());
     other.send(SHELL, SHELL, Data::from("flip"));
     assert_eq!(instance_text(&other, "tally#kept"), "? 1");
+
+    // One that changes and closes while the saved states are read is handed
+    // over as it was with the rest, not as last saved before.
+    front.send(SHELL, SHELL, Data::from("flip"));
+    let saved = crate::Persist::states_with_prefix(&memory, &every);
+    front.send("tally#kept", "tally#kept", Data::from("add"));
+    let start = front.handover();
+    front.send(SHELL, SHELL, Data::from("flip"));
+    let other = Workspace::open_with(dir.path(), false, Some(Box::new(start.or_saved(saved))));
+    assert_eq!(instance_text(&other, "tally#kept"), "? 2");
 }
 
 #[test]

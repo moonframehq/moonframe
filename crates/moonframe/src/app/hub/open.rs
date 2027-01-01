@@ -53,7 +53,10 @@ pub fn open_main_window_with(
             let Some(front) = options.like_front.then(|| front(cx)).flatten() else {
                 return open_settled(options, None, setup, opened, cx);
             };
-            let reader = front.read(cx).workspace.window_state_reader();
+            // Both now, so that a mod that changes and closes meanwhile is not
+            // handed over as it was before.
+            let workspace = &front.read(cx).workspace;
+            let (start, reader) = (workspace.handover(), workspace.window_state_reader());
             // Every mod's: a database may hold them.
             let saved = cx.background_spawn(async move {
                 let every = Workspace::window_state_prefix("");
@@ -62,8 +65,8 @@ pub fn open_main_window_with(
             crate::opening::after(
                 saved,
                 move |saved, cx| {
-                    let start = front.read(cx).workspace.handover(saved);
-                    open_settled(options, Some(Box::new(start)), setup, opened, cx);
+                    let start = Box::new(start.or_saved(saved));
+                    open_settled(options, Some(start), setup, opened, cx);
                 },
                 cx,
             );

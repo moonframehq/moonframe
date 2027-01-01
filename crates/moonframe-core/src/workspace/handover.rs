@@ -12,9 +12,24 @@ type States = BTreeMap<String, Data>;
 /// window to start from ([`Workspace::handover`]). What those save from there
 /// stays in memory, so that one closed and opened again goes on from its own
 /// state, and ends with their window.
-struct Handover {
+pub struct Handover {
     states: Arc<Mutex<States>>,
     topics: BTreeMap<String, Data>,
+}
+
+impl Handover {
+    /// Has the mods not drawn as it was made go on from `saved`, as they
+    /// would in the window it was made from.
+    #[must_use]
+    pub fn or_saved(self, saved: BTreeMap<String, Data>) -> Self {
+        {
+            let mut states = locked(&self.states);
+            for (key, state) in saved {
+                states.entry(key).or_insert(state);
+            }
+        }
+        self
+    }
 }
 
 fn locked(states: &Mutex<States>) -> MutexGuard<'_, States> {
@@ -60,23 +75,22 @@ impl Persist for Handover {
 
 impl Workspace {
     /// The state each mod has now, but a scratch or previewed one's, and the
-    /// topics they published. `saved` is what those not drawn now go on from,
-    /// as they would here: what [`Self::window_state_reader`] reads, off the
-    /// UI thread, for [`Self::window_state_prefix`] of no name. One whose
-    /// state cannot be read starts from what it saved, or its `init`.
-    pub fn handover(&self, saved: BTreeMap<String, Data>) -> impl Persist + use<> {
+    /// topics they published. Those not drawn now are left out: for them, hand
+    /// [`Handover::or_saved`] what [`Self::window_state_reader`], taken at the
+    /// same moment, reads off the UI thread for [`Self::window_state_prefix`]
+    /// of no name.
+    pub fn handover(&self) -> Handover {
         let mods = (self.mods.iter()).map(|(name, slot)| (name.as_str(), name.as_str(), slot));
         let instances = (self.instances.iter())
             .map(|(key, mounted)| (key.as_str(), mounted.owner.as_str(), &mounted.slot));
-        let now = std::iter::once((SHELL, SHELL, &self.shell))
+        let states = std::iter::once((SHELL, SHELL, &self.shell))
             .chain(mods)
             .chain(instances)
             .filter(|(key, owner, _)| !scratch(key) && !scratch(owner) && !owner.starts_with(DEMO))
             .filter_map(|(key, _, slot)| {
                 Some((state_key(key), slot.module.as_ref()?.state().ok()?))
-            });
-        let mut states = saved;
-        states.extend(now);
+            })
+            .collect();
         Handover {
             states: Arc::new(Mutex::new(states)),
             topics: self.topics.clone(),
