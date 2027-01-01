@@ -60,20 +60,23 @@ impl Persist for Handover {
 
 impl Workspace {
     /// The state each mod has now, but a scratch or previewed one's, and the
-    /// topics they published. One whose state cannot be read is left out,
-    /// and starts from its `init`.
-    pub fn handover(&self) -> impl Persist + use<> {
+    /// topics they published. `saved` is what those not drawn now go on from,
+    /// as they would here: what [`Self::window_state_reader`] reads, off the
+    /// UI thread, for [`Self::window_state_prefix`] of no name. One whose
+    /// state cannot be read starts from what it saved, or its `init`.
+    pub fn handover(&self, saved: BTreeMap<String, Data>) -> impl Persist + use<> {
         let mods = (self.mods.iter()).map(|(name, slot)| (name.as_str(), name.as_str(), slot));
         let instances = (self.instances.iter())
             .map(|(key, mounted)| (key.as_str(), mounted.owner.as_str(), &mounted.slot));
-        let states = std::iter::once((SHELL, SHELL, &self.shell))
+        let now = std::iter::once((SHELL, SHELL, &self.shell))
             .chain(mods)
             .chain(instances)
             .filter(|(key, owner, _)| !scratch(key) && !scratch(owner) && !owner.starts_with(DEMO))
             .filter_map(|(key, _, slot)| {
                 Some((state_key(key), slot.module.as_ref()?.state().ok()?))
-            })
-            .collect();
+            });
+        let mut states = saved;
+        states.extend(now);
         Handover {
             states: Arc::new(Mutex::new(states)),
             topics: self.topics.clone(),

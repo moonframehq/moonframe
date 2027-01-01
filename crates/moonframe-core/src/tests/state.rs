@@ -194,7 +194,8 @@ fn a_window_started_from_another_goes_on_from_its_own_state() {
     front.send("tally#kept", "tally#kept", Data::from("add"));
     let saves = memory.0.borrow().1;
 
-    let start = Box::new(front.handover());
+    let every = Workspace::window_state_prefix("");
+    let start = Box::new(front.handover(crate::Persist::states_with_prefix(&memory, &every)));
     let mut other = Workspace::open_with(dir.path(), false, Some(start));
     assert_eq!(instance_text(&other, "tally#kept"), "? 1");
     other.send("tally#kept", "tally#kept", Data::from("add"));
@@ -209,6 +210,14 @@ fn a_window_started_from_another_goes_on_from_its_own_state() {
     // The front window and what it saves know nothing of it.
     assert_eq!(instance_text(&front, "tally#kept"), "? 1");
     assert_eq!(memory.0.borrow().1, saves);
+
+    // One closed in the front window goes on from what it saved there.
+    front.send(SHELL, SHELL, Data::from("flip"));
+    let start = Box::new(front.handover(crate::Persist::states_with_prefix(&memory, &every)));
+    let mut other = Workspace::open_with(dir.path(), false, Some(start));
+    assert!(other.slot("tally#kept").is_none());
+    other.send(SHELL, SHELL, Data::from("flip"));
+    assert_eq!(instance_text(&other, "tally#kept"), "? 1");
 }
 
 #[test]

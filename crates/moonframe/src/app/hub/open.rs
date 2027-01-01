@@ -13,8 +13,8 @@ pub struct MainWindowOptions {
     pub bounds: Option<Bounds<Pixels>>,
     /// The screen `bounds` are on; the primary one when `None`.
     pub display: Option<DisplayId>,
-    /// Its mods start from the state the front window's have now, as they
-    /// would from a saved one, rather than from their own `init`.
+    /// Its mods start from the state the front window's have now, or saved
+    /// before they were closed, rather than from their own `init`.
     pub like_front: bool,
 }
 
@@ -48,11 +48,33 @@ pub fn open_main_window_with(
     cx: &mut App,
 ) {
     // After any window still opening, which this one cascades from.
-    crate::opening::settled(move |cx| open_settled(options, setup, opened, cx), cx);
+    crate::opening::settled(
+        move |cx| {
+            let Some(front) = options.like_front.then(|| front(cx)).flatten() else {
+                return open_settled(options, None, setup, opened, cx);
+            };
+            let reader = front.read(cx).workspace.window_state_reader();
+            // Every mod's: a database may hold them.
+            let saved = cx.background_spawn(async move {
+                let every = Workspace::window_state_prefix("");
+                reader.map(|read| read(&every)).unwrap_or_default()
+            });
+            crate::opening::after(
+                saved,
+                move |saved, cx| {
+                    let start = front.read(cx).workspace.handover(saved);
+                    open_settled(options, Some(Box::new(start)), setup, opened, cx);
+                },
+                cx,
+            );
+        },
+        cx,
+    );
 }
 
 fn open_settled(
     asked: MainWindowOptions,
+    start: Option<Box<dyn Persist>>,
     setup: impl FnOnce(u64, &mut Window, &mut App) + 'static,
     opened: impl FnOnce(Option<AnyWindowHandle>, &mut App) + 'static,
     cx: &mut App,
@@ -63,11 +85,6 @@ fn open_settled(
         return;
     };
     let launch = hub.read(cx).launch.clone();
-    let start = asked
-        .like_front
-        .then(|| front(cx))
-        .flatten()
-        .map(|front| Box::new(front.read(cx).workspace.handover()) as Box<dyn Persist>);
     let mut workspace = crate::capabilities::open_for_window(
         launch.entries.apply(launch.folders.roots()),
         cx.theme().is_dark(),

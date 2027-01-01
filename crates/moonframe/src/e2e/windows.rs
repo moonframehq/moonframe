@@ -10,7 +10,7 @@ use {
         hosted::Registry,
         open_main_window, open_main_window_with,
     },
-    gpui_kit::{Bounds, Entity, TestAppContext, point, px, size},
+    gpui_kit::{AnyWindowHandle, Bounds, Entity, Pixels, TestAppContext, point, px, size},
     moonframe_core::{Data, Workspace},
     moonframe_packages::paths::Folders,
     moonframe_providers::{Handle, Native, Natives, native::Factory},
@@ -63,7 +63,9 @@ impl Native for Echo {
 
 /// Two main windows on the shell, sharing the provider `echo`: the one
 /// opened first, then the other.
-fn two_windows(cx: &mut TestAppContext) -> (tempfile::TempDir, [Entity<MoonframeApp>; 2]) {
+pub(super) fn two_windows(
+    cx: &mut TestAppContext,
+) -> (tempfile::TempDir, [Entity<MoonframeApp>; 2]) {
     windows_with_entries(cx, Default::default())
 }
 
@@ -199,17 +201,14 @@ fn what_is_published_to_one_window_reaches_no_other(cx: &mut TestAppContext) {
     assert!(shown(cx, &third).contains("echo:nil"));
 }
 
-#[gpui_kit::test]
-fn a_window_opens_where_it_is_asked_to_with_the_front_ones_state(cx: &mut TestAppContext) {
-    let (_dir, windows) = two_windows(cx);
-    // Both, so that whichever is in front has it.
-    for app in &windows {
-        tell(cx, app, "ask");
-        wait_until(cx, "the reply", |cx| shown(cx, app).contains("reply=ask"));
-    }
-    let bounds = Bounds::new(point(px(40.), px(60.)), size(px(700.), px(500.)));
-    let (numbers, opened) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(None)));
-    let (seen, handle) = (numbers.clone(), opened.clone());
+/// Opens a window like the front one at `bounds`: its number, the window,
+/// and its app.
+fn open_like_front(
+    cx: &mut TestAppContext,
+    bounds: Bounds<Pixels>,
+) -> (u64, AnyWindowHandle, Entity<MoonframeApp>) {
+    let (number, opened) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(None)));
+    let (seen, handle) = (number.clone(), opened.clone());
     cx.update(|cx| {
         open_main_window_with(
             MainWindowOptions {
@@ -223,16 +222,29 @@ fn a_window_opens_where_it_is_asked_to_with_the_front_ones_state(cx: &mut TestAp
         );
     });
     cx.run_until_parked();
-    assert_eq!(numbers.get(), Some(2));
     let window = opened.get().unwrap();
-    let placed = window.update(cx, |_, window, _| window.bounds()).unwrap();
-    assert_eq!(placed, bounds);
-    let third = cx.update(|cx| {
+    let app = cx.update(|cx| {
         main_windows(cx)
             .into_iter()
             .find(|app| app.read(cx).main_window_id() == window.window_id())
             .unwrap()
     });
+    (number.get().unwrap(), window, app)
+}
+
+#[gpui_kit::test]
+fn a_window_opens_where_it_is_asked_to_with_the_front_ones_state(cx: &mut TestAppContext) {
+    let (_dir, windows) = two_windows(cx);
+    // Both, so that whichever is in front has it.
+    for app in &windows {
+        tell(cx, app, "ask");
+        wait_until(cx, "the reply", |cx| shown(cx, app).contains("reply=ask"));
+    }
+    let bounds = Bounds::new(point(px(40.), px(60.)), size(px(700.), px(500.)));
+    let (number, window, third) = open_like_front(cx, bounds);
+    assert_eq!(number, 2);
+    let placed = window.update(cx, |_, window, _| window.bounds()).unwrap();
+    assert_eq!(placed, bounds);
     assert_eq!(shown(cx, &third).matches("reply=ask").count(), 1);
     // From there on each has its own.
     tell(cx, &third, "ask");
@@ -242,6 +254,14 @@ fn a_window_opens_where_it_is_asked_to_with_the_front_ones_state(cx: &mut TestAp
     for app in &windows {
         assert_eq!(shown(cx, app).matches("reply=ask").count(), 1);
     }
+    // One opened from it, which has states it saved, starts from its newest.
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| main_windows(cx)[0].clone()), third);
+    let (_, _, fourth) = open_like_front(cx, bounds);
+    assert_eq!(shown(cx, &fourth).matches("reply=ask").count(), 2);
 }
 
 #[gpui_kit::test]

@@ -481,7 +481,7 @@ impl Hub {
     }
 
     /// Let a headless test choose when to drain a real provider wake.
-    #[cfg(all(test, unix, feature = "markdown", feature = "messaging"))]
+    #[cfg(test)]
     pub(crate) fn drain_event(event: Event, cx: &mut App) {
         let Some(hub) = hub_of(cx) else {
             panic!("missing test hub")
