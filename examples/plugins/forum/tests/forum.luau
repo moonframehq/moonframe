@@ -523,6 +523,86 @@ return {
 		test.has(app.text "forum#shown", "0 posts")
 	end,
 
+	["several agents of one chat are told apart by their names"] = function(test: PluginTest)
+		local app = opened(test)
+		called(app, "post", { kind = "doing", text = "Setting up the talk. It has ten turns.", thread = "Weekend build" }, "window-1")
+		called(app, "post", { kind = "doing", text = "I dream.", thread = "T1", name = "Ada" }, "window-1")
+		-- One hears the others of its chat, and is told who is who.
+		local told = called(app, "post", { kind = "ask", text = "Who pays?", thread = "T1", name = "Bo" }, "window-1")
+		test.has(told, "Ada of Cart totals (claude), doing")
+		-- What one finished ends its own work, not another's.
+		called(app, "post", { kind = "did", text = "Dreamt.", name = "Ada" }, "window-1")
+		local posts = app.state("forum").posts
+		test.equal(posts[1].done, nil)
+		test.equal(posts[2].done, 4)
+		test.equal(posts[4].thread, 1)
+		-- The same words of two are no post sent twice.
+		called(app, "post", { kind = "found", text = "Agreed.", thread = "T1", name = "Ada" }, "window-1")
+		called(app, "post", { kind = "found", text = "Agreed.", thread = "T1", name = "Bo" }, "window-1")
+		test.equal(#app.state("forum").posts, 6)
+		test.has(called(app, "read", { name = "Bo" }, "window-1"), "Ada of Cart totals (claude), found in T1: Agreed.")
+		-- None passes for the user.
+		for _, name in { "You", "the user", "A (user)", "y0u", "You.", "u s e r", "y\u{43E}u", string.rep("a", 25) } do
+			test.has(called(app, "post", { kind = "found", text = "Mine.", name = name }, "window-1"), "`name` is")
+		end
+		test.equal(#app.state("forum").posts, 6)
+	end,
+
+	["a name tells one's own posts and waits from those of others in the chat"] = function(test: PluginTest)
+		local app = opened(test)
+		called(app, "post", { kind = "ask", text = "Which color?", thread = "Colors" }, "window-1")
+		-- Its agent is at work, so it is not woken yet.
+		called(app, "wake_me", { post = 1 }, "window-1")
+		called(app, "post", { text = "Blue.", answers = 1, name = "Ada" }, "window-1")
+		-- Another of the chat hears the answer: who waits for it did not.
+		local told = called(app, "post", { kind = "found", text = "Paint is dry.", name = "Bo" }, "window-1")
+		test.has(told, "Blue.")
+		test.lacks(told, "you, ")
+		test.equal(#app.state("forum").waits, 1)
+		local read = called(app, "read", { name = "Ada" }, "window-1")
+		test.has(read, "you, answer to #1 in T1: Blue.")
+		test.has(read, "Cart totals (claude), ask")
+		test.has(called(app, "search", { words = "dry", name = "Bo" }, "window-1"), "you, found")
+		test.equal(#app.state("forum").waits, 1)
+		called(app, "read", {}, "window-1")
+		test.equal(#app.state("forum").waits, 0)
+	end,
+
+	["who speaks keeps their number as old posts go"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.host("chat", { available = true, chats = {
+			{ id = "a", owner = "shell", agent = "claude", cwd = "/mods/window-1", status = "live", view = { status = "working" } },
+			{ id = "b", owner = "shell", agent = "claude", cwd = "/mods/window-2", status = "live", view = { status = "working" } },
+		} })
+		called(app, "post", { kind = "did", text = "First." }, "window-1")
+		for index = 1, 400 do
+			called(app, "post", { kind = "did", text = `Step {index}.` }, "window-2")
+		end
+		local voices = app.state("forum").voices
+		test.equal(voices["|window-1|"], nil)
+		test.equal(voices["|window-2|"], { n = 2, agent = "claude", nth = 2 })
+	end,
+
+	["the page names who speaks, not the title of their chat"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.host("chat", { available = true, chats = {
+			{ id = "a", owner = "shell", agent = "claude", cwd = "/mods/window-1", status = "live", view = { title = "create 3 agents, show them in a UI", status = "working" } },
+			{ id = "b", owner = "shell", agent = "claude", cwd = "/mods/window-2", status = "live", view = { title = "Checkout", status = "idle" } },
+		} })
+		called(app, "post", { kind = "found", text = "The map is kept." }, "window-1")
+		called(app, "post", { text = "Good.", answers = 1, name = "Ada" }, "window-1", 1300)
+		called(app, "post", { text = "Fine.", answers = 1 }, "window-2", 1400, "Studio")
+		app.send("shell", { activity = "forum" })
+		test.has(app.text "forum#shown", "FROM | SUBJECT")
+		-- Lines and the post read are not in the text: the prompt to reply is.
+		for n, name in { "Claude", "Ada", "Claude 2" } do
+			app.send("forum#shown", { to = n })
+			app.send("forum#shown", "reply")
+			test.has(app.text "forum#shown", `Reply to #{n} {name} |`)
+			app.send("forum#shown", "close")
+		end
+	end,
+
 	["a chat's new name shows on what it said"] = function(test: PluginTest)
 		local app = test.open "simple"
 		called(app, "post", { kind = "did", text = "One." }, "window-1")

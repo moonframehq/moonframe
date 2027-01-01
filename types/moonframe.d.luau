@@ -6453,6 +6453,7 @@ type UseAgentChatProps = {
 	read chat: string?,
 	read agent: string?,
 	read remember_agent: boolean?,
+	read deciding: boolean?,
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,
@@ -6861,12 +6862,17 @@ type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
 	read tools: any,
+	read note: any,
 	read voice: any,
 	read starting: boolean?,
 	read typed: boolean?,
 	read working: boolean?,
 	read accepts: boolean?,
 	read usage: any,
+}
+type UseChatBypassProps = {
+	read note: boolean?,
+	read mode: string?,
 }
 type UseChatColorsProps = { read names: boolean?, read shows: boolean? }
 type UseChatComposerReplyContext = any
@@ -6940,6 +6946,7 @@ type UseChatControlsProps = {
 	read agent: string?,
 	read open: string?,
 	read compact: boolean?,
+	read strong: boolean?,
 }
 type UseChatCopyProps = {
 	read text: string?,
@@ -6950,6 +6957,7 @@ type UseChatCopyProps = {
 	read to: string?,
 	read [number]: any,
 }
+type UseChatDecidedProps = {}
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
 	read title: string?,
@@ -7634,6 +7642,7 @@ type UseDropdownProps = {
 	read trigger_width: number?,
 	read max_height: number?,
 	read plain: boolean?,
+	read strong: boolean?,
 }
 type UseDropzoneProps = {
 	read title: string?,
@@ -9460,6 +9469,7 @@ type UseSignInProps = {
 	read methods: { UseSignInMethod }?,
 	read to: string?,
 	read account: string?,
+	read binding: string?,
 	read done: any,
 	read dismiss: any,
 }
@@ -10324,11 +10334,13 @@ type UseProps = {
 	["channel-row"]: UseChannelRowProps,
 	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
+	["chat-bypass"]: UseChatBypassProps,
 	["chat-colors"]: UseChatColorsProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-connect"]: UseChatConnectProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-copy"]: UseChatCopyProps,
+	["chat-decided"]: UseChatDecidedProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
 	["chat-machine"]: UseChatMachineProps,

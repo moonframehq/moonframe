@@ -378,8 +378,6 @@ fn an_agent_points_at_a_page_it_may_not_use() {
 #[test]
 fn ready_made_controls_have_names_on_a_page_that_hides_its_text() {
     let dir = folder();
-    let components = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/components");
-    std::os::unix::fs::symlink(components, dir.path().join("components")).unwrap();
     write(
         dir.path(),
         "main.luau",
@@ -399,7 +397,13 @@ return mod {
     end,
 }"#;
     write(dir.path(), "mods/keys/main.luau", page);
-    let mut ws = Workspace::open(dir.path(), false);
+    // Over the app itself, for its components.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let app = crate::AppLayer {
+        path: dir.path().into(),
+        keep: vec![],
+    };
+    let mut ws = Workspace::open(crate::Roots::bundled(root, vec![], app), false);
     ws.set_mod_window("keys", Some(crate::WindowState::default()));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     let tree = ws.agent_tree("keys", &|_| true, &|_, _| None).unwrap();

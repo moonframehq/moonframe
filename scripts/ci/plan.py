@@ -123,6 +123,7 @@ TOOLING_GLOBS = (
     "scripts/explorer-bench.py",
     "scripts/explorer/*",
     "scripts/finderbench/*",
+    "scripts/forumbench.py",
     "scripts/idlebench.py",
     "scripts/install-app.sh",
     "scripts/layoutbench.py",

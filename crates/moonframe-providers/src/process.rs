@@ -121,6 +121,12 @@ fn finish(child: &mut Child, outbox: &Outbox, grace: Duration) {
     if gone(child, grace, || false) {
         return;
     }
+    terminate_group(child);
+}
+
+/// Give a dedicated process group time to release resources before forcing
+/// remaining helpers to exit. Always reap the leader.
+pub(crate) fn terminate_group(child: &mut Child) {
     terminate(child);
     if !gone(child, TERM_GRACE, || false) {
         kill(child);

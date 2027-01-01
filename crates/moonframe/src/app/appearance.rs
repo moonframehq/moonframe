@@ -135,6 +135,25 @@ impl MoonframeApp {
         }
     }
 
+    pub(super) fn save_settings(
+        &self,
+        entries: Vec<(&'static str, &'static str)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.settings.clone() else {
+            return;
+        };
+        if entries.is_empty() {
+            return;
+        }
+        self.hub.update(cx, |hub, cx| {
+            hub.settings_writer
+                .enqueue(cx.background_executor(), move || {
+                    settings::save(&path, &entries)
+                });
+        });
+    }
+
     /// Picks the theme light windows show, the one dark windows show, or
     /// both, and saves them for the next run. Neither changes when a name
     /// is not a theme of its kind.
@@ -156,20 +175,21 @@ impl MoonframeApp {
         }
         self.apply_theme(cx);
         self.share_look(cx);
-        if let Some(path) = &self.settings
-            && let Err(problem) = settings::save(path, &[
-                (
-                    settings::LIGHT_THEME,
-                    kept_name(self.look.light_scheme, self.look.pending_omarchy[0]),
-                ),
-                (
-                    settings::DARK_THEME,
-                    kept_name(self.look.dark_scheme, self.look.pending_omarchy[1]),
-                ),
-            ])
-        {
-            tracing::warn!("cannot save the themes: {problem}");
+        // A change to one slot must not overwrite a concurrent choice of the other.
+        let mut entries = Vec::new();
+        if light.is_some() {
+            entries.push((
+                settings::LIGHT_THEME,
+                kept_name(self.look.light_scheme, self.look.pending_omarchy[0]),
+            ));
         }
+        if dark.is_some() {
+            entries.push((
+                settings::DARK_THEME,
+                kept_name(self.look.dark_scheme, self.look.pending_omarchy[1]),
+            ));
+        }
+        self.save_settings(entries, cx);
         cx.notify();
         Ok(())
     }

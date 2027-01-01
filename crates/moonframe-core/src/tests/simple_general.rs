@@ -265,7 +265,9 @@ fn an_agent_gives_chats_more_only_after_a_yes() {
             ("target", format!("https://{name}.example.com").into()),
             ("source", "Claude Code".into()),
             ("enabled", true.into()),
-            ("state", "ready".into()),
+            ("state", "sign_in".into()),
+            ("auth", "oauth".into()),
+            ("binding", "reviewed".into()),
         ])
     };
     ws.set_host(
@@ -278,33 +280,35 @@ fn an_agent_gives_chats_more_only_after_a_yes() {
     for (command, does) in [
         ("turn_on_mcp_server", "enable"),
         ("remove_mcp_server", "remove"),
+        ("sign_in_to_mcp_server", "sign_in"),
     ] {
+        let value = if does == "sign_in" {
+            "linear reviewed"
+        } else {
+            "linear"
+        };
         assert!(
-            ws.agent_command("settings-connections", command, Some("linear"), false)
+            ws.agent_command("settings-connections", command, Some(value), false)
                 .is_err()
         );
         let question = ws
-            .agent_question("settings-connections", command, Some("linear"))
+            .agent_question("settings-connections", command, Some(value))
             .unwrap()
             .asks;
         assert!(
             question.contains("“linear”") && !question.contains(command),
             "{question}"
         );
-        let sent = agent(&mut ws, "settings-connections", command, "linear");
+        let sent = agent(&mut ws, "settings-connections", command, value);
+        if does == "sign_in" {
+            assert_eq!(heard(&sent, "mcp", "binding"), Some("reviewed".into()));
+        }
         assert_eq!(heard(&sent, "mcp", does), Some("linear".into()));
     }
     let page = "settings-connections";
-    // What takes from a chat, or the user finishes themselves, just happens.
+    // What only takes from a chat just happens.
     for (command, value, to, does, what) in [
         ("turn_off_mcp_server", "linear", "mcp", "disable", "linear"),
-        (
-            "sign_in_to_mcp_server",
-            "linear",
-            "mcp",
-            "sign_in",
-            "linear",
-        ),
         (
             "take_back_account",
             "window-1 fastmail",

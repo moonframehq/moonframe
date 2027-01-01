@@ -609,6 +609,40 @@ fn the_next_simple_chat_warms_and_starts_the_agent_picked_in_the_last_one() {
 }
 
 #[test]
+fn a_prompt_sent_before_the_agent_is_known_waits_and_goes_to_that_one() {
+    let (_user, mut ws) = simple(&[]);
+    let Data::Map(mut known) = service(&[]) else {
+        panic!("a map");
+    };
+    known.insert("deciding".into(), true.into());
+    ws.set_host("chat", Data::Map(known.clone()));
+    ws.take_outbox();
+    let send = Data::map([("msg", "send".into()), ("value", "an idea".into())]);
+    ws.send(TALK, TALK, send);
+    let starts = |ws: &mut Workspace| -> Vec<Data> {
+        let out = ws.take_outbox().into_iter();
+        out.filter(|(_, _, msg)| msg.get("start").is_some())
+            .map(|(_, _, msg)| msg)
+            .collect()
+    };
+    assert!(starts(&mut ws).is_empty());
+
+    let codex = Data::from("codex");
+    known.insert("deciding".into(), false.into());
+    known.insert("default".into(), codex.clone());
+    known.insert("agents".into(), Data::List(vec![codex.clone()]));
+    ws.set_host("chat", Data::Map(known.clone()));
+    ws.slot(TALK).unwrap().view();
+    let sent = starts(&mut ws);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].get("start"), Some(&codex));
+    // Once.
+    ws.set_host("chat", Data::Map(known));
+    assert!(starts(&mut ws).is_empty());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
 fn a_handoff_asks_the_provider_to_remember_it_before_leaving_for_earlier_chats() {
     let (_user, mut ws) = simple(&[]);
     start(&mut ws);

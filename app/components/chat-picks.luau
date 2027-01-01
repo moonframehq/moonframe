@@ -1,6 +1,14 @@
 -- How `agent-chat` reads a picker's choice and keeps it for a new chat:
 -- `chat_picks {}` gives the functions.
 
+-- The key of the message a choice of `control` sends. `mode` marks the one
+-- that says when the agent asks, which may be a setting with any id: it is
+-- then sent as "modesetting", a setting to all but `picks_mode`.
+local function event(control: any, mode: boolean?): string
+	local send = if mode and control.send ~= "mode" then "modesetting" else control.send
+	return `pick:{send}:{control.id}`
+end
+
 -- The agents with an icon of their own, `agent-<name>`.
 local AGENTS = {
 	-- keep-sorted start
@@ -55,7 +63,7 @@ local function agents(agent: string, choices: { string }?, offers: any, view: an
 end
 
 -- A picker's choice, `{ ["pick:<send>:<setting id>"] = choice }`: how it is
--- sent ("mode" or "setting"), the setting's id and the choice.
+-- sent ("mode", else a setting), the setting's id and the choice.
 local function picked(msg: { [any]: any }): (string?, string?, any)
 	for key, choice in msg do
 		if type(key) == "string" then
@@ -66,6 +74,13 @@ local function picked(msg: { [any]: any }): (string?, string?, any)
 		end
 	end
 	return nil, nil, nil
+end
+
+-- Whether `msg` changes when the agent asks: a choice of its mode, or its
+-- switch where the mode is one.
+local function picks_mode(msg: { [any]: any }): boolean
+	local send = picked(msg)
+	return send == "mode" or send == "modesetting" or msg.switches_mode == true
 end
 
 -- Keeps a choice for a new chat, as `start` takes it.
@@ -109,6 +124,8 @@ local function modes(props: any, host: string?): { [string]: string }
 end
 
 local all = {
+	event = event,
+	picks_mode = picks_mode,
 	agent_icon = agent_icon,
 	agents = agents,
 	modes = modes,
