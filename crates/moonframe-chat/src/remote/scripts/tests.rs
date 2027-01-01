@@ -220,7 +220,8 @@ fn moltis_keeps_the_remote_thread_and_requires_the_saved_session() {
         tools: false,
     });
     assert!(script.contains(&format!(
-        "--thread {id} --resume {}",
+        "--thread {} --resume {}",
+        shell_quote(&id.to_string()),
         shell_quote("our saved session")
     )));
     assert!(!script.contains("--load"));

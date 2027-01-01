@@ -229,7 +229,7 @@ pub(super) fn start(start: &Start<'_>) -> String {
     match start.load {
         Some(session) if start.agent == "moltis" => {
             if let Some(thread) = start.thread_id {
-                words.extend(["--thread".to_owned(), thread.to_string()]);
+                words.extend(["--thread".to_owned(), shell_quote(&thread.to_string())]);
             }
             words.extend(["--resume".to_owned(), shell_quote(session)]);
         },
