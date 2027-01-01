@@ -51,9 +51,12 @@ pub fn run(name: &str, source: &str, bench: Rc<dyn Bench>) -> Result<Vec<Outcome
             let message = text.split("\nstack traceback:").next();
             message.unwrap_or_default().to_owned()
         });
-        Outcome { test, problem }
+        // Luau sees only the small table around an opened app, not the
+        // hundreds of MB behind it, so it would keep those of every test.
+        lua.gc_collect()?;
+        Ok(Outcome { test, problem })
     });
-    Ok(outcomes.collect())
+    Ok(outcomes.collect::<mlua::Result<_>>()?)
 }
 
 /// What the helpers raise at the test's own line, then the value.
@@ -298,6 +301,24 @@ mod tests {
         )
         .unwrap();
         run("tests/count.luau", source, Rc::new(One(dir)))
+    }
+
+    #[test]
+    fn an_app_goes_with_the_test_that_opened_it() {
+        let outcomes = ran(r#"
+            local opened = setmetatable({}, { __mode = "k" })
+            return {
+                ["a opens"] = function(test)
+                    opened[test.open "one"] = true
+                    assert(next(opened) ~= nil)
+                end,
+                ["b finds none"] = function() assert(next(opened) == nil) end,
+            }"#)
+        .unwrap();
+        assert!(
+            outcomes.iter().all(|one| one.problem.is_none()),
+            "{outcomes:?}"
+        );
     }
 
     #[test]
