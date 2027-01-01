@@ -447,9 +447,12 @@ fn examples_to_try_scales_with_window_size_and_expands_inline() {
     sized(&mut ws, 1100, 980);
     assert_eq!(shown(&ws), TOTAL);
 
-    // Narrow windows still show more than 5 examples.
+    // Narrow windows still show more than 5 examples and fit extra rows when tall.
     sized(&mut ws, 560, 640);
-    assert!(shown(&ws) > 5);
+    let narrow_short = shown(&ws);
+    assert!(narrow_short > 5);
+    sized(&mut ws, 560, 960);
+    assert!(shown(&ws) > narrow_short);
 
     // Expanding inline on a standard window reveals every example.
     sized(&mut ws, 1100, 700);

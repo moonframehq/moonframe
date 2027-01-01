@@ -49,7 +49,7 @@ local MIN_EXAMPLES = 6
 local LIST = { to = "provider:chat", msg = { list_ui = true } }
 local PLACES: { [string]: string } = { saved = "saved-uis#saved", new = "recipe-picker#ideas", improve = "improve-picker#improve" }
 
-local function example_rows(props: Props, room: number, across: number, card_width: number, has_own: boolean): number
+local function example_rows(props: Props, across: number, card_width: number, has_own: boolean): number
 	local min_rows = math.max(2, math.ceil(MIN_EXAMPLES / across))
 	if not props.height then
 		return min_rows
@@ -57,7 +57,7 @@ local function example_rows(props: Props, room: number, across: number, card_wid
 	local card_height = math.floor(card_width * 0.42) + 34
 	local row_stride = card_height + GAP
 	local above = 42 + 50 + (if props.narrow then 46 else 0)
-		+ (if room < 520 then 148 else 82)
+		+ 82
 		+ (if has_own then 28 + 14 + card_height + 18 + 14 else 76)
 		+ 42 + 36
 	local fit = math.floor((props.height - above + GAP) / row_stride)
@@ -238,7 +238,7 @@ return component {
 		local trial_limit = if query ~= ""
 			then across * LINES
 			elseif state.all_examples then #trials
-			else across * example_rows(props, room, across, width, #own > 0)
+			else across * example_rows(props, across, width, #own > 0)
 		local made = cards(own, own_limit, function(app)
 			return { id = app.id, title = app.title, note = app.note, icon = app.icon, sketch = app.sketch, width = width, msg = app.open }
 		end)
