@@ -720,6 +720,15 @@ top bar and status line join it as a frame.
   that app or saved UI. Anyone can make a link, so a link only opens what is
   there: it never starts a chat, sends a prompt or changes a setting, and an
   id that isn't there does nothing.
+- **Install as App…** (macOS, Linux), in a saved UI's menu and the top bar of
+  an app, puts it in the system's list of apps with a name and an icon: a
+  symbol on a color, or a picture of yours (components/install-app). Opening
+  it shows its window alone, without the chats, and closing Simple's own
+  window leaves it open. It is a launcher only: it opens `simple://window/<id>`
+  and holds no copy, so it shows the UI as you last saved it, and it never
+  starts an agent. On Linux it is an app of its own to the desktop; on macOS
+  its window is under Simple's Dock icon. **Uninstall App** takes it away, as
+  deleting the saved UI does.
 
 What is kept, and what you took off, is the same in every window of Simple.
 

@@ -123,6 +123,9 @@ fn a_simple_link_opens_an_app_and_nothing_else() {
         ws.app_news("url", link(host, path));
         assert_eq!(shown(&ws).as_deref(), Some("window-8"), "{host}{path}");
     }
+    // A launcher whose app is not installed any more.
+    ws.app_news("url", link("window", "/window-7"));
+    assert_eq!(shown(&ws).as_deref(), Some("window-7"));
 }
 
 /// The panel's state, as `apps/simple/components/app-chat` keeps it.

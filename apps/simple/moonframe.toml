@@ -98,9 +98,13 @@ plugins_on = [
 # app dependency even when Voice was installed before it included the mic.
 requires = ["../../examples/plugins/voice/voice-chat", "../../examples/projects"]
 # Links to Simple (simple://app/<id>, simple://saved/<id>) open that app or
-# saved UI: components/simple-links. They never start an agent.
+# saved UI: components/simple-links; simple://window/<id> the window of one
+# installed as an app (components/install-app). They never start an agent.
 schemes = ["simple"]
-title   = "Simple"
+# Opened again, or by a link or an installed UI's launcher, the one running
+# comes forward: two would each keep the chats' state.
+single_instance = true
+title           = "Simple"
 
 [release]
 cask        = "moonframe-simple"

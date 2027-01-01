@@ -24,6 +24,7 @@ mod budget;
 mod closing;
 mod dispatch;
 mod files;
+mod panes;
 mod scheduler;
 mod settings_writer;
 // keep-sorted end
@@ -332,7 +333,10 @@ impl Hub {
         windows.serve(cx);
         entries::listen(hub.read(cx).launch.entries.clone(), cx);
         cx.on_window_closed(|cx, id| {
-            if let Some(hub) = hub_of(cx) {
+            // An app with a window that stands alone goes on from there.
+            if !home::closed(id, cx)
+                && let Some(hub) = hub_of(cx)
+            {
                 hub.update(cx, |hub, _| hub.window_closed(id));
             }
         })
@@ -351,8 +355,9 @@ impl Hub {
         }
         hear_notification_clicks(cx);
         menu_bar::listen(cx);
-        links::deliver(cx);
-        take_panes(&folders, cx);
+        links::deliver(&folders, cx);
+        panes::take(&folders, cx);
+        launchers::refresh(&folders, cx);
         #[cfg(feature = "updates")]
         {
             updates::check_hourly(&folders, cx);
@@ -723,9 +728,10 @@ fn on_every(cx: &mut App, f: impl Fn(&mut MoonframeApp, &mut Context<MoonframeAp
 /// opens a little below and right of the front main window, and keeps no
 /// state across launches (only the first window does). Does nothing
 /// before the app has started. A window hidden in place of closing
-/// (`stay_open`) comes back instead.
+/// (`stay_open`) comes back instead, as does the one closed while another
+/// window stands alone (`home`).
 pub fn open_main_window(cx: &mut App) {
-    if staying::show(cx) {
+    if staying::show(cx) || home::bring_back(cx) {
         return;
     }
     // After any window still opening, which this one cascades from.
@@ -951,43 +957,6 @@ fn hear_notification_clicks(cx: &mut App) {
                 let name = crate::alerts::Permission::name(permission);
                 cx.update(|cx| share_everywhere("notifications", Data::from(name), cx));
             }
-        }
-    })
-    .detach();
-}
-
-/// Opens the tabs `moonframe pane new` asks for, also those left before
-/// the app opened, in the front main window. Runs without the user's
-/// folder (checks, screenshots) take none.
-fn take_panes(folders: &Folders, cx: &mut App) {
-    let Some(user) = &folders.user else {
-        return;
-    };
-    let inbox = crate::panes::inbox(user, folders.profile.as_deref());
-    let mut again = crate::launcher::Again::new(&inbox);
-    cx.spawn(async move |cx| {
-        loop {
-            cx.update(|cx| {
-                // Left waiting while no window is open to take them.
-                let Some(app) = front(cx) else {
-                    return;
-                };
-                let requests = crate::panes::take(&inbox);
-                app.update(cx, |app, cx| {
-                    for request in requests {
-                        if request.forward && request.links.is_empty() && crate::launcher::on() {
-                            crate::launcher::toggle();
-                        } else if request.forward {
-                            // Another launch of this app, which runs once.
-                            app.come_forward(cx);
-                            links::opened(request.links);
-                        } else {
-                            app.open_pane(request, cx);
-                        }
-                    }
-                });
-            });
-            again.wait(cx).await;
         }
     })
     .detach();

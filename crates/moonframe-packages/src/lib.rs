@@ -6,6 +6,7 @@
 
 // keep-sorted start
 pub mod bundle;
+pub mod launchers;
 pub mod packages;
 pub mod paths;
 pub mod relaunch;

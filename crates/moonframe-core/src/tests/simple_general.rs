@@ -186,11 +186,9 @@ fn settings_sets_both_and_so_does_an_agent() {
     let sent = agent(&mut ws, PAGE, "set_menu_bar", "off");
     assert_eq!(heard(&sent, "chat", "menu_bar"), Some(false.into()));
     assert!(agent(&mut ws, PAGE, "set_menu_bar", "maybe").is_empty());
-    // Its keys are taken from every other app: only after a yes.
+    // As easily put back as set: nothing asks.
     let command = "set_new_chat_shortcut";
-    assert!(ws.agent_command(PAGE, command, Some("f6"), false).is_err());
-    let (question, _) = ws.agent_question(PAGE, command, Some("f6")).unwrap();
-    assert!(question.contains("“f6” in every app"), "{question}");
+    assert!(ws.agent_question(PAGE, command, Some("f6")).is_none());
     let sent = agent(&mut ws, PAGE, "set_new_chat_shortcut", "f6");
     assert_eq!(heard(&sent, "chat", "new_chat_keys"), Some("f6".into()));
     let sent = agent(&mut ws, PAGE, "set_new_chat_shortcut", "off");
@@ -214,6 +212,37 @@ fn an_agent_sets_what_chats_are_kept_only_after_a_yes() {
         heard(sent, "chat", "keep_chats").unwrap()
     };
     // What it leaves alone goes along as it is: the provider wants it whole.
+    // Each says what it does, above all the one that deletes.
+    for (command, value, told, yes) in [
+        (
+            "delete_old_chats",
+            "30",
+            "Delete chats 30 days after",
+            "Delete Old Chats",
+        ),
+        (
+            "delete_old_chats",
+            "never",
+            "Stop deleting old chats",
+            "Stop Deleting",
+        ),
+        (
+            "always_keep_favorites",
+            "off",
+            "Let favorites be deleted",
+            "Stop Keeping",
+        ),
+        (
+            "always_keep_chats_in_folders",
+            "on",
+            "Always keep chats in folders",
+            "Always Keep",
+        ),
+    ] {
+        let asked = ws.agent_question(page, command, Some(value)).unwrap();
+        assert!(asked.asks.contains(told), "{}", asked.asks);
+        assert_eq!(asked.yes.as_deref(), Some(yes));
+    }
     let days = keep(&agent(&mut ws, page, "delete_old_chats", "30"));
     assert_eq!(days.get("days"), Some(&Data::Integer(30)));
     assert_eq!(days.get("favorites"), Some(&true.into()));
@@ -226,7 +255,7 @@ fn an_agent_sets_what_chats_are_kept_only_after_a_yes() {
 }
 
 #[test]
-fn an_agent_changes_servers_and_accounts_only_after_a_yes() {
+fn an_agent_gives_chats_more_only_after_a_yes() {
     let (_dir, mut ws) = simple(&[]);
     asks(&mut ws, false);
     let named = |name: &str| {
@@ -250,7 +279,6 @@ fn an_agent_changes_servers_and_accounts_only_after_a_yes() {
     );
     for (command, does) in [
         ("turn_on_mcp_server", "enable"),
-        ("turn_off_mcp_server", "disable"),
         ("remove_mcp_server", "remove"),
         ("sign_in_to_mcp_server", "sign_in"),
     ] {
@@ -263,9 +291,10 @@ fn an_agent_changes_servers_and_accounts_only_after_a_yes() {
             ws.agent_command("settings-connections", command, Some(value), false)
                 .is_err()
         );
-        let (question, _) = ws
+        let question = ws
             .agent_question("settings-connections", command, Some(value))
-            .unwrap();
+            .unwrap()
+            .asks;
         assert!(
             question.contains("“linear”") && !question.contains(command),
             "{question}"
@@ -277,20 +306,38 @@ fn an_agent_changes_servers_and_accounts_only_after_a_yes() {
         assert_eq!(heard(&sent, "mcp", does), Some("linear".into()));
     }
     let page = "settings-connections";
+    // What only takes from a chat just happens.
+    for (command, value, to, does, what) in [
+        ("turn_off_mcp_server", "linear", "mcp", "disable", "linear"),
+        (
+            "take_back_account",
+            "window-1 fastmail",
+            "accounts",
+            "revoke",
+            "window-1",
+        ),
+    ] {
+        assert!(ws.agent_question(page, command, Some(value)).is_none());
+        let sent = agent(&mut ws, page, command, value);
+        assert_eq!(heard(&sent, to, does), Some(what.into()), "{command}");
+    }
     // Claude and Codex may each have one: the question says whose this is.
     let import = "import_mcp_server";
-    let (question, _) = ws.agent_question(page, import, Some("notion-id")).unwrap();
+    let question = ws
+        .agent_question(page, import, Some("notion-id"))
+        .unwrap()
+        .asks;
     for told in ["“notion”", "https://notion.example.com", "Claude Code"] {
         assert!(question.contains(told), "{question}");
     }
     let sent = agent(&mut ws, page, import, "notion-id");
     assert_eq!(heard(&sent, "mcp", "import"), Some("notion-id".into()));
 
+    assert!(
+        ws.agent_command(page, "allow_account", Some("window-1 fastmail"), false)
+            .is_err()
+    );
     for (command, does) in [("allow_account", "allow"), ("take_back_account", "revoke")] {
-        assert!(
-            ws.agent_command(page, command, Some("window-1 fastmail"), false)
-                .is_err()
-        );
         let sent = agent(&mut ws, page, command, "window-1 fastmail");
         assert_eq!(heard(&sent, "accounts", does), Some("window-1".into()));
         assert_eq!(heard(&sent, "accounts", "account"), Some("fastmail".into()));

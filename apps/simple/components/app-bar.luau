@@ -7,6 +7,7 @@ local account_asks = use "account-asks"
 local app_pin = use "app-pin"
 local copy_link = use "copy-link"
 local icon_button = use "icon-button"
+local install_button = use "install-button"
 local simple_trail = use "simple-trail"
 local update_button = use "update-button"
 
@@ -82,6 +83,7 @@ return component {
 			update_button { id = "update", update = props.update },
 			props.accounts and account_asks { accounts = props.accounts, chats = props.chats or {}, live = props.live or {} },
 			app_pin { mod = found.id, on = found.kept },
+			install_button { id = `install-{found.id}`, mod = found.id, name = found.title, icon = found.icon },
 			copy_link { kind = "app", target = found.id },
 			found.chat and icon_button { icon = "message-circle", size = "small", tooltip = "Open its chat", msg = { app_chat = found.chat } },
 		}
