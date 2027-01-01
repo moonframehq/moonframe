@@ -25,7 +25,7 @@ local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 local tree_chat: any = use "tree-chat"
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, launches: number?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean?, doors: number?, aside: string? }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, launches: number?, height: number?, welcome: { launch: number?, ids: { string }? }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean?, doors: number?, aside: string? }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -549,10 +549,11 @@ local function welcome_of(props: Props, service: any, suggestions: { any }): (an
 		})
 	end
 	local first = not has_own(service)
-	local height = props.app.window and props.app.window.height
+	local height = props.height or (props.app.window and props.app.window.height)
 	return simple_welcome {
 		id = "welcome", examples = previews, launches = props.launches,
 		first = first, height = height, room = "welcome", suggestions = suggestions,
+		welcome = props.welcome,
 	}, first
 end
 
@@ -773,6 +774,8 @@ return component {
 		["ideas"] = "prompts to start from, { label, prompt }; simple starters without them",
 		["doors"] = "how wide the chat is, when a new one has room for `app-doors` over its box",
 		["launches"] = "how often Simple was opened before, for `simple-welcome`",
+		["height"] = "available seat height, for `simple-welcome`",
+		["welcome"] = "the shell's kept `simple-welcome` launch and featured IDs",
 		["blank"] = "the panel shows an empty tab, which the agent is told it may fill",
 		["sending"] = "sent as a first prompt asks for a new chat, as `agent-chat` takes it",
 		["warm"] = "false: no agent starts before the first prompt (an app's panel)",

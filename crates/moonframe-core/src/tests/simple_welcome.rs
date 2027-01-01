@@ -142,9 +142,9 @@ fn a_new_user_is_welcomed_with_examples_to_open() {
     assert!(drawn(&ws, WELCOME).contains("You ask."));
 }
 
-/// The titles on the cards, in order.
-fn cards(ws: &Workspace) -> Vec<String> {
-    let welcome = drawn(ws, WELCOME);
+/// The titles on the cards in `slot`, in order.
+fn cards_in(ws: &Workspace, slot: &str) -> Vec<String> {
+    let welcome = drawn(ws, slot);
     let all = examples();
     let mut found: Vec<(usize, String)> = all["list"]
         .as_array()
@@ -157,6 +157,11 @@ fn cards(ws: &Workspace) -> Vec<String> {
         .collect();
     found.sort();
     found.into_iter().map(|(_, title)| title).collect()
+}
+
+/// The titles on the cards, in order.
+fn cards(ws: &Workspace) -> Vec<String> {
+    cards_in(ws, WELCOME)
 }
 
 const FACTORY: &str = "Run a factory of agents";
@@ -278,10 +283,123 @@ fn unread_examples_come_first_and_stay_put_when_read() {
     );
     let first = cards(&ws);
     assert_eq!(first.first().unwrap(), "See where your time goes");
-    publish(&mut ws, json!({"history": {"total": 2}}));
+    let unshown = choices["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|item| {
+            let title = item["title"].as_str()?;
+            (!first.iter().any(|shown| shown == title))
+                .then(|| item["id"].as_str().unwrap().to_owned())
+        })
+        .expect("unshown example");
+    for item in choices["list"].as_array_mut().unwrap() {
+        let id = item["id"].as_str();
+        if id == Some("hours") {
+            item["unread"] = json!(false);
+        } else if id == Some(unshown.as_str()) {
+            item["unread"] = json!(true);
+        }
+    }
+    publish(
+        &mut ws,
+        json!({"examples": choices, "history": {"total": 2}}),
+    );
     assert_eq!(cards(&ws), first);
     press(&mut ws, WELCOME, &first[0]);
     assert_eq!(shell_state(&ws, "example"), Some("hours".into()));
+}
+
+#[test]
+fn compact_growth_sets_roomy_and_survives_history_and_new_seat() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = launch(user.path(), &Memory::default());
+    let window = |width, height| WindowState {
+        active: true,
+        size: Some((width, height)),
+        ..WindowState::default()
+    };
+    ws.set_window(window(680, 184));
+    let mut choices = examples();
+    for item in choices["list"].as_array_mut().unwrap() {
+        item["unread"] = json!(true);
+    }
+    publish(
+        &mut ws,
+        json!({"examples": choices, "history": {"total": 2}}),
+    );
+    assert_eq!(shell_state(&ws, "roomy"), Some(true.into()));
+    assert!(
+        ws.take_requests().iter().any(|(_, request)| matches!(
+            request,
+            Request::Grow(Room::AtLeast { height: 248.0, .. })
+        ))
+    );
+    let first = cards(&ws);
+    assert_eq!(first.len(), 6);
+
+    // Opening and closing Earlier Chats must not shrink back to 184 px.
+    ws.set_window(window(680, 248));
+    ws.send(SHELL, SHELL, "history".into());
+    ws.take_requests();
+    ws.send(SHELL, SHELL, "history".into());
+    assert!(
+        !ws.take_requests()
+            .iter()
+            .any(|(_, request)| matches!(request, Request::Grow(Room::Back)))
+    );
+
+    // Narrow viewport ignores zero width and steps by one stride instead of two.
+    ws.send(
+        WELCOME,
+        WELCOME,
+        data(&json!({"measured":true, "width":300, "content_width":1200, "x":0})),
+    );
+    ws.send(
+        WELCOME,
+        WELCOME,
+        data(&json!({"measured":true, "width":0, "content_width":1200, "x":0})),
+    );
+    ws.send(
+        WELCOME,
+        WELCOME,
+        data(&json!({"msg":"cards", "phase":"hover"})),
+    );
+    press(&mut ws, WELCOME, "Next examples");
+    let expected_step = 216_i64;
+    let state = ws.slot(WELCOME).unwrap().state().unwrap().unwrap();
+    assert_eq!(
+        state.get("reveal").and_then(|r| r.get("x")),
+        Some(&Data::Integer(expected_step))
+    );
+
+    // Starting a chat moves the next new chat to seat 2; shrinking and opening a
+    // new chat in the same launch neither re-grows nor reshuffles the shelf.
+    send(&mut ws, "Plan a trip");
+    let started =
+        json!({ "reply": "agent-chat-start", "ok": true, "chat": "c1", "cwd": "/mods/window-1" });
+    ws.send("provider:chat", TALK, data(&started));
+    for item in choices["list"].as_array_mut().unwrap() {
+        if item["title"].as_str() == Some(first[0].as_str()) {
+            item["unread"] = json!(false);
+        }
+    }
+    ws.set_window(window(680, 200));
+    ws.take_requests();
+    publish(
+        &mut ws,
+        json!({"examples": choices, "history": {"total": 2}}),
+    );
+    ws.send(SHELL, SHELL, "new".into());
+    let second = "shell/agent-chat#talk-2/simple-welcome#welcome";
+    assert!(ws.slot(second).is_some());
+    assert!(
+        !ws.take_requests()
+            .iter()
+            .any(|(_, request)| matches!(request, Request::Grow(Room::AtLeast { .. })))
+    );
+    assert_eq!(cards_in(&ws, second), first);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
 #[test]

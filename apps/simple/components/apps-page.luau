@@ -164,7 +164,8 @@ return component {
 	build = function(props: Props, state: State)
 		local place = place_of(state, props)
 		local examples = props.examples
-		local tries: { any } = if examples and not examples.hidden then examples.list or {} else {}
+		local list: { any } = if examples and examples.list then examples.list else {}
+		local tries: { any } = if examples and not examples.hidden then list else {}
 		if place == "new" then
 			return recipe_picker { id = "ideas" }
 		elseif place == "improve" then
@@ -179,7 +180,7 @@ return component {
 		elseif place == "saved" then
 			return saved_uis { id = "saved", start = props.opens or "last", kinds = props.kinds, width = props.width, narrow = props.narrow, mac = props.mac }
 		elseif place == "examples" then
-			return ui.column { grow = true, gap = "none", example_gallery { examples = if examples then examples.list else {}, hidden = examples and examples.hidden, back = true } }
+			return ui.column { grow = true, gap = "none", example_gallery { examples = list, hidden = examples and examples.hidden, back = true } }
 		end
 
 		local room = math.min(props.width, MOST) - 2 * EDGE
@@ -258,7 +259,7 @@ return component {
 					shrink = false,
 					ui.text { "Apps", size = "title", weight = "semibold" },
 					ui.spacer(),
-					examples and examples.hidden and #examples.list > 0 and ui.button { "Examples", small = true, variant = "ghost", msg = { go = "examples" } },
+					examples and examples.hidden and #list > 0 and ui.button { "Examples", small = true, variant = "ghost", msg = { go = "examples" } },
 					not props.narrow and ui.row { width = 280, shrink = false, field },
 				},
 				props.narrow and ui.row { shrink = false, field },

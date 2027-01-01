@@ -4,12 +4,15 @@ local chat_empty = use "chat-empty"
 local example_picture = use "example-picture"
 local history_watch = use "history-watch"
 
+type Preview = { id: string, title: string, picture: any?, icon: string?, unread: boolean? }
+type Kept = { launch: number?, ids: { string }? }
 type Props = {
-	id: string?, examples: { any }, launches: number?, first: boolean?, height: number?, room: any, suggestions: { any }?,
+	id: string?, examples: { Preview }, launches: number?, first: boolean?, height: number?, room: any,
+	suggestions: { any }?, welcome: Kept?,
 }
 type State = {
 	launch: number, ids: { string }, over: boolean, width: number, page: number,
-	left: boolean, right: boolean, reveal: { key: string?, x: number?, y: number?, seq: any? }?,
+	left: boolean, right: boolean, reveal: { x: number, seq: number }?,
 }
 
 local FEATURED = 6
@@ -37,8 +40,8 @@ local LABELS: { [string]: string } = {
 
 -- Keep the featured IDs as examples are opened. Reconcile the list with
 -- the installed plugins, which can change while Simple is running.
-local function featured(props: Props, kept: { string }): ({ string }, { [string]: any })
-	local by_id, ids, used = {}, {}, {}
+local function featured(props: Props, kept: { string }): ({ string }, { [string]: Preview })
+	local by_id: { [string]: Preview }, ids: { string }, used: { [string]: boolean } = {}, {}, {}
 	for _, item in props.examples do
 		by_id[item.id] = item
 	end
@@ -49,7 +52,9 @@ local function featured(props: Props, kept: { string }): ({ string }, { [string]
 		end
 	end
 	for _, id in kept do add(id) end
+	if #ids == FEATURED then return ids, by_id end
 	if props.first then add("factory") end
+	if #ids == FEATURED then return ids, by_id end
 	local count = #props.examples
 	for _, unread in { true, false } do
 		for step = 0, count - 1 do
@@ -71,25 +76,34 @@ end
 
 -- Leave the leading edge of the next example visible. With more room,
 -- fit more whole cards before it.
-local function stride(width: number): number
-	local across = math.max(1, math.floor((width - 36) / 182))
-	return math.clamp(math.floor((width - 36) / across), 150, 216)
+local function across(width: number): number
+	return math.max(1, math.floor((width - 36) / 182))
 end
 
-local function card(item: any, width: number, large: boolean): Element
+local function stride(width: number): number
+	return math.clamp(math.floor((width - 36) / across(width)), 150, 216)
+end
+
+local function card(item: Preview, width: number, large: boolean): Element
 	local picture = item.picture
 	local preview = if picture then example_picture { picture = picture, width = if large then width - 2 else 74 }
-		else ui.icon { name = item.icon or "sparkles", tone = "muted" }
+		else ui.icon { name = (item.icon or "sparkles") :: any, tone = "muted" }
 	local label = if large then item.title else LABELS[item.id] or item.title
 	local tile: (StackProps) -> Element = if large then ui.column else ui.row
+	local art = if large and picture then preview
+		elseif large then ui.row {
+			height = math.floor((width - 2) * 104 / 206), shrink = false, align = "center", justify = "center",
+			style = { background = "secondary/60" }, preview,
+		}
+		else ui.row {
+			width = 47, height = 38, shrink = false, align = "center", justify = "center",
+			style = { radius = 6, clip = true }, preview,
+		}
 	return tile {
 		key = item.id, class = "welcome-tile", state = if large then "large" else nil,
 		width = width, shrink = false, align = if large then "stretch" else "center",
 		msg = { example = item.id }, accessibility_label = item.title, tooltip = item.title,
-		if large then preview else ui.row {
-			width = 47, height = 38, shrink = false, align = "center", justify = "center",
-			style = { radius = 6, clip = true }, preview,
-		},
+		art,
 		ui.row {
 			align = "center", style = if large then { padding = { 9, 10 } } else nil,
 			ui.text { label, size = "small", weight = "medium", truncate = true },
@@ -102,9 +116,13 @@ end
 local function chips(suggestions: { any }): Element
 	local items = {}
 	for _, suggestion in suggestions do
-		local item = table.clone(suggestion)
-		item.to = if item.to == "parent" then "shell" else "parent"
-		table.insert(items, item)
+		if type(suggestion) == "string" then
+			table.insert(items, { label = suggestion, to = "parent" })
+		else
+			local item = table.clone(suggestion)
+			item.to = if item.to == "parent" then "shell" else "parent"
+			table.insert(items, item)
+		end
 	end
 	return ui.column { shrink = false, chat_empty { title = "", suggestions = items, compact = true } }
 end
@@ -152,8 +170,9 @@ return component {
 		["launches"] = "launch number for the featured selection",
 		["first"] = "make room on first launch and feature the agent factory",
 		["suggestions"] = "prompts and saved windows above the composer",
-		["height"] = "available window height",
+		["height"] = "available seat height",
 		["room"] = "message to the shell for first-run sizing",
+		["welcome"] = "the shell's kept launch and featured IDs across seats",
 	},
 	styles = {
 		[".welcome-tile"] = { background = "card", border = "all", border_color = "border", radius = 10, clip = true, padding = 5, gap = 9 },
@@ -168,40 +187,50 @@ return component {
 
 	init = function(previous: State?, props: Props)
 		local launch = props.launches or 0
-		local same = previous and previous.launch == launch
+		local kept = if props.welcome and props.welcome.launch ~= nil then props.welcome else previous
+		local same = kept ~= nil and kept.launch == launch
+		local ids = featured(props, if same and kept then kept.ids or {} else {})
 		local state: State = {
-			launch = launch, ids = featured(props, if same and previous then previous.ids or {} else {}),
+			launch = launch, ids = ids,
 			width = 640, page = 0, left = false, right = false, over = false,
 		}
-		if same or not props.room then return state end
-		if props.first then return state, { { to = "shell", msg = props.room } } end
-		if props.height and props.height < COMPACT then
-			return state, { { to = "app:grow", msg = { width = 640, height = COMPACT } } }
+		local sends: { any } = {}
+		if props.welcome and (not same or not same_ids(ids, kept and kept.ids or {})) then
+			table.insert(sends, { to = "shell", msg = { welcome_keep = { launch = launch, ids = ids } } })
 		end
-		return state
+		if not same and props.room then
+			if props.first then
+				table.insert(sends, { to = "shell", msg = props.room })
+			elseif props.height and props.height < COMPACT then
+				table.insert(sends, { to = "shell", msg = "welcome-compact" })
+			end
+		end
+		return state, if #sends > 0 then sends else nil
 	end,
 
-	update = function(state: State, msg: any)
-		if type(msg) == "table" and msg.measured then
+	update = function(state: State, msg: any, props: Props)
+		if type(msg) ~= "table" then return state, { { to = "shell", msg = msg } } end
+		if msg.measured then
 			local width, x = msg.width, msg.x
+			if width <= 0 then return nil end
 			local left, right = x > 1, x + width < msg.content_width - 1
 			local page = math.round(x / stride(width))
 			if width == state.width and left == state.left and right == state.right and page == state.page then return nil end
 			state.left, state.right, state.width, state.page = left, right, width, page
 			return state
-		elseif type(msg) == "table" and msg.msg == "cards" then
+		elseif msg.msg == "cards" then
 			local over = msg.phase ~= "leave"
 			if over == state.over then return nil end
 			state.over = over
 			return state
-		elseif type(msg) == "table" and msg.step then
-			local target = math.max(0, state.page + msg.step * 2)
+		elseif msg.step then
+			local target = math.max(0, state.page + msg.step * math.min(2, across(state.width)))
 			state.reveal = { x = target * stride(state.width), seq = if state.reveal then state.reveal.seq + 1 else 1 }
 			return state
-		elseif type(msg) == "table" and msg.keep then
+		elseif msg.keep then
 			if same_ids(msg.keep, state.ids) then return nil end
 			state.ids = msg.keep
-			return state
+			return state, if props.welcome then { { to = "shell", msg = { welcome_keep = { launch = state.launch, ids = state.ids } } } } else nil
 		end
 		return state, { { to = "shell", msg = msg } }
 	end,
@@ -228,13 +257,13 @@ return component {
 				key = "shelf", style = { margin = { 0, 20, 14, 20 } }, shrink = false, pointer = "cards", hover = true,
 				ui.row {
 					key = "examples", grow = true, width = 0, scroll = "x", scrollbar = false,
-					measure = { measured = true }, scroll_to = state.reveal,
+					measure = { measured = true }, scroll_to = if state.reveal then { x = state.reveal.x, seq = state.reveal.seq } else nil,
 					style = { gap = GAP }, table.unpack(cards),
 				},
 				state.left and edge(true, state.over),
 				state.right and edge(false, state.over),
 			},
-			height >= 240 and props.suggestions and chips(props.suggestions),
+			height >= 240 and props.suggestions and #props.suggestions > 0 and chips(props.suggestions),
 			sync and history_watch { id = "keep", msg = { keep = ids } },
 		}
 	end,

@@ -8,7 +8,7 @@ type Picture = {
 	width: number,
 	height: number,
 	marks: string,
-	lines: { any }?,
+	lines: { Polyline }?,
 	dots: { { x: number, y: number, color: string } }?,
 	words: { Word }?,
 }
@@ -64,15 +64,18 @@ return component {
 
 	build = function(props: Props)
 		local picture = props.picture
-		local scale = if props.width then props.width / picture.width else 1
+		local scale = if props.width and picture.width > 0 then props.width / picture.width else 1
 		local width, height = picture.width * scale, picture.height * scale
 		local over = boxes(picture, scale)
 		if picture.lines then
-			local lines = {}
-			for _, line in picture.lines do
-				local points = {}
-				for _, point in line.points do table.insert(points, point * scale) end
-				table.insert(lines, { points = points, color = line.color, stroke = (line.stroke or 1) * scale })
+			local lines: { Polyline } = picture.lines
+			if scale ~= 1 then
+				lines = {}
+				for _, line in picture.lines do
+					local points: { number } = {}
+					for _, point in line.points do table.insert(points, point * scale) end
+					table.insert(lines, { points = points, color = line.color, stroke = (line.stroke or 1) * scale })
+				end
 			end
 			table.insert(over, ui.row { float = "fill", ui.paths { width = width, height = height, paths = lines } })
 		end
@@ -83,7 +86,7 @@ return component {
 				width = diameter,
 				height = diameter,
 				float = { left = dot.x * scale - diameter / 2, top = dot.y * scale - diameter / 2 } :: any,
-				style = { background = dot.color, radius = DOT } :: any,
+				style = { background = dot.color, radius = diameter / 2 } :: any,
 			})
 		end
 		local words: { any } = picture.words or {}
