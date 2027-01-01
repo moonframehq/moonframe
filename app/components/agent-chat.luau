@@ -75,7 +75,7 @@ type State = {
 	error: string?,
 	-- A prompt was not sent, as there is no agent yet.
 	unsent: boolean?,
-	undecided: boolean?, -- a prompt was sent before the provider knew the agent: it goes out then
+	undecided: (boolean | string)?, -- what was sent before the provider knew the agent (see chat-held)
 	connecting: boolean?, -- the user asked for `setup`'s card, with nothing sent
 	-- The answer whose suggestions were sent or put away, with its chat.
 	put_away: string?,
@@ -103,6 +103,7 @@ local chat_commands: any = use "chat-commands" {}
 local chat_controls = use "chat-controls"
 local chat_copy = use "chat-copy"
 local chat_drops: any = use "chat-drops" {}
+local chat_held: any = use "chat-held" {}
 local chat_earlier: any = use "chat-earlier" {}
 local chat_empty = use "chat-empty"
 local chat_files = use "chat-files"
@@ -274,12 +275,10 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	if state.saving or (prompt == "" and #state.files == 0) then
 		return {}
 	end
-	state.undecided = undecided(props, state) or nil
-	if state.undecided then
-		state.draft = text
-		state.borrowed = not typed or nil
-		return {}
+	if undecided(props, state) then
+		return chat_held.hold(state, text, typed)
 	end
+	chat_held.gone(state)
 	local sends: { any } = {}
 	local files = state.files
 	local recalled = prompt ~= "" and (typed == true or string.sub(prompt, 1, 1) ~= "!")
@@ -608,7 +607,8 @@ end
 	init = function(previous: State?, props: any, restored: boolean)
 		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", pick = 1, seq = 0 }
 		if restored then
-			state.open, state.saving, state.connecting, state.undecided = "", nil, nil, nil
+			state.open, state.saving, state.connecting = "", nil, nil
+			chat_held.restored(state)
 			-- The app quit before the chat started: its prompt is a draft again.
 			if state.waiting then
 				state.borrowed = not state.waiting.typed or nil
@@ -655,7 +655,9 @@ end
 			state.from = if state.draft == "" then nil else state.from
 			state.borrowed = if state.draft == "" then nil else state.borrowed
 			state.pick = 1
-			state.undecided = if state.draft == "" then nil else state.undecided
+			if state.draft == "" then
+				chat_held.gone(state)
+			end
 			if state.open == "no-complete" then
 				state.open = ""
 			end
@@ -663,21 +665,16 @@ end
 			local text = if type(msg) == "table" then msg.value else nil
 			sends = send_prompt(props, state, text or state.draft, not (state.from or state.borrowed))
 		elseif kind == "decided" then
-			-- It was for a new chat: one opened since does not get it.
-			local waited = state.undecided and id == nil
-			state.undecided = nil
-			sends = if waited then send_prompt(props, state, state.draft, not (state.from or state.borrowed)) else sends
+			sends = chat_held.decided(state, id == nil, function(text: string, typed: boolean?)
+				return send_prompt(props, state, text, typed)
+			end)
 		elseif kind == "connect" then
 			state.connecting, state.unsent = not (state.unsent or state.connecting), nil
 		elseif kind == "next-shown" then -- Only for `hold`, below.
 		elseif type(msg) == "table" and msg.spoken then
-			-- Never as typed, which alone may run a command. Files stay with words typed beside them.
-			local draft, from, borrowed, kept = state.draft, state.from, state.borrowed, string.match(state.draft, "%S") and state.files
-			state.files = if kept then {} else state.files
-			sends = send_prompt(props, state, msg.spoken)
-			state.from, state.files = from, kept or state.files
-			state.draft = if #sends > 0 then draft elseif draft == "" then msg.spoken else `{draft}\n{msg.spoken}`
-			state.borrowed = #sends == 0 or borrowed
+			sends = chat_held.speak(state, msg.spoken, undecided(props, state), function(text: string)
+				return send_prompt(props, state, text)
+			end)
 		elseif kind == "paste" or (type(msg) == "table" and msg.drop) then
 			if msg.long then
 				local saving = (state.saving or 0) + (if msg.saving then 1 else -1)

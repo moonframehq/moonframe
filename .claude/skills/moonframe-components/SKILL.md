@@ -505,6 +505,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-earlier`](#chat-earlier) | Data | Inside `agent-chat` only, or a transcript of your own look in an instance of its own. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
+| [`chat-held`](#chat-held) | Data | Inside `agent-chat` only, or a composer of your own that draws `chat-decided`. |
 | [`chat-machine`](#chat-machine) | Data | In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`. |
 | [`chat-mark`](#chat-mark) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
@@ -2891,6 +2892,18 @@ chat_empty { icon = "message-square", suggestions = { "What does this app do?", 
 local chat_files = use "chat-files"
 
 chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
+```
+
+#### `chat-held`
+
+**Chat Held.** The functions that keep a prompt sent before its agent is known, and words spoken beside a draft, until `chat-decided` says it is; it draws nothing.
+
+**When:** Inside `agent-chat` only, or a composer of your own that draws `chat-decided`.
+
+```lua
+local chat_held = use "chat-held"
+
+chat_held { shows = true }
 ```
 
 #### `chat-machine`
