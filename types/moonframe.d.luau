@@ -7090,6 +7090,7 @@ type UseChatToolsProps = {
 type UseChatToolsState = any
 type UseChatWaitingProps = {
 	read view: any,
+	read agent: string?,
 	read chat: string?,
 	read plan_open: boolean?,
 	read plan_toggle: any,
