@@ -64,6 +64,15 @@ pub(crate) struct AppPage {
 }
 
 impl Page {
+    /// What agents call it: its mod, or a name no mod can have.
+    pub(crate) fn reference(&self) -> &str {
+        match self {
+            Self::App(name) => name,
+            Self::Add | Self::Connections => "app:connections",
+            Self::PluginSettings(_) | Self::Plugins => "app:plugins",
+        }
+    }
+
     /// Its name and icon in the navigation, for one the host draws.
     fn shown(&self) -> (&'static str, &'static str) {
         match self {
@@ -80,6 +89,10 @@ pub(crate) struct SettingsWindow {
     page: Page,
     /// The app whose pages these are.
     app: Option<Entity<MoonframeApp>>,
+    /// The main window of that app.
+    main: Option<WindowId>,
+    /// Agents were at work here in the last frame.
+    presents: bool,
     /// The navigation reaches the window's top and a bar over the page names
     /// it, rather than the system's bar over both.
     barred: bool,
@@ -146,23 +159,24 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let id = window.window_handle().window_id();
         if let Some(app) = &app {
             // The app changes as a chat streams: draw only for what shows of
             // it here, one of its pages or their names in the navigation.
-            cx.observe(app, |this, app, cx| {
+            cx.observe(app, move |this, app, cx| {
                 let listed = app.read(cx).settings_pages();
                 let changed = listed != this.listed;
                 if changed {
                     this.nav = build_nav(&listed);
                     this.listed = listed;
                 }
-                if matches!(this.page, Page::Add | Page::App(_)) || changed {
+                let presents = this.presents || app.read(cx).presence.is_in(Some(id));
+                if matches!(this.page, Page::Add | Page::App(_)) || changed || presents {
                     cx.notify();
                 }
             })
             .detach();
         }
-        let id = window.window_handle().window_id();
         cx.on_release(move |this: &mut Self, cx| {
             this.leave(cx);
             if let Some(app) = &this.app {
@@ -200,6 +214,8 @@ impl SettingsWindow {
         let nav = build_nav(&listed);
         let mut this = Self {
             page: page.clone(),
+            main: app.as_ref().map(|app| app.read(cx).main_window_id()),
+            presents: false,
             app,
             barred,
             listed,
@@ -220,12 +236,29 @@ impl SettingsWindow {
         self.app.as_ref() == Some(app)
     }
 
+    pub(crate) fn main_window(&self) -> Option<WindowId> {
+        self.main
+    }
+
+    /// The page that shows, as the navigation has it.
+    #[cfg(any(feature = "acp", feature = "chat"))]
+    pub(crate) fn row(&self) -> Page {
+        match &self.page {
+            Page::Add => Page::Connections,
+            page => page.clone(),
+        }
+    }
+
     pub(crate) fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let page = match page {
             Page::App(name) if name == ADD => Page::Add,
             Page::App(name) if name == crate::plugins_window::EXTRA => Page::Plugins,
             page => page,
         };
+        if let Some(app) = &self.app {
+            let id = window.window_handle().window_id();
+            app.read(cx).presence.turned(Some(id));
+        }
         // A plugin's settings are a page within Plugins.
         self.page = match &page {
             Page::PluginSettings(_) => Page::Plugins,
@@ -324,8 +357,10 @@ impl SettingsWindow {
         }
     }
 
-    fn navigation(&self, barred: bool, cx: &Context<Self>) -> Div {
+    fn navigation(&self, barred: bool, window: &Window, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
+        let id = window.window_handle().window_id();
+        let presence = self.app.as_ref().map(|app| &app.read(cx).presence);
         div()
             .flex_none()
             .w(px(180.))
@@ -347,6 +382,9 @@ impl SettingsWindow {
                     *page == self.page || (*page == Page::Connections && self.page == Page::Add);
                 let selector = format!("settings-{label}");
                 let page = page.clone();
+                let spots =
+                    presence.map(|presence| presence.page_spots(Some(id), page.reference()));
+                let spots = spots.filter(|spots| !spots.is_empty());
                 div()
                     .id(label.clone())
                     .debug_selector(move || selector)
@@ -365,6 +403,15 @@ impl SettingsWindow {
                             .text_color(theme.muted_foreground),
                     )
                     .child(label.clone())
+                    // Agents show the way here.
+                    .children(spots.map(|spots| {
+                        let place = move |bounds, _: &mut Window, _: &mut App| {
+                            for spot in &spots {
+                                spot.put(bounds, Corners::all(px(8.)));
+                            }
+                        };
+                        canvas(place, |_, (), _, _| {}).absolute().inset_0()
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show(page.clone(), window, cx);
                     }))
@@ -412,8 +459,16 @@ impl Render for SettingsWindow {
             _ => self.connections.clone().into_any_element(),
         };
         let barred = window_bar::shown(self.barred, window);
+        let presence = (self.app.as_ref())
+            .and_then(|app| app.update(cx, |app, cx| app.presence_layer(window, cx)));
+        self.presents = presence.is_some();
         let theme = cx.theme();
         div()
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                if let Some(app) = &this.app {
+                    app.update(cx, |app, cx| app.agents_pressed(event, window, cx));
+                }
+            }))
             .key_context("Settings")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
@@ -428,13 +483,14 @@ impl Render for SettingsWindow {
                     window.remove_window();
                 }
             }))
+            .relative()
             .size_full()
             .flex()
             .bg(theme.background)
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
-            .child(self.navigation(barred, cx))
+            .child(self.navigation(barred, window, cx))
             .child(
                 div()
                     .flex_1()
@@ -447,8 +503,15 @@ impl Render for SettingsWindow {
                     })
                     .child(div().flex_1().min_h_0().flex().flex_col().child(page)),
             )
+            .children(presence)
             .child(crate::browser::presenter(pages))
     }
+}
+
+/// The pages of `app`'s Settings as its navigation lists them.
+#[cfg(any(feature = "acp", feature = "chat"))]
+pub(crate) fn navigation(app: &MoonframeApp) -> Vec<(Page, SharedString, SharedString)> {
+    build_nav(&app.settings_pages())
 }
 
 /// Builds the sidebar navigation entries sorted alphanumerically by label.

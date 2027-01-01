@@ -1,6 +1,9 @@
 //! Connecting Telegram in Simple's Settings: its three steps, that the token
 //! and the link are never saved, and who is asked about.
-use {super::*, crate::Roots};
+use {
+    super::*,
+    crate::{Roots, ViewAct},
+};
 
 const PAGE: &str = "settings-connections/connection-catalogue#page";
 const SETUP: &str = "settings-connections/connection-catalogue#page/telegram-setup#telegram";
@@ -131,5 +134,44 @@ fn the_yes_is_for_the_account_shown() {
     assert!(drawn(&ws, SETUP).contains("Telegram is connected"));
     ws.send(SETUP, SETUP, "leave".into());
     assert!(drawn(&ws, PAGE).contains("Search apps and services"));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn an_agent_sees_no_link_and_its_yes_asks_the_user_about_the_account() {
+    const MOD: &str = "settings-connections";
+    let (_user, mut ws) = simple(false);
+    open(&mut ws);
+    tell(&mut ws, "pair", vec![
+        ("bot", "@alex_simple_bot".into()),
+        ("link", LINK.into()),
+    ]);
+    let asked = |ws: &Workspace, control: &str| {
+        let tree = ws.agent_tree(MOD, &|_| true, &|_, _| None).unwrap();
+        let lines = tree.lines();
+        assert!(
+            !lines.contains("t.me") && !lines.contains("0f1e2d3c"),
+            "{lines}"
+        );
+        let node = tree.nodes.iter().find(|node| node.name == control);
+        let node = node.unwrap_or_else(|| panic!("{control}: {lines}"));
+        ws.agent_target(MOD, &|_| true, &node.reference, &ViewAct::Click)
+            .unwrap()
+            .asks
+            .unwrap()
+    };
+    for control in ["Copy link", "Open on this computer", "Back"] {
+        assert!(asked(&ws, control).contains(control));
+    }
+    let person = Data::map([
+        ("id", "5550142317".into()),
+        ("name", "Alex Martin".into()),
+        ("username", "alexmartin".into()),
+    ]);
+    tell(&mut ws, "confirm", vec![("person", person)]);
+    let question = asked(&ws, "Yes, connect");
+    for named in ["Alex Martin", "@alexmartin", "5550142317"] {
+        assert!(question.contains(named), "{question}");
+    }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

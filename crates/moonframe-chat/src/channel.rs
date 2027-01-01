@@ -282,8 +282,28 @@ impl Chats {
     /// Whether a chat that never started with `agent` is better left for a new
     /// one: that would be with another. With the same one, it is tried again.
     fn is_dud(&self, agent: &str) -> bool {
-        self.ask(&json!({ "start": "" }), "start")
-            .is_ok_and(|ask| ask.agent != agent)
+        self.channel_agent(&mut json!({ "start": "" }))
+            .is_ok_and(|other| other != agent)
+    }
+
+    /// Has `start` open a chat in a mode in which its agent asks: with the one
+    /// new chats start with, or where that never does, the first here that can.
+    fn channel_agent(&self, start: &mut Value) -> Result<String, String> {
+        let own = self.ask(start, "start")?.agent;
+        let state = lock(&self.state);
+        let others = state.agents.iter().filter(|agent| **agent != own);
+        let found = std::iter::once(&own)
+            .chain(others)
+            .find(|agent| offers::ask_first(start, agent, &state.offers));
+        let Some(agent) = found else {
+            return Err(format!(
+                "{} can run commands without asking you, so no chat with it starts from here. \
+                 Claude, Codex and Gemini can.",
+                missing::name(&own)
+            ));
+        };
+        start["start"] = json!(agent);
+        Ok(agent.clone())
     }
 
     /// With `may_load`, one whose chat left memory waits for that.
@@ -377,15 +397,7 @@ impl Chats {
     ) -> Result<String, String> {
         let cwd = self.channels.cwd.clone().unwrap_or_default();
         let mut start = json!({ "start": "", "cwd": cwd });
-        let agent = self.ask(&start, "start")?.agent;
-        if !offers::ask_first(&mut start, &agent, &lock(&self.state).offers) {
-            return Err(format!(
-                "{} can run commands without asking you, so no chat with it starts from here. \
-                 Claude, Codex and Gemini can.",
-                missing::name(&agent)
-            ));
-        }
-        start["start"] = json!(agent);
+        self.channel_agent(&mut start)?;
         let started = self.start_chat(host, OWNER, &start)?;
         let id = started["chat"].as_str().unwrap_or_default().to_owned();
         {

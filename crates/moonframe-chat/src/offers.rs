@@ -329,19 +329,30 @@ impl Chats {
         let shared = Arc::clone(&self.state);
         let path = self.path.clone();
         let host = host.clone();
-        let (look, tools) = {
+        let (look, tools, wants_used) = {
             let mut state = lock(&shared);
             // Shown only while no agent is known: this runs at every draft.
             state.dirty |= state.agents.is_empty();
-            (state.setup.look(), state.setup.tools)
+            let wants_used = !offers_mockup && state.wants_used();
+            (state.setup.look(), state.setup.tools, wants_used)
         };
-        let _ = thread::Builder::new()
+        let spawned = thread::Builder::new()
             .name("chat-agents".to_owned())
             .spawn(move || {
                 let installable = setup::installable(tools, &path);
-                let Some(offers) = program::agents(&program, &path) else {
+                // Both before the agents are shared, so the default does not
+                // change as the user looks at it.
+                let (offers, used) = thread::scope(|scope| {
+                    let used = wants_used.then(|| scope.spawn(tools.used));
+                    let offers = program::agents(&program, &path);
+                    // Without them, as if none was used.
+                    let used = used.map(|used| used.join().unwrap_or_default());
+                    (offers, used)
+                });
+                let Some(offers) = offers else {
                     // Those known stay: it could not tell they went.
                     let mut state = lock(&shared);
+                    state.settle_default(used, &[]);
                     state.dirty |= state.setup.looked(look, None, installable);
                     drop(state);
                     host.wake();
@@ -353,7 +364,11 @@ impl Chats {
                     agents.push(recording::AGENT.into());
                 }
                 let mut state = lock(&shared);
-                let told = state.setup.looked(look, Some(&agents), installable);
+                let mut told = state.setup.looked(look, Some(&agents), installable);
+                if state.settle_default(used, &agents) {
+                    state.unsaved = true;
+                    told = true;
+                }
                 state.dirty |= told;
                 if state.agents == agents && state.offers == offers {
                     drop(state);
@@ -370,6 +385,11 @@ impl Chats {
                 drop(state);
                 host.wake();
             });
+        if let Err(error) = spawned {
+            tracing::warn!("chat: agents are not looked for: {error}");
+            let mut state = lock(&self.state);
+            state.dirty |= state.setup.looked(look, None, Vec::new());
+        }
     }
 }
 

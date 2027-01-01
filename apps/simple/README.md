@@ -12,8 +12,12 @@ Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
 inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats use the last agent you picked under
 the message box on this computer, even after you quit Simple. Switching agents
-during a chat updates that choice too. Before your first pick, or while that
-agent is unavailable, Simple uses Claude or the first installed agent.
+during a chat updates that choice too. Before your first pick, Simple uses the
+agent you had a chat with last on this computer, in any app, which it looks for
+the first time it runs: it looks at when, where and by whom chats were had, keeps
+nothing of what they say, and saves only that agent's name. It can tell for Claude Code, Codex, Copilot, Gemini,
+OpenCode and Pi. If you used none of them, or that agent is unavailable, Simple
+uses Claude or the first installed agent.
 
 Until you have a chat of your own, a new one says what Simple does and shows
 three examples to open: the agent factory, and two that turn to others, one
@@ -625,7 +629,8 @@ then say on this computer that the account is yours.
   Auto Edit.
 - Telegram reaches only Claude, Codex and Gemini, which are known to ask. A chat
   in a mode that never asks, such as Bypass Permissions, in Codex's Session
-  Policy, or with another agent takes nothing from it.
+  Policy, or with another agent takes nothing from it. Where new chats start
+  with an agent it can't reach, it starts them with one of these, if installed.
 - Forwarded messages are refused: they are someone else's words.
 - Turned off in Settings, it also sends nothing more, not even an answer that
   was on its way: that is in the chat.

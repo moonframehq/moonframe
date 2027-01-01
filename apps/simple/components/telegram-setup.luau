@@ -206,7 +206,14 @@ local function confirm(stands: any): { any }
 			shrink = false,
 			ui.button { "Not me", variant = "outline", to = PROVIDER, msg = { refuse = true } },
 			ui.spacer(),
-			ui.button { "Yes, connect", variant = "primary", to = PROVIDER, msg = { confirm = person.id } },
+			ui.button {
+				"Yes, connect",
+				variant = "primary",
+				-- An agent that presses it has the user asked, and told who it is.
+				asks = `Let the Telegram account {person.name or "?"} ({if person.username then `@{person.username}, ` else ""}ID {person.id or "?"}) start chats here and read their answers?`,
+				to = PROVIDER,
+				msg = { confirm = person.id },
+			},
 		},
 	}
 end

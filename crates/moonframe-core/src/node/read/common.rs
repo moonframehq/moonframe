@@ -122,6 +122,16 @@ impl Read for SemanticAction {
     }
 }
 
+impl Read for Asks {
+    fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
+        match value {
+            Value::Boolean(false) => Ok(Self::Never),
+            Value::Boolean(true) => Err(cx.fail("expected the question, or false for none")),
+            question => String::read(question, cx).map(Self::First),
+        }
+    }
+}
+
 impl Extras {
     /// One source for both the rendered bit and its optional explanation.
     pub(super) fn selected(&mut self, fields: &Fields) -> Result<bool, Error> {
@@ -177,7 +187,7 @@ impl Extras {
             context,
             copy: fields.get("copy")?,
             accessibility_label: fields.get("accessibility_label")?,
-            asks: fields.get("asks")?,
+            asks: fields.get("asks")?.unwrap_or_default(),
             held: fields.get("held")?.unwrap_or(false),
         })
     }

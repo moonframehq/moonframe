@@ -226,10 +226,37 @@ fn a_chat_that_only_edits_unasked_takes_prompts() {
     }
 }
 
+/// Has new chats start with `agent`.
+fn starts_with(rig: &Rig, agent: &str) {
+    lock(&rig.chats.state).default_agent = crate::recent::DefaultAgent::Named(agent.to_owned());
+}
+
+#[test]
+fn where_the_usual_agent_never_asks_one_here_that_can_is_taken() {
+    let rig = rig();
+    starts_with(&rig, "pi");
+    let taken = |agents: &[&str]| {
+        lock(&rig.chats.state).agents = agents.iter().map(|&agent| agent.to_owned()).collect();
+        let mut start = json!({ "start": "" });
+        let agent = rig.chats.channel_agent(&mut start);
+        (agent, start)
+    };
+    let (agent, start) = taken(&["pi", "copilot", "codex", "claude"]);
+    assert_eq!(agent.unwrap(), "codex");
+    assert_eq!(start, json!({ "start": "codex", "mode": "read-only" }));
+    let (agent, start) = taken(&["pi", "copilot"]);
+    assert!(agent.unwrap_err().starts_with("Pi can run commands"));
+    assert_eq!(start, json!({ "start": "" }));
+    // One that can is not passed over for another.
+    starts_with(&rig, "claude");
+    let (agent, _) = taken(&["codex", "claude"]);
+    assert_eq!(agent.unwrap(), "claude");
+}
+
 #[test]
 fn no_chat_starts_with_an_agent_that_never_asks() {
     let mut rig = rig();
-    rig.chats.default_agent = "pi".to_owned();
+    starts_with(&rig, "pi");
     assert!(rig.hub.ask("test", Ask::Prompt {
         place: Place {
             thread: 9,
@@ -639,12 +666,12 @@ fn a_chat_that_never_started_is_left_for_one_with_another_agent() {
     };
     // With the same agent it is tried again, and no other is listed.
     fail(&rig);
-    rig.chats.default_agent = "claude".to_owned();
+    starts_with(&rig, "claude");
     rig.ask("Hello");
     assert!(why(&rig).starts_with("The chat did not start"));
     // This one starts a new chat, which the test has no folder for.
     fail(&rig);
-    rig.chats.default_agent = "codex".to_owned();
+    starts_with(&rig, "codex");
     rig.ask("Hello");
     assert!(!why(&rig).starts_with("The chat did not start"));
 }
@@ -740,7 +767,13 @@ fn a_chat_that_left_memory_is_gone_on_with() {
     assert_eq!(waits, ["First", "Second"]);
     rig.tick();
     assert!(rig.chats.channels.held.is_empty());
-    assert_eq!(rig.told().len(), 2);
+    // Both went to that chat, which can't start here: that is told once.
+    let told = rig.told();
+    assert!(
+        matches!(&told[..], [Told::Problem { why, more: false }] if why.contains("did not start")),
+        "{told:?}"
+    );
+    assert!(rig.chats.channels.talks.is_empty());
 
     // One that is nowhere is not waited for, and `/stop` drops what waits.
     let gone = || Place {

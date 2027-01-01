@@ -34,7 +34,8 @@ use {
 
 /// The answers to what `transcript` still asks in a mode the user picked for
 /// not being asked: what waited when they picked it, which the agent goes on
-/// waiting for, and anything it asks all the same.
+/// waiting for, and anything it asks all the same. A plan waits for the user:
+/// each way to approve one picks a mode that asks again.
 pub(crate) fn freely(transcript: &Transcript) -> Vec<Command> {
     if !moonframe_chat_view::never_asks(transcript) {
         return Vec::new();
@@ -43,6 +44,9 @@ pub(crate) fn freely(transcript: &Transcript) -> Vec<Command> {
         .permissions
         .iter()
         .filter(|asked| asked.guest.is_none() && asked.question.is_none())
+        .filter(|asked| {
+            call(transcript, asked).is_none_or(|tool| tool.kind != ToolKind::SwitchMode)
+        })
         .filter_map(once)
         .collect()
 }

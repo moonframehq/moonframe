@@ -2835,8 +2835,8 @@ No WIT change is needed.
 ## Agents that manage the app
 
 An agent the app runs (`app.acp`, `app.chat`) can do what the user can, where
-a mod says so with `agents`. It gets four tools: `look`, `act`, `run` and
-`appear`. Give every mod that shows or does something this field, so "hide
+a mod says so with `agents`. It gets five tools: `look`, `act`, `run`,
+`point` and `appear`. Give every mod that shows or does something this field, so "hide
 the sidebar" or "tick the first one" works by asking:
 
 ```lua
@@ -2869,9 +2869,23 @@ return mod {
   the mod. A click or key of theirs in that view pauses the agent, and a pill
   at its foot has Pause and Stop. In a hidden window an act goes at once.
   `appear` lets the agent choose its pointer's name, color and cursor.
-- Unset, agents can't touch the mod. Leave it unset for one that shows an
-  agent's questions or sets how much it may do, or it would answer itself; such
-  a mod is `guarded`, and may offer commands but not its view.
+- `point` shows the user where something is: the pointer goes to an element,
+  which glows, with a line of the agent's beside it, until they press
+  somewhere. It does nothing to the element, so it never asks. Both work in a
+  mod's own window and in Settings as in the main one, and `app:settings` is
+  Settings' navigation: `act` opens a page, `point` shows the way to it.
+- `view = "ask"` is for a mod that shows an agent's questions or sets how much
+  it may do, as Simple's shell: agents see its controls (no texts, nothing
+  typed) and point at them, and the app asks the user before each act. Put
+  `asks = false` on a control that only shows something else, such as a tab,
+  for an agent to click it unasked; `icon-button` passes it on.
+- `view = "point"` is for a page of secrets or keys, as Simple's Security:
+  agents see its controls and point at them, and never act there. The name of a
+  control is read: keep values out of its label and tooltip.
+- In both, a clickable row with no `accessibility_label` or `tooltip` reads as
+  "(unnamed row)", not as the words in it.
+- A `guarded` mod can offer its view in those two ways only.
+- Unset, agents can't touch the mod.
 - What another mod draws inside this one is that mod's to offer.
 - `plugins = true` in the `agents` of `main.luau`, and nowhere else, lets them
   manage the app's plugins as `app:plugins`: `turn_on` (the app asks the user),
