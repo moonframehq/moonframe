@@ -86,6 +86,7 @@ mod key_repeat;
 mod keys;
 mod launch;
 mod launcher;
+mod launchers;
 mod live;
 #[cfg(feature = "machine")]
 mod machine;

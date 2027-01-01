@@ -5528,6 +5528,32 @@ export type WindowMsg =
 	}
 	| { close: string, id: string? }
 
+-- What `{ to = "app:launcher", msg = ... }` asks, from the shell alone: the
+-- mod `install` as an app of its own in the system's list of apps (Linux and
+-- macOS), called `name` (one line, up to 60 characters), with an `icon` in
+-- white on a tile of `color` (`"#rrggbb"`), or a `picture` the user picked.
+-- Opening it shows the copy `ui.mount { "<mod>", id = ..., props = ... }` of
+-- the shell draws, in a window that needs no main window and stays when that
+-- closes; it opens at `size`. The app needs `schemes` in its moonframe.toml,
+-- as a launcher opens the link `<scheme>://window/<mod>`: one for a mod with
+-- no launcher reaches `app/url`, as any other link. Asked again, it changes
+-- the one there. `reply` comes back with `ok`, and `error` when it did not
+-- work; for `list`, with `list`: `{ mod, name, icon?, color? }` each.
+export type LauncherMsg =
+	{
+		install: string,
+		id: string,
+		name: string,
+		icon: string?,
+		color: string?,
+		picture: string?,
+		props: Data?,
+		size: { width: number, height: number }?,
+		reply: Data?,
+	}
+	| { remove: string, reply: Data? }
+	| { list: true, reply: Data? }
+
 -- What the Developer tools (mods/devtools, and only it) ask with
 -- `{ to = "app:devtools", msg = ... }`: where they show; a Luau file of the
 -- app's folders to read (answered with `text`) or save (with `ok`, or
@@ -5549,6 +5575,7 @@ export type DevtoolsMsg =
 -- `"app:sound"` (`msg` `"default"` or a sound file's path),
 -- `"app:icon"` (`msg` `"default"` or an image file's path: the app's icon
 -- in the Dock, changed at once until the app quits; macOS only),
+-- `"app:launcher"` (`msg` a `LauncherMsg`),
 -- `"app:notify"` (`msg` a `NotifyMsg`), `"app:pick"` (`msg` a `PickMsg`),
 -- `"app:desktop"` (`msg` a `DesktopMsg`),
 -- `"app:pick-block"` (`msg` a `PickBlockMsg`),

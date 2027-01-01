@@ -1744,6 +1744,15 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   when it is not drawn. A received mod starts from the `state.json` beside its
   folder. With `sketch = true` the answer also has `sketch`, the window as a
   small picture made of data (Simple's `ui-sketch` draws it).
+- `app:launcher`, from the shell alone (macOS, Linux; the `launchers`
+  feature): a mod as an app of its own in the system's list of apps.
+  `{ install = "<mod>", id, name, icon, color, props?, size?, reply? }` (or a
+  `picture` the user picked in place of `icon` and `color`),
+  `{ remove = "<mod>", reply? }`, `{ list = true, reply? }`; the reply has `ok`,
+  `error` and `list`. Opening it shows the copy `ui.mount { "<mod>", id, props }`
+  draws in the shell, in a window that stays when the main one closes and opens
+  without it (`app.window.hidden` is true for the shell meanwhile). The app
+  needs `schemes`, and wants `single_instance = true`, in its moonframe.toml.
 - `app:window-restore`, `msg` `{ mod, id, state }`, from the shell alone: that
   mounted copy starts again from what `app:window-state` answered, as when a
   window goes back to an earlier version. Without a `state` it starts as new.
