@@ -218,11 +218,11 @@ bundle out="target/bundle":
 bundle-app profile out="target/bundle":
     scripts/bundle-app.sh {{out}} {{profile}}
 
-# Run as `eval "$(just signing-env)"`, once before `just signed-app`.
-# Put the signing certificate from `pass` in your shell.
+# Run as `eval "$(just signing-env)"`, then `signed-app` for each build.
+# Give this shell a `signed-app` command that asks `pass` no more.
 signing-env:
     @scripts/signing-env.sh
-    @echo "Loaded. Every program run from this shell can now read your signing key: close it when done." >&2
+    @echo "Loaded. Build with: signed-app [NAME]. Close this shell when done." >&2
 
 # In target/signed, its certificate from `pass` (scripts/signed-app.sh).
 # A profile's app signed with your Developer ID, so it can use the Keychain.

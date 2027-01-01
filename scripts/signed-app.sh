@@ -10,11 +10,10 @@
 # again about each item.
 #
 # The certificate comes from `pass` and lives in a throwaway keychain, so
-# nothing is added to yours and codesign never prompts. With
-# MACOS_CERTIFICATE_P12_BASE64 and MACOS_CERTIFICATE_PASSWORD set, as after
-# `eval "$(just signing-env)"`, `pass` is not asked; but then the build can read
-# both (see below), so let this ask `pass` unless you build again and again. It
-# is not notarized: for this Mac only.
+# nothing is added to yours and codesign never prompts. To ask `pass` once for
+# many builds, run `eval "$(just signing-env)"` and then `signed-app`, which
+# gives them to this on stdin (SIGNING_CERTIFICATE=stdin). It is not notarized:
+# for this Mac only.
 #
 # target/signed changes only once the new app is signed: a run that fails
 # leaves the last one that worked.
@@ -24,19 +23,29 @@ set -euo pipefail
 [[ $(uname -s) == Darwin ]] || { echo "macOS required" >&2; exit 1; }
 profile=${1:-simple}
 
-# First, so a YubiKey is asked for now and not at the end of a long build.
-if [[ -z ${MACOS_CERTIFICATE_P12_BASE64:-} || -z ${MACOS_CERTIFICATE_PASSWORD:-} ]]; then
-    exports=$(scripts/signing-env.sh)
-    eval "$exports"
-    unset exports
+# Never from the environment: the build runs other people's code, and any program
+# of yours can look up what this script and `just` started with (`ps -E`), also
+# after an `unset`.
+if [[ -n ${MACOS_CERTIFICATE_P12_BASE64:-}${MACOS_CERTIFICATE_PASSWORD:-} ]]; then
+    echo "the build could read the signing certificate from this shell's environment; first run:" >&2
+    echo "  unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD" >&2
+    exit 1
 fi
-# Out of what the build inherits: it runs other people's code. When they came
-# from your shell, this script and `just` still started with them, and any
-# program of yours can look that up (`ps -E`). Read from `pass`, they never were
-# in any program's environment.
-certificate=$MACOS_CERTIFICATE_P12_BASE64
-passphrase=$MACOS_CERTIFICATE_PASSWORD
-unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
+# First, so a YubiKey is asked for now and not at the end of a long build.
+if [[ ${SIGNING_CERTIFICATE:-} == stdin ]]; then
+    secrets=$(cat)
+    exec </dev/null
+else
+    secrets=$(scripts/signing-env.sh --plain)
+fi
+# The certificate on the first line, its passphrase on the second.
+certificate=${secrets%%$'\n'*}
+passphrase=${secrets#*$'\n'}
+[[ $secrets == *$'\n'* && -n $certificate && -n $passphrase ]] ||
+    { echo "no signing certificate and passphrase to read" >&2; exit 1; }
+unset secrets
+# Else a shell that exported these names would have the build inherit them.
+export -n certificate passphrase
 
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
