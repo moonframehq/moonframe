@@ -4,7 +4,12 @@
 //! it, so all that reads this computer's chats reads those too, also while the
 //! other computer is off. A newer copy takes the place of the one before.
 
+// keep-sorted start
+mod live;
 mod unpack;
+// keep-sorted end
+
+pub(super) use live::Notice;
 
 use {
     crate::{
@@ -24,7 +29,8 @@ use {
 };
 
 const RETRY_BUSY: Duration = Duration::from_secs(5);
-const HOUR: Duration = Duration::from_secs(3600);
+const RETRY_OFFLINE: Duration = Duration::from_secs(60);
+const SOURCES: &str = include_str!("elsewhere/sources.py");
 const TELL: &str = include_str!("elsewhere/tell.py");
 /// The most one computer may send, compressed, in bytes.
 const MOST: u64 = 512 << 20;
@@ -87,6 +93,7 @@ pub(crate) struct Elsewhere {
     failed: HashMap<String, (Instant, CopyError)>,
     versions: BTreeMap<String, i64>,
     enabled: HashSet<String>,
+    watches: HashMap<String, live::Watch>,
 }
 
 /// What copying from one needs, on a thread of its own.
@@ -106,6 +113,7 @@ impl Elsewhere {
             failed: HashMap::new(),
             versions: BTreeMap::new(),
             enabled: HashSet::new(),
+            watches: HashMap::new(),
         };
         new.mend();
         new
@@ -152,10 +160,12 @@ impl Elsewhere {
             let at = copy["at"].as_i64().unwrap_or_default();
             if self.versions.get(&id) != Some(&at) {
                 self.failed.remove(&id);
+                self.watches.remove(&id);
             }
             versions.insert(id, at);
         }
         let changed = (versions != self.versions, enabled != self.enabled);
+        self.watches.retain(|id, _| enabled.contains(id));
         self.versions = versions;
         self.enabled = enabled;
         changed
@@ -255,6 +265,7 @@ impl Elsewhere {
         if !self.busy.insert(id.clone()) {
             return Err(format!("{name} is being copied from already."));
         }
+        self.watches.remove(&id);
         self.failed.remove(&id);
         Ok(Errand {
             id,
@@ -302,20 +313,18 @@ impl Elsewhere {
         Ok(())
     }
 
-    /// Recompute only at startup, after copy changes and at the next deadline.
+    /// Healthy watchers have no deadline. Only disconnected watches retry.
     pub(crate) fn schedule(&self) -> Vec<(String, Duration)> {
         self.copies()
-            .into_iter()
-            .filter_map(|(id, copy)| {
-                if !self.syncing(&id) || self.busy.contains(&id) {
+            .into_keys()
+            .filter_map(|id| {
+                if self.watches.contains_key(&id) || self.busy.contains(&id) || !self.syncing(&id) {
                     return None;
                 }
                 let wait = match self.failed.get(&id) {
-                    Some((at, CopyError::Busy)) => RETRY_BUSY
-                        .saturating_sub(at.elapsed())
-                        .max(until_due(&copy)),
-                    Some((at, CopyError::Failed(_))) => HOUR.saturating_sub(at.elapsed()),
-                    None => until_due(&copy),
+                    Some((at, CopyError::Busy)) => RETRY_BUSY.saturating_sub(at.elapsed()),
+                    Some((at, CopyError::Failed(_))) => RETRY_OFFLINE.saturating_sub(at.elapsed()),
+                    None => Duration::ZERO,
                 };
                 Some((id, wait))
             })
@@ -334,12 +343,6 @@ impl Elsewhere {
     }
 }
 
-fn until_due(copy: &Value) -> Duration {
-    let now = chrono::Utc::now().timestamp_millis();
-    let age = now.saturating_sub(copy["at"].as_i64().unwrap_or(0));
-    HOUR.saturating_sub(Duration::from_millis(u64::try_from(age).unwrap_or(0)))
-}
-
 impl Errand {
     /// Asks the computer, and keeps what it tells. It waits on the network.
     pub(crate) fn run(
@@ -354,14 +357,14 @@ impl Errand {
         // Another of the user's apps may copy from it too.
         let _only = only(&self.folder, &self.id)?;
         // A second app may have updated or forgotten the copy while queued.
-        if matches!(request, crate::CopyRequest::Scheduled) {
+        if let crate::CopyRequest::Scheduled(version) = request {
             let copy = place(&self.folder, &self.id);
             if !consent(&self.folder, &self.computers, &self.id) {
                 return Ok(());
             }
             let about = fs::read(copy.join(ABOUT)).map_err(|error| error.to_string())?;
-            let about = serde_json::from_slice(&about).map_err(|error| error.to_string())?;
-            if !until_due(&about).is_zero() {
+            let about: Value = serde_json::from_slice(&about).map_err(|error| error.to_string())?;
+            if about["at"].as_i64() != Some(*version) {
                 return Ok(());
             }
         }
@@ -380,12 +383,17 @@ impl Errand {
             };
             // The user asked: it is tried whatever went wrong before.
             machine.try_anew();
+            let prior = match request {
+                crate::CopyRequest::Manual(_) => unpack::Inventory::default(),
+                crate::CopyRequest::Scheduled(_) => unpack::Inventory::load(&to),
+            };
+            let tokens = prior.tokens();
             machine
-                .stream(&script(), &file, limits, stopped)
+                .exchange(&script(TELL, ""), tokens.as_slice(), &file, limits, stopped)
                 .map_err(told)?;
             let answer = File::open(&packed).map_err(kept)?;
             let answer = after_mark(answer).map_err(kept)?;
-            let home = unpack::unpack(answer, &half, stopped)
+            let home = unpack::unpack(answer, &half, stopped, prior)
                 .map_err(|why| format!("{}: {why}", self.name))?;
             fs::remove_file(&packed).map_err(kept)?;
             let about = self.about(&half, &home).to_string();
@@ -425,20 +433,21 @@ impl Errand {
     }
 }
 
-/// What runs `tell.py` there. An app's `python3` on a Mac without Apple's tools
+/// What runs the watcher or exporter there. An app's `python3` on a Mac without Apple's tools
 /// would ask to install them, so that one is passed over.
-fn script() -> String {
+fn script(body: &str, argument: &str) -> String {
     format!(
         "for python in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
   python=\"$(command -v \"$python\")\" || continue
   if [ \"$python\" = /usr/bin/python3 ] && [ \"$(uname)\" = Darwin ]; then
     xcode-select -p >/dev/null 2>&1 || continue
   fi
-  exec \"$python\" -I -c {}
+  exec \"$python\" -I -c {} {}
 done
 exit {NO_PROGRAM}
 ",
-        shell_quote(TELL)
+        shell_quote(&format!("{SOURCES}\n{body}")),
+        shell_quote(argument)
     )
 }
 

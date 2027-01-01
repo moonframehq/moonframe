@@ -191,6 +191,17 @@ impl Machine {
         Ok(())
     }
 
+    /// A dedicated connection for a sleeping filesystem watcher. It must
+    /// neither occupy a shared transfer slot nor poll the script runner.
+    pub fn watch_command(&self, script: &str) -> Result<Command, Fault> {
+        match &self.reach {
+            Reach::Ssh(target) => Ok(sheprd_client::ssh::script_command(target, script)?),
+            Reach::Command(_) => self
+                .command(script, SshLane::Bulk)
+                .map(|(command, _)| command),
+        }
+    }
+
     /// What runs `script` there. The channel is to be kept until it ended.
     pub fn command(
         &self,

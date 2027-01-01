@@ -66,7 +66,7 @@ pub(super) fn start(roots: &[Root], inbox: Sender<Heard>) -> Option<RecommendedW
         .name("past-watch".into())
         .spawn(move || {
             while events.recv().is_ok() {
-                thread::sleep(Duration::from_secs(2));
+                thread::sleep(Duration::from_millis(500));
                 if matches!(events.try_recv(), Err(mpsc::TryRecvError::Disconnected)) {
                     return;
                 }

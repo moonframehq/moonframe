@@ -236,9 +236,12 @@ offers the same sign-in over its message box.
   agents from one, only what was said and not what tools answered, to
   `~/.local/state/moonframe/past-elsewhere/`. It only reads there,
   needs Python 3 on that computer, and connects on demand. After importing,
-  choose **Sync Hourly** to refresh that computer’s copy automatically while
-  Simple runs. Overdue copies refresh on launch. **Stop Sync** keeps the
-  last copy, and deleting the copy also stops sync. The chats are then learned from as those here
+  choose **Live Sync** to keep a connection open while Simple runs. On Linux
+  and macOS a Python watcher sleeps until agent files change. It checks file
+  metadata at startup and after reconnecting, so it catches up on missed edits
+  without downloading unchanged transcripts. Failed connections retry after
+  a minute. **Stop Sync** keeps the last copy. Deleting the copy also stops
+  sync. The chats are then learned from as those here
   are, and show in the window of all your chats; the bin deletes the copy
   ([`learn-computers`](../../examples/plugins/memories/components/learn-computers.luau)).
 - **Choose Myself**, in the same dialog, goes over up to 20 chats of the last

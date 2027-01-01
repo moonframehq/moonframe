@@ -385,7 +385,7 @@ fn what_another_app_copied_is_found_at_once() {
 }
 
 #[test]
-fn hourly_sync_catches_up_on_restart_and_can_be_stopped() {
+fn live_sync_catches_up_on_restart_and_can_be_stopped() {
     let there = home();
     let mut app = app(there.path());
     let enable = json!({ "sync": "Box", "on": true });
@@ -410,11 +410,11 @@ fn hourly_sync_catches_up_on_restart_and_can_be_stopped() {
     let started = Instant::now();
     loop {
         let hosts = app.ask(json!({ "hosts": true }));
-        if hosts["hosts"][0]["state"] != "copying" {
-            assert_eq!(hosts["hosts"][0]["chats"], 7, "{hosts}");
+        if hosts["hosts"][0]["state"] != "copying" && hosts["hosts"][0]["chats"] == 7 {
             break;
         }
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() < Duration::from_secs(10), "{hosts}");
+        thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(app.copies(), 1);
     let stopped = app.ask(json!({ "sync": "Box", "on": false }));
@@ -474,6 +474,12 @@ fn a_running_reader_adopts_sync_enabled_elsewhere_without_another_request() {
         folder,
         &json!({"machines":[{"id":"Box","command":command(there.path())}]}),
     );
+    write(
+        there.path(),
+        ".claude/projects/-srv-shop/new.jsonl",
+        "{}\n",
+        0,
+    );
     peer.sync("Box", true).unwrap();
     drop(peer);
     let start = Instant::now();
@@ -521,7 +527,7 @@ fn sync_consent_is_specific_to_the_command_even_for_queued_copies() {
     second.sync("Box", true).unwrap();
     // Trying to run either nonexistent command would fail.
     queued
-        .run(&AtomicBool::new(false), &CopyRequest::Scheduled)
+        .run(&AtomicBool::new(false), &CopyRequest::Scheduled(0))
         .unwrap();
     assert_eq!(second.schedule(), [("Box".to_owned(), Duration::ZERO)]);
     first.forget("Box").unwrap();
@@ -546,7 +552,7 @@ fn a_busy_copy_is_retried_soon_unless_a_peer_finishes_first() {
     let result = copies
         .begin("Box")
         .unwrap()
-        .run(&AtomicBool::new(false), &CopyRequest::Scheduled);
+        .run(&AtomicBool::new(false), &CopyRequest::Scheduled(0));
     assert!(matches!(result, Err(CopyError::Busy)));
     copies.ended("Box", &result);
     let retry = copies.schedule()[0].1;
@@ -556,5 +562,116 @@ fn a_busy_copy_is_retried_soon_unless_a_peer_finishes_first() {
     fs::write(folder.join("host-_42ox/about.json"), metadata.to_string()).unwrap();
     drop(lock);
     assert!(copies.changes().0);
-    assert!(copies.schedule()[0].1 > Duration::from_secs(3500));
+    assert!(
+        copies.schedule()[0].1.is_zero(),
+        "rearm the watch without backoff"
+    );
+}
+
+#[test]
+fn live_sync_sleeps_reuses_transcripts_and_rearms_after_edits() {
+    use std::os::unix::fs::MetadataExt;
+    let there = home();
+    let mut app = app(there.path());
+    let copy = app.home.path().join("copies/host-_42ox");
+    let original = app.ask(json!({ "import": "Box" }));
+    let unchanged = copy.join("claude/-notes/claude-1.jsonl");
+    let inode = fs::metadata(&unchanged).unwrap().ino();
+    assert_eq!(app.ask(json!({"sync":"Box","on":true}))["ok"], true);
+    let about = copy.join("about.json");
+    let version = || {
+        fs::read(&about)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .map(|v| v["at"].clone())
+    };
+    let wait = |previous: &Value| {
+        let start = Instant::now();
+        loop {
+            if let Some(at) = version()
+                && at != *previous
+            {
+                return at;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "watch did not refresh the snapshot"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let before = &original["hosts"][0]["at"];
+    write(
+        there.path(),
+        ".claude/projects/-notes/unrelated.txt",
+        "ignored",
+        0,
+    );
+    thread::sleep(Duration::from_millis(950));
+    assert_eq!(version().as_ref(), Some(before));
+    let source = ".claude/projects/-notes/live.jsonl";
+    let output = copy.join("claude/-notes/live.jsonl");
+    let change = |text: &str| {
+        let row = json!({"type":"user","cwd":PROJECT,"message":{"content":text}});
+        write(there.path(), source, &format!("{row}\n"), 0);
+    };
+    change("first");
+    let added = wait(before);
+    assert!(fs::read_to_string(&output).unwrap().contains("first"));
+    assert_eq!(fs::metadata(&unchanged).unwrap().ino(), inode);
+    change("later");
+    let edited = wait(&added);
+    assert!(fs::read_to_string(&output).unwrap().contains("later"));
+    fs::remove_file(there.path().join(source)).unwrap();
+    let removed = wait(&edited);
+    assert!(!output.exists());
+    assert_eq!(app.ask(json!({"sync":"Box","on":false}))["ok"], true);
+    change("after stop");
+    thread::sleep(Duration::from_millis(950));
+    assert_eq!(version(), Some(removed));
+    assert!(!output.exists());
+}
+
+/// Compare a complete export and a one-file update on identical input.
+#[test]
+#[ignore = "a timing, run by hand"]
+fn live_copy_cost() {
+    let there = home();
+    let line =
+        json!({"type":"user","cwd":PROJECT,"message":{"content":"Project notes ".repeat(50)}});
+    let transcript = format!("{line}\n").repeat(50);
+    for n in 0..1000 {
+        write(
+            there.path(),
+            &format!(".claude/projects/shop/{n}.jsonl"),
+            &transcript,
+            0,
+        );
+    }
+    let mut app = app(there.path());
+    let start = Instant::now();
+    let imported = app.ask(json!({"import":"Box"}));
+    assert_eq!(imported["ok"], true);
+    println!("full copy: {:?}", start.elapsed());
+    let folder = app.home.path().join("copies");
+    drop(app.past);
+    let mut copies = Elsewhere::new(
+        folder,
+        &json!({"machines":[{"id":"Box","command":command(there.path())}]}),
+    );
+    copies.sync("Box", true).unwrap();
+    write(
+        there.path(),
+        ".claude/projects/shop/0.jsonl",
+        &transcript,
+        0,
+    );
+    let version = imported["hosts"][0]["at"].as_i64().unwrap();
+    let start = Instant::now();
+    copies
+        .begin("Box")
+        .unwrap()
+        .run(&AtomicBool::new(false), &CopyRequest::Scheduled(version))
+        .unwrap();
+    println!("one changed transcript: {:?}", start.elapsed());
 }

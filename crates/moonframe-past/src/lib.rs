@@ -44,14 +44,14 @@
 //! - `{ carry_on = { app, session } }` asks the app's shell to go on with one:
 //!   it hears `{ carry_on = { app, session, cwd, title } }`.
 //!
-//! Another computer is reached on request or while its hourly sync is enabled:
+//! Another computer is reached on request or while its live sync is enabled:
 //! - `{ hosts = true, watch? }` (watch sends `{ refresh = true }` once on change): `{ hosts = { { id, name, state, chats?, agents?, at?,
 //!   age?, error? } } }`, the computers saved in Sheprd, those the user's SSH
 //!   configuration names, and those of `[settings] machines`. `state` is `"new"`,
 //!   `"copying"` or `"copied"`. That computer needs Python 3;
 //! - `{ import = id }` copies the last year's from one, in place of the copy
 //!   before; answered as `hosts` is, once it is done;
-//! - `{ sync = id, on = true | false }` enables or stops hourly updates;
+//! - `{ sync = id, on = true | false }` enables or stops live updates;
 //! - `{ forget = id }` stops sync and deletes the copy.
 //!
 //! `find`, `count`, `read` and `gather` then go through those chats too, and a
@@ -129,7 +129,7 @@ const COPIES: &[&str] = &["forget", "hosts", "import", "sync"];
 #[derive(Clone)]
 enum CopyRequest {
     Manual(Question),
-    Scheduled,
+    Scheduled(i64),
 }
 
 /// What the thread that reads hears.
@@ -139,6 +139,7 @@ enum Heard {
     /// A transcript changed. Rebuild watches if a source folder came or went.
     Changed(bool),
     Copied(String, CopyRequest, Result<(), CopyError>),
+    Remote(elsewhere::Notice),
     Shared,
     Stop,
     // keep-sorted end
@@ -365,6 +366,22 @@ impl Reader {
                         }
                         self.listeners.chats(&self.host);
                     },
+                    Heard::Remote(notice) => {
+                        let Some((id, result)) = self.elsewhere.notice(notice) else {
+                            continue;
+                        };
+                        match result {
+                            Ok(()) => {
+                                if let Some(version) = self.elsewhere.version(&id) {
+                                    self.import(&id, CopyRequest::Scheduled(version));
+                                }
+                            },
+                            Err(why) => {
+                                self.elsewhere.ended(&id, &Err(why.into()));
+                                self.refresh_copies(true);
+                            },
+                        }
+                    },
                     Heard::Shared => self.refresh_copies(false),
                     Heard::Copied(id, question, how) => {
                         self.elsewhere.ended(&id, &how);
@@ -450,12 +467,17 @@ impl Reader {
     fn schedule(&mut self) {
         self.next_sync = None;
         for (id, delay) in self.elsewhere.schedule() {
-            if delay.is_zero() {
-                self.import(&id, CopyRequest::Scheduled);
+            let delay = if delay.is_zero() {
+                let Err(why) = self.elsewhere.listen(&id, self.inbox.clone()) else {
+                    continue;
+                };
+                self.elsewhere.ended(&id, &Err(why.into()));
+                std::time::Duration::from_secs(60)
             } else {
-                let at = Instant::now() + delay;
-                self.next_sync = Some(self.next_sync.map_or(at, |other| other.min(at)));
-            }
+                delay
+            };
+            let at = Instant::now() + delay;
+            self.next_sync = Some(self.next_sync.map_or(at, |other| other.min(at)));
         }
     }
 
@@ -466,11 +488,9 @@ impl Reader {
                 if let CopyRequest::Manual(question) = question {
                     reply(&self.host, &question, Err(why));
                 } else {
-                    let _ = self.inbox.send(Heard::Copied(
-                        id.to_owned(),
-                        CopyRequest::Scheduled,
-                        Err(why.into()),
-                    ));
+                    let _ =
+                        self.inbox
+                            .send(Heard::Copied(id.to_owned(), question, Err(why.into())));
                 }
                 return;
             },

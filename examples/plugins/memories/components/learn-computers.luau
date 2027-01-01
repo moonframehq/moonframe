@@ -136,7 +136,7 @@ return component {
 					ui.text { said, size = "small", tone = tone, wrap = true },
 				},
 				copied and ui.button {
-					if host.sync then "Stop Sync" else "Sync Hourly",
+					if host.sync then "Stop Sync" else "Live Sync",
 					small = true,
 					variant = "outline",
 					disabled = host.state == "copying",
@@ -158,7 +158,7 @@ return component {
 			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
 			ui.text { "Chats on your other computers", size = "small", tone = "muted", weight = "medium" },
 			ui.column { scroll = true, max_height = 170, shrink = false, gap = "small", table.unpack(rows) },
-			ui.text { "Import copies what was said in the last year's chats to this computer. Choose Sync Hourly after importing to keep the copy up to date while Simple is running.", size = "small", tone = "muted", wrap = true },
+			ui.text { "Import copies what was said in the last year's chats to this computer. Turn on Live Sync to watch for changes while Simple is running.", size = "small", tone = "muted", wrap = true },
 		}
 	end,
 }
