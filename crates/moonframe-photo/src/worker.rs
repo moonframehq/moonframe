@@ -1,7 +1,7 @@
 //! One sleeping actor per open window. The shared provider only routes
 //! messages. No decode, database lock or join happens on that thread.
 use {
-    super::{Handle, OWNER, Request, Session, reply},
+    super::{Handle, OWNER, Request, Session, jobs::Indexed, reply},
     serde_json::{Value, json},
     std::{
         collections::VecDeque,
@@ -88,7 +88,10 @@ impl Mailbox {
                 continue;
             };
             if tick {
-                s.poll(root, host, send);
+                // Let cancellation consume a racing completion without
+                // replacing the library or sending a second foreground reply.
+                let stopping = matches!(request, Some(Request::StopImport | Request::Close));
+                s.poll(root, host, stopping, send);
             }
             let Some(request) = request else {
                 continue;
@@ -128,12 +131,20 @@ impl Mailbox {
 }
 
 impl Session {
-    fn poll(&mut self, root: &Path, host: &Handle, send: impl Fn(Result<Value, String>)) {
-        if let Some(indexed) = self.indexer.drain() {
-            send(indexed.map(|library| {
-                self.library = library;
-                self.project = None;
-                self.tiles.start(&mut self.library, root, host);
+    fn poll(
+        &mut self,
+        root: &Path,
+        host: &Handle,
+        stopping: bool,
+        send: impl Fn(Result<Value, String>),
+    ) {
+        if !stopping && let Some(indexed) = self.indexer.drain() {
+            send(indexed.map(|outcome| {
+                if let Indexed::Loaded(library) = outcome {
+                    self.library = library;
+                    self.project = None;
+                    self.tiles.start(&mut self.library, root, host);
+                }
                 self.snapshot()
             }));
         }

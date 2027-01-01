@@ -34,7 +34,6 @@ pub(super) struct Project {
     reduced: Rgb32FImage,
     history: Vec<Recipe>,
     cursor: usize,
-    original: files::Preview,
     rendered: Frame,
     previous: Option<Frame>,
     swatches: Vec<files::Preview>,
@@ -47,6 +46,7 @@ struct Frame {
     recipe: Recipe,
     size: (u32, u32),
     file: files::Preview,
+    original: Arc<files::Preview>,
     histogram: Vec<u32>,
     #[cfg(target_os = "macos")]
     still: Option<super::apple::Still>,
@@ -93,16 +93,31 @@ fn histogram(image: &RgbImage) -> Vec<u32> {
 }
 
 impl Frame {
-    fn make(root: &Path, src: &Rgb32FImage, recipe: Recipe) -> Result<Self, String> {
+    fn make<'a>(
+        root: &Path,
+        src: &Rgb32FImage,
+        recipe: Recipe,
+        reuse: impl IntoIterator<Item = &'a Self>,
+    ) -> Result<Self, String> {
         let result = process::render(src, recipe, &AtomicBool::new(false))?;
-        let rgb = process::encode(&result, Space::Srgb);
+        let rgb = process::display(&result, recipe.space);
+        // Keep both halves alive for the same generation. Colour-only edits
+        // can share the before image without re-encoding another JPEG.
+        let original = match reuse
+            .into_iter()
+            .find(|frame| frame.size == src.dimensions() && frame.recipe.crop == recipe.crop)
+        {
+            Some(frame) => frame.original.clone(),
+            None => Arc::new(files::preview(root, &process::original(src, recipe))?),
+        };
         Ok(Self {
             recipe,
             size: src.dimensions(),
             file: files::preview(root, &rgb)?,
+            original,
             histogram: histogram(&rgb),
             #[cfg(target_os = "macos")]
-            still: super::apple::Still::publish(&result),
+            still: super::apple::Still::publish(&result, recipe.space),
         })
     }
 }
@@ -148,8 +163,7 @@ impl Project {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
-            rendered: Frame::make(root, &preview, recipe)?,
-            original: files::preview(root, &process::encode(&preview, Space::Srgb))?,
+            rendered: Frame::make(root, &preview, recipe, None)?,
             reduced: fit(&preview, 480),
             preview,
             swatches,
@@ -192,7 +206,12 @@ impl Project {
         let rendered = if self.previous.as_ref().is_some_and(matches) {
             self.previous.take().ok_or("Missing cached preview.")?
         } else {
-            Frame::make(root, input, recipe)?
+            Frame::make(
+                root,
+                input,
+                recipe,
+                std::iter::once(&self.rendered).chain(self.previous.iter()),
+            )?
         };
         if !draft
             && (matches!(mode, Development::History(_)) || self.history[self.cursor] != recipe)
@@ -237,7 +256,7 @@ impl Project {
                 Edit::Editable(recipe) => (recipe, false),
                 Edit::Future => (Recipe::default(), true),
             };
-            let frame = Frame::make(root, &self.preview, recipe)?;
+            let frame = Frame::make(root, &self.preview, recipe, Some(&self.rendered))?;
             let notes = db.notes(&self.id)?;
             db.activate(&self.id, &next)?;
             self.previous = Some(std::mem::replace(&mut self.rendered, frame));
@@ -280,7 +299,7 @@ impl Project {
         )?;
         self.loupe = Some(files::preview(
             root,
-            &process::encode(&result, Space::Srgb),
+            &process::display(&result, self.recipe.space),
         )?);
         Ok(())
     }
@@ -298,7 +317,10 @@ impl Project {
         let recipe = serde_json::from_value::<Recipe>(current)
             .map_err(|_| "Unknown or invalid recipe setting.")?
             .validate()?;
-        self.proposal = Some((recipe, Frame::make(root, &self.preview, recipe)?));
+        self.proposal = Some((
+            recipe,
+            Frame::make(root, &self.preview, recipe, Some(&self.rendered))?,
+        ));
         Ok(())
     }
 
@@ -336,7 +358,7 @@ impl Project {
             json!({"preview":frame.file.path(),"recipe":summary})
         });
         json!({"proposal":proposal,"name":self.name,"width":self.source.width(),"height":self.source.height(),
-            "recipe":self.recipe,"original":self.original.path(),"preview":self.rendered.file.path(),
+            "recipe":self.recipe,"original":self.rendered.original.path(),"preview":self.rendered.file.path(),
             "histogram":self.rendered.histogram,"notes":self.notes,"undo":self.cursor>0,"redo":self.cursor+1<self.history.len(),
             "ring":ring,"readonly":self.readonly,"loupe":self.loupe.as_ref().map(|f|f.path()),
             "swatches":self.swatches.iter().map(|file|file.path()).collect::<Vec<_>>()})

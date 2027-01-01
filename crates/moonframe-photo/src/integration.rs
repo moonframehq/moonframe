@@ -353,3 +353,65 @@ fn benchmark_workflow() {
     report("420x320 loupe", pans);
     report("1920x1080 PNG export", saves);
 }
+
+#[test]
+fn comparison_tracks_the_developed_crop_across_preview_sizes_and_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let path = root.join("split.png");
+    RgbImage::from_fn(1000, 400, |x, _| {
+        if x < 500 {
+            Rgb([255, 0, 0])
+        } else {
+            Rgb([0, 0, 255])
+        }
+    })
+    .save(&path)
+    .unwrap();
+    let mut db = Catalogue::open(&root).unwrap();
+    let mut p = Project::open(&path, &root, &db).unwrap();
+    let verify = |p: &Project, size: (u32, u32), channel: usize| {
+        let snapshot = p.snapshot();
+        let original = PathBuf::from(snapshot["original"].as_str().unwrap());
+        let before = image::open(&original).unwrap().into_rgb8();
+        assert_eq!(before.dimensions(), size);
+        assert_eq!(
+            image::image_dimensions(snapshot["preview"].as_str().unwrap()).unwrap(),
+            size
+        );
+        assert!(before.get_pixel(4, 4)[channel] > 245);
+        original
+    };
+    verify(&p, (1000, 400), 0);
+    let right = Recipe {
+        crop: [0.5, 0., 0.5, 1.],
+        ..p.recipe
+    };
+    p.develop(&root, &mut db, right, Development::Preview {
+        zoomed: false,
+    })
+    .unwrap();
+    verify(&p, (240, 192), 2);
+    p.develop(&root, &mut db, right, Development::Commit)
+        .unwrap();
+    let cropped = verify(&p, (500, 400), 2);
+    p.develop(
+        &root,
+        &mut db,
+        Recipe {
+            exposure: 1.,
+            ..right
+        },
+        Development::Commit,
+    )
+    .unwrap();
+    assert_eq!(cropped, verify(&p, (500, 400), 2));
+    p.history(&root, &mut db, false).unwrap();
+    p.history(&root, &mut db, false).unwrap();
+    verify(&p, (1000, 400), 0);
+    p.history(&root, &mut db, true).unwrap();
+    verify(&p, (500, 400), 2);
+    drop(p);
+    let reopened = Project::open(&path, &root, &db).unwrap();
+    verify(&reopened, (500, 400), 2);
+}

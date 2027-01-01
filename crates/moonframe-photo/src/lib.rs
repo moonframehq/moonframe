@@ -302,7 +302,7 @@ impl Session {
             return Err("Opening the library…".into());
         }
         match request {
-            Request::StopImport => self.indexer = Indexer::default(),
+            Request::StopImport => self.indexer.cancel(),
             Request::Credits => {
                 const TERMS: &str = concat!(
                     include_str!("../profiles/CHANGELOG.txt"),
@@ -522,7 +522,7 @@ impl Session {
             },
             Request::Close => {
                 self.exports.cancel();
-                self.indexer = Indexer::default();
+                self.indexer.cancel();
                 self.project = None;
                 self.tiles = Tiles::default();
                 self.library = Library::default();

@@ -8,12 +8,15 @@
 
 ![Comparing a proposed Tri-X edit before applying it](review.png)
 
+![The original and developed image share the same off-center 4:5 crop](compare.png)
+
 ## Photograph credits
 
 The sample images are from [Ubuntu Wallpapers](https://launchpad.net/ubuntu-wallpapers),
 distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 The library and filmstrip show scaled previews. The editor and review show
-film, exposure, grain and diffusion changes to *Big Dipper*. The photographs
+film, exposure, grain and diffusion changes to *Big Dipper*. Compare shows a crop of *Bluebells Suspended in Time*
+before and after film development. The photographs
 and these adaptations retain the same license.
 
 - jdituicha — *Raccoon 1*, dark and light

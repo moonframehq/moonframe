@@ -211,6 +211,11 @@ pub(super) struct Indexer {
     rx: Option<mpsc::Receiver<Result<Library, String>>>,
 }
 
+pub(super) enum Indexed {
+    Loaded(Library),
+    Cancelled,
+}
+
 impl Drop for Indexer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -218,6 +223,13 @@ impl Drop for Indexer {
 }
 
 impl Indexer {
+    // Keep the receiver until the import worker has returned from the
+    // chooser and dropped its staging directory. No second picker can race it.
+    pub fn cancel(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = self.drain();
+    }
+
     pub fn busy(&self) -> bool {
         self.rx.is_some()
     }
@@ -270,9 +282,35 @@ impl Indexer {
         Ok(())
     }
 
-    pub fn drain(&mut self) -> Option<Result<Library, String>> {
-        let result = self.rx.as_ref()?.try_recv().ok()?;
+    pub fn drain(&mut self) -> Option<Result<Indexed, String>> {
+        let result = match self.rx.as_ref()?.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Err("The import worker stopped.".into()),
+        };
         self.rx = None;
-        Some(result)
+        if self.stop.load(Ordering::Acquire) {
+            return Some(Ok(Indexed::Cancelled));
+        }
+        Some(result.map(Indexed::Loaded))
     }
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn cancelling_waits_for_the_chooser_and_discards_a_racing_result() {
+    let (tx, rx) = mpsc::channel();
+    let mut indexer = Indexer {
+        rx: Some(rx),
+        stop: Arc::default(),
+    };
+    indexer.cancel();
+    assert!(indexer.busy());
+    assert!(indexer.stop.load(Ordering::Acquire));
+    assert!(indexer.drain().is_none());
+    assert!(indexer.busy());
+    tx.send(Ok(Library::default())).unwrap();
+    assert!(matches!(indexer.drain(), Some(Ok(Indexed::Cancelled))));
+    assert!(!indexer.busy());
+    assert!(indexer.drain().is_none());
 }

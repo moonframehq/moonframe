@@ -207,7 +207,7 @@ pub(super) fn linear(v: f32) -> f32 {
     }
 }
 
-pub(super) fn p3([r, g, b]: [f32; 3]) -> [f32; 3] {
+fn p3([r, g, b]: [f32; 3]) -> [f32; 3] {
     [
         0.822462 * r + 0.177538 * g,
         0.033194 * r + 0.966806 * g,
@@ -215,7 +215,44 @@ pub(super) fn p3([r, g, b]: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-pub(super) fn encode(src: &Rgb32FImage, space: Space) -> RgbImage {
+/// Apply highlight compression once, in the chosen output gamut. The
+/// display backend and PNG transfer function consume the same linear values.
+fn output(pixel: [f32; 3], space: Space) -> [f32; 3] {
+    let rgb = match space {
+        Space::Srgb => pixel,
+        Space::P3 => p3(pixel),
+    };
+    let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+    let y = (rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722).clamp(0., 1.);
+    let factor = if peak > 1. {
+        (1. - y) / (peak - y)
+    } else {
+        1.
+    };
+    rgb.map(|v| (y + (v - y) * factor).clamp(0., 1.))
+}
+
+/// The native viewer always uses a linear Display P3 surface.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn still_pixel(pixel: [f32; 3], space: Space) -> [f32; 3] {
+    let mapped = output(pixel, space);
+    match space {
+        Space::Srgb => p3(mapped),
+        Space::P3 => mapped,
+    }
+}
+
+// Inverse of p3 for the sRGB-only JPEG viewer. Clip only at the final
+// display conversion, without a second pass of highlight compression.
+fn srgb([r, g, b]: [f32; 3]) -> [f32; 3] {
+    [
+        1.22494 * r - 0.22494 * g,
+        -0.042057 * r + 1.042057 * g,
+        -0.019638 * r - 0.078636 * g + 1.098274 * b,
+    ]
+}
+
+fn transfer(rgb: [f32; 3]) -> [u8; 3] {
     static TRANSFER: LazyLock<[u8; 8193]> = LazyLock::new(|| {
         std::array::from_fn(|i| {
             let x = i as f32 / 8192.;
@@ -227,23 +264,36 @@ pub(super) fn encode(src: &Rgb32FImage, space: Space) -> RgbImage {
             (v * 255.).round() as u8
         })
     });
+    rgb.map(|v| TRANSFER[(v.clamp(0., 1.) * 8192.).round() as usize])
+}
+
+pub(super) fn encode(src: &Rgb32FImage, space: Space) -> RgbImage {
+    convert(src, |pixel| output(pixel, space))
+}
+
+pub(super) fn display(src: &Rgb32FImage, space: Space) -> RgbImage {
+    match space {
+        Space::Srgb => encode(src, space),
+        Space::P3 => convert(src, |pixel| srgb(output(pixel, space))),
+    }
+}
+
+fn convert(src: &Rgb32FImage, map: impl Fn([f32; 3]) -> [f32; 3]) -> RgbImage {
     let mut dst = RgbImage::new(src.width(), src.height());
-    for (in_pixel, pixel) in src.pixels().zip(dst.pixels_mut()) {
-        let rgb = match space {
-            Space::Srgb => in_pixel.0,
-            Space::P3 => p3(in_pixel.0),
-        };
-        let peak = rgb[0].max(rgb[1]).max(rgb[2]);
-        let y = (rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722).clamp(0., 1.);
-        let factor = if peak > 1. {
-            (1. - y) / (peak - y)
-        } else {
-            1.
-        };
-        pixel.0 =
-            rgb.map(|v| TRANSFER[((y + (v - y) * factor).clamp(0., 1.) * 8192.).round() as usize]);
+    for (input, pixel) in src.pixels().zip(dst.pixels_mut()) {
+        pixel.0 = transfer(map(input.0));
     }
     dst
+}
+
+pub(super) fn original(src: &Rgb32FImage, recipe: Recipe) -> RgbImage {
+    let [left, top, w, h] = bounds(src, recipe);
+    RgbImage::from_fn(w, h, |x, y| {
+        image::Rgb(transfer(output(
+            src.get_pixel(left + x, top + y).0,
+            Space::Srgb,
+        )))
+    })
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -295,6 +345,35 @@ fn metal_matches_reference_without_grain() {
         cpu(&src, &mut reference, s, p);
         for (a, b) in reference.iter().zip(&gpu) {
             assert!((a - b).abs() < 0.003);
+        }
+    }
+}
+
+#[test]
+fn still_and_jpeg_use_the_selected_png_highlight_mapping() {
+    for space in [Space::Srgb, Space::P3] {
+        for patch in [[2.1, 0.21, 0.07], [0.1, 1.25, 0.05], [0.04, 0.19, 3.], [
+            0.3, 0.5, 0.8,
+        ]] {
+            let sample = Rgb32FImage::from_pixel(1, 1, image::Rgb(patch));
+            let png = encode(&sample, space)
+                .get_pixel(0, 0)
+                .0
+                .map(|v| linear(f32::from(v) / 255.));
+            let expected = match space {
+                Space::Srgb => p3(png),
+                Space::P3 => png,
+            };
+            let still = still_pixel(patch, space);
+            assert!(still.iter().all(|v| (0.0..=1.).contains(v)));
+            for (a, b) in still.into_iter().zip(expected) {
+                assert!((a - b).abs() < 0.005);
+            }
+            let jpeg = display(&sample, space).get_pixel(0, 0).0;
+            let expected = transfer(srgb(still));
+            for (a, b) in jpeg.into_iter().zip(expected) {
+                assert!(a.abs_diff(b) <= 1);
+            }
         }
     }
 }

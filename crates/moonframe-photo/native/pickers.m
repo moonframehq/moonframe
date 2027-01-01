@@ -114,7 +114,6 @@
     self.camera.delegate = nil;
     self.browser.delegate = nil;
     self.camera.cameraDevice = nil;
-    self.window.delegate = nil;
     self.window = nil;
     self.browser = nil;
     self.camera = nil;
@@ -147,10 +146,13 @@ int photo_pick(const char *directory, bool camera, const void *context, bool (*c
                     [chooser finish];
                 }
             });
+            // A cancellation is complete only after AppKit has closed the
+            // window and detached its delegates. Only this import worker waits.
+            BOOL closing = NO;
             while (dispatch_semaphore_wait(chooser.done, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC))) {
-                if (!cancelled(context)) continue;
+                if (closing || !cancelled(context)) continue;
+                closing = YES;
                 dispatch_async(dispatch_get_main_queue(), ^{ [chooser finish]; });
-                return 0;
             }
             if (cancelled(context)) return 0;
             if (chooser.failed) return -1;

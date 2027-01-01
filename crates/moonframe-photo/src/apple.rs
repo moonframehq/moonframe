@@ -2,7 +2,7 @@
 #![allow(unsafe_code, reason = "checked caller-owned Core Image buffers")]
 
 use {
-    super::process,
+    super::{film::Space, process},
     half::f16,
     image::{Rgb, Rgb32FImage},
     moonframe_frames::{Format, Pattern, Writer},
@@ -65,7 +65,7 @@ pub(super) struct Still {
 }
 
 impl Still {
-    pub fn publish(image: &Rgb32FImage) -> Option<Self> {
+    pub fn publish(image: &Rgb32FImage, space: Space) -> Option<Self> {
         let mut random = [0; 12];
         getrandom::fill(&mut random).ok()?;
         let name = format!(
@@ -77,7 +77,7 @@ impl Still {
         );
         let mut bytes = Vec::with_capacity(image.len() / 3 * 8);
         for pixel in image.pixels() {
-            for v in process::p3(pixel.0).into_iter().chain([1.]) {
+            for v in process::still_pixel(pixel.0, space).into_iter().chain([1.]) {
                 bytes.extend_from_slice(&f16::from_f32(v).to_le_bytes());
             }
         }

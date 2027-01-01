@@ -254,6 +254,31 @@ does not establish a steady state. The cache tests separately exercise 500
 unique resources and 300 edits. In a separate 40-click run, main-thread
 `strace -e trace=%file` showed zero calls naming a preview JPEG.
 
+### Cropped comparisons and display colour
+
+Each development keeps the original comparison JPEG at the same resolution
+and crop. Edits that preserve both can reuse it. A native still, a loupe and
+an export share the highlight mapping in the selected output space. The Mac
+surface receives linear Display P3 samples. The JPEG fallback converts to
+sRGB and clips colours outside its gamut.
+
+Two back-to-back serial runs of the same Linux worker benchmarks used the
+settings above. The baseline was `ee3892abc`. The fixed build includes the
+paired crop previews and shared colour mapping. Times below are p95 in ms.
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Open with samples | 121.7 | 123.8 |
+| Warm stock change | 57.7 | 51.6 |
+| 420 × 320 loupe | 14.2 | 11.8 |
+| 1920 × 1080 PNG export | 492.3 | 502.6 |
+| 480 px development and JPEG | 9.5 | 10.2 |
+| 1,100 px development and JPEG | 54.1 | 58.1 |
+
+The JPEG rows measure a single developed frame. The stock change reuses the
+original. These runs do not isolate the extra JPEG cost of changing crop
+bounds or establish a speedup on this shared host.
+
 ### Release gates
 
 The preview p95 varied with host load and crossed 16 ms in the serial run.
