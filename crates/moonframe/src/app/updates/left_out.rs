@@ -34,6 +34,7 @@ fn a_shell_that_draws_the_offer_is_not_refused(cx: &mut TestAppContext) {
     std::fs::write(dir.path().join("main.luau"), MAIN).unwrap();
     for from in [
         "apps/simple/components/update-button.luau",
+        "apps/simple/components/whats-new.luau",
         "app/components/progress.luau",
     ] {
         let from = repo.join(from);

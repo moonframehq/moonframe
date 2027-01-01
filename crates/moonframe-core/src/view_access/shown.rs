@@ -49,4 +49,33 @@ impl Workspace {
         }
         shown
     }
+
+    /// The mod whose window of its own shows the mod `name`, a page of
+    /// Settings among them; `None` when the main window does.
+    pub fn window_showing(&self, name: &str) -> Option<String> {
+        let reading = Reading::new(&|_| true);
+        let shows = |root: &str| {
+            let Ok(root) = self.view_root(root, &reading) else {
+                return false;
+            };
+            let mut found = false;
+            let (mut path, mut around) = (Vec::new(), Vec::new());
+            self.walk(&reading, root, &mut path, &mut around, &mut |_, at, _| {
+                found = at.owner == name;
+                if found {
+                    Flow::Stop
+                } else {
+                    Flow::Into
+                }
+            });
+            found
+        };
+        if self.window_mods().any(|window| window == name) {
+            return Some(name.to_owned());
+        }
+        if name == crate::SHELL || shows(crate::SHELL) {
+            return None;
+        }
+        (self.window_mods().find(|window| shows(window))).map(str::to_owned)
+    }
 }

@@ -16,7 +16,7 @@ mod target;
 #[allow(clippy::unwrap_used)]
 mod tests;
 
-pub use target::ViewTarget;
+pub use target::{NamedSpot, ViewTarget};
 
 use {
     crate::{Action, Data, KeyChord, Node, Workspace},
@@ -154,6 +154,7 @@ impl ViewAct {
 /// What a secret field reads as, empty or not: a reader of the view (an
 /// agent) learns neither what a password is nor how long.
 const SECRET: &str = "(hidden)";
+const UNNAMED: &str = "(unnamed row)";
 
 /// What the host does to carry out a [`ViewAct`].
 #[derive(Clone, Debug, PartialEq)]
@@ -259,6 +260,28 @@ impl Workspace {
         reaches: &dyn Fn(&str) -> bool,
         live: &dyn Fn(&str, &str) -> Option<String>,
     ) -> Result<ViewTree, String> {
+        self.tree(name, reaches, live, false)
+    }
+
+    /// [`Self::view_tree`] for an agent. Of a view that has the user asked
+    /// first, or only points, it is shown what there is to use, and neither
+    /// the texts, which are the user's chats, nor what they typed.
+    pub fn agent_tree(
+        &self,
+        name: &str,
+        reaches: &dyn Fn(&str) -> bool,
+        live: &dyn Fn(&str, &str) -> Option<String>,
+    ) -> Result<ViewTree, String> {
+        self.tree(name, reaches, live, self.guards_view(name))
+    }
+
+    fn tree(
+        &self,
+        name: &str,
+        reaches: &dyn Fn(&str) -> bool,
+        live: &dyn Fn(&str, &str) -> Option<String>,
+        guarded: bool,
+    ) -> Result<ViewTree, String> {
         let reading = Reading::new(reaches);
         let root = self.view_root(name, &reading)?;
         let mut tree = ViewTree::default();
@@ -276,9 +299,9 @@ impl Workspace {
                     tree.truncated = true;
                     return Flow::Stop;
                 }
-                if let Some(listed) = role(at.node, around) {
+                if let Some(listed) = role(at.node, around).filter(|_| !guarded || uses(at.node)) {
                     let value = match at.node {
-                        Node::Input(input) if input.secret => Some(SECRET.to_owned()),
+                        Node::Input(input) if input.secret || guarded => Some(SECRET.to_owned()),
                         Node::Input(input) => Some(cut(
                             &input
                                 .id
@@ -291,7 +314,7 @@ impl Workspace {
                         Node::View(view) => diagram::outline(view),
                         _ => None,
                     };
-                    let name = self.name(&reading, at);
+                    let name = self.told_name(&reading, at, guarded);
                     text += name.len() + value.as_ref().map_or(0, String::len);
                     let named = at.named_ref();
                     if let Some(target) = &named {
@@ -327,7 +350,10 @@ impl Workspace {
                         depth: around
                             .iter()
                             .enumerate()
-                            .filter(|(at, visited)| role(visited.node, &around[..*at]).is_some())
+                            .filter(|(at, visited)| {
+                                role(visited.node, &around[..*at]).is_some()
+                                    && (!guarded || uses(visited.node))
+                            })
                             .count(),
                     });
                 }
@@ -541,6 +567,22 @@ impl Workspace {
         cut(&name, MAX_NAME)
     }
 
+    /// [`Self::name`], for an agent. In a view that is `guarded`, a row with
+    /// no label of its own is not named by the words in it, which it may not
+    /// read.
+    fn told_name(&self, reading: &Reading<'_>, at: Visited<'_>, guarded: bool) -> String {
+        match at.node {
+            Node::Stack(stack)
+                if guarded
+                    && stack.extras.accessibility_label.is_none()
+                    && stack.extras.tooltip.is_none() =>
+            {
+                UNNAMED.to_owned()
+            },
+            _ => self.name(reading, at),
+        }
+    }
+
     /// The words shown inside `at`, joined.
     fn words(&self, reading: &Reading<'_>, at: Visited<'_>) -> String {
         let mut words: Vec<String> = Vec::new();
@@ -665,6 +707,7 @@ impl Workspace {
         option: &str,
     ) -> Result<Visited<'w>, String> {
         let wanted = option.trim().to_lowercase();
+        let guarded = self.guards_view(at.owner);
         let mut options: Vec<(String, Visited<'w>)> = Vec::new();
         let mut path = Vec::new();
         let mut around = Vec::new();
@@ -678,7 +721,7 @@ impl Workspace {
                     return Flow::Stop;
                 }
                 if !path.is_empty() && is_option(inside.node) {
-                    options.push((self.name(reading, inside), inside));
+                    options.push((self.told_name(reading, inside, guarded), inside));
                     return Flow::Over;
                 }
                 Flow::Into
@@ -740,6 +783,15 @@ fn role(node: &Node, around: &[Visited<'_>]) -> Option<&'static str> {
         Node::Problem(_) => "problem",
         _ => return None,
     })
+}
+
+/// What there is to use in a view, and what holds it.
+fn uses(node: &Node) -> bool {
+    is_control(node)
+        || matches!(
+            node,
+            Node::Input(_) | Node::Panel(_) | Node::Popover(_) | Node::Overlay(_) | Node::List(_)
+        )
 }
 
 /// A declared row keeps its role and label when its click is absent.

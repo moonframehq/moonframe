@@ -142,9 +142,11 @@ const OVERLAY_STEP: usize = 10;
 const APP_LAYERS: usize = overlay_layer(MAX_DRAWN);
 /// The toast, over every overlay and popover.
 pub(crate) const TOAST_LAYER: usize = APP_LAYERS;
+/// An agent's question in its chat, over the toast too: a mod writes those.
+pub(crate) const QUESTION_LAYER: usize = APP_LAYERS + 1;
 /// The inspector's lowest layer (its others are just above), over the toast
 /// too, so it can pick inside an open dialog.
-pub(crate) const INSPECTOR_LAYER: usize = APP_LAYERS + 1;
+pub(crate) const INSPECTOR_LAYER: usize = APP_LAYERS + 2;
 
 /// The paint priority of the `index`th overlay open in a frame.
 const fn overlay_layer(index: usize) -> usize {
@@ -157,7 +159,7 @@ const fn overlay_layer(index: usize) -> usize {
 const _: () = {
     assert!(POPOVER_BACKDROP < POPOVER_CONTENT && POPOVER_CONTENT < OVERLAY_STEP);
     assert!(overlay_layer(MAX_DRAWN - 1) + POPOVER_CONTENT < TOAST_LAYER);
-    assert!(TOAST_LAYER < INSPECTOR_LAYER);
+    assert!(TOAST_LAYER < QUESTION_LAYER && QUESTION_LAYER < INSPECTOR_LAYER);
 };
 
 /// An open popover or overlay that may take keystrokes: the topmost one (by
@@ -396,6 +398,9 @@ pub(crate) struct Painter<'w, 'm> {
     resizing: bool,
     /// The elements agents go to, and what scrolls around the node drawn.
     spots: spots::Wanted,
+    /// The path of the innermost wanted element being drawn, whose corners
+    /// are noted.
+    noting: Option<String>,
     /// Where what is drawn is noted, in a window on the desktop.
     solid: Option<solid::Notes>,
     /// Whether a popover or an overlay takes the clicks beside it.
@@ -460,7 +465,8 @@ impl<'w, 'm> Painter<'w, 'm> {
             outside: Vec::new(),
             reveal: Vec::new(),
             resizing: false,
-            spots: Vec::new(),
+            spots: spots::Wanted::default(),
+            noting: None,
             solid: None,
             catches: false,
             scrollers: Vec::new(),
@@ -751,7 +757,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             .stylesheet()
             .resolve_in(part, look, states, local);
         // Its own part's radius, which comes first, not a part inside it.
-        if (self.sink.is_some() || !self.spots.is_empty())
+        if (self.sink.is_some() || self.noting.as_ref() == Some(&place.path))
             && let Some(radius) = resolved.base.radius
         {
             self.radii
@@ -825,8 +831,9 @@ impl<'w> Draw<'w> for Node {
             std::cmp::Ordering::Greater => return div().into_any_element(),
         }
         let Some(sink) = painter.sink.clone() else {
-            let child = painter.draw_noted(self, place, cx);
-            return spots::noted(painter, self, place, child);
+            return spots::noted(painter, self, place, |painter| {
+                painter.draw_noted(self, place, cx)
+            });
         };
         let crumb = Crumb::node(
             self,
@@ -840,9 +847,10 @@ impl<'w> Draw<'w> for Node {
             ..place.clone()
         };
         let outer = painter.outer.replace(crumb.clone());
-        let child = painter.draw_noted(self, &place, cx);
+        let child = spots::noted(painter, self, &place, |painter| {
+            painter.draw_noted(self, &place, cx)
+        });
         painter.outer = outer;
-        let child = spots::noted(painter, self, &place, child);
         let styled = painter.radii.borrow_mut().remove(&place.path);
         Tracked {
             child,

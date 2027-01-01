@@ -436,6 +436,26 @@ fn a_mode_that_never_asks_allows_what_still_waits() {
 }
 
 #[test]
+fn a_plan_waits_for_the_user_in_a_mode_that_never_asks() {
+    let answered = |kind: &str| {
+        let mut whole = serde_json::to_value(Transcript::default()).unwrap();
+        whole["modes"] = json!({ "current": "bypassPermissions", "available": [] });
+        whole["entries"] = json!([{ "id": 1, "at_ms": 0, "kind": {
+            "type": "tool", "call_id": "c", "kind": kind,
+            "title": "Ready to code?", "status": "pending",
+        } }]);
+        whole["permissions"] = json!([{
+            "id": 7, "call_id": "c", "title": "Ready to code?",
+            "options": [{ "id": "plan-default", "kind": "allow_once", "name": "Yes, and ask before edits" }],
+        }]);
+        let transcript: Transcript = serde_json::from_value(whole).unwrap();
+        freely(&transcript).len()
+    };
+    assert_eq!(answered("switch_mode"), 0);
+    assert_eq!(answered("execute"), 1);
+}
+
+#[test]
 fn a_plugin_s_tools_go_unasked_only_where_the_user_said_so() {
     let given = ["moonframe-app", "plugin-brain"].map(str::to_owned);
     let asks_with = |title: &str, kind: &str, given: &[String]| {

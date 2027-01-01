@@ -25,7 +25,7 @@ return component {
 		return ui.row {
 			hug = true,
 			shrink = false,
-			icon_button { icon = "history", size = "small", tooltip = "Earlier chats (⌘Y)", active = props.open, msg = "history" },
+			icon_button { icon = "history", asks = false, size = "small", tooltip = "Earlier chats (⌘Y)", active = props.open, msg = "history" },
 			if unread <= 0 then nil
 				elseif props.show_count then count_bubble { count = unread, float = { top = -5, right = -5 } }
 				else ui.row { class = "unread-dot", width = 8, height = 8, float = { top = 2, right = 2 } },

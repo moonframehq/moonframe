@@ -275,7 +275,11 @@ impl MoonframeApp {
                 cx.update(|cx| cx.active_window().or_else(|| cx.windows().first().copied()));
             let prompt = window.and_then(|window| {
                 cx.update_window(window, |_, window, cx| {
-                    window.prompt(PromptLevel::Info, &message, Some(&detail), answers, cx)
+                    crate::question::Question {
+                        awaited: true,
+                        ..crate::question::Question::new("download", message, detail, answers)
+                    }
+                    .ask(window, cx)
                 })
                 .ok()
             });

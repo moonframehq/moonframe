@@ -96,7 +96,7 @@ fn macos_chat_settings(ws: &mut Workspace) -> Result<(), Box<dyn std::error::Err
     let shortcut = page
         .nodes
         .iter()
-        .find(|node| node.name == "Not set")
+        .find(|node| node.name == "New chat shortcut: not set")
         .ok_or("missing shortcut control")?;
     let Acting::Send { owner, action } = ws.view_act(
         "settings-chats",

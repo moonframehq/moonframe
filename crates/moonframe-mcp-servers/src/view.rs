@@ -3,8 +3,8 @@
 //! - `available`, `error?`: whether the app's list could be read.
 //! - `active`: how many servers a chat gets now.
 //! - `servers`: `{ name, kind = "http" | "command", target, enabled, state,
-//!   auth, keys?, problem?, tools?, preset? }`, where `state` is `ready`,
-//!   `off`, `sign_in` (it needs a sign-in or a key) or `signing_in` (the
+//!   auth, binding?, keys?, problem?, tools?, preset? }`, where `state` is `ready`,
+//!   `off`, `unknown` (keyring unavailable), `sign_in` (it needs a sign-in or a key) or `signing_in` (the
 //!   user's browser has it). `problem` says why the last sign-in did not work,
 //!   and `keys` names what the user has to type, when that is no one token.
 //! - `presets`: `{ id, name, kind, target, added, needs?, icon?, about?,
@@ -46,13 +46,23 @@ pub(crate) fn view(
         .iter()
         .map(|record| {
             let server = &record.server;
-            let stage = known.stages.get(&server.name);
+            let key = record.key().ok();
+            let stage = key.as_ref().and_then(|key| known.stages.get(key));
             let state = if !server.enabled {
                 "off"
-            } else if server.auth == Auth::None || known.signed_in.contains(&server.name) {
+            } else if server.auth == Auth::None
+                || key.as_ref().is_some_and(|key| {
+                    known
+                        .signed_in
+                        .as_ref()
+                        .is_ok_and(|signed| signed.contains(key))
+                })
+            {
                 "ready"
-            } else if stage == Some(&Stage::Waiting) {
+            } else if matches!(stage, Some(Stage::Waiting(_))) {
                 "signing_in"
+            } else if known.signed_in.is_err() {
+                "unknown"
             } else {
                 "sign_in"
             };
@@ -73,7 +83,16 @@ pub(crate) fn view(
             if server.auth == Auth::Header {
                 row["keys"] = edit::keys(server).into();
             }
-            let tools = record.key().ok().and_then(|key| known.tools.get(&key));
+            if state == "unknown" {
+                if let Err(error) = &known.signed_in {
+                    row["problem"] = error.as_str().into();
+                }
+            } else if let Some(Stage::Waiting(attempt)) = stage {
+                row["binding"] = attempt.as_str().into();
+            } else if let Some(key) = &key {
+                row["binding"] = opaque(key).into();
+            }
+            let tools = key.as_ref().and_then(|key| known.tools.get(key));
             if let Some(tools) = tools {
                 row["tools"] = (*tools).into();
             }
@@ -162,14 +181,20 @@ pub(crate) fn view(
 /// with is new at each launch: every mod reads it, and it tells none of them
 /// what an argument or address holds.
 pub(crate) fn import_id(found: &Found) -> String {
-    static KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
     let Found {
         source,
         server,
         limited,
     } = found;
     let whole = json!([source, server, limited]).to_string();
-    format!("{}-{:016x}", source.to_lowercase(), KEY.hash_one(whole))
+    format!("{}-{}", source.to_lowercase(), opaque(&whole))
+}
+
+/// Per-launch handles keep both the record id and its credential binding
+/// private from mods. Replacing a record or changing its destination retires it.
+pub(crate) fn opaque(key: &str) -> String {
+    static KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    format!("{:016x}", KEY.hash_one(key))
 }
 
 fn unavailable(error: &str) -> Value {
@@ -191,7 +216,7 @@ fn kind(server: &Server) -> &'static str {
 /// words has exactly a package's shape (`npx @playwright/mcp@0.0.87`).
 pub(crate) fn target(server: &Server) -> String {
     match (&server.url, &server.command) {
-        (Some(url), _) => origin(url),
+        (Some(url), _) => moonframe_providers::mcp::server_origin(url).unwrap_or_default(),
         (None, Some(command)) => {
             let program = command.rsplit(['/', '\\']).next().unwrap_or(command);
             match runs(program, &server.args) {
@@ -216,23 +241,6 @@ fn runs<'a>(program: &str, args: &'a [String]) -> Option<&'a str> {
     }
     let first = args.find(|arg| !matches!(*arg, "-y" | "--yes" | "-q" | "--quiet"))?;
     package(first).then_some(first)
-}
-
-/// `https://user:pw@host:8080/mcp/key?x#y` → `https://host:8080`.
-fn origin(url: &str) -> String {
-    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    let scheme_ok = scheme
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
-    if scheme.is_empty() || !scheme_ok {
-        host.to_owned()
-    } else {
-        format!("{scheme}://{host}")
-    }
 }
 
 /// `@scope/name`, `@scope/name@1.2.3`, `name@1.2` or `name@latest`.
