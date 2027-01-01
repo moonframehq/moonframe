@@ -141,7 +141,7 @@ impl Chats {
                         {
                             birth = moonframe_env::signing_birth(pid);
                         }
-                        if !lock(&shared).is_warm(&id) {
+                        if !lock(&shared).keeps_process(&id) {
                             return;
                         }
                         let process = program::Process::of(pid);
@@ -150,9 +150,15 @@ impl Chats {
                             && warm.chat.id == id
                         {
                             warm.process = process;
-                            state.unsaved = true;
-                            host.wake();
+                        } else if let Some(chat) = state.chat_mut(&id)
+                            && let Some(tie) = &mut chat.quiet
+                        {
+                            tie.program = process;
+                        } else {
+                            return;
                         }
+                        state.unsaved = true;
+                        host.wake();
                     },
                     cancelled,
                 );
@@ -200,14 +206,21 @@ impl Chats {
             });
         match spawned {
             Ok(starting) if scripted => {
-                self.recording_starts.retain(|thread| !thread.is_finished());
-                self.recording_starts.push(starting);
+                self.awaited_starts.retain(|thread| !thread.is_finished());
+                self.awaited_starts.push(starting);
             },
             Ok(starting) => {
-                if let Some(warm) = &mut lock(&self.state).warm
+                let mut state = lock(&self.state);
+                if let Some(warm) = &mut state.warm
                     && warm.chat.id == launched
                 {
                     warm.starting = Some(starting);
+                } else if state
+                    .chat(launched)
+                    .is_some_and(|chat| chat.quiet.is_some())
+                {
+                    self.quiet_starts.retain(|thread| !thread.is_finished());
+                    self.quiet_starts.push(starting);
                 }
             },
             Err(error) => tracing::warn!("chat: cannot start a chat: {error}"),
@@ -277,24 +290,37 @@ impl Chats {
         id: &str,
         message: &Value,
     ) -> Result<Option<Value>, String> {
+        let kept = {
+            let state = lock(&self.state);
+            if !(state.chats.iter()).any(|chat| chat.id == id && chat.owner == owner) {
+                return Err("no such chat".to_owned());
+            }
+            state.history.on()
+        };
+        let ask = kept.then(|| Ask::of(host, (from, owner), "close", message));
+        self.end(host, id, ask);
+        // With a history, answered once the chat is gone from that too.
+        Ok((!kept).then(|| json!({ "chat": id })))
+    }
+
+    /// Ends the chat `id` and forgets it; `ask` is answered once the history,
+    /// where there is one, forgot it too, also when the chat is gone already.
+    pub(crate) fn end(&mut self, host: &Handle, id: &str, ask: Option<Ask>) {
         let mut state = lock(&self.state);
-        let at = state
-            .chats
-            .iter()
-            .position(|chat| chat.id == id && chat.owner == owner)
-            .ok_or_else(|| "no such chat".to_owned())?;
+        let Some(at) = state.chats.iter().position(|chat| chat.id == id) else {
+            // The history let it go meanwhile (`retention`).
+            state.history.forget(id, ask);
+            return;
+        };
         state.stop_sharing(id);
         let mut chat = state.chats.remove(at);
         chat.closing = true;
         state.settle(host, id, "the chat was closed");
         state.kept.forget(id);
         state.pokes.forget(id);
-        let kept = state.history.on();
-        if kept {
-            let ask = Ask::of(host, (from, owner), "close", message);
-            state.history.forget(id, Some(ask));
-        }
+        state.history.forget(id, ask);
         state.unsaved |= chat.agent != recording::AGENT;
+        state.dirty = true;
         state.leave(&chat);
         drop(state);
         remote::go_on(&self.state);
@@ -311,8 +337,6 @@ impl Chats {
         {
             self.output_cache = None;
         }
-        // With a history, answered once the chat is gone from that too.
-        Ok((!kept).then(|| json!({ "chat": id })))
     }
 }
 
@@ -350,6 +374,7 @@ mod tests {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            quiet: None,
             host: None,
             past: history::Past::default(),
             ran: Default::default(),

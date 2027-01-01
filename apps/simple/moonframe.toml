@@ -61,6 +61,7 @@ plugins = [
   "../../examples/plugins/schedules",
   "../../examples/plugins/simple-dev",
   "../../examples/plugins/stacked",
+  "../../examples/plugins/tailscale",
   "../../examples/plugins/trip-map",
   "../../examples/plugins/usage",
   "../../examples/plugins/video-studio",
