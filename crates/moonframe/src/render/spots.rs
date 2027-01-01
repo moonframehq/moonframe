@@ -6,7 +6,7 @@ use {
     super::{Painter, Place},
     crate::inspect,
     gpui_kit::*,
-    moonframe_core::Node,
+    moonframe_core::{List, Node},
     std::{cell::Cell, rc::Rc},
 };
 
@@ -48,6 +48,16 @@ impl Spot {
         }))
     }
 
+    /// Notes that it is drawn at `bounds`, for one the host draws itself.
+    #[cfg(feature = "connections")]
+    pub(crate) fn put(&self, bounds: Bounds<Pixels>, corners: Corners<Pixels>) {
+        self.0.found.set(Some(Found {
+            visible: bounds,
+            corners,
+            moving: false,
+        }));
+    }
+
     /// Where the frame drew it; `None` where it did not.
     pub(crate) fn take(&self) -> Option<Found> {
         self.0.found.take()
@@ -56,24 +66,61 @@ impl Spot {
 
 /// The nodes wanted in one frame, each compared by where it is in memory and
 /// never read through.
-pub(crate) type Wanted = Vec<(*const Node, Spot)>;
+#[derive(Default)]
+pub(crate) struct Wanted {
+    nodes: Vec<(*const Node, Spot)>,
+    /// The lists they are in, as far as that is known.
+    lists: Vec<*const List>,
+    /// One may be in a list that is not among those.
+    anywhere: bool,
+}
 
-/// `child`, what `node` drew, noting its place where it is wanted.
-pub(super) fn noted(
-    painter: &mut Painter<'_, '_>,
+impl Wanted {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// `node`, which may be in any list.
+    pub(crate) fn add(&mut self, node: &Node, spot: Spot) {
+        self.nodes.push((std::ptr::from_ref(node), spot));
+        self.anywhere = true;
+    }
+
+    /// `node`, which is in `lists` and no other.
+    pub(crate) fn add_in(&mut self, node: &Node, spot: Spot, lists: &[&List]) {
+        self.nodes.push((std::ptr::from_ref(node), spot));
+        self.lists
+            .extend(lists.iter().map(|list| std::ptr::from_ref(*list)));
+    }
+
+    /// Whether `list` has to draw its own rows, for one to be found there.
+    pub(super) fn may_be_in(&self, list: &List) -> bool {
+        self.anywhere || self.lists.iter().any(|one| std::ptr::eq(*one, list))
+    }
+
+    fn of(&self, node: &Node) -> Vec<Spot> {
+        let nodes = self.nodes.iter();
+        nodes
+            .filter(|(wanted, _)| std::ptr::eq(*wanted, node))
+            .map(|(_, spot)| spot.clone())
+            .collect()
+    }
+}
+
+/// What `node` draws with `draw`, noting its place where it is wanted.
+pub(super) fn noted<'w, 'm>(
+    painter: &mut Painter<'w, 'm>,
     node: &Node,
     place: &Place<'_>,
-    child: AnyElement,
+    draw: impl FnOnce(&mut Painter<'w, 'm>) -> AnyElement,
 ) -> AnyElement {
-    let spots: Vec<Spot> = painter
-        .spots
-        .iter()
-        .filter(|(wanted, _)| std::ptr::eq(*wanted, node))
-        .map(|(_, spot)| spot.clone())
-        .collect();
+    let spots = painter.spots.of(node);
     if spots.is_empty() {
-        return child;
+        return draw(painter);
     }
+    let outer = painter.noting.replace(place.path.clone());
+    let child = draw(painter);
+    painter.noting = outer;
     let styled = painter.radii.borrow().get(&place.path).copied();
     Noting {
         child,

@@ -33,10 +33,10 @@ return component {
 				view = view and { title = view.title, status = view.status, permissions = view.permissions },
 			})
 		end
-		local agent = service.default or "claude"
+		local agent = service.preferred_agent or service.default or "claude"
 		local offered = service.controls and service.controls[agent]
 		told.chat = {
-			available = service.available, default = service.default, saved = service.saved, chats = chats,
+			available = service.available, default = agent, saved = service.saved, chats = chats,
 			controls = offered and { [agent] = { name = offered.name } },
 		}
 		return told

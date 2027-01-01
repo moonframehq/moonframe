@@ -7,6 +7,7 @@ local account_asks = use "account-asks"
 local app_pin = use "app-pin"
 local copy_link = use "copy-link"
 local icon_button = use "icon-button"
+local simple_trail = use "simple-trail"
 local update_button = use "update-button"
 
 type Props = {
@@ -14,6 +15,8 @@ type Props = {
 	app: any,
 	-- The way back to what showed before, with its `title`.
 	back: any?,
+	-- What components/simple-trail told, which leads back instead.
+	trail: any?,
 	-- The navigation may have no way back to the chats, so the bar has one.
 	chats_button: boolean?,
 	-- Room for the window's buttons.
@@ -34,6 +37,7 @@ return component {
 	when = "Simple's shell only.",
 	props = {
 		["app"] = "one of `simple-apps`",
+		["trail"] = "where the user was, for the plugins at the left: those lead back in place of `back`",
 		["back"] = "what showed before, from `app-go`: a button leads back to it",
 		["chats_button"] = "it has a button back to the chats, where the navigation may have none",
 		["lights"] = "room for the window's buttons",
@@ -51,8 +55,9 @@ return component {
 			shrink = false,
 			align = "center",
 			props.lights or false,
-			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
-			props.chats_button and not (props.back and props.back.title) and ui.button { "Chats", icon = "arrow-left", small = true, variant = "ghost", tooltip = "Back to the chats", msg = { activity = false } },
+			props.trail and simple_trail { trail = props.trail },
+			props.back and props.back.title and not props.trail and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, asks = false, msg = { go = { back = true } } },
+			props.chats_button and (props.trail or not (props.back and props.back.title)) and ui.button { "Chats", icon = "arrow-left", small = true, variant = "ghost", tooltip = "Back to the chats", asks = false, msg = { activity = false } },
 			ui.spacer(),
 			ui.text { found.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),

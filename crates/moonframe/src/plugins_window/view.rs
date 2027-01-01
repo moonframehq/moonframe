@@ -322,6 +322,7 @@ impl PluginsWindow {
     ) -> AnyElement {
         let id = listing.id();
         let install = listing.clone();
+        let too_new = listing.too_new();
         let controls = if self.is_busy(&id) {
             Self::installing(cx)
         } else {
@@ -330,7 +331,7 @@ impl PluginsWindow {
                 .min_w(px(78.))
                 .label("Install")
                 .accessibility_label(format!("Install {}", listing.title))
-                .disabled(!self.can_change())
+                .disabled(!self.can_change() || too_new.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| this.install(install.clone(), cx)))
                 .into_any_element()
         };
@@ -346,6 +347,12 @@ impl PluginsWindow {
                 .chain(Self::access("plugin-access", index, listing, cx))
                 .collect(),
             std::iter::once(Self::note(listing.description.clone(), cx))
+                .chain(too_new.map(|words| {
+                    div()
+                        .debug_selector(move || format!("plugin-too-new-{index}"))
+                        .child(Self::note(words, cx))
+                        .into_any_element()
+                }))
                 .chain(self.made_line(index, listing, cx))
                 .collect(),
             div()
@@ -809,6 +816,11 @@ impl Render for PluginsWindow {
             }
         }
         let barred = window_bar::shown(self.barred, window);
+        // Settings draws its own over its pages.
+        let presence = (self.app.as_ref())
+            .filter(|_| !self.within)
+            .and_then(WeakEntity::upgrade)
+            .and_then(|app| app.update(cx, |app, cx| app.presence_layer(window, cx)));
         let theme = cx.theme();
         let list = (!paged).then(|| {
             let body = div()
@@ -837,6 +849,12 @@ impl Render for PluginsWindow {
             .key_context("Plugins")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                let app = (this.app.as_ref()).filter(|_| !this.within);
+                if let Some(app) = app.and_then(WeakEntity::upgrade) {
+                    app.update(cx, |app, cx| app.agents_pressed(event, window, cx));
+                }
+            }))
             .relative()
             .size_full()
             .flex()
@@ -864,5 +882,6 @@ impl Render for PluginsWindow {
             .children(list)
             .child(crate::browser::presenter(extra_pages))
             .children(self.question(cx))
+            .children(presence)
     }
 }

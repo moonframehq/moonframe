@@ -3,6 +3,7 @@
 -- Plain data for components/simple-chat. A worktree a sidebar named must be
 -- one `app.projects` found; until it is, the message waits.
 
+local chat_colors: any = use "chat-colors"
 local tree_looking = use "tree-looking"
 
 type Skill = { path: string, dev: string?, command: string? }
@@ -11,7 +12,8 @@ type Props = { folder: { path: string, sure: boolean? }?, projects: any, skill: 
 local BRIEF = [==[
 You are the agent in Simple, a small desktop chat app. This chat is about code: you work in the git worktree {path}, on the branch {branch} of {repo}. Read the project's own instructions there first, if it has any.
 Stay in this worktree: the others, and the main checkout, may have someone else's work under way. Don't switch its branch. Commit, push or open a pull request when they ask.
-There is no window for you to write beside this chat, and nothing in Simple's own folder to change. Say what you did in a few plain words; they see the files you changed.]==]
+There is no window for you to write beside this chat, and nothing in Simple's own folder to change. Say what you did in a few plain words; they see the files you changed.
+{colors}]==]
 
 local function last_part(path: string): string
 	return string.match(path, "([^/]+)/*$") or path
@@ -78,7 +80,7 @@ return component {
 		local found = repo ~= nil or folder.sure == true
 		local on = if branch and branch ~= "HEAD" then branch else last_part(folder.path)
 		local name = if repo then `{repo} / {on}` else on
-		local told = { path = folder.path, branch = on, repo = repo or "its repository" }
+		local told = { path = folder.path, branch = on, repo = repo or "its repository", colors = chat_colors {} }
 		return {
 			path = folder.path,
 			name = name,

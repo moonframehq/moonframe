@@ -405,8 +405,9 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -474,6 +475,10 @@ export type StackProps = {
 	-- Sent once when a press over it goes on to a force click, with a
 	-- `ForceMsg`'s fields.
 	force: Data,
+	-- Sent once a press has stayed on it for 400 ms, the button still down.
+	-- Its release is then no click (`msg`). Not on Rune, and hidden: offer
+	-- the same on a right-click (`context`).
+	hold: Data,
 	-- Sent when files are dropped on it from another app, with `paths`
 	-- (and `x`, `y`). Dropped pictures may then show in this mod's `ui.image`.
 	-- The reserved { desktop_command = "audio.play-object" } target instead
@@ -688,8 +693,9 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -720,8 +726,9 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -772,6 +779,7 @@ type IconNameA =
 	| "agent-kimi"
 	| "agent-kiro"
 	| "agent-muse"
+	| "agent-omp"
 	| "agent-opencode"
 	| "agent-pi"
 	| "agent-qwen"
@@ -2872,6 +2880,22 @@ export type HatchProps = {
 	grow: boolean?,
 }
 
+-- A horizontal progress bar: filled smoothly to `value` (0 to 1), or a
+-- continuous sweeping indicator when `busy` is true or `value` is unset.
+-- Styled by `progress`: `background` is the track, `color` (or `gradient`)
+-- the fill, `radius` the corner rounding, and `transition` the determinate
+-- easing duration.
+export type ProgressProps = {
+	class: Class?,
+	style: Style?,
+	value: number?,
+	busy: boolean?,
+	tone: Tone?,
+	width: number?,
+	height: number?,
+	grow: boolean?,
+}
+
 -- Markdown the host renders: headings, emphasis, lists, task lists, tables,
 -- quotes, GitHub alerts, footnotes, frontmatter and highlighted code with a
 -- copy button, up to 1 MiB; math too in a build with `math`. The `markdown`
@@ -3927,6 +3951,7 @@ declare ui: {
 	cells: (props: CellsProps) -> Element,
 	revision_timeline: (props: RevisionTimelineProps) -> Element,
 	hatch: (props: HatchProps) -> Element,
+	progress: (props: ProgressProps) -> Element,
 	map: (props: MapProps) -> Element,
 	terminal: (props: string | TerminalProps) -> Element,
 	browser: (props: string | BrowserProps) -> Element,
@@ -4061,7 +4086,7 @@ export type AwakeState = {
 
 -- A newer release of the app, in `app.update`: offered by the check it makes
 -- by itself, or being installed.
-export type AppUpdate = {
+export type AppUpdateOffer = {
 	step: "offered" | "downloading" | "installing",
 	version: string,
 	-- The version running.
@@ -4075,6 +4100,25 @@ export type AppUpdate = {
 	-- How much is downloaded, once the server has said how large it is.
 	percent: number?,
 }
+
+-- With nothing to offer, in `app.update`: a newer version runs than the one
+-- whose news the user last saw.
+export type AppUpdateNews = {
+	step: "updated",
+	-- The version running, and the one last seen.
+	version: string,
+	since: string,
+	-- The page of all releases.
+	page: string,
+	-- The GitHub repository (`owner/repo`), and what the tag of a release may
+	-- start with, before its version; empty where it may be the version alone.
+	repo: string,
+	tags: { string },
+	installs: boolean,
+	notes: { string },
+}
+
+export type AppUpdate = AppUpdateOffer | AppUpdateNews
 
 -- The last run's panic, in `app.crash`.
 export type CrashReport = {
@@ -4879,7 +4923,7 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
-	-- Nil with nothing to offer. The shell answers it, or draws it in place
+	-- Nil with nothing to offer or tell. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,
 	-- Whether the user lets the app post notifications (`app:notify`);
@@ -5290,6 +5334,29 @@ export type ShowMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:stop", msg = ... }` says as the user goes to another of
+-- the mod's screens, for an app's back and forward buttons: its `title` (one
+-- line), an `icon`, and in `data` what the mod needs to show it again, 4 KB at
+-- most. As they come back, the mod that sent it hears the topic `app/return`
+-- with `{ data }`, and no other does. The app's shell hears
+-- `{ mod, from, title, icon?, data?, acted }` on `app/stop` and keeps it:
+-- `acted` says that the user did something in the mod. It answers with
+-- `"app:return"`, `{ to = from, data }`, which only the shell may send.
+export type StopMsg = {
+	title: string,
+	icon: IconName?,
+	data: Data?,
+}
+
+-- What `{ to = "app:go", msg = ... }` asks of the app's shell, which hears it
+-- on `app/go`: the stop before (`by = -1`), the one after (`by = 1`), or the
+-- one numbered `n`. Only a mod with `region = "header-start"` may, and one of
+-- an installed package only as the user gave it `trail.show`.
+export type GoMsg = {
+	by: number?,
+	n: number?,
+}
+
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
 -- `text` (up to 32 KB), or why there is none in `error`. Beside `text`,
@@ -5482,7 +5549,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:page"` (`msg` a `PageMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:page"` (`msg` a `PageMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:stop"` (`msg` a `StopMsg`), `"app:go"` (`msg` a `GoMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5975,7 +6042,8 @@ export type WindowFrame = {
 -- gains `window = "<mod>"` (a table's own field; anything else arrives as
 -- `{ msg = msg, window = "<mod>" }`) and its `command` acts on that window.
 -- `hidden = true` leaves it out of the menu bar and keeps its `shortcut`,
--- which then works in a text field too, unlike a mod's `keys`.
+-- which then works in a text field too, unlike a mod's `keys`. `mod` lists it
+-- only while that mod is loaded, `region` only while some mod draws there.
 export type MenuItem = {
 	label: string,
 	msg: Data?,
@@ -5986,6 +6054,7 @@ export type MenuItem = {
 	once: boolean?,
 	hidden: boolean?,
 	mod: string?,
+	region: string?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
@@ -6086,13 +6155,16 @@ export type AgentToolCall = {
 }
 
 -- What agents may do with a mod, through the app's own tools (`look`, `act`,
--- `run`). `view`: read and use what it draws, as a person would. `tells`
+-- `run`, `point`). `view`: read and use what it draws, as a person would;
+-- `"ask"`: see its controls and point at them, while the app asks the user
+-- before each act but a click on a control with `asks = false`; `"point"`:
+-- see its controls and point at them, and no more. `tells`
 -- returns what they should know, as data. `question` words what the user is
 -- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
 -- `plugins`, in main.luau only: turn the app's plugins on (the app asks the
 -- user first) and off, and change the installed ones.
 export type AgentAccess<State> = {
-	view: boolean?,
+	view: (boolean | "ask" | "point")?,
 	commands: { AgentCommand }?,
 	plugins: boolean?,
 	tools: { AgentTool }?,
@@ -6126,7 +6198,7 @@ export type Mod<State> = {
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers
-	-- commands only.
+	-- commands, and its view only as `"ask"` or `"point"`.
 	agents: (boolean | AgentAccess<State>)?,
 	-- Topics it hears in `update`: names, or prefixes ending in `*`.
 	-- `provider/<name>` carries a provider's data as it changes.
@@ -6371,11 +6443,13 @@ type UseAgentChatProps = {
 	read asks: boolean?,
 	read chat: string?,
 	read agent: string?,
+	read remember_agent: boolean?,
+	read deciding: boolean?,
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,
 	read recipes: boolean?,
-	read modes: { [string]: string }?,
+	read modes: { [string]: string }?, read host_modes: { [string]: { [string]: string } }?,
 	read compact: boolean?,
 	read machines: boolean?,
 	read remote_brief: string?,
@@ -6778,6 +6852,7 @@ type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
 	read tools: any,
+	read note: any,
 	read voice: any,
 	read starting: boolean?,
 	read typed: boolean?,
@@ -6785,6 +6860,11 @@ type UseChatBoxProps = {
 	read accepts: boolean?,
 	read usage: any,
 }
+type UseChatBypassProps = {
+	read note: boolean?,
+	read mode: string?,
+}
+type UseChatColorsProps = { read names: boolean?, read shows: boolean? }
 type UseChatComposerReplyContext = any
 type UseChatComposerEditContext = any
 type UseChatComposerPerson = any
@@ -6856,6 +6936,7 @@ type UseChatControlsProps = {
 	read agent: string?,
 	read open: string?,
 	read compact: boolean?,
+	read strong: boolean?,
 }
 type UseChatCopyProps = {
 	read text: string?,
@@ -6866,6 +6947,7 @@ type UseChatCopyProps = {
 	read to: string?,
 	read [number]: any,
 }
+type UseChatDecidedProps = {}
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
 	read title: string?,
@@ -6890,6 +6972,7 @@ type UseChatMachineProps = {
 type UseChatMarkProps = { read row: any }
 type UseChatMarkdownProps = {
 	read text: string?,
+	read plain: string?,
 	read cursor: boolean?,
 	read link: any,
 	read to: string?,
@@ -6897,6 +6980,8 @@ type UseChatMarkdownProps = {
 	read id: string?,
 }
 type UseChatMarkdownSpan = any
+type UseChatMarkdownOpen = any
+type UseChatMarkdownStart = any
 type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,
@@ -7524,6 +7609,7 @@ type UseDotChartProps = {
 type UseDropdownProps = {
 	read open: boolean?,
 	read label: string?,
+	read accessibility_label: string?,
 	read value: string?,
 	read icon: string?,
 	read options: { any },
@@ -7546,6 +7632,7 @@ type UseDropdownProps = {
 	read trigger_width: number?,
 	read max_height: number?,
 	read plain: boolean?,
+	read strong: boolean?,
 }
 type UseDropzoneProps = {
 	read title: string?,
@@ -7930,6 +8017,8 @@ type UseIconButtonProps = {
 	read tooltip: string?,
 	read msg: any,
 	read command: any,
+	read hold: any,
+	read context: any,
 	read variant: string?,
 	read size: string?,
 	read active: boolean?,
@@ -7937,6 +8026,7 @@ type UseIconButtonProps = {
 	read disabled: boolean?,
 	read tone: string?,
 	read to: string?,
+	read asks: (string | false)?,
 }
 type UseImageViewerProps = {
 	read src: string,
@@ -8850,6 +8940,8 @@ type UseProgressProps = {
 	read width: number?,
 	read height: number?,
 	read percent: boolean?,
+	read class: string?,
+	read style: Style?,
 }
 type UseProjectCardProps = {
 	read name: string,
@@ -9288,6 +9380,7 @@ type UseShortcutFieldProps = {
 	read placeholder: string?,
 	read width: number?,
 	read to: string?,
+	read accessibility_label: string?,
 }
 type UseShortcutsItem = any
 type UseShortcutsGroup = any
@@ -9574,6 +9667,7 @@ type UseSwitchProps = {
 	read disabled: boolean?,
 	read small: boolean?,
 	read to: string?,
+	read accessibility_label: string?,
 }
 type UseSystemLoadProps = {
 	read cpu: number,
@@ -10228,10 +10322,13 @@ type UseProps = {
 	["channel-row"]: UseChannelRowProps,
 	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
+	["chat-bypass"]: UseChatBypassProps,
+	["chat-colors"]: UseChatColorsProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-connect"]: UseChatConnectProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-copy"]: UseChatCopyProps,
+	["chat-decided"]: UseChatDecidedProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
 	["chat-machine"]: UseChatMachineProps,

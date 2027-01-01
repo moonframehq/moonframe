@@ -17,11 +17,13 @@ type Props = {
 	asks: boolean?,
 	chat: string?,
 	agent: string?,
+	remember_agent: boolean?,
+	deciding: boolean?,
 	cwd: string?,
 	context: string?,
 	brief: string?,
 	recipes: boolean?,
-	modes: { [string]: string }?,
+	modes: { [string]: string }?, host_modes: { [string]: { [string]: string } }?,
 	compact: boolean?,
 	machines: boolean?,
 	remote_brief: string?,
@@ -73,6 +75,7 @@ type State = {
 	error: string?,
 	-- A prompt was not sent, as there is no agent yet.
 	unsent: boolean?,
+	undecided: (boolean | string)?, -- what was sent before the provider knew the agent (see chat-held)
 	connecting: boolean?, -- the user asked for `setup`'s card, with nothing sent
 	-- The answer whose suggestions were sent or put away, with its chat.
 	put_away: string?,
@@ -86,6 +89,7 @@ type State = {
 	offer: any,
 	-- Long pastes still being saved, which what is sent waits for.
 	saving: number?,
+	bypass_known: boolean?, -- no first-time note any more: `chat-bypass`
 }
 
 -- About how tall a row of the conversation is, until it is drawn.
@@ -93,16 +97,16 @@ local ROW = 90
 -- Prompts the composer recalls.
 local HISTORY = 100
 
--- The agents with an icon of their own, `agent-<name>`.
-local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "kimi", "muse", "opencode", "pi", "qwen" }
-
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"
+local chat_bypass: any = use "chat-bypass" {}
 local chat_connect = use "chat-connect"
 local chat_commands: any = use "chat-commands" {}
 local chat_controls = use "chat-controls"
 local chat_copy = use "chat-copy"
+local chat_draft: any = use "chat-draft" {}
 local chat_drops: any = use "chat-drops" {}
+local chat_held: any = use "chat-held" {}
 local chat_earlier: any = use "chat-earlier" {}
 local chat_empty = use "chat-empty"
 local chat_files = use "chat-files"
@@ -112,6 +116,7 @@ local chat_mark = use "chat-mark"
 local chat_next = use "chat-next"
 local chat_notice = use "chat-notice"
 local chat_picks: any = use "chat-picks" {}
+local agent_icon = chat_picks.agent_icon
 local chat_prompt = use "chat-prompt"
 local chat_tool_ask = use "chat-tool-ask"
 local chat_pulls = use "chat-pulls"
@@ -120,16 +125,12 @@ local chat_shell = use "chat-shell"
 local chat_status = use "chat-status"
 local chat_suggested = use "chat-suggested"
 local chat_waiting = use "chat-waiting"
+local chat_decided = use "chat-decided"
 local chat_warm = use "chat-warm"
 local connect_card = use "connect-card"
 local dropdown = use "dropdown"
 local thinking = use "thinking"
 local tool_group = use "tool-group"
-
-local function agent_icon(agent: string?): any
-	local name = string.lower(agent or "")
-	return if table.find(AGENTS, name) then `agent-{name}` else "bot"
-end
 
 -- The chat this instance draws, from the stand-in or `app.chat`.
 local function find(props: Props, state: State, app: any): any
@@ -153,11 +154,6 @@ local function chat_id(props: Props, state: State): string?
 	return props.chat or state.chat or (props.view and props.view.id)
 end
 
--- Something is typed or attached, so nothing else is to be sent.
-local function composing(state: State): boolean
-	return state.draft ~= "" or #state.files > 0
-end
-
 -- A message for the chat provider (or, in a demo, the mod).
 local function tell(props: Props, msg: any): any
 	return { to = props.to or "provider:chat", msg = msg }
@@ -166,7 +162,7 @@ end
 -- Tells the provider as a draft begins and ends, Auto on or not: another
 -- view of the chat may turn it on.
 local function hold(props: Props, state: State, sends: { any })
-	local id = if composing(state) and not props.view then chat_id(props, state) else nil
+	local id = if chat_draft.composing(state) and not props.view then chat_id(props, state) else nil
 	if state.held and state.held ~= id then
 		table.insert(sends, tell(props, { auto_hold = false, chat = state.held }))
 	end
@@ -224,9 +220,9 @@ local function start_of(props: Props, state: State): any
 	return {
 		host = host,
 		prefers = if host then props.agent else nil,
-		modes = if host then props.modes else nil,
+		modes = if host then chat_picks.modes(props, host) else nil,
 		cwd = props.cwd,
-		mode = picks.mode or (props.modes or {})[agent],
+		mode = picks.mode or chat_picks.modes(props, host)[agent],
 		settings = picks.settings,
 		auto_accept = picks.auto_accept,
 	}
@@ -239,22 +235,14 @@ local function chat_warm_id(props: Props, state: State): string
 	return `warm-{chat_picks.stamp(start.settings, new_agent(props, state), start.mode or "", tostring(start.auto_accept == true), tostring(state.draft ~= ""))}`
 end
 
--- A package's words in the message box, after what is there; the user sends
--- them, or not.
-local function add_suggested(state: State, suggested: any)
-	state.draft = if state.draft == "" then suggested.text else `{state.draft}\n{suggested.text}`
-	state.said = if state.from then state.said or {} else {}
-	table.insert(state.said :: { string }, suggested.text)
-	state.borrowed = true
-	state.from = if state.from and state.from ~= suggested.by then `{state.from} and {suggested.by}` else suggested.by
-	-- One that starts with `/` is no command to complete.
-	state.open = "no-complete"
-	state.seq += 1
-end
-
 -- What stands in a new chat's way here, which another computer is not in.
 local function setup_of(props: Props, state: State): any
 	return if chat_id(props, state) == nil and host_of(props, state) == nil then props.setup else nil
+end
+
+-- Whether it is still being found which agent a new chat starts.
+local function undecided(props: Props, state: State): boolean
+	return props.deciding == true and new_agent(props, state) == "" and chat_id(props, state) == nil and host_of(props, state) == nil
 end
 
 -- Sends the draft: to the chat, or a new chat first. `typed` is what the
@@ -272,6 +260,10 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	if state.saving or (prompt == "" and #state.files == 0) then
 		return {}
 	end
+	if undecided(props, state) then
+		return chat_held.hold(state, text, typed)
+	end
+	chat_held.gone(state)
 	local sends: { any } = {}
 	local files = state.files
 	local recalled = prompt ~= "" and (typed == true or string.sub(prompt, 1, 1) ~= "!")
@@ -322,7 +314,7 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 		return chat_copy { key = row.key, text = row.text, mine = true, copied = state.copied == row.key, prompt }
 	elseif kind == "answer" then
 		return chat_copy {
-			key = row.key, text = row.text, pending = row.streaming, copied = state.copied == row.key,
+			key = row.key, text = if row.streaming then nil else chat_markdown { plain = row.text or "" } :: any, pending = row.streaming, copied = state.copied == row.key,
 			chat_markdown { id = if row.key ~= nil then tostring(row.key) else nil, text = row.text, cursor = row.streaming, link = props.link and "link" },
 		}
 	elseif kind == "thought" then
@@ -381,21 +373,6 @@ local function empty_state(props: Props, service: any): any
 	}
 end
 
--- Whether more shows than the empty field on its line: a menu, files, an
--- error, or a prompt of more than a line or with commands to pick from.
-local function needs_room(state: State): boolean
-	local draft = state.draft
-	return (state.open ~= "" and state.open ~= "no-complete")
-		or #state.files > 0
-		or state.error ~= nil
-		or state.waiting ~= nil
-		or state.offer ~= nil
-		or state.from ~= nil
-		or #draft > 70
-		or string.find(draft, "^[/!]") ~= nil
-		or string.find(draft, "\n") ~= nil
-end
-
 local function composer(props: Props, state: State, view: any, chat: any, service: any): any
 	-- Before the first prompt, what the agent picked offered as it last ran.
 	local offered_commands = if chat == nil and host_of(props, state) == nil and service
@@ -412,12 +389,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		keys = { escape = "stop" }
 	end
 	local compact = props.compact == true
-	-- Before the first prompt, which agent it starts; after, the agent the
-	-- conversation is handed to, once its turn has ended.
-	local agents: { any } = {}
 	local agent = state.agent or props.agent or (service and service.default) or "claude"
-	local agent_event = "pick_agent"
-	local agent_name: string? = nil
 	-- What there is to pick is what the computer picked has.
 	local machine = if chat then nil else machine_of(props, state, service)
 	local source = machine or service or {}
@@ -425,27 +397,12 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if machine and state.agent == nil and #choices > 0 and not table.find(choices, agent) then
 		agent = choices[1]
 	end
-	local offered = offers[agent]
-	if chat == nil and (#choices > 1 or (#choices == 1 and (compact or machine or choices[1] ~= agent))) then
-		for _, name in choices do
-			local offer = offers[name]
-			table.insert(agents, { id = name, label = if offer then offer.name else name, icon = agent_icon(name) })
-		end
-		agent_name = offered and offered.name
-	elseif view and #(view.agents or {}) > 1 then
-		agent_event = "switch_agent"
-		agents = (if working then { { heading = "Once this turn ends" } } else {}) :: { any }
-		for _, choice in view.agents do
-			table.insert(agents, { id = choice.id, label = choice.name, icon = agent_icon(choice.id), disabled = working })
-			if choice.current then
-				agent, agent_name = choice.id, choice.name
-			end
-		end
-	end
+	local show = chat == nil and (#choices > 1 or (#choices == 1 and (compact or machine or choices[1] ~= agent)))
+	local agents, selected, agent_name, agent_event = chat_picks.agents(agent, if show then choices else nil, offers, view)
 	-- Of the running chat, else of the one the first prompt starts.
 	local controls = view
 	if chat == nil and state.waiting == nil then
-		controls = offered
+		controls = offers[agent]
 	end
 	local field = ui.input {
 		id = "prompt",
@@ -471,9 +428,9 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		class = "agent-chat-field",
 	}
 	local picker = #agents > 0 and dropdown {
-		icon = agent_icon(agent),
-		value = agent_name or agent,
-		selected = agent,
+		icon = agent_icon(selected),
+		value = agent_name or selected,
+		selected = selected,
 		options = agents,
 		open = state.open == "agent",
 		toggle = { open = if state.open == "agent" then "" else "agent" },
@@ -491,18 +448,21 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		toggle = { open = if state.open == "machine" then "" else "machine" },
 		plain = compact,
 	}
+	local note = chat_bypass.notes(view, state.bypass_known)
 	local settings = chat_controls {
 		controls = controls,
-		picks = if view then nil else chat_picks.start((state.picks or {})[new_agent(props, state)], (props.modes or {})[agent]),
+		picks = if view then nil else chat_picks.start((state.picks or {})[new_agent(props, state)], chat_picks.modes(props, host_of(props, state))[agent]),
 		agent = if view then nil else agent,
 		open = state.open,
 		compact = compact,
+		strong = note,
 	}
+	local asks = note and (use "chat-bypass" { note = true, mode = view.mode and view.mode.current_name } :: any)
 	local box = field
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil,
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings, state.undecided and ui.text { "Finding your agent…", size = "small", tone = "muted" } or false }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil, note = asks,
 			voice = props.voice,
 			typed = string.match(state.draft, "%S") ~= nil or #state.files > 0,
 			working = working,
@@ -529,6 +489,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 			on,
 			picker,
 			settings,
+			asks,
 			ui.spacer(),
 			chat_actions { usage = view and view.usage, working = working, accepts = accepts },
 		},
@@ -538,6 +499,7 @@ end
 return component {
 	-- What it sends counts as typed (`!` runs): no other mod may message it.
 	guarded = true,
+	subscribe = { "chat/bypass-known" },
 	title = "Agent Chat",
 	category = "Data",
 	icon = "messages-square",
@@ -547,11 +509,14 @@ return component {
 		["id"] = "the instance's id (one per chat drawn)",
 		["chat"] = "the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which",
 		["agent"] = "the agent a new chat starts (default `app.chat.default`); the composer offers the others",
+		["deciding"] = "with no `agent`, a first prompt waits until this is over: `app.chat.deciding`",
+		["remember_agent"] = "remember local picks and successful handoffs in `app.chat.preferred_agent`",
 		["cwd"] = "the folder a new chat starts in (default the provider's)",
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
 		["recipes"] = "add layout ideas matching the first local prompt to the brief",
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
+		["host_modes"] = "the same for each other computer, by its id; `modes` where one is left out",
 		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
 		["sending"] = "sent to the mod as a first prompt asks for a new chat, before `started` says it did",
@@ -618,6 +583,7 @@ end
 		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", pick = 1, seq = 0 }
 		if restored then
 			state.open, state.saving, state.connecting = "", nil, nil
+			chat_held.restored(state)
 			-- The app quit before the chat started: its prompt is a draft again.
 			if state.waiting then
 				state.borrowed = not state.waiting.typed or nil
@@ -646,7 +612,7 @@ end
 
 	update = function(state: State, msg: any, props: any)
 		local id = chat_id(props, state)
-		local fitted, idle = not needs_room(state), state.waiting == nil
+		local fitted, idle = not chat_draft.needs_room(state), state.waiting == nil
 		local sends: { any } = {}
 		local function chat_msg(fields: any)
 			if id then
@@ -655,6 +621,7 @@ end
 			end
 		end
 		local kind = if type(msg) == "table" then msg.msg else msg
+		local news = chat_bypass.hears(state, msg, sends)
 		-- What is picked for a new chat is for the agent shown then.
 		if type(msg) == "table" and msg.picks_for then
 			state.agent = msg.picks_for
@@ -664,23 +631,26 @@ end
 			state.from = if state.draft == "" then nil else state.from
 			state.borrowed = if state.draft == "" then nil else state.borrowed
 			state.pick = 1
+			if state.draft == "" then
+				chat_held.gone(state)
+			end
 			if state.open == "no-complete" then
 				state.open = ""
 			end
 		elseif kind == "send" or kind == "send-draft" then
 			local text = if type(msg) == "table" then msg.value else nil
 			sends = send_prompt(props, state, text or state.draft, not (state.from or state.borrowed))
+		elseif kind == "decided" then
+			sends = chat_held.decided(state, id == nil, function(text: string, typed: boolean?)
+				return send_prompt(props, state, text, typed)
+			end)
 		elseif kind == "connect" then
 			state.connecting, state.unsent = not (state.unsent or state.connecting), nil
-		elseif kind == "next-shown" then -- Only for `hold`, below.
+		elseif news or kind == "next-shown" then -- Only for `hold`, below.
 		elseif type(msg) == "table" and msg.spoken then
-			-- Never as typed, which alone may run a command. Files stay with words typed beside them.
-			local draft, from, borrowed, kept = state.draft, state.from, state.borrowed, string.match(state.draft, "%S") and state.files
-			state.files = if kept then {} else state.files
-			sends = send_prompt(props, state, msg.spoken)
-			state.from, state.files = from, kept or state.files
-			state.draft = if #sends > 0 then draft elseif draft == "" then msg.spoken else `{draft}\n{msg.spoken}`
-			state.borrowed = #sends == 0 or borrowed
+			sends = chat_held.speak(state, msg.spoken, undecided(props, state), function(text: string)
+				return send_prompt(props, state, text)
+			end)
 		elseif kind == "paste" or (type(msg) == "table" and msg.drop) then
 			if msg.long then
 				local saving = (state.saving or 0) + (if msg.saving then 1 else -1)
@@ -702,15 +672,15 @@ end
 		elseif type(msg) == "table" and msg.put_away then
 			state.put_away = `{id}/{msg.put_away}`
 		elseif type(msg) == "table" and msg.auto ~= nil then
-			state.held = if composing(state) then id else nil
+			state.held = if chat_draft.composing(state) then id else nil
 			chat_msg({ auto = msg.auto, held = state.held ~= nil, id = "agent-chat" })
 		elseif type(msg) == "table" and msg.suggested ~= nil then
 			local suggested = msg.suggested or nil
 			state.heard = if suggested then suggested.n else state.heard
 			-- The user's own words stay as they are.
-			local fits = suggested and (msg.add or not composing(state) and state.waiting == nil)
+			local fits = suggested and (msg.add or not chat_draft.composing(state) and state.waiting == nil)
 			if fits then
-				add_suggested(state, suggested)
+				chat_draft.add_suggested(state, suggested)
 			end
 			-- Asked for again while it is still in the box: it is there already.
 			local there = suggested and string.find(state.draft or "", suggested.text, 1, true)
@@ -801,9 +771,12 @@ end
 		elseif type(msg) == "table" and msg.pick_agent then
 			state.open = ""
 			state.agent = msg.pick_agent
+			if props.remember_agent and not host_of(props, state) then
+				table.insert(sends, tell(props, { prefer_agent = msg.pick_agent }))
+			end
 		elseif type(msg) == "table" and msg.switch_agent then
 			state.open = ""
-			chat_msg({ agent = msg.switch_agent, id = "agent-chat" })
+			chat_msg({ agent = msg.switch_agent, remember_agent = props.remember_agent, id = "agent-chat" })
 		elseif type(msg) == "table" and msg.answer_question then
 			if id then
 				table.insert(sends, tell(props, { answer = id, permission = msg.answer_question, answers = msg.answers, id = "agent-chat" }))
@@ -852,7 +825,7 @@ end
 			return nil
 		end
 		hold(props, state, sends)
-		if props.room ~= nil and fitted and needs_room(state) then
+		if props.room ~= nil and fitted and chat_draft.needs_room(state) then
 			table.insert(sends, { to = "parent", msg = props.room })
 		end
 		-- A first prompt just asked for a new chat, which is not there yet.
@@ -955,7 +928,7 @@ end
 			end
 		end
 		local auto = auto_of(props, state, service)
-		local offer = view and not composing(state) and view.suggestions or nil
+		local offer = view and not chat_draft.composing(state) and view.suggestions or nil
 		if offer and `{chat_id(props, state)}/{offer.entry}` == state.put_away then
 			offer = nil
 		end
@@ -993,6 +966,7 @@ end
 			drop = { drop = true },
 			body,
 			ui.column { class = "agent-chat-bottom", table.unpack(bottom) },
+			state.undecided and not state.saving and not undecided(props, state) and chat_decided {},
 			ahead and chat_warm { id = chat_warm_id(props, state), agent = new_agent(props, state), start = start_of(props, state), to = props.to },
 		}
 	end,

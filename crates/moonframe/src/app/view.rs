@@ -63,7 +63,7 @@ impl Render for MoonframeApp {
             .then(|| self.inspector.sink())
             .flatten();
         let inspecting = sink.is_some();
-        let spots = self.presence.wanted(&self.workspace);
+        let spots = self.presence.wanted(&self.workspace, None);
         let layers = self.views.layers().clone();
         layers.begin();
         // Drawn as a cached view, everything in it is drawn again with it.
@@ -232,10 +232,8 @@ impl Render for MoonframeApp {
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
             .relative()
-            .capture_any_mouse_down(cx.listener(|app, event: &MouseDownEvent, _, cx| {
-                if app.presence.pressed(event.position) {
-                    app.user_took_over(cx);
-                }
+            .capture_any_mouse_down(cx.listener(|app, event: &MouseDownEvent, window, cx| {
+                app.agents_pressed(event, window, cx);
             }))
             // The shell takes what the branch bar leaves.
             .child(div().flex_1().min_h_0().child(body))
@@ -256,6 +254,18 @@ impl Render for MoonframeApp {
 }
 
 impl MoonframeApp {
+    /// The user pressed somewhere in `window`: agents at work there wait.
+    pub(crate) fn agents_pressed(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.presence.pressed(self.home(window), event.position) {
+            self.user_took_over(cx);
+        }
+    }
+
     /// Learns which tab each mod offers that loads only once it shows, off
     /// the main thread and after this frame: lists of them go without their
     /// icons until then.

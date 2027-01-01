@@ -1,13 +1,13 @@
 -- The same catalogue the agent searches on Send. Selecting a suggestion
 -- only fills the composer, so the person can change it before sending.
+local recipe_preview = use "recipe-preview"
 local search = use "search-field"
-local pagination = use "pagination"
-local icon_button = use "icon-button"
+local segmented = use "segmented"
 
--- Keep the work per keystroke bounded as more apps are added.
-local PAGE = 8
-type State = { query: string, focus: boolean, page: number }
-type Props = { id: string, narrow: boolean? }
+-- Load ideas in batches as the list scrolls so per-keystroke work stays bounded.
+local BATCH = 12
+type State = { query: string, focus: boolean, shown: number, seq: number }
+type Props = { id: string }
 
 -- Only the picker instance needs an index. Its parent loads this file
 -- too, just to mount it. Each state caches the result of `use`.
@@ -25,6 +25,7 @@ local function row(item: any): Element
 		gap = "normal",
 		msg = { pick = item.id },
 		accessibility_label = `Use {item.title} prompt`,
+		recipe_preview { id = item.id },
 		ui.column {
 			grow = true,
 			gap = "small",
@@ -40,33 +41,38 @@ return component {
 	category = "Simple",
 	icon = "layout-template",
 	description = "Searchable starting prompts for apps, ready to edit in a chat.",
-	when = "In Simple's Examples, for a new chat based on a Moonframe app.",
+	when = "On Simple's Apps page, for a new chat based on a Moonframe app: it hears `back`, `{ go = \"improve\" }` and `{ recipe = prompt }`.",
 	props = {
 		["id"] = "an id for the search",
-		["narrow"] = "show a button to reach the folders",
 	},
 	styles = {
 		[".recipe-picker"] = { padding = { 6, 16, 12, 16 }, gap = 12 },
-		[".recipe-row"] = { padding = { 12, 14 }, radius = 10, background = "card", border = "all", border_color = "border" },
+		[".recipe-row"] = { padding = { 10, 14, 10, 10 }, radius = 10, background = "card", border = "all", border_color = "border" },
 		[".recipe-row:hover"] = { background = "list-hover", border_color = "accent" },
 	},
 	example = { id = "ideas" },
 
 	init = function(): State
-		return { query = "", focus = true, page = 1 }
+		return { query = "", focus = true, shown = BATCH, seq = 0 }
 	end,
 
 	update = function(state: State, msg: any)
-		if msg == "back" or msg == "rail" then
-			return state, { { to = "parent", msg = if msg == "rail" then "rail" else "recipes" } }
+		if msg == "back" then
+			return state, { { to = "parent", msg = msg } }
 		elseif msg == "find" or msg == "blur" then
 			state.focus = msg == "find"
 		elseif msg == "clear" then
-			state.query, state.page = "", 1
+			state.query, state.shown, state.seq = "", BATCH, state.seq + 1
+		elseif msg == "more" then
+			local total = #recipes(state.query)
+			if state.shown >= total then
+				return nil, nil
+			end
+			state.shown = math.min(total, state.shown + BATCH)
 		elseif type(msg) == "table" and msg.msg == "query" then
-			state.query, state.page = msg.value or "", 1
-		elseif type(msg) == "table" and msg.page then
-			state.page = msg.page
+			state.query, state.shown, state.seq = msg.value or "", BATCH, state.seq + 1
+		elseif type(msg) == "table" and msg.go then
+			return state, { { to = "parent", msg = msg } }
 		elseif type(msg) == "table" and msg.pick then
 			for _, item in recipes(state.query) do
 				if item.id == msg.pick then
@@ -79,34 +85,41 @@ return component {
 
 	build = function(props: Props, state: State)
 		local matches = recipes(state.query)
-		local rows: { Element } = {}
-		local page = math.clamp(state.page, 1, math.max(1, math.ceil(#matches / PAGE)))
-		local first = (page - 1) * PAGE + 1
-		for index = first, math.min(page * PAGE, #matches) do
-			table.insert(rows, row(matches[index]))
-		end
+		local count = math.min(#matches, state.shown)
 		return ui.column {
 			class = "recipe-picker",
 			grow = true,
 			ui.row {
 				align = "center", shrink = false, gap = "small",
-				props.narrow and icon_button { icon = "panel-left", tooltip = "Folders", msg = "rail" },
-				ui.button { "Examples", icon = "arrow-left", variant = "ghost", msg = "back" },
+				ui.button { "Apps", icon = "arrow-left", variant = "ghost", msg = "back" },
 				search {
 					id = "recipe-search", icon = true, grow = true, placeholder = "Find an app or describe a task",
 					value = state.query, focus = state.focus, change = "query", blur = "blur",
-					submit = if matches[first] then { pick = matches[first].id } else nil,
+					submit = if matches[1] then { pick = matches[1].id } else nil,
 					cancel = if state.query == "" then "back" else "clear",
 				},
 			},
-			ui.column {
-				gap = "small", shrink = false,
-				ui.text { "App ideas", size = "large", weight = "semibold" },
-				ui.text { "Pick a prompt to edit in a new chat. You decide when to send it.", tone = "muted", size = "small", wrap = true },
+			ui.row {
+				align = "center", shrink = false, gap = "small",
+				ui.column {
+					grow = true, gap = "small",
+					ui.text { "App ideas", size = "large", weight = "semibold" },
+					ui.text { "Pick a prompt to edit in a new chat. You decide when to send it.", tone = "muted", size = "small", wrap = true },
+				},
+				segmented { selected = "new", event = "go", options = { { id = "new", label = "New app" }, { id = "improve", label = "Improve an app" } } },
 			},
-			if #rows > 0 then ui.column { key = matches[first].id, grow = true, scroll = true, gap = "small", table.unpack(rows) }
-				else ui.text { "No matching ideas. Try a different search.", tone = "muted", wrap = true },
-			#matches > PAGE and pagination { page = page, per_page = PAGE, total = #matches, summary = false, window = 4, ellipsis = false },
+			if count > 0 then ui.list {
+				id = "ideas-list",
+				grow = true,
+				gap = "small",
+				count = count,
+				row_height = { estimate = 92 },
+				reach_end = if count < #matches then "more" else nil,
+				scroll_to = if state.seq > 0 then { row = 1, seq = state.seq } else nil,
+				row = function(index: number)
+					return row(matches[index])
+				end,
+			} else ui.text { "No matching ideas. Try a different search.", tone = "muted", wrap = true },
 		}
 	end,
 }

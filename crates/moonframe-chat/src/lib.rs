@@ -68,6 +68,9 @@
 //!   the chat's `view.opened`, until `{ close_subagent = "<call id>", chat }`.
 //! - `{ agent = "<agent>", chat }` hands the conversation to another
 //!   installed agent while the chat is idle (a new chat offers them all).
+//!   With `remember_agent = true`, remember a local handoff on acceptance.
+//! - `{ prefer_agent = "<agent>" }` remembers the choice for new chats as
+//!   `app.chat.preferred_agent` while installed, across windows and launches.
 //! - `{ auto = bool, chat }` has it send what its agent suggests next by
 //!   itself (see `auto`, and `app.chat.auto`).
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
@@ -109,7 +112,10 @@
 //! `{ id, name, state, error?, agents?, controls? }`, with `state` `"unknown"
 //! "looking" "failed" "ready"`. `default` is the agent a new
 //! chat starts with: `[settings] agent`, or while that is not installed here
-//! the first that is (see `missing`). `[settings] keep` is how many
+//! the first that is (see `missing`); `"recent"` is the one the user had a
+//! chat with last as the app first ran (see `recent`). `deciding` says that it,
+//! or `preferred_agent`, may still change as the first look for agents ends, so
+//! a prompt had better wait. `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
 //! When all of them are more than one publish holds, those not shown
 //! last share less, the oldest first: a `view` without `rows`, at worst none.
@@ -154,11 +160,13 @@ mod output;
 mod own;
 mod place;
 mod poke;
+mod preference;
 mod program;
 mod project;
 mod publish;
 mod quick;
 mod quiet;
+mod recent;
 mod recording;
 mod remote;
 mod room;
@@ -309,6 +317,7 @@ pub(crate) struct Pending {
 
 #[derive(Default)]
 pub(crate) struct State {
+    window_capabilities: Option<fn() -> std::collections::BTreeMap<String, bool>>,
     teams: helpers::Teams,
     sharing: share::Sharing,
     #[cfg(unix)]
@@ -318,6 +327,11 @@ pub(crate) struct State {
     pub(crate) warm: Option<warm::Warm>,
     pub(crate) pending: HashMap<CommandId, Pending>,
     pub(crate) agents: Vec<String>,
+    /// What `[settings] agent` asks new chats to start with.
+    default_agent: recent::DefaultAgent,
+    preferred_agent: Option<String>,
+    /// Local handoffs awaiting acceptance, in the order the user chose them.
+    pending_preferences: Vec<(CommandId, herdr_chat_protocol::Agent)>,
     /// What each agent offers a new chat, and that as `app.chat.controls`,
     /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
@@ -414,6 +428,7 @@ impl State {
         let Some(pending) = self.pending.remove(&id) else {
             return;
         };
+        self.finish_preference(id, false);
         self.pokes.rejected(&pending.chat, id);
         let answer = json!({
             "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
@@ -458,6 +473,7 @@ pub(crate) fn send_to(
 #[derive(Default)]
 pub struct Chats {
     note: Option<share::note::Active>,
+    closing_notes: Vec<std::sync::mpsc::Receiver<()>>,
     copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
     #[cfg(unix)]
@@ -499,7 +515,6 @@ pub struct Chats {
     cwd: PathBuf,
     /// Where the chats' records are saved, and their programs' logs go.
     store: Option<PathBuf>,
-    default_agent: String,
     serial: u64,
     output_cache: Option<output::Cached>,
 }
@@ -562,11 +577,6 @@ impl Native for Chats {
                 place::repository(host.dir()).unwrap_or_else(|| home.clone().unwrap_or_default())
             },
         };
-        self.default_agent = settings
-            .get("agent")
-            .and_then(Value::as_str)
-            .unwrap_or("claude")
-            .to_owned();
         match recording::configure(&settings, host.dir(), self.program.as_deref()) {
             Ok(fixture) => self.fixture = fixture,
             Err(error) => self.fixture_error = Some(error),
@@ -580,6 +590,8 @@ impl Native for Chats {
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
         let saved = self.saved();
+        lock(&self.state).default_agent =
+            recent::DefaultAgent::restore(&settings["agent"], &saved["recent_agent"]);
         lock(&self.state).shown = shown::Shown::restore(&saved["shown"]);
         // Where the chats that are not loaded work, unless nobody can tell.
         let unloaded = if on("history") {
@@ -718,6 +730,8 @@ impl Drop for Chats {
     /// do. Recordings end here, and quiet chats did in `quit`; regular chats
     /// keep running for the next attach.
     fn drop(&mut self) {
+        let note_deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        self.stop_note();
         let mut state = lock(&self.state);
         state.detached = true;
         state.stop_active_share();
@@ -757,6 +771,7 @@ impl Drop for Chats {
         if let Some(thread) = history {
             history::finish(thread);
         }
+        self.finish_notes(note_deadline);
     }
 }
 
@@ -833,6 +848,7 @@ impl Chats {
                 message,
             ),
             "look_host" => self.look_host(message),
+            "prefer_agent" => lock(&self.state).prefer_agent(text(action)),
             "prompt" if self.runs && bang::typed(message).is_some() => {
                 self.shell(host, owner, message)
             },
@@ -898,15 +914,17 @@ impl Chats {
                     });
                     commands::command(action, message, frame)
                 });
-                match command {
-                    Ok(command) => {
-                        let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
-                        let sent = self.command(from, id, command, reply, action);
-                        self.runs_told(id, sent.is_ok(), ran);
-                        sent
-                    },
-                    Err(error) => Err(error),
-                }
+                command.and_then(|command| {
+                    let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+                    if let Command::SetAgent { agent } = command
+                        && message.get("remember_agent") == Some(&Value::Bool(true))
+                    {
+                        return lock(&self.state).handoff(from, id, agent, reply);
+                    }
+                    let sent = self.command(from, id, command, reply, action);
+                    self.runs_told(id, sent.is_ok(), ran);
+                    sent
+                })
             },
         };
         Some((action, result))

@@ -3,17 +3,20 @@
 
 local example_card = use "example-card"
 local icon_button = use "icon-button"
+local switch = use "switch"
 
-type Props = { examples: { any } }
+type Props = { examples: { any }, back: boolean?, hidden: boolean? }
 
 return component {
 	title = "Example Gallery",
 	category = "Simple",
 	icon = "sparkles",
 	description = "The example chats an app ships, as cards with a picture of each window; those not opened yet have a dot.",
-	when = "Simple's Earlier Chats, on Examples.",
+	when = "Simple's Apps page, on Examples.",
 	props = {
-		["examples"] = "`app.chat.examples.list`. A click sends { example = id }, the buttons \"read-examples\" and { hide_examples = true }",
+		["hidden"] = "the welcome cards are hidden in new chats",
+		["back"] = "a button back to the page it is a place of: it sends `back`",
+		["examples"] = "`app.chat.examples.list`. A click sends { example = id }, the buttons \"read-examples\" and { hide_examples = boolean }",
 	},
 	styles = {
 		[".example-gallery"] = { padding = { 12, 20, 20, 20 }, gap = 14 },
@@ -50,15 +53,21 @@ return component {
 				shrink = false,
 				align = "center",
 				gap = "small",
+				props.back and icon_button { icon = "arrow-left", tooltip = "Back to Apps", msg = "back" },
 				ui.column {
 					grow = true,
 					gap = "none",
 					ui.text { "Examples", size = "large", weight = "semibold" },
 					ui.text { "Open one and try it. Nothing here uses your agent until you ask.", size = "small", tone = "muted", wrap = true },
 				},
-				ui.button { "App ideas", icon = "layout-template", small = true, msg = "recipes" },
 				unread and icon_button { icon = "check-check", size = "small", tooltip = "Mark all as read", msg = "read-examples" },
-				icon_button { icon = "eye-off", size = "small", tooltip = "Hide the examples", msg = { hide_examples = true } },
+				#props.examples > 0 and ui.row {
+					shrink = false,
+					switch {
+						small = true, label = "Show in new chats", on = not props.hidden,
+						msg = { hide_examples = not props.hidden },
+					},
+				},
 			},
 			ui.row { class = "example-cards", wrap = true, table.unpack(cards) },
 		}

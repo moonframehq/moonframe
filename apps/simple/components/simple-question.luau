@@ -2,24 +2,26 @@
 -- (`asks` in components/simple-commands). It returns the question as `text`,
 -- none for what is no longer there, and draws nothing.
 
+local chat_lookup = use "chat-lookup"
+local look: any = chat_lookup {}
+
 type Props = {
 	command: string?,
 	value: string?,
-	-- The MCP servers there are to add, each `{ id, name, target }`.
-	presets: { any }?,
+	-- The shell's `app` and `state`.
+	app: any,
+	state: any,
 	-- The versions of the shown chat's window, each `{ id, title }`.
 	versions: { any }?,
-	-- The window `value` names, if there is one.
-	kind: any,
-	-- Every chat's title, by the `id` an agent is told it by.
-	titles: { [string]: string }?,
 }
 
 local function question(props: Props): string?
+	local app, state = props.app, props.state
 	local command, value = props.command, props.value or ""
+	local kind = look.kind_of(app, value)
 	if command == "add_mcp_server" then
 		local target = value
-		for _, preset in props.presets or {} do
+		for _, preset in (app.mcp and app.mcp.presets) or {} do
 			if preset.id == value then
 				target = `{preset.name} ({preset.target})`
 			end
@@ -35,19 +37,24 @@ local function question(props: Props): string?
 		return nil
 	end
 	if command == "keep_app" or command == "remove_app" then
-		local name = if props.kind then props.kind.title else value
+		local name = if kind then kind.title else value
 		return if command == "keep_app" then `Keep “{name}” in the activity bar?` else `Take “{name}” off the activity bar?`
 	end
 	if command == "set_navigation" then
-		local name = if props.kind then props.kind.title else value
+		local name = if kind then kind.title else value
 		return `Show the navigation “{name}” on the left in every chat?`
 	end
 	if command == "set_layout" then
-		local name = if props.kind then props.kind.title elseif value == "single" then "One Chat" else value
+		local name = if kind then kind.title elseif value == "single" then "One Chat" else value
 		return `Show the chats you have open as “{name}” everywhere?`
 	end
 	local id, choice = string.match(value, "^(%S+)%s*(.*)$")
-	local title = id and props.titles and props.titles[id]
+	local title: string? = nil
+	for _, one in look.all_chats(state, app) do
+		if `{one.window}:{one.chat}` == id then
+			title = look.title_of(look.record(app, one.chat), one)
+		end
+	end
 	if not title then
 		return nil
 	end
@@ -70,10 +77,9 @@ return component {
 	props = {
 		["command"] = "the command's `name`; without it, as in a preview, it draws an empty row",
 		["value"] = "what the agent ran it with",
-		["presets"] = "the MCP servers there are to add",
+		["app"] = "the shell's `app`",
+		["state"] = "the shell's state",
 		["versions"] = "the versions of the shown chat's window",
-		["kind"] = "the window `value` names, if there is one",
-		["titles"] = "every chat's title, by the `id` an agent is told it by",
 	},
 	example = {},
 

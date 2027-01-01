@@ -11,10 +11,13 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Send a Copy…", msg = "send-copy" },
 	} },
 	{ title = "View", items = {
+		{ label = "Back", msg = { trail = -1 }, shortcut = "secondary-[", region = "header-start" },
+		{ label = "Forward", msg = { trail = 1 }, shortcut = "secondary-]", region = "header-start" },
 		{ label = "Command Palette…", msg = "palette", shortcut = "secondary-k" },
 		-- The header has their icons: only the keys are kept.
 		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y", hidden = true },
 		{ label = "Saved UIs", msg = "show-saved", shortcut = "secondary-shift-y", hidden = true },
+		{ label = "Apps", msg = "apps" },
 		{ label = "Agents", msg = { activity = "agents" }, mod = "agents" },
 		{ label = "Schedules", msg = { activity = "schedules" }, mod = "schedules" },
 		{ label = "Mute Agent Popups", msg = "mute-popups", checked = { mute_popups = true } },

@@ -18,6 +18,8 @@ mod agent_plugins;
 mod agent_presence;
 #[cfg(any(feature = "acp", feature = "chat"))]
 mod agent_presence_bench;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_windows;
 mod both_backends;
 mod carry_modifiers;
 mod carry_move_bench;
@@ -45,6 +47,7 @@ mod fly;
 mod fly_frame_bench;
 mod focus_keys;
 mod guard_visibility;
+mod hold;
 mod host_views;
 mod hover_reveal;
 #[cfg(feature = "messaging")]
@@ -89,6 +92,8 @@ mod pictures_frame_bench;
 mod plugins;
 mod pointer_cancel;
 mod press_starts_chat;
+mod progress;
+mod progress_frame_bench;
 mod project_editor;
 #[cfg(all(target_os = "linux", feature = "alacritty"))]
 mod quit_key;

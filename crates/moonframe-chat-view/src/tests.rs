@@ -154,7 +154,11 @@ fn the_running_group_is_live_and_the_last_answer_streams() {
         )),
     ]);
     running.status = Status::Working;
-    running.turn = Some(Turn { started_ms: 1000 });
+    running.turn = Some(Turn {
+        started_ms: 1000,
+        automated: false,
+        answered: false,
+    });
     let view = prepare(&running, &Limits::FULL);
     let tools = group(&view.rows[1]);
     assert!(tools.live);
@@ -311,6 +315,33 @@ fn permissions_carry_the_agents_options_and_the_calls_title() {
             .collect::<Vec<_>>(),
         [("yes", "allow_once", true), ("no", "reject_once", false)]
     );
+}
+
+#[test]
+fn a_plans_answers_pick_the_mode() {
+    let picks = |kind| {
+        let mut chat = transcript(vec![EntryKind::Tool(tool(
+            "x",
+            kind,
+            "Ready to code?",
+            ToolStatus::Pending,
+        ))]);
+        chat.permissions.push(Permission {
+            call_id: Some("x".to_owned()),
+            id: PermissionId(7),
+            options: vec![PermissionOption {
+                id: "plan-default".to_owned(),
+                kind: PermissionKind::AllowOnce,
+                name: "Yes, and ask before edits".to_owned(),
+            }],
+            title: "Ready to code?".to_owned(),
+            question: None,
+            guest: None,
+        });
+        prepare(&chat, &Limits::FULL).permissions[0].picks_mode
+    };
+    assert!(picks(ToolKind::SwitchMode));
+    assert!(!picks(ToolKind::Execute));
 }
 
 #[test]

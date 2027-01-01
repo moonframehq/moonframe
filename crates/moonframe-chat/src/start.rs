@@ -38,12 +38,10 @@ impl Chats {
         let host = text("host").filter(|host| !host.is_empty());
         let agent = match (text(action).filter(|agent| !agent.is_empty()), host) {
             (Some(agent), _) => agent.to_owned(),
-            (None, None) => {
-                missing::default(&self.default_agent, &lock(&self.state).agents).to_owned()
-            },
+            (None, None) => lock(&self.state).default_agent().to_owned(),
             (None, Some(host)) => {
-                let prefers = text("prefers").unwrap_or(&self.default_agent);
                 let state = lock(&self.state);
+                let prefers = text("prefers").unwrap_or(state.default_agent.name());
                 let there = state.remote.hosts.offers(host).iter();
                 let there: Vec<String> = there.map(|offer| offer.agent.clone()).collect();
                 missing::default(prefers, &there).to_owned()

@@ -6,6 +6,7 @@
 -- carries the earlier requests and answers, since each run starts the agent
 -- afresh. The agent asks before it changes anything (providers/acp `allow`).
 
+local chat_colors: any = use "chat-colors"
 local chat_markdown = use "chat-markdown"
 local composer = use "composer"
 local agent_run = use "agent-run"
@@ -128,7 +129,7 @@ return mod {
 			if words == "" or state.starting or msg.busy or not msg.cwd then
 				return
 			end
-			local instructions = INSTRUCTIONS
+			local instructions = `{INSTRUCTIONS}\n\n{chat_colors {}}`
 			local context: { [string]: any } = {}
 			if state.note then
 				instructions ..= IN_VIEW
