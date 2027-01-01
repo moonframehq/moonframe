@@ -39,7 +39,7 @@ impl Home {
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
         let config = json!({
             "id":"Box_1-a","root":root,"maxTimeoutMs":5000,
-            "commands":[{"name":"test","program":program,"args":[]}]
+            "commands":[{"name":"test","program":program,"args":[],"allowUnattended":true}]
         });
         Self {
             dir,
@@ -199,6 +199,7 @@ fn invalid_configuration_fails_before_hello() {
         ("/commands/0/program", json!(home.root)),
         ("/commands/0/program", json!(home.path)),
         ("/commands/0/name", json!("/bin/sh")),
+        ("/commands/0/allowUnattended", json!("true")),
         ("/commands/0/args", json!(["\0"])),
     ] {
         let mut config = home.config.clone();
@@ -216,6 +217,40 @@ fn invalid_configuration_fails_before_hello() {
     config = home.config.clone();
     config["allowAll"] = json!(true);
     fs::write(&home.path, config.to_string()).unwrap();
+    fails_before_hello(&mut home.worker());
+}
+
+#[test]
+fn unattended_access_is_explicit_and_scoped_to_one_invocation() {
+    let mut home = Home::new("echo ran >> ran");
+    let mut disabled = home.config["commands"][0].clone();
+    disabled.as_object_mut().unwrap().remove("allowUnattended");
+    home.config["commands"][0]["args"] = json!(["approved"]);
+    home.config["commands"]
+        .as_array_mut()
+        .unwrap()
+        .push(disabled);
+    denied(home.run(request()));
+    denied(home.run(json!({"program":"test","timeoutMs":4000,"allowUnattended":true})));
+    home.config["commands"][1]["allowUnattended"] = json!(false);
+    denied(home.run(request()));
+    assert!(!home.root.join("ran").exists());
+
+    let approved = json!({"program":"test","timeoutMs":4000,"args":["approved"]});
+    for _ in 0..2 {
+        assert!(matches!(
+            home.run(approved.clone()),
+            SystemExecReply::Completed { exit_code: 0, .. }
+        ));
+    }
+    assert_eq!(
+        fs::read_to_string(home.root.join("ran")).unwrap(),
+        "ran\nran\n"
+    );
+
+    // Conflicting grants for the same invocation cannot depend on file order.
+    home.config["commands"][1]["args"] = json!(["approved"]);
+    fs::write(&home.path, home.config.to_string()).unwrap();
     fails_before_hello(&mut home.worker());
 }
 

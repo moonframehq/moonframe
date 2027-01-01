@@ -5,6 +5,10 @@ It connects directly to one worker per command and can keep working when the
 desktop disconnects. Only `worker_exec` uses that worker. Native agent tools
 still run on the chat host.
 
+The worker runs only commands its owner explicitly enables for repeated
+use without confirmation. See [unattended access](../simple-worker/README.md#unattended-access).
+Neither the agent nor the host can grant permission through a tool call.
+
 ## Install and select a target
 
 Build with `cargo build --locked -p simple-worker-host`. Launch the installed

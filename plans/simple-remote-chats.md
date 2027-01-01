@@ -45,6 +45,10 @@ Only `worker_exec` goes to the selected worker, for operations and exact argumen
 allowed there. This gives the agent an additional tool, with no isolation of its
 existing tools. It does not turn on desktop sharing, or require it.
 
+The worker owner must explicitly grant [unattended access](../crates/simple-worker/README.md#unattended-access)
+for each exact invocation. Any process with the host’s access can repeat it,
+even when the desktop is disconnected. Leave commands that need a prompt disabled.
+
 The shell includes `worker = "linux-1"` with `start` and `host`. The detached
 chat program must support `--mcp-server` and the agent must accept MCP (Pi does
 not). The chat host needs `simple-worker-host` on its trusted PATH. On launch
@@ -77,7 +81,7 @@ Installation is manual. For a first run, use a read-only operation.
    {
      "id": "linux-1",
      "root": "/srv/project",
-     "commands": [{"name": "where", "program": "/bin/pwd", "args": []}],
+     "commands": [{"name": "where", "program": "/bin/pwd", "args": [], "allowUnattended": true}],
      "maxTimeoutMs": 5000
    }
    ```

@@ -23,6 +23,24 @@ directories against changes by untrusted users and project code. Prefer
 administrator-owned, read-only configuration outside the checkout. Use OS
 isolation or a disposable VM when running untrusted code.
 
+## Unattended access
+
+Detached chats keep working when the desktop is offline. Every caller that
+can reach the worker with the chat host’s credentials can invoke an enabled
+command repeatedly, without a prompt. This includes other processes running
+as the same user and agents following untrusted instructions. The worker
+owner grants this access separately for each exact command and argument
+list by setting `allowUnattended` to `true` in the worker configuration.
+Missing or false denies execution, including for pre-existing configurations.
+Requests cannot supply the grant.
+
+Only grant operations that are safe to repeat in any permitted subdirectory
+and with any accepted environment. Keep deploys, cleanup scripts and other
+operations that require confirmation out of this list. To revoke access,
+set the flag to false or remove the entry. Each new worker process reads
+the file at startup, including for calls from an already open MCP session.
+A process that already loaded its configuration can finish.
+
 ## Configuration
 
 `simple-worker serve` reads `$HOME/.config/simple/worker.json`.
@@ -34,7 +52,7 @@ For example, a worker with one allowed invocation could use
   "id": "box",
   "root": "/absolute/project",
   "commands": [
-    {"name": "test", "program": "/absolute/path/to/test", "args": ["--verbose"]}
+    {"name": "where", "program": "/bin/pwd", "args": [], "allowUnattended": true}
   ],
   "maxTimeoutMs": 30000
 }
@@ -45,6 +63,7 @@ For example, a worker with one allowed invocation could use
   Missing or invalid configuration fails before the handshake.
 - An empty commands list denies everything. Each entry requires an operation
   name, executable and exact ordered argument list (use `[]` for none).
+  Each name and argument list must be unique as a pair.
   The request's `program` selects the name. No argument substitution, glob
   expansion, shell command construction or executable lookup is performed.
 - Omit `cwd` to start at the root, or supply an existing relative directory.

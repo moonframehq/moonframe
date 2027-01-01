@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     env, fs, io,
     os::fd::OwnedFd,
     path::{Component, Path, PathBuf},
@@ -27,11 +28,14 @@ struct Settings {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Operation {
     name: String,
     program: PathBuf,
     args: Vec<String>,
+    // Only the worker owner can grant repeated use without a desktop prompt.
+    #[serde(default)]
+    allow_unattended: bool,
 }
 
 pub(super) struct Config {
@@ -83,7 +87,11 @@ impl Config {
             OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
         )?;
+        let mut seen = HashSet::new();
         for Object(op) in &settings.commands {
+            if !seen.insert((&op.name, &op.args)) {
+                return Err(io::Error::other("duplicate operation and arguments"));
+            }
             if op.name.trim().is_empty()
                 || op.name.contains(['/', '\\', '\0'])
                 || matches!(op.name.as_str(), "." | "..")
@@ -116,6 +124,9 @@ impl Config {
             .iter()
             .find(|Object(op)| op.name == req.program && op.args == req.args)
             .ok_or("command or arguments not allowed")?;
+        if !op.allow_unattended {
+            return Err("worker owner has not enabled unattended execution for this command");
+        }
         self.enter(req.cwd.as_deref().unwrap_or("."))
             .map_err(|_| "cwd not allowed")?;
         let mut command = Command::new(&op.program);

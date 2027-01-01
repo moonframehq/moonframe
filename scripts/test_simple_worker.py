@@ -57,9 +57,9 @@ wait
         config.write_text(json.dumps({
             "id": "box", "root": str(self.project), "maxTimeoutMs": 10000,
             "commands": [
-                {"name": "record", "program": record, "args": ARGS},
-                {"name": "wait", "program": waiting, "args": []},
-                {"name": "read", "program": "/bin/cat", "args": ["log"]},
+                {"name": "record", "program": record, "args": ARGS, "allowUnattended": True},
+                {"name": "wait", "program": waiting, "args": [], "allowUnattended": True},
+                {"name": "read", "program": "/bin/cat", "args": ["log"], "allowUnattended": True},
             ],
         }))
         config.chmod(0o600)
@@ -171,6 +171,20 @@ wait
             result = rpc("tools/call", {"name": "worker_exec", "arguments": REQUEST}, 3)
             self.assertFalse(result.get("isError"), result)
             self.assertIn("recorded", json.dumps(result["content"]))
+            self.assertEqual((self.project / "log").read_text().splitlines(), ARGS)
+
+    def test_worker_owner_can_revoke_access_during_a_chat(self):
+        with self.mcp() as (_, rpc):
+            call = {"name": "worker_exec", "arguments": REQUEST}
+            self.assertFalse(rpc("tools/call", call, 2)["isError"])
+            path = self.home / "worker.json"
+            config = json.loads(path.read_text())
+            config["commands"][0]["allowUnattended"] = False
+            path.write_text(json.dumps(config))
+            reply = rpc("tools/call", call, 3)
+            self.assertTrue(reply["isError"])
+            self.assertIn("unattended execution", json.dumps(reply["content"]))
+            self.assertIn("unattended execution", self.run_request()["error"])
             self.assertEqual((self.project / "log").read_text().splitlines(), ARGS)
 
     def test_chat_cancellation_and_disconnect_stop_grandchildren(self):
