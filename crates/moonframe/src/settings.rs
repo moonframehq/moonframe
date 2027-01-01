@@ -80,17 +80,22 @@ fn save_values<'a>(
     })
 }
 
-fn update(
-    path: &Path,
-    edit: impl FnOnce(&mut toml::Table) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut table = match fs::read_to_string(path) {
+pub(crate) fn read_table(path: &Path) -> Result<toml::Table, String> {
+    let table = match fs::read_to_string(path) {
         Ok(text) => text
             .parse::<toml::Table>()
             .map_err(|error| format!("{}: {error}", path.display()))?,
         Err(error) if error.kind() == ErrorKind::NotFound => toml::Table::new(),
         Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
     };
+    Ok(table)
+}
+
+pub(crate) fn update(
+    path: &Path,
+    edit: impl FnOnce(&mut toml::Table) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut table = read_table(path)?;
     edit(&mut table)?;
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;

@@ -622,3 +622,26 @@ fn a_plugin_for_a_later_moonframe_is_listed_as_such_and_not_fetched() {
     let listed = refresh(&place.own, &place.cache, &found.id, Some("simple")).unwrap();
     assert_eq!(needs(&listed).as_deref(), Some("Moonframe 999.0"));
 }
+
+#[test]
+fn configuration_set_registers_catalogs_as_one_offline_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path();
+    let cache = own.join("cache");
+    let sources = ["ssh://git@github.com/example/tools.git".to_owned()];
+    register(own, &sources, true).unwrap();
+    assert!(!own.join(FILE).exists());
+    register(own, &sources, false).unwrap();
+    register(own, &sources, false).unwrap();
+    let found = added(own, &cache, Some("simple")).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, "github.com/example/tools");
+    assert!(found[0].stale);
+    let conflict = [
+        "https://example.org/team/catalog".to_owned(),
+        "https://github.com/example/tools".to_owned(),
+    ];
+    assert!(register(own, &conflict, false).is_err());
+    assert_eq!(added(own, &cache, Some("simple")).unwrap(), found);
+    assert!(!cache.exists());
+}

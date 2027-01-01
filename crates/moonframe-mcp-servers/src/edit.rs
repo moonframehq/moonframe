@@ -45,7 +45,7 @@ pub(crate) fn import(config: &Config, found: &Found) -> Result<String, String> {
     put_new(config, found.server.clone(), found.limited)
 }
 
-fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
+pub(crate) fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
     let text = |key: &str| {
         fields
             .get(key)

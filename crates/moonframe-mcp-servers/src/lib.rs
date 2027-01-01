@@ -35,6 +35,7 @@
 //! chats }`; see [`view`].
 
 mod chats;
+pub mod configuration_set;
 mod connected;
 mod edit;
 mod look;

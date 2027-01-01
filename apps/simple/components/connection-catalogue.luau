@@ -185,18 +185,18 @@ return component {
 				table.insert(found, server(one, state, import_about(one), "download", { import = one.name, source = one.source }))
 			end
 		end
-		-- Added, and of no use until the user types its key or signs in. One
-		-- that waits for a first browser sign-in is in the list of connections.
+		-- A configuration set can add several servers at once. Show each
+		-- destination beside the local key or browser sign-in it needs.
 		local unfinished: { any } = {}
 		for _, one in mcp.servers or {} do
-			local waits = one.state == "signing_in" or (one.state == "sign_in" and (one.auth ~= "oauth" or one.problem ~= nil))
+			local waits = one.state == "signing_in" or one.state == "sign_in"
 			if waits and matches(state, one.name, one.target) then
 				local id = `finish:{one.name}`
 				local open = state.service == id or (state.service == nil and not state.closed[id])
 				table.insert(unfinished, account_row {
 					name = one.name,
 					icon = "globe",
-					about = if one.auth == "oauth" then "Did not sign in" else "Needs its key",
+					about = (if one.auth == "oauth" then "Browser sign-in" else "Needs its key") .. " · " .. (one.target or ""),
 					auth = { status = if one.state == "signing_in" then "pending" else "signed_out" },
 					open = open,
 					msg = if open then { close = id } else { service = id },

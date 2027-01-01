@@ -409,6 +409,45 @@ pub fn added(own: &Path, cache: &Path, app: Option<&str>) -> Result<Vec<Reposito
     Ok(found)
 }
 
+/// Register sources together, even offline. Plugins refreshes uncached
+/// repositories when opened. Never change an existing source or pinned ref.
+pub fn register(own: &Path, addresses: &[String], preview: bool) -> Result<(), String> {
+    if addresses.is_empty() {
+        return Ok(());
+    }
+    let merge = || {
+        let mut added = Added::read(own)?;
+        let mut changed = false;
+        for address in addresses {
+            let source = Source::parse(address)?;
+            let remote = Remote {
+                url: source.url,
+                reference: source.reference,
+            };
+            if let Some(existing) = added.repository.get(&source.id) {
+                if existing != &remote {
+                    return Err(format!(
+                        "{} already has a different source or ref.",
+                        source.id
+                    ));
+                }
+                continue;
+            }
+            added.repository.insert(source.id, remote);
+            changed = true;
+        }
+        if changed && !preview {
+            added.write(own)?;
+        }
+        Ok(())
+    };
+    if preview {
+        merge()
+    } else {
+        alone(own, merge)
+    }
+}
+
 /// Fetches the added repository `id` again.
 pub fn refresh(
     own: &Path,

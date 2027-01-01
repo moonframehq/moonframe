@@ -1,0 +1,22 @@
+# Copy this file, replace the example addresses, and remove unwanted entries.
+# Share only public client IDs. Each person signs in on their own computer.
+version = 1
+
+# Git uses each recipient's own SSH keys or HTTPS credential helper.
+repositories = ["ssh://git@github.com/example/team-plugins.git"]
+
+[[mcp]]
+name = "handbook"
+url  = "https://handbook.example.org/mcp"
+auth = "oauth"
+
+[[mcp]]
+name   = "tickets"
+url    = "https://tickets.example.org/mcp"
+auth   = "header"
+header = "X-API-Key"
+
+[preferences]
+appearance        = "system"
+show_unread_count = true
+zoom              = 1.0

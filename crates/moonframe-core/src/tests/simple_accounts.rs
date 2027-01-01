@@ -588,6 +588,7 @@ fn a_server_that_was_added_is_given_its_key() {
     ]);
     ws.set_host("mcp", mcp);
     assert!(listed(&ws).contains("Needs its key"), "{}", listed(&ws));
+    assert!(listed(&ws).contains("https://issues.test"));
     let form = format!("{PAGE}/sign-in#finish-issues");
     // Open by itself, it can be closed and opened again.
     let id = "finish:issues";
@@ -609,4 +610,36 @@ fn a_server_that_was_added_is_given_its_key() {
     assert_eq!(to, "mcp");
     let key = Data::map([("token", "typed-here".into()), ("account", "issues".into())]);
     assert_eq!(*msg, key);
+}
+
+#[test]
+fn configuration_set_offers_browser_sign_in_only_while_needed() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    for state in ["sign_in", "ready", "off"] {
+        let server = Data::map([
+            ("name", "handbook".into()),
+            ("target", "https://handbook.example.org".into()),
+            ("kind", "http".into()),
+            ("state", state.into()),
+            ("auth", "oauth".into()),
+        ]);
+        ws.set_host(
+            "mcp",
+            Data::map([
+                ("available", true.into()),
+                ("servers", Data::List(vec![server])),
+            ]),
+        );
+        let page = listed(&ws);
+        assert_eq!(
+            page.contains("Browser sign-in"),
+            state == "sign_in",
+            "{page}"
+        );
+        assert_eq!(
+            page.contains("https://handbook.example.org"),
+            state == "sign_in"
+        );
+    }
+    healthy(&ws);
 }
