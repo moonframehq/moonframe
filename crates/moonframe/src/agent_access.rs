@@ -9,7 +9,8 @@
 //!   see where it is; nothing is done to it;
 //! - `appear`: the name, color and cursor it shows itself with;
 //! - `run`: a mod's command. One that `asks` waits for the user's yes in a
-//!   dialog of the app's own, which says what it is about, however much the
+//!   card of the app's own, in the agent's chat while that shows and else
+//!   over the window, which says what it is about, however much the
 //!   agent may do unasked.
 //!
 //! An act shows before it happens: see `presence`. A control may ask the
@@ -39,8 +40,8 @@ use {
         app::{Chosen, Which, Windows},
         paths::{self, Folders},
         presence,
+        question::Question,
     },
-    gpui_kit::{App as GpuiApp, PromptLevel, Window},
     moonframe_core::{AgentOffer, AgentView, Data, SHELL, ViewAct, agent_mod},
     moonframe_providers::mcp::{
         pass::{pass, secret, write_private},
@@ -427,7 +428,14 @@ fn agreed(
     if let Some(question) = &plan.asks {
         let about = "It is about to click this in the window.";
         let with = plan.shown(value);
-        confirmed(windows, window, question, about, with)?;
+        confirmed(
+            windows,
+            who,
+            window,
+            (question, plan.yes.as_deref()),
+            about,
+            with,
+        )?;
         // They may have pressed Stop since.
         presence::may_act(who)?;
     } else {
@@ -460,8 +468,9 @@ fn run(windows: &Windows, who: &str, asked: Run) -> Result<String, String> {
     let (question, window) = windows.on(Which::Front, WAIT, move |app, _, _| {
         Ok(app.agent_question(&of, &about, with.as_deref()))
     })?;
-    if let Some((question, about)) = &question {
-        confirmed(windows, window, question, about, value.as_deref())?;
+    if let Some(asked) = &question {
+        let words = (asked.asks.as_str(), asked.yes.as_deref());
+        confirmed(windows, who, window, words, &asked.about, value.as_deref())?;
         presence::may_act(who)?;
     } else {
         unasked()?;
@@ -511,38 +520,45 @@ fn unasked() -> Result<(), String> {
     Ok(())
 }
 
-/// Asks the user `question` over their window, in the system's own dialog.
+/// Asks the user `question` for the agent `who`. The button that agrees says
+/// what it does (`yes`) where that is known.
 fn confirmed(
     windows: &Windows,
+    who: &str,
     window: Chosen,
-    question: &str,
+    (question, yes): (&str, Option<&str>),
     about: &str,
     value: Option<&str>,
 ) -> Result<(), String> {
-    let mut detail = format!("The agent in a chat asks for this. {about}");
     // A mod's words may leave out what the agent passed.
-    if let Some(value) = value.filter(|value| !question.contains(value)) {
-        let _ = write!(detail, "\n\nWith: {value}");
-    }
+    let passed = value.filter(|value| !question.contains(value));
     // Never a yes to something the user could not read whole.
-    let long = question.chars().count() > MAX_QUESTION || detail.chars().count() > 2 * MAX_QUESTION;
-    let (question, detail) = (folded(question, 30), folded(&detail, 34));
-    answered(windows, window, long, move |window, cx| {
-        let answers = &["Yes", "No"];
-        let answer = window.prompt(PromptLevel::Warning, &question, Some(&detail), answers, cx);
-        async move { answer.await == Ok(0) }
+    let detail = about.chars().count() + passed.map_or(0, |passed| passed.chars().count());
+    let long = question.chars().count() > MAX_QUESTION || detail > 2 * MAX_QUESTION;
+    let (heading, about) = (question.to_owned(), about.to_owned());
+    let passed = passed.map(str::to_owned);
+    let yes = yes.map(str::to_owned);
+    answered(windows, who, window, long, move || Question {
+        lead: "An agent in a chat asks for this.".to_owned(),
+        passed,
+        patience: Some(ANSWERS),
+        ..match &yes {
+            Some(yes) => Question::new("bot", heading, about, &[yes, "Cancel"]),
+            None => Question::new("bot", heading, about, &["Allow", "Don't Allow"]),
+        }
     })
 }
 
-/// Waits for the user's answer to what `put` shows over their window: an
-/// error unless they say yes, or if it is too `long` to read. One at a time,
-/// and not again right after a no, so an agent cannot hold them in a loop of
-/// dialogs.
-fn answered<A: Future<Output = bool> + 'static>(
+/// Waits for the user's answer to `question`, in the chat of the agent `who`
+/// while that shows and over the window otherwise: an error unless they
+/// agree, or if it is too `long` to read. One at a time, and not again right
+/// after a no, so an agent cannot hold them in a loop of questions.
+fn answered(
     windows: &Windows,
+    who: &str,
     window: Chosen,
     long: bool,
-    put: impl FnOnce(&mut Window, &mut GpuiApp) -> A + Send + 'static,
+    question: impl FnOnce() -> Question + Send + 'static,
 ) -> Result<(), String> {
     static REFUSED: Mutex<Option<Instant>> = Mutex::new(None);
     let Ok(mut refused) = REFUSED.try_lock() else {
@@ -556,10 +572,19 @@ fn answered<A: Future<Output = bool> + 'static>(
     }
     let (tell, told) = mpsc::channel();
     let _asking = Asking::begin();
-    windows.on(Which::At(window), WAIT, move |_, window, cx| {
-        let answer = put(window, cx);
+    // Read here, as it goes through folders. A package's component in the
+    // shell could draw words of its own around the card.
+    let (roots, _) = windows.on(Which::At(window), WAIT, |app, _, _| {
+        Ok(app.workspace.roots().clone())
+    })?;
+    let chat = (!roots.package_replaces_component()).then(|| who.to_owned());
+    windows.on(Which::At(window), WAIT, move |app, window, cx| {
+        let answer = match chat {
+            Some(chat) => question().ask_in_chat(&chat, app, window, cx),
+            None => question().ask(window, cx),
+        };
         cx.spawn(async move |_, _| {
-            let _ = tell.send(answer.await);
+            let _ = tell.send(answer.await == Ok(0));
         })
         .detach();
         Ok(())
@@ -569,40 +594,6 @@ fn answered<A: Future<Output = bool> + 'static>(
     }
     *refused = Some(Instant::now());
     Err("the user said no".to_owned())
-}
-
-/// `text` in lines of at most `most` characters where the dialog, gpui's own
-/// on Linux, would cut a longer one off: nobody agrees to what they can't
-/// read. The others wrap it themselves.
-fn folded(text: &str, most: usize) -> String {
-    if cfg!(target_os = "linux") {
-        fold(text, most)
-    } else {
-        text.to_owned()
-    }
-}
-
-fn fold(text: &str, most: usize) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let mut now = String::new();
-        for word in line.split_whitespace() {
-            let mut word: Vec<char> = word.chars().collect();
-            let used = now.chars().count();
-            if used > 0 && used + 1 + word.len() > most {
-                lines.push(std::mem::take(&mut now));
-            } else if used > 0 {
-                now.push(' ');
-            }
-            // A word longer than a line, such as an address.
-            while word.len() > most {
-                lines.push(word.drain(..most).collect());
-            }
-            now.extend(word);
-        }
-        lines.push(now);
-    }
-    lines.join("\n")
 }
 
 /// `moonframe mcp app --socket PATH [--window NAME --pass-file FILE]`: the
@@ -734,19 +725,6 @@ mod tests {
         // One that names nobody is nobody, whom any hold holds.
         assert_eq!(who(json!({ "tool": "look" })).unwrap(), "");
         assert!(asker("nonsense", key).is_err());
-    }
-
-    #[test]
-    fn a_question_is_folded_with_nothing_lost() {
-        let text = "weather: web requests to api.open-meteo.com\n\nWith: averyveryverylongword";
-        let folded = fold(text, 16);
-        assert!(
-            folded.lines().all(|line| line.chars().count() <= 16),
-            "{folded}"
-        );
-        let words = |text: &str| text.split_whitespace().collect::<String>();
-        assert_eq!(words(&folded), words(text));
-        assert_eq!(fold("one two", 16), "one two");
     }
 
     #[test]

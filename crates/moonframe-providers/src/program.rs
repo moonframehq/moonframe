@@ -10,6 +10,15 @@ use {
     },
 };
 
+/// Stop a child started in a dedicated process group, including SSH and credential helpers.
+pub fn stop_group(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("taskkill.exe")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .output();
+    crate::process::terminate_group(child);
+}
+
 /// Inherited PATH first, then the user's and system installation folders.
 pub fn search_path(path: Option<&OsStr>, home: Option<&Path>) -> OsString {
     Environment {

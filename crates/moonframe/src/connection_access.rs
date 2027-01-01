@@ -6,11 +6,12 @@
 use {
     crate::{
         app::{Which, Windows},
+        question::Question,
         settings_window::Page,
     },
     futures::{StreamExt as _, channel::mpsc::unbounded},
-    gpui_kit::{App, PromptLevel},
-    moonframe_connections::{Question, Who, shared},
+    gpui_kit::App,
+    moonframe_connections::{Question as Asked, Who, shared},
     std::{
         sync::{OnceLock, mpsc},
         time::Duration,
@@ -62,7 +63,7 @@ pub(crate) fn show_connections() -> Result<(), String> {
         .map(|_| ())
 }
 
-fn ask(windows: &Windows, question: &Question) -> Result<bool, String> {
+fn ask(windows: &Windows, question: &Asked) -> Result<bool, String> {
     let which = match &question.who {
         Who::Agents => Which::Front,
         Who::Part(name) => Which::Showing(name.clone()),
@@ -76,7 +77,11 @@ fn ask(windows: &Windows, question: &Question) -> Result<bool, String> {
         };
         let (asks, detail) = words(&question, title.as_deref());
         let answers = &["Allow", "Don't Allow"];
-        let answer = window.prompt(PromptLevel::Info, &asks, Some(&detail), answers, cx);
+        let answer = Question {
+            patience: Some(ANSWERS),
+            ..Question::new("link", asks, detail, answers)
+        }
+        .ask(window, cx);
         cx.spawn(async move |_, _| {
             let _ = tell.send(answer.await.ok() == Some(0));
         })
@@ -88,8 +93,8 @@ fn ask(windows: &Windows, question: &Question) -> Result<bool, String> {
 
 /// What the user is asked. A mod picks its own title, so its name is there
 /// too, and the title is kept to a line.
-fn words(question: &Question, title: Option<&str>) -> (String, String) {
-    let Question { what, promise, .. } = question;
+fn words(question: &Asked, title: Option<&str>) -> (String, String) {
+    let Asked { what, promise, .. } = question;
     let Who::Part(name) = &question.who else {
         return (
             format!("Let this app's agents read {what}?"),
@@ -115,7 +120,7 @@ mod tests {
 
     #[test]
     fn a_mod_cannot_hide_its_name_behind_its_title() {
-        let mut question = Question {
+        let mut question = Asked {
             service: String::new(),
             id: String::new(),
             kind: String::new(),
