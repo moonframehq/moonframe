@@ -6,15 +6,15 @@ version = 1
 repositories = ["ssh://git@github.com/example/team-plugins.git"]
 
 [[mcp]]
+auth = "oauth"
 name = "handbook"
 url  = "https://handbook.example.org/mcp"
-auth = "oauth"
 
 [[mcp]]
-name   = "tickets"
-url    = "https://tickets.example.org/mcp"
 auth   = "header"
 header = "X-API-Key"
+name   = "tickets"
+url    = "https://tickets.example.org/mcp"
 
 [preferences]
 appearance        = "system"
