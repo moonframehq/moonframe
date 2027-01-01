@@ -28,7 +28,8 @@ def redirects(text):
 
 
 def headers(config):
-    blocks = []
+    # Netlify adds this one by itself.
+    blocks = ["/*\n  Strict-Transport-Security: max-age=31536000\n"]
     for rule in config["headers"]:
         values = "".join(f"  {name}: {value}\n" for name, value in rule["values"].items())
         blocks.append(f"{rule['for']}\n{values}")
