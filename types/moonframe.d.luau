@@ -6851,12 +6851,17 @@ type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
 	read tools: any,
+	read note: any,
 	read voice: any,
 	read starting: boolean?,
 	read typed: boolean?,
 	read working: boolean?,
 	read accepts: boolean?,
 	read usage: any,
+}
+type UseChatBypassProps = {
+	read note: boolean?,
+	read mode: string?,
 }
 type UseChatColorsProps = { read names: boolean?, read shows: boolean? }
 type UseChatComposerReplyContext = any
@@ -6930,6 +6935,7 @@ type UseChatControlsProps = {
 	read agent: string?,
 	read open: string?,
 	read compact: boolean?,
+	read strong: boolean?,
 }
 type UseChatCopyProps = {
 	read text: string?,
@@ -7624,6 +7630,7 @@ type UseDropdownProps = {
 	read trigger_width: number?,
 	read max_height: number?,
 	read plain: boolean?,
+	read strong: boolean?,
 }
 type UseDropzoneProps = {
 	read title: string?,
@@ -10313,6 +10320,7 @@ type UseProps = {
 	["channel-row"]: UseChannelRowProps,
 	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
+	["chat-bypass"]: UseChatBypassProps,
 	["chat-colors"]: UseChatColorsProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-connect"]: UseChatConnectProps,
