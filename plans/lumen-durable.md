@@ -72,7 +72,7 @@ needs the same contracts independently.
 | --- | --- |
 | `moonkit-harness` | Expose versioned execution boundaries and the state needed to continue a turn. Keep the runner independent of SQLite, clocks, UI and process launch. |
 | `moonkit-lumen` | Own admitted runs, provider and tool policy, durable state transitions, recovery decisions and a redacted view of progress. |
-| Sheprd ACP and daemon | Own user commands, drafts, permission UI, worker lifetime and external wake delivery. Reconcile command IDs with Lumen after reconnect. |
+| Sheprd ACP and daemon | Own user commands, drafts, permission UI, worker lifetime and external wake delivery. Reconcile immutable submission IDs with Lumen after reconnect. |
 | Standalone `lm` | Run in process, inspect saved work offline and resume explicitly. Offer unattended execution only when a wake service is available and authorized. |
 | Simple and Sheprd clients | Attach to a view, display status and send explicit commands through the current owner. |
 
@@ -81,7 +81,14 @@ starts from one accepted submission and can span multiple model responses.
 A **task** is a resumable unit such as a tool or child run. A **checkpoint**
 records the committed results and the next legal step.
 
-Proposed commands for an existing run:
+Each conversation has at most one active run. Waiting for a signal, approval
+or child keeps that slot even when the worker exits. Queue later prompts or
+fork explicitly. Steering can join the active run only at its next committed
+batch boundary. Record the run ID and expected conversation head with each
+checkpoint. Compare both in the transaction that claims a continuation and
+again when advancing history. A mismatch stops dispatch and requires review.
+
+Use these proposed commands to inspect and control runs.
 
 ```sh
 lm runs
@@ -100,12 +107,39 @@ tasks, approvals or permission to repeat effects.
 
 ## Execution and recovery
 
-1. **Admit once.** Carry a stable command ID through ACP to Lumen. Scope it
-   to the session and record the submission, input reference and initial run
-   together before acknowledging. An identical retry returns the same run
-   and any stored answer. Reject a changed payload under the same ID. Keep
-   drafts, queued follow-ups and steering distinct. A restored draft stays
-   unsent. Hold legacy prompts whose delivery cannot be established.
+### From an editable prompt to an immutable submission
+
+Use distinct Rust types for `QueueId`, `SubmissionId` and `RunId`. Editing a
+queue row preserves its identity. Before first dispatch, ACP freezes its
+effective input, including the exact attachment bytes in private immutable
+storage. Persist a new submission ID, the snapshot reference and a versioned
+fingerprint over the canonical input, attachment contents, destination and
+submission kind. Stream large files into bounded storage while fingerprinting.
+After a disconnect, reuse that snapshot. Never reread a mutable path for a
+retry. Editing a recovered prompt requires an explicit new submission and
+leaves the previous receipt intact.
+
+At each acknowledgement boundary, including ACP's handled-command cache,
+validate the scoped ID and payload before returning a duplicate receipt.
+Compare editable commands against their original command payload. For a
+dispatch, verify the frozen payload against its fingerprint at both ends.
+Reject mismatches before acknowledging or starting work. Keep queue acceptance
+distinct from run admission. Reconcile by submission ID on reconnect. Hold
+legacy prompts with uncertain delivery for review. Restored drafts stay unsent.
+
+Keep an indexed receipt keyed by session, conversation and submission ID for
+the conversation's lifetime. When deleting an answer, retain a compact
+tombstone with the fingerprint, run ID and terminal status. A matching retry
+returns that status with `AnswerExpired` and never starts work. Deleting a
+conversation invalidates its namespace permanently. Reject requests for an
+unknown or deleted scope without creating a replacement conversation.
+
+### Run transitions
+
+1. **Admit once.** In one transaction check the receipt first, claim the
+   free conversation slot and record the frozen submission and initial run
+   before acknowledging admission. An identical retry returns the original
+   run and any retained answer, even while another run holds the slot.
 2. **Record each model attempt.** Persist its destination, input checkpoint,
    attempt number and budget before dispatch. Save the completed response,
    usage and ordered tool calls before executing any tool. Keep partial
@@ -113,9 +147,10 @@ tasks, approvals or permission to repeat effects.
    privately and require consent for transfers.
 3. **Record each tool independently.** Validate and authorize the effective
    arguments. Store intent before dispatch, execute outside the transaction,
-   then commit the outcome and any dependency it satisfies together. Keep
-   the original model call separate from private host rewrites. Retain
-   completed siblings even if another call fails or the process dies.
+   then record the result and effect certainty together. Only a settled
+   call satisfies a dependency. Keep the model call separate from private
+   host rewrites. Retain completed siblings even if another call fails or
+   the process dies.
 4. **Advance once.** Assemble paired calls and results in model order after
    the batch settles. Commit consumed steering IDs and the next checkpoint
    before the next request. Restore the iteration and retry limits, loop
@@ -123,14 +158,25 @@ tasks, approvals or permission to repeat effects.
    Revalidate policy on every resume.
 5. **Finish once.** Commit the final answer, usage and terminal outcome before
    acknowledging completion. A reconnect can retrieve that outcome without
-   another model call. An explicit Stop persists before cancellation reaches
-   children. Never revive a cancelled run. Preserve unresolved effects for
-   inspection even after cancellation.
+   another model call. Release the active slot in the terminal transaction.
+   Unresolved effects still block further dispatch in the affected scope.
 
-A client can lose a reply after either side committed. On reconnect the
-parent queries the original submission ID before deciding whether to offer
-resend. The parent owns unsent input. Lumen owns the outcome of admitted
-work. If the helper lacks this capability, retain today's held-prompt flow.
+### When Stop and completion race
+
+Serialize Stop and completion through the same writer. If completion commits
+first, Stop returns that terminal outcome. Otherwise persist `Cancelling`
+before acknowledging Stop. The mark immediately covers the owned subtree.
+Check the run and its ancestors when claiming work, creating children,
+waking, dispatching, publishing local edits or committing results. Order the
+actual dispatch and local publication against Stop through the same owner.
+Keep external calls outside database transactions. A stale check before an
+asynchronous handoff cannot authorize a later dispatch.
+
+Cancel and drain owned work from the leaves up. Resume that cleanup after a
+crash. Record late results only for usage and effect reconciliation. They
+cannot advance history, wake a parent or replace the terminal outcome. Commit
+`Cancelled` once local work has drained and outstanding remote effects have
+been recorded for review. Keep those records until resolved.
 
 ### When a call may have run
 
@@ -138,9 +184,18 @@ A local transaction cannot guarantee exactly one external effect. If a
 remote service accepts a request just before the worker dies, recovery
 needs evidence from that service or a person.
 
+Store the model-facing tool result separately from an `EffectState` enum.
+Match exhaustively on `NotDispatched`, `Completed` and `Uncertain`. A timeout,
+lost MCP response or sync error after a file rename can produce a failure
+while the action remains uncertain. A missing outcome after intent is also
+uncertain. Use the evidence below to reconcile it. Never clear the barrier
+from a failure string or permission to continue alone.
+
 | Last known state | Recovery |
 | --- | --- |
-| Result committed | Reuse it, including a recorded failure. |
+| Confirmed non-dispatch | Retire the intent. Apply retry policy and recheck authorization before a fresh attempt. |
+| Confirmed completion | Retire the intent and reuse the known result, including a definitive failure. |
+| Uncertain execution | Retain the intent and block dependent work until reconciliation or explicit review. |
 | Confirmed unsent model request or explicit rate rejection | Follow the existing bounded retry and backoff rules. |
 | Provider may have accepted a billable request | Retrieve by provider handle when supported. Otherwise pause for review before spending again. |
 | Read interrupted | Retry only if both saved and current policy permit replay and the input is still valid. |
@@ -166,10 +221,14 @@ needs individual results, provider ordering and per-call authorization.
   holds no worker, open model request or polling loop. With no host service,
   standalone Lumen checks due work on explicit resume. Show this limitation
   before offering background work.
-- Persist the proposed operation and expiry for a human decision. After a
-  worker restart, issue a fresh challenge bound to the exact arguments,
-  workspace, destination and current policy. Reject old answers. Recompute
-  the preview if the file changed.
+- Bind a single-use approval to the exact arguments, workspace, destination,
+  policy revision, expiry and digest of each reviewed file and proposed
+  replacement. Represent expected absence explicitly for a new file. Verify
+  the preconditions when accepting an answer and immediately before publishing
+  through a conditional write. On any mismatch invalidate the approval, show
+  the new diff and require a fresh decision. If the adapter cannot enforce
+  the preconditions, stop. After a worker restart invalidate the old challenge
+  before issuing a fresh one. Reject delayed answers to the old challenge.
 - Give each child a stable ID, parent, scoped context, subset of grants,
   budget and result. Support waiting for all, first success or failure.
   Cancel owned work from the leaves up. Count each result and its usage once.
@@ -179,9 +238,11 @@ needs individual results, provider ordering and per-call authorization.
 ## Storage and responsiveness
 
 Prototype a private SQLite database in WAL mode behind one writer per
-session. Use one authoritative commit for each transition. For example,
-saving a tool result, retiring its pending effect and making the parent
-runnable must succeed or fail together.
+session. Use one authoritative commit for each transition. A confirmed final
+tool outcome retires its intent and satisfies the last dependency atomically.
+Wake the parent in that transaction only if it still owns the expected head
+and cancellation has not started. An uncertain result persists the outstanding
+effect and blocks continuation.
 
 | Records | Purpose |
 | --- | --- |
@@ -207,8 +268,9 @@ Validate the referenced data before resuming.
   Test process death and power loss separately before claiming guarantees.
 - Keep credentials, private reasoning and opaque continuation data out of
   public events, exports and logs. Bound retained inputs and tool outputs.
-  Pin pending evidence until resolved. Define deletion and retention for
-  completed runs, attachments and deduplication receipts.
+  Pin pending evidence until resolved. Release unreferenced attachment
+  snapshots after settlement and retention expiry. Keep the compact receipts
+  independent of answer and attachment retention.
 - Import legacy sessions under the existing lock. Preserve paused actions,
   interrupted jobs and display-only text. Verify the new store before
   switching writers. Block older helpers from resuming stale copies.
@@ -231,7 +293,7 @@ the first crash test. The first three milestones form the recovery release.
 
 ### First proof with a scripted provider
 
-- [ ] Submit one prompt with a stable command ID. Return three ordered tool
+- [ ] Submit one prompt with a stable submission ID. Return three ordered tool
   calls. Commit two results, then kill the worker during the third.
 - [ ] Reopen the same session. Assert that the first model request and two
   completed tools each ran once. Exercise both a replayable read and an
@@ -250,6 +312,29 @@ the first crash test. The first three milestones form the recovery release.
 - [ ] Repeat with an early webhook, duplicate delivery, wrong revision,
   crash after triggering but before saving the wait, timeout and Stop.
   Check that no expired or cancelled task wakes.
+
+### Regression cases for recovery
+
+Use controlled barriers around dispatch and commit, a fake clock for expiry
+and a fresh process for each restart. Count actual calls and publications.
+
+- [ ] Lose a successful MCP response, time out after dispatch and fail sync
+  after a file rename. Each failure must survive reopening with an unresolved
+  effect and no repeat action. A confirmed failure must settle normally.
+- [ ] Change text under a reused ID at both ACP and Lumen. Expect rejection.
+  Replace an attachment at the same path and verify retry uses frozen bytes.
+  Edit a held prompt and verify its new submission preserves the old receipt.
+- [ ] Race Stop with child creation, edit publication, wake and final commit.
+  Force both orderings and restart during cleanup. Verify one terminal result,
+  no dispatch or publication after Stop wins and no duplicate usage.
+- [ ] Park a run, queue another prompt and wake the first. Verify exclusive
+  ownership until settlement. Inject a changed head and expect no model call.
+- [ ] Change a reviewed file before answering and again between approval and
+  publication. Verify both attempts require a fresh diff and approval, and
+  neither overwrites the new contents.
+- [ ] Expire the answer, evict the in-memory receipt and retry after restart.
+  Expect the original terminal status with no new billable call. Delete the
+  conversation and verify a delayed retry cannot recreate it.
 
 ### Release checks
 
