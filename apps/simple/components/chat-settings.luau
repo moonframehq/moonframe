@@ -219,7 +219,7 @@ return component<<Props>> {
 			},
 			settings_row {
 				title = "Show examples",
-				description = "Chats to try, on the Apps page.",
+				description = "Show previews in new chats and on the Apps page. You can always browse the full gallery in Apps.",
 				switch { accessibility_label = "Show examples", on = examples ~= nil and not examples.hidden, disabled = examples == nil, msg = { examples = examples ~= nil and examples.hidden == true } },
 			},
 			settings_row {

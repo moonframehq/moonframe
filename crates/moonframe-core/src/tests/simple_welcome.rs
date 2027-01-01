@@ -128,7 +128,7 @@ fn a_new_user_is_welcomed_with_examples_to_open() {
     assert_eq!(shell_state(&ws, "place"), Some("examples".into()));
     ws.send(SHELL, SHELL, "new".into());
 
-    // Hiding examples removes the whole shelf. A returning user loses only the intro.
+    // Hiding examples removes the whole shelf. Starting a chat leaves it available.
     let mut hidden = examples();
     hidden["hidden"] = true.into();
     publish(&mut ws, json!({ "examples": hidden }));
@@ -139,7 +139,7 @@ fn a_new_user_is_welcomed_with_examples_to_open() {
     let own = json!([{ "id": "c1", "owner": "shell", "cwd": "/mods/window-1", "status": "live" }]);
     publish(&mut ws, json!({ "chats": own }));
     assert!(!cards(&ws).is_empty());
-    assert!(!drawn(&ws, WELCOME).contains("You ask."));
+    assert!(drawn(&ws, WELCOME).contains("You ask."));
 }
 
 /// The titles on the cards, in order.
@@ -222,6 +222,7 @@ fn a_returning_user_can_scroll_resize_and_open_the_gallery() {
     ws.send(WELCOME, WELCOME, measure(640));
     assert!(!drawn(&ws, WELCOME).contains("Next examples"));
     ws.set_window(window(480));
+    assert!(drawn(&ws, WELCOME).contains("You ask."));
     assert_eq!(cards(&ws), first);
     press(&mut ws, WELCOME, "Previous examples");
     ws.send(WELCOME, WELCOME, measure(0));
@@ -229,6 +230,37 @@ fn a_returning_user_can_scroll_resize_and_open_the_gallery() {
     assert_eq!(cards(&ws), first);
     press(&mut ws, WELCOME, "more examples");
     assert_eq!(shell_state(&ws, "place"), Some("examples".into()));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn the_gallery_stays_accessible_with_the_welcome_off() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = launch(user.path(), &Memory::default());
+    let page = "shell/apps-page#apps";
+    let toggle = |ws: &mut Workspace, hidden: bool| {
+        ws.take_outbox();
+        press(ws, page, "Show in new chats");
+        assert!(ws.take_outbox().iter().any(|(to, _, msg)| {
+            to == "chat" && msg.get("hide_examples") == Some(&Data::Bool(hidden))
+        }));
+        let mut list = examples();
+        list["hidden"] = json!(hidden);
+        publish(ws, json!({"examples":list, "history":{"total":1}}));
+        assert_eq!(shell_state(ws, "place"), Some("examples".into()));
+        assert!(drawn(ws, page).contains(FACTORY));
+    };
+    publish(&mut ws, json!({"history":{"total":1}}));
+    press(&mut ws, WELCOME, "more examples");
+    toggle(&mut ws, true);
+    ws.send(SHELL, SHELL, "new".into());
+    assert!(ws.slot(WELCOME).is_none());
+    assert!(drawn(&ws, TALK).contains("Plan a weekend trip"));
+    ws.send(SHELL, SHELL, "apps".into());
+    press(&mut ws, page, "Examples");
+    toggle(&mut ws, false);
+    ws.send(SHELL, SHELL, "new".into());
+    assert!(drawn(&ws, WELCOME).contains("You ask."));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 

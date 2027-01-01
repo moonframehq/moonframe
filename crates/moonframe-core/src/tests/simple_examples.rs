@@ -454,7 +454,7 @@ fn a_window_does_what_its_chat_says() {
 }
 
 #[test]
-fn the_cards_open_an_example_and_mark_or_hide_them_all() {
+fn the_gallery_opens_examples_marks_them_read_and_toggles_the_welcome() {
     let (_user, mut ws) = simple("example_gallery { examples = examples.list }", &[]);
     ws.take_outbox();
     let titles = tree(&ws, SHELL).lines();
@@ -465,7 +465,7 @@ fn the_cards_open_an_example_and_mark_or_hide_them_all() {
     );
     press(&mut ws, SHELL, "Compare two job offers");
     press(&mut ws, SHELL, "Mark all as read");
-    press(&mut ws, SHELL, "Hide the examples");
+    press(&mut ws, SHELL, "Show in new chats");
     assert_eq!(heard(&ws), [
         Data::map([("example", "offers".into())]),
         "read-examples".into(),

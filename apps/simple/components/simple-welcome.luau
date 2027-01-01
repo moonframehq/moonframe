@@ -141,7 +141,7 @@ return component {
 	props = {
 		["examples"] = "examples available with the installed plugins",
 		["launches"] = "launch number for the featured selection",
-		["first"] = "show the introduction until the user has their own chat",
+		["first"] = "make room on first launch and feature the agent factory",
 		["suggestions"] = "prompts and saved windows above the composer",
 		["height"] = "available window height",
 		["room"] = "message to the shell for first-run sizing",
@@ -205,7 +205,7 @@ return component {
 		table.insert(cards, stack(#props.examples - #ids, large))
 		return ui.column {
 			grow = true, justify = "end", gap = "none",
-			props.first and height >= 424 and ui.column {
+			height >= 424 and ui.column {
 				align = "center", gap = "small", style = { padding = { 0, 0, 20, 0 } },
 				ui.text { "You ask. Simple builds the window.", size = "title", weight = "semibold", wrap = true },
 				ui.text { "Open one and try it. No setup needed.", tone = "muted", wrap = true },

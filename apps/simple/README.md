@@ -18,8 +18,10 @@ agent is unavailable, Simple uses Claude or the first installed agent.
 New chats show up to six example apps above the prompt suggestions. Scroll
 sideways or use the arrows to browse, then open the stack at the end for the
 gallery. The first launch makes room for full previews. Shorter windows show
-thumbnails. Each launch favors examples you haven’t opened, and you can hide
-the row from the gallery. Examples need no agent. The first window an agent
+thumbnails. Each launch favors examples you haven’t opened. The welcome stays
+after your first chat. Turn off **Show in new chats** in the example gallery
+to hide the previews. Open **Apps → Examples** to turn them back on.
+Examples need no agent. The first window an agent
 builds for you says once that you can ask to change it.
 
 The agents installed on your computer are listed under the message box, to pick
@@ -109,7 +111,7 @@ the message box. Its built-in server runs as `omp acp`.
 - The examples (`examples/`) show what a chat can build. Their windows work, and
   no agent runs until you start a chat of your own from one. Four are about
   agents: a factory to follow their work, a mission control, an office, and a
-  page for the morning after. Settings, under Chats, hides them.
+  page for the morning after. Settings → Chats also controls the previews.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
