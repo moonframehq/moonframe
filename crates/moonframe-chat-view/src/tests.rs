@@ -318,6 +318,33 @@ fn permissions_carry_the_agents_options_and_the_calls_title() {
 }
 
 #[test]
+fn a_plans_answers_pick_the_mode() {
+    let picks = |kind| {
+        let mut chat = transcript(vec![EntryKind::Tool(tool(
+            "x",
+            kind,
+            "Ready to code?",
+            ToolStatus::Pending,
+        ))]);
+        chat.permissions.push(Permission {
+            call_id: Some("x".to_owned()),
+            id: PermissionId(7),
+            options: vec![PermissionOption {
+                id: "plan-default".to_owned(),
+                kind: PermissionKind::AllowOnce,
+                name: "Yes, and ask before edits".to_owned(),
+            }],
+            title: "Ready to code?".to_owned(),
+            question: None,
+            guest: None,
+        });
+        prepare(&chat, &Limits::FULL).permissions[0].picks_mode
+    };
+    assert!(picks(ToolKind::SwitchMode));
+    assert!(!picks(ToolKind::Execute));
+}
+
+#[test]
 fn the_queue_keeps_ids_to_unqueue_without_context_frames() {
     let mut chat = transcript(vec![]);
     let id = CommandId::random();

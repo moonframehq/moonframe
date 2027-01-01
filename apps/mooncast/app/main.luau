@@ -5,6 +5,8 @@
 -- Plugins add rows: a mod hears each query on `launcher/query` and answers on
 -- `launcher/rows/<its name>` (README.md, "Plugins").
 
+local chat_colors: any = use "chat-colors"
+local chat_markdown = use "chat-markdown"
 local kbd = use "kbd"
 
 type Row = {
@@ -255,7 +257,7 @@ local function ask(state: State, words: string): { any }
 	state.starting = true
 	table.insert(messages, {
 		to = "provider:acp",
-		msg = { start = words, id = `ask-{state.asked}`, instructions = INSTRUCTIONS },
+		msg = { start = words, id = `ask-{state.asked}`, instructions = `{INSTRUCTIONS}\n\n{chat_colors {}}` },
 	})
 	return messages
 end
@@ -452,7 +454,7 @@ local function answer(state: State, app: any)
 	end
 	local parts = { ui.text { shown.text, size = "small", tone = "muted" } }
 	if shown.message and shown.message ~= "" then
-		table.insert(parts, ui.markdown { shown.message })
+		table.insert(parts, chat_markdown { text = shown.message })
 	end
 	local working = shown.status == "starting" or shown.status == "running"
 	if working then

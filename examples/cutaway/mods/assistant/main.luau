@@ -6,6 +6,7 @@
 -- `edit` provider as a drag does, so each change is one undo.
 
 local agent_chat = use "agent-chat"
+local chat_colors: any = use "chat-colors"
 
 type State = {
 	chat: string?,
@@ -130,6 +131,7 @@ return mod<<State>> {
 				title = "What should we make?",
 				placeholder = "Tell it what you want to make…",
 				context = if edit then context(edit) else nil,
+				brief = chat_colors {},
 				started = "chat-started",
 				suggestions = {
 					{ label = "Tighten the pauses", prompt = "Cut the pauses longer than half a second, keeping the captions in sync." },

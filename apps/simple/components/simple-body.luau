@@ -114,6 +114,7 @@ return component {
 		local chat, copy, example, seed = props.chat, props.copy, props.example, props.seed
 		local service = app.chat
 		local width = (app.window.width or props.roomy.width) - props.taken.width
+		local height = (app.window.height or props.roomy.height) - props.taken.height
 		if pages.shown(state) then
 			local apps_page = use "apps-page"
 			return apps_page {
@@ -125,6 +126,7 @@ return component {
 				kinds = app.kinds,
 				opens = state.start,
 				width = width,
+				height = height,
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
 			}
@@ -185,6 +187,7 @@ return component {
 				suggested = if suggested and suggested.seat == n then suggested else nil,
 				saved = service and service.saved,
 				folder = if chat then nil else state.folder,
+				aside = if chat then nil else state.aside,
 				seed = seed and { id = seed.id, name = seed.name, linked = props.linked == true } or nil,
 				-- A saved UI a link or a window opened starts no agent before the user sends.
 				warm = not (state.opened and state.from and state.from.asked),

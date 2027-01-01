@@ -162,6 +162,50 @@ fn a_new_chat_offers_both_only_with_room_for_them() {
     assert!(ws.slot(IMPROVE).is_some());
 }
 
+/// A question of the app's own is what the chat is about, sent or waiting for
+/// an agent.
+#[test]
+fn a_chat_about_what_s_new_offers_neither() {
+    for waits in [false, true] {
+        let (_dir, mut ws) = opened();
+        if waits {
+            let Data::Map(mut service) = service() else {
+                panic!("a map")
+            };
+            let none = [
+                ("agents", Data::List(vec![])),
+                ("setup", map([("looked", true.into())])),
+            ];
+            service.extend(none.map(|(key, value)| (key.into(), value)));
+            ws.set_host("chat", Data::Map(service));
+        }
+        ws.send(SHELL, SHELL, "new".into());
+        let doors = |ws: &Workspace, seat: i64| {
+            ws.slot(&format!(
+                "shell/agent-chat#talk-{seat}/app-doors#doors-{seat}"
+            ))
+            .is_some()
+        };
+        let Some(Data::Integer(last)) = state(&ws, "last") else {
+            panic!("a new chat")
+        };
+        assert!(doors(&ws, last + 1));
+        let ask = [
+            ("start_from", "What's new?".into()),
+            ("aside", "Look".into()),
+        ];
+        ws.send(SHELL, SHELL, map(ask));
+        fine(&ws);
+        let expected = if waits {
+            "What's new?"
+        } else {
+            ""
+        };
+        assert_eq!(draft(&ws, last + 2), expected);
+        assert!(!doors(&ws, last + 2));
+    }
+}
+
 #[test]
 fn coming_back_to_the_apps_asks_for_their_names_again() {
     let (_dir, mut ws) = opened();
@@ -361,4 +405,58 @@ fn many_saved_uis_are_a_few_cards_at_a_time_and_all_in_reach() {
     reached.sort_unstable();
     reached.dedup();
     assert_eq!(reached.len(), MANY);
+}
+
+#[test]
+fn examples_to_try_scales_with_window_size_and_expands_inline() {
+    const TOTAL: usize = 15;
+    let (_dir, mut ws) = opened();
+    let list = (1..=TOTAL)
+        .map(|n| {
+            map([
+                ("id", format!("ex-{n}").as_str().into()),
+                ("title", format!("Example {n}.").as_str().into()),
+            ])
+        })
+        .collect();
+    let Data::Map(mut chat) = service() else {
+        panic!("a map")
+    };
+    chat.insert("examples".into(), map([("list", Data::List(list))]));
+    ws.set_host("chat", Data::Map(chat));
+    ws.send(SHELL, SHELL, "apps".into());
+    fine(&ws);
+
+    let shown = |ws: &Workspace| -> usize {
+        let view = format!("{:?}", ws.slot(PAGE).unwrap().view());
+        (1..=TOTAL)
+            .filter(|n| view.contains(&format!("Example {n}.")))
+            .count()
+    };
+
+    // Standard window shows more than 5 (2 rows of 5 = 10) with an inline expand button.
+    sized(&mut ws, 1100, 700);
+    let medium = shown(&ws);
+    assert!(medium > 5 && medium < TOTAL, "medium={medium}");
+    assert!(
+        format!("{:?}", ws.slot(PAGE).unwrap().view())
+            .contains(&format!("Show {} more", TOTAL - medium))
+    );
+
+    // A taller window fits more rows automatically.
+    sized(&mut ws, 1100, 980);
+    assert_eq!(shown(&ws), TOTAL);
+
+    // Narrow windows still show more than 5 examples and fit extra rows when tall.
+    sized(&mut ws, 560, 640);
+    let narrow_short = shown(&ws);
+    assert!(narrow_short > 5);
+    sized(&mut ws, 560, 960);
+    assert!(shown(&ws) > narrow_short);
+
+    // Expanding inline on a standard window reveals every example.
+    sized(&mut ws, 1100, 700);
+    ws.send(PAGE, PAGE, "more-examples".into());
+    fine(&ws);
+    assert_eq!(shown(&ws), TOTAL);
 }

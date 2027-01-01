@@ -53,6 +53,7 @@ impl Chats {
                 "preferred_agent": state.preferred_agent,
                 "quick": state.quick.record(), "kept": state.kept.record(),
                 "mends": state.versions.mends.record(),
+                "recent_agent": state.default_agent.record(),
                 "shown": state.shown.record(|id| state.chats.iter().any(|chat| chat.id == id)),
             })
             .to_string(),

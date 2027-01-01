@@ -599,9 +599,6 @@ fn refused(state: &State, chat: &Chat, on: &super::Host) -> Option<String> {
     if on.tools.on {
         return None;
     }
-    if chat.agent == "pi" {
-        return Some("Pi takes no tools from an app.".to_owned());
-    }
     let others = state.chats.iter().filter(|other| {
         let host = other.host.as_ref();
         other.id != chat.id && host.is_some_and(|host| host.id == on.id && host.tools.on)
