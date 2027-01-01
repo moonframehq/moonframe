@@ -112,6 +112,7 @@ default = [
   "status-item",
   "storage",
   "studio",
+  "tailscale",
   "tcp",
   "terminals",
   "tinyasr",
@@ -236,6 +237,7 @@ storage        = ["moonframe/storage"]
 studio         = ["moonframe/studio"]
 syntax         = ["moonframe/syntax"]
 system         = ["moonframe/system"]
+tailscale      = ["moonframe/tailscale"]
 tcp            = ["moonframe/tcp"]
 terminal       = ["moonframe/terminal"]
 terminals      = ["moonframe/terminals"]

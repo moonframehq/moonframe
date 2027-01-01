@@ -381,6 +381,8 @@ status-item = []
 # The `system` capability (this machine's load) for providers compiled in
 # with `Portable`; wasm providers have it with `wasm`.
 system = ["moonframe-providers/system"]
+# Simple's optional status widget talks directly to the local Tailscale daemon.
+tailscale = ["dep:reqwest", "tokio", "tokio-maps/macros", "tokio-maps/sync"]
 # The `tcp` capability: wasm providers open TLS or plaintext TCP connections to
 # hosts listed in `[tcp]`. Off by default.
 tcp = ["moonframe-providers/tcp"]
@@ -570,6 +572,7 @@ raw-window-handle.workspace = true
 windows                     = { features = ["ApplicationModel_DataTransfer", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"], workspace = true }
 
 [target.'cfg(unix)'.dependencies]
+reqwest = { optional = true, workspace = true }
 # The signals that ask a window to leave (signals.rs).
 libc.workspace        = true
 signal-hook.workspace = true

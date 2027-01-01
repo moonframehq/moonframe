@@ -119,10 +119,10 @@ the message box. Its built-in server runs as `omp acp`.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
-  few the agent picked for you. At each launch it asks one, in a chat no list
+  few the agent picked for you. As a window opens it asks one, in a chat no list
   shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
   recent chats and what it already knows of you; it uses no tools, and the
-  chat ends once it answered (`components/simple-ideas.luau`).
+  chat ends once it answered, or with its window (`components/simple-ideas.luau`).
 - The bookmark over a chat's window saves that UI under a name, and goes back
   to how the window was: each turn that changed it is kept as a version, named
   by what you asked, with what was ticked in it then. Going back needs no

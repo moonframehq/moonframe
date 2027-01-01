@@ -260,7 +260,9 @@ return {
 		test.equal(ok1, false)
 		test.has(tostring(err1), "guarded")
 
-		local ok2, err2 = pcall(app.send, "worktree-workbench-button", { toggle = "chat-wt1" }, "settings-chats")
+		-- The first rejection stays on the sender. Check the button in a clean workspace.
+		local fresh = test.open "simple"
+		local ok2, err2 = pcall(fresh.send, "worktree-workbench-button", { toggle = "chat-wt1" }, "settings-chats")
 		test.equal(ok2, false)
 		test.has(tostring(err2), "guarded")
 	end,

@@ -9361,6 +9361,7 @@ dependencies = [
  "png 0.18.1",
  "raw-window-handle",
  "regex",
+ "reqwest 0.12.28",
  "rust-embed",
  "rustix 1.1.6",
  "secrecy",
