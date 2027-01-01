@@ -8,6 +8,7 @@ type Props = {
 	chat: string?,
 	agent: string?,
 	remember_agent: boolean?,
+	deciding: boolean?,
 	cwd: string?,
 	context: string?,
 	brief: string?,
@@ -66,6 +67,7 @@ type State = {
 	error: string?,
 	-- A prompt was not sent, as there is no agent yet.
 	unsent: boolean?,
+	undecided: (boolean | string)?, -- what was sent before the provider knew the agent (see chat-held)
 	connecting: boolean?, -- the user asked for `setup`'s card, with nothing sent
 	-- The answer whose suggestions were sent or put away, with its chat.
 	put_away: string?,
@@ -96,6 +98,7 @@ local chat_controls = use "chat-controls"
 local chat_copy = use "chat-copy"
 local chat_draft: any = use "chat-draft" {}
 local chat_drops: any = use "chat-drops" {}
+local chat_held: any = use "chat-held" {}
 local chat_earlier: any = use "chat-earlier" {}
 local chat_empty = use "chat-empty"
 local chat_files = use "chat-files"
@@ -114,6 +117,7 @@ local chat_shell = use "chat-shell"
 local chat_status = use "chat-status"
 local chat_suggested = use "chat-suggested"
 local chat_waiting = use "chat-waiting"
+local chat_decided = use "chat-decided"
 local chat_warm = use "chat-warm"
 local connect_card = use "connect-card"
 local dropdown = use "dropdown"
@@ -229,6 +233,11 @@ local function setup_of(props: Props, state: State): any
 	return if chat_id(props, state) == nil and host_of(props, state) == nil then props.setup else nil
 end
 
+-- Whether it is still being found which agent a new chat starts.
+local function undecided(props: Props, state: State): boolean
+	return props.deciding == true and new_agent(props, state) == "" and chat_id(props, state) == nil and host_of(props, state) == nil
+end
+
 -- Sends the draft: to the chat, or a new chat first. `typed` is what the
 -- user wrote and sent, which alone may run as a `!` command.
 local function send_prompt(props: Props, state: State, text: string, typed: boolean?): { any }
@@ -244,6 +253,10 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	if state.saving or (prompt == "" and #state.files == 0) then
 		return {}
 	end
+	if undecided(props, state) then
+		return chat_held.hold(state, text, typed)
+	end
+	chat_held.gone(state)
 	local sends: { any } = {}
 	local files = state.files
 	local recalled = prompt ~= "" and (typed == true or string.sub(prompt, 1, 1) ~= "!")
@@ -442,7 +455,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil, note = asks,
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings, state.undecided and ui.text { "Finding your agent…", size = "small", tone = "muted" } or false }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil, note = asks,
 			voice = props.voice,
 			typed = string.match(state.draft, "%S") ~= nil or #state.files > 0,
 			working = working,
@@ -489,6 +502,7 @@ return component {
 		["id"] = "the instance's id (one per chat drawn)",
 		["chat"] = "the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which",
 		["agent"] = "the agent a new chat starts (default `app.chat.default`); the composer offers the others",
+		["deciding"] = "with no `agent`, a first prompt waits until this is over: `app.chat.deciding`",
 		["remember_agent"] = "remember local picks and successful handoffs in `app.chat.preferred_agent`",
 		["cwd"] = "the folder a new chat starts in (default the provider's)",
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
@@ -563,6 +577,7 @@ end
 		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", pick = 1, seq = 0 }
 		if restored then
 			state.open, state.saving, state.connecting = "", nil, nil
+			chat_held.restored(state)
 			-- The app quit before the chat started: its prompt is a draft again.
 			if state.waiting then
 				state.borrowed = not state.waiting.typed or nil
@@ -610,23 +625,26 @@ end
 			state.from = if state.draft == "" then nil else state.from
 			state.borrowed = if state.draft == "" then nil else state.borrowed
 			state.pick = 1
+			if state.draft == "" then
+				chat_held.gone(state)
+			end
 			if state.open == "no-complete" then
 				state.open = ""
 			end
 		elseif kind == "send" or kind == "send-draft" then
 			local text = if type(msg) == "table" then msg.value else nil
 			sends = send_prompt(props, state, text or state.draft, not (state.from or state.borrowed))
+		elseif kind == "decided" then
+			sends = chat_held.decided(state, id == nil, function(text: string, typed: boolean?)
+				return send_prompt(props, state, text, typed)
+			end)
 		elseif kind == "connect" then
 			state.connecting, state.unsent = not (state.unsent or state.connecting), nil
 		elseif news or kind == "next-shown" then -- Only for `hold`, below.
 		elseif type(msg) == "table" and msg.spoken then
-			-- Never as typed, which alone may run a command. Files stay with words typed beside them.
-			local draft, from, borrowed, kept = state.draft, state.from, state.borrowed, string.match(state.draft, "%S") and state.files
-			state.files = if kept then {} else state.files
-			sends = send_prompt(props, state, msg.spoken)
-			state.from, state.files = from, kept or state.files
-			state.draft = if #sends > 0 then draft elseif draft == "" then msg.spoken else `{draft}\n{msg.spoken}`
-			state.borrowed = #sends == 0 or borrowed
+			sends = chat_held.speak(state, msg.spoken, undecided(props, state), function(text: string)
+				return send_prompt(props, state, text)
+			end)
 		elseif kind == "paste" or (type(msg) == "table" and msg.drop) then
 			if msg.long then
 				local saving = (state.saving or 0) + (if msg.saving then 1 else -1)
@@ -954,6 +972,7 @@ end
 			drop = { drop = true },
 			body,
 			ui.column { class = "agent-chat-bottom", table.unpack(bottom) },
+			state.undecided and not state.saving and not undecided(props, state) and chat_decided {},
 			ahead and chat_warm { id = chat_warm_id(props, state), agent = new_agent(props, state), start = start_of(props, state), to = props.to },
 		}
 	end,

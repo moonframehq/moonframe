@@ -16,7 +16,7 @@ use {
     crate::color::ThemeColor as _,
     geometry::{Tick, capacity, margin, nearest, position, ticks},
     gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *},
-    moonframe_core::{Part, Resolved, RevisionTimeline, TimelineSide},
+    moonframe_core::{Part, Resolved, RevisionTimeline, TimelineLabels, TimelineSide},
     std::{
         cell::{Cell, RefCell},
         rc::Rc,
@@ -139,7 +139,15 @@ impl RenderOnce for TimelineElement {
                     .unwrap_or(420.0)))
                 .flex_shrink_0();
         }
-        frame.child(view)
+        // A hover-only rail has nothing to point at while empty. Keep its
+        // layout box without drawing a history label or capturing input.
+        let quiet = matches!(
+            self.model.labels,
+            TimelineLabels::Hover | TimelineLabels::None
+        );
+        frame.when(!quiet || !self.model.entries.is_empty(), |frame| {
+            frame.child(view)
+        })
     }
 }
 

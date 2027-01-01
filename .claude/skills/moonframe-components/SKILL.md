@@ -501,11 +501,13 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-connect`](#chat-connect) | Data | `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
+| [`chat-decided`](#chat-decided) | Data | `agent-chat` draws it once `app.chat.deciding` is over; use it in a composer of your own that holds prompts back so. |
 | [`chat-draft`](#chat-draft) | Data | Inside `agent-chat` only, or a composer of your own that keeps the same state. |
 | [`chat-drops`](#chat-drops) | Data | Inside `agent-chat` only, or a composer of your own whose field takes dropped files (`ui.input`'s `drop`). |
 | [`chat-earlier`](#chat-earlier) | Data | Inside `agent-chat` only, or a transcript of your own look in an instance of its own. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
+| [`chat-held`](#chat-held) | Data | Inside `agent-chat` only, or a composer of your own that draws `chat-decided`. |
 | [`chat-machine`](#chat-machine) | Data | In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`. |
 | [`chat-mark`](#chat-mark) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
@@ -2400,6 +2402,7 @@ activity_timeline {
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
+| `deciding` | with no `agent`, a first prompt waits until this is over: `app.chat.deciding` |
 | `empty` | an element in place of the empty chat's title and suggestions, such as a welcome |
 | `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
 | `host_modes` | the same for each other computer, by its id; `modes` where one is left out |
@@ -2842,6 +2845,18 @@ if msg.copied then
 end
 ```
 
+#### `chat-decided`
+
+**Chat Decided.** Sends its parent `decided` as it is first drawn, so a prompt that waited for the agent to be known goes out; draws nothing.
+
+**When:** `agent-chat` draws it once `app.chat.deciding` is over; use it in a composer of your own that holds prompts back so.
+
+```lua
+local chat_decided = use "chat-decided"
+
+chat_decided {  }
+```
+
 #### `chat-draft`
 
 **Chat Draft.** The functions that say what is being written in `agent-chat`'s message box, and add a package's words to it; it draws nothing.
@@ -2915,6 +2930,18 @@ chat_empty { icon = "message-square", suggestions = { "What does this app do?", 
 local chat_files = use "chat-files"
 
 chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
+```
+
+#### `chat-held`
+
+**Chat Held.** The functions that keep a prompt sent before its agent is known, and words spoken beside a draft, until `chat-decided` says it is; it draws nothing.
+
+**When:** Inside `agent-chat` only, or a composer of your own that draws `chat-decided`.
+
+```lua
+local chat_held = use "chat-held"
+
+chat_held { shows = true }
 ```
 
 #### `chat-machine`

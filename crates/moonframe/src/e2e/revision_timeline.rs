@@ -103,6 +103,39 @@ return mod {
 }
 
 #[gpui_kit::test]
+fn revision_timeline_empty_chat_rail_waits_for_a_prompt(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = "", full = false } end,
+    update = function(state, msg)
+        if msg == "toggle" then state.full = not state.full
+        else logged(state, msg.revision) end
+    end,
+    view = function(state)
+        return shell(state, ui.column {
+            ui.row { class = "toggle", msg = "toggle", ui.text "Toggle" },
+            ui.revision_timeline {
+                entries = if state.full then { { id = "a", label = "Prompt" } } else {},
+                side = "left", labels = "hover", preview = true, select = "pick",
+                width = 200, height = 120,
+            },
+        })
+    end,
+}
+"#,
+    );
+    assert!(!window.shows("revision-timeline"));
+    window.click("toggle");
+    let bounds = window.bounds("revision-timeline");
+    window.click_at(point(bounds.left() + px(10.0), bounds.center().y));
+    assert_eq!(window.log(), "|a");
+    window.click("toggle");
+    assert!(!window.shows("revision-timeline"));
+}
+
+#[gpui_kit::test]
 fn revision_timeline_reveals_unchanged_endpoints(cx: &mut TestAppContext) {
     let mut window = open(cx, TIMELINE);
     let bounds = window.bounds("revision-timeline");
@@ -553,4 +586,72 @@ fn revision_timeline_card_respects_host_bounds_and_menus(cx: &mut TestAppContext
     window.settle();
     assert!(visible_card(&mut window, 108.0).is_none());
     crate::render::unconfine(id);
+}
+
+/// Frame render cost of empty and populated `ui.revision_timeline` rails:
+///
+///   cargo test --release --locked -p moonframe --lib --no-default-features --features markdown \
+///     e2e::revision_timeline::revision_timeline_frame_cost -- --ignored --nocapture
+#[gpui_kit::test]
+#[ignore = "a benchmark: run it with --ignored in release"]
+fn revision_timeline_frame_cost(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+
+    let harness = |entries: &str, side: &str, labels: &str, preview: bool| {
+        format!(
+            r#"
+local entries = {entries}
+return mod {{
+    init = function() return {{ turn = 0 }} end,
+    update = function(state) state.turn += 1 end,
+    view = function(state)
+        return ui.row {{
+            gap = "normal",
+            ui.revision_timeline {{
+                entries = entries,
+                side = "{side}",
+                labels = "{labels}",
+                preview = {preview},
+                select = "pick",
+                width = 200,
+                height = 240,
+            }},
+            ui.text {{ `Turn {{state.turn}}` }},
+        }}
+    end,
+}}
+"#
+        )
+    };
+    let populated = "(function() local t = {} for i = 1, 40 do t[i] = { id = `p{i}`, label = `Prompt {i}` } end return t end)()";
+    for (name, script) in [
+        ("empty hover rail", harness("{}", "left", "hover", true)),
+        ("empty none rail", harness("{}", "left", "none", false)),
+        ("empty all rail", harness("{}", "right", "all", false)),
+        (
+            "populated hover rail (40)",
+            harness(populated, "left", "hover", true),
+        ),
+    ] {
+        let window = open(cx, &script);
+        let mut frames: Vec<Duration> = Vec::with_capacity(200);
+        for turn in 0..220 {
+            window
+                .app
+                .update(window.cx, |app, cx| app.deliver("shell", "turn".into(), cx));
+            let frame = window.cx.update(|window, cx| {
+                let start = Instant::now();
+                window.refresh();
+                window.draw(cx).clear(cx);
+                start.elapsed()
+            });
+            if turn >= 20 {
+                frames.push(frame);
+            }
+        }
+        frames.sort_unstable();
+        let median = frames[frames.len() / 2];
+        let p95 = frames[(frames.len() * 95) / 100];
+        println!("{name}: median={median:?} p95={p95:?}");
+    }
 }

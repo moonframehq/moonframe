@@ -22,6 +22,7 @@ moonframe-chat-view.workspace   = true
 moonframe-core.workspace        = true
 moonframe-env.workspace         = true
 moonframe-packages.workspace    = true
+moonframe-past.workspace        = true
 moonframe-providers.workspace   = true
 moonframe-reach.workspace       = true
 moonframe-share                 = { features = ["editing"], workspace = true }
