@@ -705,6 +705,20 @@ fn schedules_in_the_rail_matches_whether_it_is_active_or_hidden() {
     ws.send(RAIL, RAIL, data("{ menu = '' }"));
     let chats_menu = rail(&ws);
     assert!(chats_menu.contains("Add Schedules Back"), "{chats_menu}");
+
+    // Hidden and inactive still offers "Add Schedules Back" whether closed or open.
+    ws.set_host(
+        "chat",
+        data("{ scheduler = { enabled = false, count = 0, pending = 0, unread = false, attention = false }, bar = { kept = {}, hidden = { 'schedules' } } }"),
+    );
+    ws.send(RAIL, RAIL, data("{ menu = '' }"));
+    let chats_menu = rail(&ws);
+    assert!(chats_menu.contains("Add Schedules Back"), "{chats_menu}");
+    ws.send(SHELL, SHELL, data("{ activity = false }"));
+    assert!(!rail(&ws).contains("app-schedules"));
+    ws.send(RAIL, RAIL, data("{ menu = '' }"));
+    let chats_menu = rail(&ws);
+    assert!(chats_menu.contains("Add Schedules Back"), "{chats_menu}");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
@@ -725,7 +739,7 @@ fn clicking_a_result_explains_what_it_did_and_links_to_its_schedule_or_chat() {
     tell(&mut ws, &JOBS.replacen("inbox = {},", &inbox, 1));
     assert!(!drawn(&ws).contains("What it did"));
 
-    // Clicking a notify reminder explains it and lets you open its schedule without toggling it shut.
+    // Clicking a notify reminder explains it and lets you open + scroll to its schedule.
     tell(&mut ws, "{ result = 'd1' }");
     says(&ws, &[
         "Reminder here — does not wake a chat",
@@ -737,14 +751,35 @@ fn clicking_a_result_explains_what_it_did_and_links_to_its_schedule_or_chat() {
         "{ scheduler = 'select', job_id = 'a' }"
     )]);
     assert_eq!(state(&ws).get("open"), Some(&data("'a'")));
+    assert_eq!(
+        state(&ws).get("reveal"),
+        Some(&data("{ key = 'schedule-a', seq = 1 }"))
+    );
     tell(&mut ws, "{ show_job = 'a' }");
     assert_eq!(state(&ws).get("open"), Some(&data("'a'")));
+    assert_eq!(
+        state(&ws).get("reveal"),
+        Some(&data("{ key = 'schedule-a', seq = 2 }"))
+    );
 
-    // A legacy result without job_id matches its schedule by unique title.
-    tell(&mut ws, "{ result = '2026-12-27T11_00_00Z-2' }");
+    // A legacy result without job_id matches its schedule by unique title and stays open
+    // even when a newer result prepends above it.
+    tell(&mut ws, "{ result = '2026-12-27T11_00_00Z' }");
     says(&ws, &[
         "Reminder here — does not wake a chat",
         "Show schedule",
+    ]);
+    let prepended = inbox.replacen(
+        "inbox = {",
+        &format!(
+            "inbox = {{ {{ delivery_id = 'd0', job_id = 'a', title = 'Take a break', text = 'Newer run.', time = '2026-12-27T13:00:00Z', at = {at} }},"
+        ),
+        1,
+    );
+    tell(&mut ws, &JOBS.replacen("inbox = {},", &prepended, 1));
+    says(&ws, &[
+        "Check mentions.",
+        "Reminder here — does not wake a chat",
     ]);
     tell(&mut ws, "{ show_job = 'b' }");
     assert_eq!(state(&ws).get("open"), Some(&data("'b'")));
@@ -810,14 +845,37 @@ fn schedules_page_cost() {
             if n == 0 { round % 2 } else { 0 }
         )
     };
+    let inbox_item = |n: usize, round: usize| {
+        let at =
+            "{ day = '2026-12-27', date = 'Dec 27', weekday = 'Sun', time = '12:52', half = 'PM' }";
+        format!(
+            "{{ delivery_id = 'd{n}', job_id = 'j{n}', title = 'Schedule {n}, {}', text = 'Stand up.', time = '2026-12-27T12:{n:02}:00Z', at = {at} }}",
+            if n == 0 {
+                round % 2
+            } else {
+                0
+            }
+        )
+    };
     for count in [10, 100] {
-        for shows in ["agenda", "week"] {
+        for (shows, with_inbox) in [("agenda", false), ("week", false), ("agenda", true)] {
             let (_dir, mut ws) = open();
             ws.send(PAGE, PAGE, data(&format!("{{ select = '{shows}' }}")));
+            if with_inbox {
+                ws.send(PAGE, PAGE, data("{ result = 'd0' }"));
+            }
             let answers = [0, 1].map(|round| {
                 let jobs: Vec<_> = (0..count).map(|n| job(n, round)).collect();
+                let inbox = if with_inbox {
+                    (0..20.min(count))
+                        .map(|n| inbox_item(n, round))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                } else {
+                    String::new()
+                };
                 data(&format!(
-                    "{{ schedules = {{ enabled = true, zone = 'UTC', holds = {{}}, inbox = {{}}, reviews = {{}}, days = {{ {{ id = '2026-12-27', label = 'Sunday', short = 'Sun', number = '27' }}, {{ id = '2026-12-28', label = 'Monday', short = 'Mon', number = '28' }} }}, jobs = {{ {} }} }} }}",
+                    "{{ schedules = {{ enabled = true, zone = 'UTC', holds = {{}}, inbox = {{ {inbox} }}, reviews = {{}}, days = {{ {{ id = '2026-12-27', label = 'Sunday', short = 'Sun', number = '27' }}, {{ id = '2026-12-28', label = 'Monday', short = 'Mon', number = '28' }} }}, jobs = {{ {} }} }} }}",
                     jobs.join(",")
                 ))
             });
@@ -832,8 +890,13 @@ fn schedules_page_cost() {
                 }
             }
             took.sort();
+            let label = if with_inbox {
+                "agenda+results"
+            } else {
+                shows
+            };
             println!(
-                "{count} schedules, {shows}: p50 {:?}, p95 {:?}",
+                "{count} schedules, {label}: p50 {:?}, p95 {:?}",
                 took[ROUNDS / 2],
                 took[ROUNDS * 95 / 100]
             );

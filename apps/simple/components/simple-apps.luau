@@ -92,19 +92,19 @@ return component {
 				if props.open == name then add(recent, name, false) end
 				continue
 			end
-			if name == "schedules" and not schedules_active then
-				if props.open == name then add(recent, name, false) end
-				continue
-			end
-			if not hidden[name] then
-				add(kept, name, true)
-			else
+			if hidden[name] then
 				local kind = kinds[name]
 				table.insert(removed, { id = name, title = if kind then kind.title else name })
 				if name == "schedules" and props.open == name then
 					add(recent, name, false)
 				end
+				continue
 			end
+			if name == "schedules" and not schedules_active then
+				if props.open == name then add(recent, name, false) end
+				continue
+			end
+			add(kept, name, true)
 		end
 		local made: { any } = table.clone(props.chats or {})
 		table.sort(made, function(a: any, b: any)

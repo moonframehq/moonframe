@@ -199,23 +199,18 @@ local function hold_card(state: any, hold: any): Element
 	}
 end
 
-local function result_job(jobs: { any }?, item: any): any
-	if not jobs then return nil end
-	if item.job_id then
-		for _, job in jobs do
-			if job.job_id == item.job_id then return job end
-		end
-		return nil
-	end
-	if not item.title then return nil end
-	local found: any = nil
+local function index_jobs(jobs: { any }?): ({ [string]: any }, { [string]: any })
+	local by_id: { [string]: any }, by_title: { [string]: any } = {}, {}
+	if not jobs then return by_id, by_title end
+	local seen: { [string]: number } = {}
 	for _, job in jobs do
-		if job.title == item.title then
-			if found then return nil end
-			found = job
+		by_id[job.job_id] = job
+		if job.title then
+			seen[job.title] = (seen[job.title] or 0) + 1
+			by_title[job.title] = if seen[job.title] == 1 then job else nil
 		end
 	end
-	return found
+	return by_id, by_title
 end
 
 local function result_detail(parts: any, item: any, job: any, name: string?): Element
@@ -253,22 +248,27 @@ local function result_detail(parts: any, item: any, job: any, name: string?): El
 	return ui.column { class = "schedule-result-detail", shrink = false, table.unpack(rows) }
 end
 
-local function result_id(item: any, index: number): string
-	local raw = item.delivery_id or `{item.time or ""}-{index}`
+local function result_id(item: any, used: { [string]: number }): string
+	local raw = item.delivery_id or item.time or item.title or item.chat or "item"
 	local clean = string.gsub(tostring(raw), "[^%w%-_]", "_")
-	return string.sub(clean, 1, 56)
+	local base = if clean ~= "" then string.sub(clean, 1, 48) else "item"
+	local count = (used[base] or 0) + 1
+	used[base] = count
+	return if count == 1 then base else `{base}-{count}`
 end
 
 local function results(state: any): Element?
 	local data = state.data
 	if not data.inbox or #data.inbox == 0 then return nil end
 	local parts: any = schedule_parts {}
+	local by_id, by_title = index_jobs(data.jobs)
+	local used: { [string]: number } = {}
 	local rows: { any } = {}
 	for index, item in data.inbox do
 		if index > 1 then table.insert(rows, ui.divider()) end
-		local id = result_id(item, index)
+		local id = result_id(item, used)
 		local open = state.result == id
-		local job = result_job(data.jobs, item)
+		local job = if item.job_id then by_id[item.job_id] elseif item.title then by_title[item.title] else nil
 		local name = item.chat and (state.shell.titles or {})[item.chat]
 		table.insert(rows, ui.column {
 			key = `result-{id}`, shrink = false, style = { gap = 0 },
@@ -434,6 +434,8 @@ return mod {
 		elseif msg.show_job then
 			state.open = msg.show_job
 			state.asking, state.wanted = nil, state.open
+			state.reveal_seq = (state.reveal_seq or 0) + 1
+			state.reveal = { key = `schedule-{msg.show_job}`, seq = state.reveal_seq }
 			return state, send { scheduler = "select", job_id = state.open }
 		elseif msg.ask_delete ~= nil then
 			state.asking = msg.ask_delete or nil
@@ -516,7 +518,7 @@ return mod {
 			})
 		end
 		return ui.column {
-			grow = true, scroll = true,
+			grow = true, scroll = true, scroll_to = state.reveal,
 			ui.row { grow = true, shrink = false, justify = "center", align = "stretch", ui.column {
 				class = "schedule-page", grow = true, max_width = if weekly then 1160 else 900,
 				ui.row {
