@@ -12,6 +12,21 @@ was tested, which actions finished, what is still pending and whether anything
 needs review. A lost acknowledgement must never be a reason to create a second
 PR. Opening the view must never trigger a model call.
 
+This is the destination, and the built-in tools cannot do it yet. On Linux
+`run_command` works offline in a disposable copy for at most 30 seconds, so it
+cannot push a branch or open a PR. Recovering those steps without review needs
+dedicated push, PR and CI tools that can look up what already happened.
+
+## Decisions
+
+| Question | Decision |
+| --- | --- |
+| Who owns the worker? | `moonkit-lumen`. Sheprd, Simple and `lm` use it. |
+| What may a hard reset lose? | The most recent commits, in exchange for speed. Use SQLite WAL with `synchronous=NORMAL` for ordinary state, as the roadmap does, with no disk sync per step. Keep the roadmap's action journal, with one sync per approved edit or external action. A worker crash loses no committed state. After a hard reset, the session waits for review. |
+| Where does execution state live? | SQLite. Do not ship the append log, still uncommitted in the `perf/lumen-session-log` worktree, as a second new format unless its speedup is needed sooner. |
+| Can a conversation continue while a run waits? | One active run per conversation, parked runs included. New prompts queue or fork. |
+| What ships first? | Crash recovery for new sessions, milestones 0 to 3. Waits, child tasks and migration follow. |
+
 ## Where it pays off
 
 | Use case | Value | What changes for the person |
@@ -54,6 +69,11 @@ the versions bundled by each client before enabling recovery.
   signals and subscriptions. Read `src/harness/tool.ts` for replay policy and
   `src/harness/generation.ts` for interrupted attempts. Lumen should retain its
   stricter policy on requests that might already have been billed.
+
+Before building on this code, land
+[Moonkit #19](https://github.com/moonframehq/moonkit/pull/19) and move Sheprd
+off its own copy in `crates/sheprd-acp/src/moltis/`. Otherwise each recovery
+fix has to be made twice.
 
 Coordinate the session and command contracts with the
 [Lumen roadmap](https://github.com/moonframehq/moonframe/pull/979) tracks A,
@@ -211,6 +231,10 @@ needs individual results, provider ordering and per-call authorization.
 
 ## Waiting without a worker
 
+- Give waits and approvals a wall-clock expiry that keeps counting while the
+  host is off. Give model and tool work a separate active-time budget that
+  pauses while the run is parked, offline or waiting for approval. Save the
+  time used at each checkpoint.
 - Persist the wait condition, correlation key, deadline and cancellation
   state. Register the key before triggering a remote operation. Store early
   signals so an event racing the transition to waiting cannot get lost.
@@ -237,12 +261,14 @@ needs individual results, provider ordering and per-call authorization.
 
 ## Storage and responsiveness
 
-Prototype a private SQLite database in WAL mode behind one writer per
-session. Use one authoritative commit for each transition. A confirmed final
-tool outcome retires its intent and satisfies the last dependency atomically.
-Wake the parent in that transaction only if it still owns the expected head
-and cancellation has not started. An uncertain result persists the outstanding
-effect and blocks continuation.
+Use a private SQLite database in WAL mode behind one writer per session.
+`moonkit-sqlite` enables WAL but leaves `synchronous` alone, so set `NORMAL`
+explicitly. Settle the schema after the runner prototype shows what state a
+resume needs. Use one authoritative commit for each transition. A confirmed
+final tool outcome retires its intent and satisfies the last dependency
+atomically. Wake the parent in that transaction only if it still owns the
+expected head and cancellation has not started. An uncertain result persists
+the outstanding effect and blocks continuation.
 
 | Records | Purpose |
 | --- | --- |
@@ -252,20 +278,20 @@ effect and blocks continuation.
 | Signals, waits and decisions | Event deduplication, deadlines, approval challenges and cancellation |
 | Usage and commit sequence | Accounting and incremental client recovery |
 
-Compare SQLite with the existing snapshot implementation and the experimental
-`perf/lumen-session-log` append format. If history stays outside SQLite, write
-immutable data first, make it durable, then commit its reference with the
+Benchmark against the existing snapshot implementation. If history stays
+outside SQLite, write immutable data first, then commit its reference with the
 execution state. Never depend on two independently updated files agreeing.
-Validate the referenced data before resuming.
+Validate the referenced data before resuming, since a hard reset can lose it.
 
 - Keep disk and provider calls off the UI thread. Stream the first fragment
   immediately, coalesce later progress, bound queues and page old history.
   Subscribe from a commit sequence and refresh a snapshot on a gap. Hidden
   views do no rendering work. Keep idle sessions free of periodic wakeups.
 - Separate replaceable progress from critical records. Avoid a sync per
-  token. Measure a power-safe commit policy for intent, admission and results.
-  Prior Sheprd VM tests lost recent records under WAL with `NORMAL` sync.
-  Test process death and power loss separately before claiming guarantees.
+  token or per step, except for the action journal below. Prior Sheprd VM
+  tests lost recent records under WAL with `NORMAL` sync, which is now the
+  accepted trade-off. Test process death and power loss separately, and
+  publish the measured loss window for each.
 - Keep credentials, private reasoning and opaque continuation data out of
   public events, exports and logs. Bound retained inputs and tool outputs.
   Pin pending evidence until resolved. Release unreferenced attachment
@@ -276,16 +302,64 @@ Validate the referenced data before resuming.
   switching writers. Block older helpers from resuming stale copies.
   Missing, corrupt or incompatible state must leave the original intact.
 
+### After a hard reset
+
+With `NORMAL`, a power cut, kernel crash or forced reset can roll the database
+back to an earlier consistent state. The lost commits may include a whole run,
+a tool intent, a result, a Stop or a receipt, so a missing record no longer
+proves that nothing ran. Detect this case instead of syncing every step.
+
+- Keep a marker beside the database with its state (`open` or `clean`), the
+  machine's boot ID and a reset generation. Every writer syncs `open` before
+  its first commit, including a host that stores a Stop or an early signal
+  while no worker runs. Opening a view never writes the marker.
+- Write `clean` only on orderly exit, under the writer lock. First sync
+  attachment snapshots and any history stored outside SQLite. Then checkpoint
+  and sync the database, and confirm that no WAL frames remain. If any step
+  fails, leave the marker `open`.
+- On the next open, `clean` or an `open` marker from the current boot means
+  the committed state is complete. Follow the normal recovery rules.
+- An `open` marker from another boot, or a missing or unreadable one beside an
+  existing database, means recent commits may be missing. Hold the whole
+  session, even if no unfinished run is visible. Until a person reviews it,
+  ignore wakes, admit nothing and do not retry reads, requests or tools. Say
+  that recent progress may be missing.
+- Commit and sync that hold with a new reset generation before replacing the
+  old marker. A crash in between must find the old marker and hold again.
+- Carry the reset generation in each submission. If an ID from an older
+  generation has no receipt, reject it as `ReceiptUnknown`, even after the
+  review. Apply this to ACP, `lm` and every other caller. Sending the prompt
+  again requires an explicit new submission. Sheprd keeps such prompts held.
+- Before dispatching an approved edit, MCP call or other external action, sync
+  a journal entry naming the tool and target, as `effects.rs` does today.
+  Remove it only after a checkpoint has synced the settled outcome. Review
+  lists the remaining entries, including those whose run was lost.
+
 ## Delivery plan
 
 Rough effort for one engineer, based on source inspection. Re-estimate after
-the first crash test. The first three milestones form the recovery release.
+the first crash test. Milestones 0 to 3 form the recovery release, for new
+sessions only. It must also pass the release checks for process death, power
+loss and performance.
+
+Until milestone 6, review uncertain effects in Sheprd's existing permission
+card. Its "I checked" answer clears every pending action at once, so milestone
+3 must ask about each effect separately. Record whether the person found it
+done or not done. An unanswered effect stays uncertain and keeps its barrier.
+
+Milestone 0 is a runner prototype, before settling the schema. `run_loop` in
+`runner.rs` keeps the iteration, loop detector, nudges, seen call IDs and
+usage in local variables, and its caller holds the deadline. Turn them into
+explicit, versioned state that can be saved and restored between steps. Prove
+it with the scripted provider below and an in-memory store, on a branch from a
+committed `feat/lumen` revision.
 
 | Milestone | Exit criterion | Estimate |
 | --- | --- | --- |
-| 1. Admission and lookup | A lost acknowledgement returns the original run through ACP and headless APIs. | 1–2 weeks |
+| 0. Runner prototype | Save and restore the loop state and deadline between steps in memory. List what the schema must hold. | 1 week |
+| 1. Storage, admission and lookup | Settle the schema, reset marker and action journal. A lost acknowledgement returns the original run through ACP and headless APIs. | 2–3 weeks |
 | 2. Resumable runner | Continue from a committed model response or complete tool batch with original limits and usage. | 2–3 weeks |
-| 3. Individual tools | Pass the three-tool crash test below, including uncertain effects. | 1–2 weeks |
+| 3. Individual tools | Pass the three-tool crash test below and review each uncertain effect separately. | 1–2 weeks |
 | 4. Waits and approvals | Pass the CI wake test and reject expired or stale permission answers. | 1–2 weeks |
 | 5. Child tasks | Restore dependencies and cancel one child without restarting or cancelling siblings. | 2–3 weeks |
 | 6. Clients | Inspect, attach, resume and stop from CLI and desktop with consistent status. | 1–2 weeks |
@@ -335,6 +409,20 @@ and a fresh process for each restart. Count actual calls and publications.
 - [ ] Expire the answer, evict the in-memory receipt and retry after restart.
   Expect the original terminal status with no new billable call. Delete the
   conversation and verify a delayed retry cannot recreate it.
+- [ ] Cut a VM's power after a tool acted and before its records reached disk.
+  Repeat with a run that had just left a wait, and with a Stop. Expect a
+  database that opens, a review hold and no automatic repeat. Kill only the
+  worker at the same points and expect normal recovery with no lost commits.
+- [ ] Store a Stop and an early signal with no worker running, then cut power.
+  Expect a review hold, never a resumed run or a trusted `clean` marker.
+- [ ] Lose a whole run, including its admission, after an approved edit. Expect
+  a held session whose review names the edit. Retry the old submission through
+  ACP and `lm`, before and after review, and expect no model call.
+- [ ] After a reset, kill the worker before and after syncing the hold and
+  around the marker replacement. Every reopening must still hold the session.
+- [ ] Fail an attachment sync, then the final checkpoint, during orderly exit.
+  The marker must stay `open` each time.
+- [ ] Leave two uncertain effects and resolve one. The other must still block.
 
 ### Release checks
 
