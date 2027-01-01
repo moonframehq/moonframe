@@ -276,11 +276,12 @@ the message box. Its built-in server runs as `omp acp`.
   message with `@agent`, `@claude` or `@everyone` to override the destination
   just once. Both agent prefixes address the agent selected by the host.
 - The host can decline or explicitly forward one question into a connected,
-  idle local chat with no Live Link active. This sends a quoted prompt as
-  the host with the host's normal tool permissions. Only forward questions
-  you trust. Review and paste any answer you want to share. The private
-  transcript stays separate. Removing someone cancels pending requests,
-  but cannot recall a prompt already sent.
+  idle local chat that has no Live Link, Auto, or automatic tool approval
+  enabled. This sends a quoted prompt as the host and pauses automatic tool
+  approvals for that turn so every tool call asks the host. Only forward
+  questions you trust. Review and paste any answer you want to share. The
+  private transcript stays separate. Removing someone cancels pending
+  requests, but cannot recall a prompt already sent.
 - Up to eight people can join a room, including the host. Each post fits
   in 2 KiB. Only the newest 32 posts or 8 KiB of text are retained in
   memory, whichever limit comes first. Older requests expire with their

@@ -3,7 +3,7 @@
 -- an older acknowledgement, or auto-submit a conflict as a full overwrite.
 local icon_button = use "icon-button"
 
-type Props = { alternate: boolean?, groups: boolean?, chat: string?, title: string? }
+type Props = { alternate: boolean?, groups: boolean?, chat: string?, blocked: string?, title: string? }
 type Role = "view" | "chat" | "ask"
 type Person = { id: number, name: string, role: Role?, caret: number? }
 type Message = { id: number, name: string, author: number, text: string, delivery: string }
@@ -160,7 +160,7 @@ local function discussion(props: Props, state: State): Element
 				gap = "normal",
 				ui.text { `Forward #{m.author}’s question to {props.title or review.chat}?`, weight = "semibold", wrap = true },
 				ui.column { max_height = 180, scroll = true, ui.text { m.text, wrap = true } },
-				ui.text { "This sends a quoted question as your prompt. Your normal tool permissions apply, including automatic approval. The answer stays in your local chat.", tone = "warning", wrap = true, size = "small" },
+				ui.text { "This sends a quoted question as your prompt. Automatic tool approvals are paused for this turn, and the answer stays in your local chat.", tone = "warning", wrap = true, size = "small" },
 				ui.row {
 					gap = "small",
 					ui.button { "Cancel", small = true, msg = "back" },
@@ -236,7 +236,7 @@ local function discussion(props: Props, state: State): Element
 				canAsk and ui.button { "Agent", small = true, variant = if to == "agent" then "outline" else "ghost", msg = { target = "agent" } },
 				ui.spacer(), ui.button { if state.sent then "Sending…" elseif to == "agent" then "Request" else "Send", disabled = blocked, variant = "primary", small = true, msg = { msg = "post", generation = state.generation } },
 			},
-			ui.text { if #text > 2048 then "Shorten to 2 KiB." elseif not canAsk and to == "agent" then "Ask the host for Ask access." elseif state.owner and not props.chat then "Select a connected local chat without a Live Link to forward." elseif state.owner then "Forward only trusted questions. Paste replies here to share." else "Only the host can forward a question to their agent.", tone = "muted", size = "small", wrap = true },
+			ui.text { if #text > 2048 then "Shorten to 2 KiB." elseif not canAsk and to == "agent" then "Ask the host for Ask access." elseif state.owner and props.blocked then props.blocked elseif state.owner and not props.chat then "Select a connected local chat without a Live Link to forward." elseif state.owner then "Forward only trusted questions. Paste replies here to share." else "Only the host can forward a question to their agent.", tone = "muted", size = "small", wrap = true },
 		} else ui.text { "You can read this room.", size = "small", tone = "muted" },
 		state.owner and ui.text { "Anyone with an unused invite can read recent messages and chat.", tone = "muted", size = "small", wrap = true },
 		state.owner and ui.button { if state.copying then "Making invitation…" else "Copy one-use invite", small = true, disabled = state.copying, msg = { invite = state.generation }, asks = "Allow the first person with this invite to read recent messages and chat?" },
@@ -293,7 +293,7 @@ return component {
 	title = "Shared Note", category = "Simple", icon = "notebook-pen", guarded = true,
 	description = "Start an encrypted group chat or edit a temporary note with named cursors.",
 	when = "Only the host may forward a question to their selected chat.",
-	props = { alternate = "can prefer the other public relay", groups = "group support", chat = "eligible local chat id", title = "confirmation label" }, example = {},
+	props = { alternate = "can prefer the other public relay", groups = "group support", chat = "eligible local chat id", blocked = "why forwarding is blocked", title = "confirmation label" }, example = {},
 	styles = {
 		[".shared-note-panel"] = { padding = 10 },
 		[".shared-note-field"] = { background = "background", border = true, border_color = "border", radius = 8, padding = { 8, 10 } },

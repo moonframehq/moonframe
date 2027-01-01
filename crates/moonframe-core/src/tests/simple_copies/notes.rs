@@ -243,5 +243,51 @@ fn group_discussion_is_separate_from_agent_requests_and_controls_use_the_room_ge
     assert!(ws.take_outbox().is_empty());
     ws.send(PANEL, PANEL, approve("g"));
     assert_eq!(sent(&mut ws, "note").get("note"), Some(&"forward".into()));
+
+    // Automatic tool approval or Auto disables forwarding in the panel.
+    for (field, value) in [
+        ("auto_accept", map([("auto_accept", true.into())])),
+        ("mode_free", map([("mode", map([("free", true.into())]))])),
+    ] {
+        let Data::Map(mut service) = crate::tests::simple_copies::service(&[]) else {
+            panic!()
+        };
+        let Data::List(mut chats) = service.remove("chats").unwrap() else {
+            panic!()
+        };
+        let Data::Map(mut chat) = chats.pop().unwrap() else {
+            panic!()
+        };
+        chat.insert("view".into(), value);
+        chats.push(Data::Map(chat));
+        service.insert("chats".into(), Data::List(chats));
+        service.insert("shared_notes".into(), true.into());
+        service.insert("group_chat".into(), true.into());
+        service.insert("live_links".into(), map([("a", true.into())]));
+        ws.set_host("chat", Data::Map(service));
+        assert!(
+            view(&ws).contains("Turn off Auto and automatic tool approval"),
+            "expected blocked notice for {field}"
+        );
+        ws.send(
+            PANEL,
+            PANEL,
+            map([
+                ("review", "g".into()),
+                ("message", Data::Integer(8)),
+                ("chat", "a".into()),
+            ]),
+        );
+        assert!(!view(&ws).contains("Send as my prompt"), "{field}");
+    }
+    let Data::Map(mut service) = crate::tests::simple_copies::service(&[]) else {
+        panic!()
+    };
+    service.insert("shared_notes".into(), true.into());
+    service.insert("group_chat".into(), true.into());
+    service.insert("live_links".into(), map([("a", true.into())]));
+    service.insert("auto".into(), map([("a", map([("state", "idle".into())]))]));
+    ws.set_host("chat", Data::Map(service));
+    assert!(view(&ws).contains("Turn off Auto and automatic tool approval"));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

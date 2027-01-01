@@ -213,6 +213,22 @@ pub(crate) fn session(
                 chat.reached();
                 let summary = crate::poke::Summary::of(chat.transcript.as_ref());
                 state.pokes.observe_snapshot(id, summary);
+                if state.sharing.is_forwarded(id) {
+                    let crate::State {
+                        chats,
+                        warm,
+                        sharing,
+                        ..
+                    } = &mut *state;
+                    if let Some(transcript) = chats
+                        .iter()
+                        .chain(warm.iter().map(|warm| &warm.chat))
+                        .find(|chat| chat.id == id)
+                        .and_then(|chat| chat.transcript.as_ref())
+                    {
+                        sharing.observe_forwarded_snapshot(id, transcript);
+                    }
+                }
                 state.learn_commands(id, false);
                 #[cfg(unix)]
                 state.scheduler.disconnect(id);
@@ -238,6 +254,20 @@ pub(crate) fn session(
                         {
                             state.sharing.observe_prompt(id);
                         }
+                        if state.sharing.is_forwarded(id) {
+                            let crate::State {
+                                chats,
+                                warm,
+                                sharing,
+                                ..
+                            } = &mut *state;
+                            let transcript = chats
+                                .iter()
+                                .chain(warm.iter().map(|warm| &warm.chat))
+                                .find(|chat| chat.id == id)
+                                .and_then(|chat| chat.transcript.as_ref());
+                            sharing.observe_forwarded_change(id, change, transcript);
+                        }
                         if matches!(change, Change::Commands { .. }) {
                             state.learn_commands(id, true);
                         }
@@ -255,6 +285,9 @@ pub(crate) fn session(
                 id: command,
                 ref rejected,
             } => {
+                state
+                    .sharing
+                    .observe_forwarded_ack(id, command, rejected.is_some());
                 #[cfg(unix)]
                 state.scheduler.observe(id, &message);
                 if rejected.is_some() {
@@ -309,10 +342,11 @@ pub(crate) fn session(
             | ServerMessage::Outline { .. } => {},
         }
         let builds = state.builds;
+        let forwarded = state.sharing.is_forwarded(id);
         #[cfg(unix)]
-        let automatic = !state.scheduler.suppresses_approvals(id);
+        let automatic = !forwarded && !state.scheduler.suppresses_approvals(id);
         #[cfg(not(unix))]
-        let automatic = true;
+        let automatic = !forwarded;
         if automatic
             && let Some(chat) = state.chat_mut(id)
             && !answer_own(chat, builds)
@@ -373,7 +407,7 @@ pub(crate) fn recover_permissions(
         .collect();
     state.scheduler.recover(guards);
     for chat in pending {
-        if state.scheduler.suppresses_approvals(&chat.id) {
+        if state.sharing.is_forwarded(&chat.id) || state.scheduler.suppresses_approvals(&chat.id) {
             continue;
         }
         if !answer_own(chat, state.builds)

@@ -64,6 +64,10 @@ pub(crate) struct Autos {
 pub(crate) type View = (Origin, String);
 
 impl Autos {
+    pub(crate) fn on(&self, id: &str) -> bool {
+        self.on.contains_key(id)
+    }
+
     pub(crate) fn occupied(&self, id: &str) -> bool {
         self.on.contains_key(id) || self.holds(id)
     }
@@ -387,6 +391,7 @@ impl Chats {
             autos,
             chats,
             dirty,
+            sharing,
             versions,
             ..
         } = &mut *state;
@@ -400,7 +405,11 @@ impl Chats {
         for chat in chats.iter_mut().filter(|chat| chat.phase == Phase::Live) {
             // The next turn changes the files this one is kept by, and what
             // the user sent goes first.
-            if versions.waits(chat) || chat.restarts() || chat.waiting() > 0 {
+            if versions.waits(chat)
+                || chat.restarts()
+                || chat.waiting() > 0
+                || sharing.is_forwarded(&chat.id)
+            {
                 continue;
             }
             let held = autos.holds(&chat.id);
