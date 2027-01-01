@@ -24,8 +24,8 @@ return mod {
 			class = "settings-body", grow = true, scroll = true,
 			if supported then simple_models { id = "page" }
 			else ui.text {
-				if looking then "Looking for Moltis…"
-				else "Moltis is unavailable. Re-enable it or update sheprd-acp to a version with provider settings.",
+				if looking then "Looking for Lumen…"
+				else "Lumen is unavailable. Re-enable it or update sheprd-acp to a version with provider settings.",
 				tone = "muted", wrap = true,
 			},
 		}

@@ -235,7 +235,7 @@ impl Chats {
                 return Err("the chat is starting again already".to_owned());
             }
             if chat.agent == "moltis" && chat.session.as_deref().is_none_or(str::is_empty) {
-                return Err("No saved Moltis session. Start a new chat to continue.".into());
+                return Err("No saved Lumen session. Start a new chat to continue.".into());
             }
             if let Some(why) = chat.lost().filter(|_| keeps) {
                 chat.phase = Phase::Failed(why.clone());

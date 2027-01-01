@@ -40,8 +40,8 @@
 # share/<binary> on Linux, which an update replaces whole. Without it such an
 # app finds Sheprd's own, as a linked app does.
 #
-# MOONFRAME_REQUIRE_MOLTIS=1 checks Simple's staged chat helper and Models
-# page under a disposable profile before archiving a standalone bundle.
+# MOONFRAME_REQUIRE_LUMEN=1 checks Simple's staged chat helper and Models
+# page under a disposable profile. MOONFRAME_REQUIRE_MOLTIS=1 is an alias.
 #
 # DIST=DIR also writes what a GitHub release of the app carries to DIR: the
 # bundle as TITLE-VERSION-TARGET.zip (macOS, TARGET universal-apple-darwin
@@ -52,6 +52,10 @@ set -euo pipefail
 
 out=${1:-target/bundle}
 profile=${2:-}
+require_lumen=false
+if [[ $profile == simple && ( ${MOONFRAME_REQUIRE_LUMEN:-} == 1 || ${MOONFRAME_REQUIRE_MOLTIS:-} == 1 ) ]]; then
+    require_lumen=true
+fi
 exe=moonframe
 title=Moonframe
 id=dev.moonframe.app
@@ -135,7 +139,7 @@ chat_program() {
         cp "$SHEPRD_ACP" "$1/sheprd-acp"
         chmod 755 "$1/sheprd-acp"
     fi
-    if [ "$profile" = simple ] && [ "${MOONFRAME_REQUIRE_MOLTIS:-}" = 1 ]; then
+    if "$require_lumen"; then
         python3 -B scripts/release/check_moltis.py --bundle "$1/sheprd-acp" "$2"
     fi
 }
@@ -248,7 +252,7 @@ stage() {
 }
 
 if [ "$windows" = true ]; then
-    if [ "$profile" = simple ] && [ "${MOONFRAME_REQUIRE_MOLTIS:-}" = 1 ]; then
+    if "$require_lumen"; then
         echo "Simple for Windows does not bundle chat" >&2
         exit 1
     fi

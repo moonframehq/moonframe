@@ -95,7 +95,7 @@ pub(crate) fn parse(output: &str) -> Vec<Offer> {
         .map(str::trim)
         .filter(|name| names_one(name))
         .map(|name| Offer {
-            agent: name.to_owned(),
+            agent: moonframe_chat_view::agent_id(name).to_owned(),
             ..Offer::default()
         })
         .collect()
@@ -104,7 +104,7 @@ pub(crate) fn parse(output: &str) -> Vec<Offer> {
 /// One agent; a setting this version cannot read is left out alone.
 fn offer(listed: &Value) -> Option<Offer> {
     Some(Offer {
-        agent: listed.get("agent")?.as_str()?.to_owned(),
+        agent: moonframe_chat_view::agent_id(listed.get("agent")?.as_str()?).to_owned(),
         modes: listed
             .get("modes")
             .and_then(|modes| serde_json::from_value(modes.clone()).ok()),
@@ -185,7 +185,9 @@ impl Offer {
         }
         let mut controls = serde_json::to_value(controls).unwrap_or_else(|_| json!({}));
         let known = self.agent.parse::<Agent>().map(Agent::display_name);
-        controls["name"] = json!(known.unwrap_or(&self.agent));
+        controls["name"] = json!(moonframe_chat_view::agent_label(
+            known.unwrap_or(&self.agent)
+        ));
         controls
     }
 }
@@ -232,7 +234,7 @@ pub(crate) fn settings(
         return Err(crate::models::availability::UNAVAILABLE.into());
     }
     if agent == "moltis" && !offer.is_some_and(Offer::has_models) && !start["load"].is_string() {
-        return Err("Connect a model in Settings before starting Moltis.".into());
+        return Err("Connect a model in Settings before starting Lumen.".into());
     }
     // Pin the actual inventory choice shown in the composer. A concurrent
     // default change must not redirect this prompt to a different endpoint.
@@ -240,14 +242,14 @@ pub(crate) fn settings(
         && !start["load"].is_string()
         && !asked.iter().any(|setting| setting.id == "model")
     {
-        let offer = offer.ok_or("Choose a model before starting Moltis.")?;
+        let offer = offer.ok_or("Choose a model before starting Lumen.")?;
         let option = offer
             .options
             .iter()
             .find(|o| o.id == "model" && o.category == OptionCategory::Model)
-            .ok_or("Choose a model before starting Moltis.")?;
+            .ok_or("Choose a model before starting Lumen.")?;
         let OptionKind::Select { current, .. } = &option.kind else {
-            return Err("Choose a model before starting Moltis.".into());
+            return Err("Choose a model before starting Lumen.".into());
         };
         let value = offer
             .picked(option)

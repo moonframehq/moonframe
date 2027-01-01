@@ -155,7 +155,7 @@ local function answer(state: any, msg: any): { any }?
 		hosts = if remote then {} else msg.hosts or {}
 	end
 	if op == "select" then
-		state.notice = "Default saved for new Moltis chats. Existing drafts keep their model."
+		state.notice = "Default saved for new Lumen chats. Existing drafts keep their model."
 	elseif op == "detect" or op == "refresh" or op == "sign_out" or op == "enable" or op == "remove" or op == "model" then
 		state.notice = if op == "sign_out" then "Signed out. Choose an available model for your next message."
 			else "Model list updated. Existing chats keep their selection."
@@ -165,8 +165,8 @@ local function answer(state: any, msg: any): { any }?
 		state.notice = "Settings saved for new chats."
 	elseif op == "import" or op == "save" or op == "oauth" or op == "oauth_manual" then
 		state.notice = if not snapshot.default_choice then "Provider saved. Choose an enabled model to start chatting."
-			elseif remote then `Connected. Select {remote.target} in a new chat and choose Moltis.`
-			else "Connected. Choose Moltis in a new chat to use your model."
+			elseif remote then `Connected. Select {remote.target} in a new chat and choose Lumen.`
+			else "Connected. Choose Lumen in a new chat to use your model."
 		state.filter = ""
 	end
 	draft = nil
@@ -823,7 +823,7 @@ return component {
 	title = "Models",
 	category = "Simple",
 	icon = "bot",
-	description = "Connect providers and choose a default model for Moltis on this computer.",
+	description = "Connect providers and choose a default model for Lumen on this computer.",
 	when = "Simple's guarded Models settings page.",
 	props = {},
 	styles = {
@@ -845,13 +845,13 @@ return component {
 			gap = "normal", shrink = false,
 			ui.row {
 				align = "center", gap = "small",
-				ui.text { "Moltis", weight = "semibold", size = "title" }, ui.spacer(),
+				ui.text { "Lumen", weight = "semibold", size = "title" }, ui.spacer(),
 				if remote then ui.button { "This computer", variant = "outline", small = true, msg = "this-computer" }
 				elseif #hosts > 0 and state.accounts ~= "computers" then ui.button { "Switch computer", variant = "outline", small = true, msg = "computers" }
 				else nil,
 			},
 			if remote then ui.text { `SSH · {remote.target} · Simple profile`, weight = "medium", wrap = true }
-			else small("This computer · Simple profile. The default applies to new Moltis chats."),
+			else small("This computer · Simple profile. The default applies to new Lumen chats."),
 			state.problem and ui.text { state.problem, tone = "danger", wrap = true },
 			state.notice and small(state.notice),
 			body(state),

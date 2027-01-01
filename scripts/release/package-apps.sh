@@ -32,7 +32,8 @@ which=(names)
 apps=${APPS:-$("$python" scripts/release/apps.py "${which[@]}" | tr -d '\r')}
 [[ -n $apps ]] || { echo "no app has a [release] table" >&2; exit 1; }
 # Catch local overrides before downloading or packaging any release assets.
-if [[ ${MOONFRAME_REQUIRE_MOLTIS:-} == 1 && $apps =~ (^|[[:space:]])simple($|[[:space:]]) ]]; then
+if [[ ( ${MOONFRAME_REQUIRE_LUMEN:-} == 1 || ${MOONFRAME_REQUIRE_MOLTIS:-} == 1 ) &&
+      $apps =~ (^|[[:space:]])simple($|[[:space:]]) ]]; then
     "$python" -B scripts/release/check_moltis.py --pins
 fi
 

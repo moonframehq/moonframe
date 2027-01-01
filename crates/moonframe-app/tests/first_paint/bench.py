@@ -186,10 +186,10 @@ class Bench:
             until = time.monotonic() + 15
             while time.monotonic() < until:
                 time.sleep(.2)
-                matches = [tab for tab in self.cli("tab", "list") if tab.get("title") == "Moltis"]
+                matches = [tab for tab in self.cli("tab", "list") if tab.get("title") in ("Lumen", "Moltis")]
                 if len(matches) == 1: break
             else:
-                raise RuntimeError("private Moltis tab missing")
+                raise RuntimeError("private Lumen tab missing")
             self.cli("tab", "focus", str(matches[0]["id"]))
             time.sleep(1)
         self.snap("ready")

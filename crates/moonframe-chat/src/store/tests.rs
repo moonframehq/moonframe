@@ -74,29 +74,31 @@ fn foreign_profiles_and_damaged_remote_or_thread_records_never_start_locally() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat.json");
     let (handle, _) = host(&json!({"store":path}).to_string(), dir.path());
-    let base = json!({"id":"1-1","owner":"shell","agent":"moltis","cwd":"/","session":"s"});
-    for (key, value) in [
-        ("profile", json!("other")),
-        ("host", json!({"name":"a server"})),
-        (
-            "cwd",
-            json!("~/.local/state/moonframe/chats/0123456789abcdef0123456789abcdef/window-1"),
-        ),
-        ("thread", json!("bad")),
-    ] {
-        let mut data = json!({"chats":[base]});
-        if key == "profile" {
-            data[key] = value;
-        } else {
-            data["chats"][0][key] = value;
+    for agent in ["moltis", "lumen"] {
+        let base = json!({"id":"1-1","owner":"shell","agent":agent,"cwd":"/","session":"s"});
+        for (key, value) in [
+            ("profile", json!("other")),
+            ("host", json!({"name":"a server"})),
+            (
+                "cwd",
+                json!("~/.local/state/moonframe/chats/0123456789abcdef0123456789abcdef/window-1"),
+            ),
+            ("thread", json!("bad")),
+        ] {
+            let mut data = json!({"chats":[base]});
+            if key == "profile" {
+                data[key] = value;
+            } else {
+                data["chats"][0][key] = value;
+            }
+            let saved = data.to_string();
+            fs::write(&path, &saved).unwrap();
+            let mut app = Chats::default();
+            app.isolated = true;
+            assert!(app.start(&handle).is_err());
+            assert!(lock(&app.state).chats.is_empty());
+            drop(app);
+            assert_eq!(fs::read_to_string(&path).unwrap(), saved);
         }
-        let saved = data.to_string();
-        fs::write(&path, &saved).unwrap();
-        let mut app = Chats::default();
-        app.isolated = true;
-        assert!(app.start(&handle).is_err());
-        assert!(lock(&app.state).chats.is_empty());
-        drop(app);
-        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
     }
 }

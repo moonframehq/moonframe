@@ -122,7 +122,7 @@ local function list(service: any, state: State): Element
 			ui.icon { "bot", size = "title" },
 			ui.column {
 				grow = true, style = { gap = 2 },
-				ui.text { "Moltis", weight = "semibold" },
+				ui.text { "Lumen", weight = "semibold" },
 				small("Built in · Connect a provider or a local endpoint."),
 			},
 			ui.button { "Set up models", small = true, variant = "primary", to = "app:window", msg = { open = "settings-models" } },
@@ -130,7 +130,7 @@ local function list(service: any, state: State): Element
 	end
 	local title, about = "Choose an agent to start", "Simple needs a coding agent on this computer to answer you."
 	if service.models then
-		title, about = "Connect a model to use Moltis", "Pick a model in Settings, then return here to send your message. You can also install another agent."
+		title, about = "Connect a model to use Lumen", "Pick a model in Settings, then return here to send your message. You can also install another agent."
 	elseif state.mine then
 		about = "Run a command in a terminal, then come back and look again."
 	elseif setup.looked == "failed" then
@@ -243,7 +243,7 @@ return component {
 		if service.unavailable then
 			return ui.column {
 				class = "agent-setup", grow = true, justify = "end",
-				ui.text { "Moltis is unavailable. Re-enable it or choose another agent below.", wrap = true },
+				ui.text { "Lumen is unavailable. Re-enable it or choose another agent below.", wrap = true },
 			}
 		end
 		if props.chat and service.needs_model then

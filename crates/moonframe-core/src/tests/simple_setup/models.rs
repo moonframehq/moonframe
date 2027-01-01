@@ -23,7 +23,7 @@ fn inventory_with_default(ws: &mut Workspace, choice: Option<(&str, &str)>) {
         "chat",
         data(&json!({
             "available":true, "default":"codex","agents":["codex","moltis"],"cwd":"/mods",
-            "controls":{"codex":{"name":"Codex"},"moltis":{"name":"Moltis","model":model}},
+            "controls":{"codex":{"name":"Codex"},"moltis":{"name":"Lumen","model":model}},
             "chats":[], "hosts":[], "setup":ready(json!({}))
         })),
     );
@@ -95,11 +95,31 @@ fn old_helpers_keep_the_external_agents_and_never_see_a_provider_request() {
 }
 
 #[test]
+fn the_composer_shows_lumen_for_a_legacy_agent_offer() {
+    let (_dir, mut ws) = simple();
+    ws.set_host(
+        "chat",
+        data(&json!({
+            "available":true,"default":"moltis","agents":["codex","moltis"],"cwd":"/mods",
+            "controls":{"codex":{"name":"Codex"},"moltis":{"name":"Moltis","model":{
+                "id":"model","current":"left","choices":[{"id":"left","name":"North"}]}}},
+            "chats":[],"hosts":[],"setup":ready(json!({}))
+        })),
+    );
+    let composer = drawn(&ws, TALK);
+    assert!(composer.contains("Lumen") && !composer.contains("Moltis"));
+    ws.send(TALK, TALK, data(&json!({"open":"agent"})));
+    let menu = drawn(&ws, TALK);
+    assert!(menu.contains("Codex") && menu.contains("Lumen") && !menu.contains("Moltis"));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
 fn a_default_moltis_draft_does_not_switch_to_the_only_remaining_agent() {
     let (_dir, mut ws) = simple();
     ws.set_host("chat", data(&json!({
         "available":true,"default":"moltis","agents":["moltis"],"cwd":"/mods",
-        "controls":{"moltis":{"name":"Moltis","model":{"id":"model","current":"left","choices":[{"id":"left","name":"North"}]}}},
+        "controls":{"moltis":{"name":"Lumen","model":{"id":"model","current":"left","choices":[{"id":"left","name":"North"}]}}},
         "chats":[],"hosts":[],"setup":ready(json!({}))
     })));
     ws.send(
@@ -113,7 +133,7 @@ fn a_default_moltis_draft_does_not_switch_to_the_only_remaining_agent() {
     let draft = drawn(&ws, TALK);
     assert!(draft.contains("My pending thought") && draft.contains("Your message is kept"));
     let card = format!("{TALK}/agent-setup#unavailable");
-    assert!(drawn(&ws, &card).contains("Moltis is unavailable"));
+    assert!(drawn(&ws, &card).contains("Lumen is unavailable"));
     assert!(
         !heard(&mut ws)
             .iter()
@@ -787,7 +807,7 @@ fn changed_default_does_not_move_a_draft_and_failed_starts_restore_the_prompt() 
     );
     ws.set_host("chat",data(&json!({
         "available":true,"agents":["codex","moltis"],"default":"codex","setup":ready(json!({})),
-        "controls":{"moltis":{"name":"Moltis","model":{
+        "controls":{"moltis":{"name":"Lumen","model":{
             "current":"right","current_name":"B · same","id":"model","send":"setting","kind":"select",
             "choices":[{"id":"right","name":"B · same","description":"http://localhost:9002/v1"}]}}},
         "chats":[],"hosts":[]
@@ -840,7 +860,7 @@ fn draft_destination(changes: &[Value], after_switch: Option<Value>) -> Data {
     let start = heard(&mut ws)
         .into_iter()
         .find(|msg| msg.get("start") == Some(&"moltis".into()))
-        .expect("start Moltis with the prepared draft");
+        .expect("start Lumen with the prepared draft");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     start.get("settings").unwrap().get("model").unwrap().clone()
 }

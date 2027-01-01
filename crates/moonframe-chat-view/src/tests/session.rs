@@ -21,6 +21,46 @@ fn session(id: &str) -> SessionInfo {
 }
 
 #[test]
+fn lumen_labels_keep_the_same_key_in_both_handoff_directions() {
+    let mut chat = transcript(vec![
+        EntryKind::Handoff(HandedOver {
+            from: Some(Agent::Codex),
+            to: Agent::Moltis,
+            kept: 1,
+            omitted: 0,
+            resumed: false,
+        }),
+        EntryKind::Handoff(HandedOver {
+            from: Some(Agent::Moltis),
+            to: Agent::Codex,
+            kept: 1,
+            omitted: 0,
+            resumed: true,
+        }),
+    ]);
+    chat.harnesses = Some(Harnesses {
+        available: vec![Agent::Moltis, Agent::Codex],
+        current: Some(Agent::Codex),
+    });
+    for label in ["Moltis", "Lumen", "moltis", "lumen"] {
+        chat.agent = label.into();
+        let view = prepare(&chat, &Limits::FULL);
+        assert_eq!(view.agent, "Lumen");
+        assert_eq!(
+            (view.agents[0].id, view.agents[0].name),
+            ("moltis", "Lumen")
+        );
+        assert!(
+            matches!(&view.rows[0], Row::Handoff { to: "moltis", text, .. } if text.starts_with("Continued in Lumen:"))
+        );
+        assert!(matches!(&view.rows[1], Row::Handoff {
+            from: Some("moltis"),
+            ..
+        }));
+    }
+}
+
+#[test]
 fn a_handoff_is_a_divider_saying_what_was_handed_over() {
     let view = prepare(
         &transcript(vec![

@@ -69,7 +69,8 @@ def server(turns):
                 message = json.loads(ws.recv())
                 if message.get("type") != "response.create":
                     raise ValueError("expected response.create")
-                turn = ResponsesTurn(ws, message["response"])
+                # Current helpers send a flat create event. Older ones wrap the body.
+                turn = ResponsesTurn(ws, message.get("response", message))
                 turns.put(turn)
                 if not turn.released.wait(timeout=180):
                     return

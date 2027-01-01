@@ -1,7 +1,7 @@
-# First visible Moltis text on Linux
+# First visible Lumen text on Linux
 
 This opt-in test launches the real Simple or Sheprd desktop window, the
-Moltis-enabled sheprd-acp and a private loopback provider. It uses fresh home, XDG,
+Lumen-enabled sheprd-acp and a private loopback provider. It uses fresh home, XDG,
 D-Bus, daemon and control paths, Xvfb with its own Xauthority cookie, and the
 Mesa Vulkan software driver. The driver uses its own X11 connection. It never
 types into the desktop display.
@@ -23,7 +23,7 @@ export MF=/path/to/moonframe S=/path/to/sheprd CARGO_BUILD_JOBS=2 CARGO_PROFILE_
 (cd "$MF" && cargo build --locked --offline --bin moonframe -p moonframe-app \
    --no-default-features --features gpui,studio,chat,boards,mcp-servers,markdown,prose,fs,storage,projects,profiler,accounts,msgvault,shared)
 (cd "$S" && cargo build --locked --offline --bin sheprd -p sheprd-gpui --no-default-features)
-(cd "$S" && cargo build --locked --offline --bin sheprd-acp -p sheprd-acp --features moltis-local)
+(cd "$S" && cargo build --locked --offline --bin sheprd-acp -p sheprd-acp --features lumen-local)
 export PAINT_DIR=$(mktemp -d /tmp/paint.XXXXXX)
 test_dir="$MF/crates/moonframe-app/tests/first_paint"
 for transport in sse websocket; do
@@ -52,7 +52,7 @@ WebSocket frames. Both fixtures expose HTTP model discovery.
 ## Standalone Simple on Linux
 
 Use `bundle DIR` to test an unpacked Linux Simple distribution containing
-a Moltis-enabled helper. The driver runs `bin/moonframe-simple` in place
+a Lumen-enabled helper. The driver runs `bin/moonframe-simple` in place
 without linking an app or providing a profile override to the GUI. It
 uses the embedded helper for setup and puts failing substitutes for both
 helper names first on PATH. While the server holds the first request,
@@ -68,7 +68,7 @@ export PAINT_DIR=$(mktemp -d /tmp/paint.XXXXXX)
 export MOONFRAME_USER="$PAINT_DIR/user"
 export MOONFRAME_BINARY="$MF/target/debug/moonframe"
 export SHEPRD_ACP="$S/target/debug/sheprd-acp"
-export MOONFRAME_REQUIRE_MOLTIS=1
+export MOONFRAME_REQUIRE_LUMEN=1
 mkdir "$MOONFRAME_USER"
 "$MOONFRAME_BINARY" --user "$MOONFRAME_USER" app link "$MF/apps/simple" --yes
 mkdir "$PAINT_DIR/dist" "$PAINT_DIR/unpacked"

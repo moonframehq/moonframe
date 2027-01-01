@@ -1,5 +1,19 @@
 use {super::*, serde_json::json};
 
+#[test]
+fn both_helper_generations_offer_lumen_under_the_same_chat_key() {
+    for id in ["lumen", "moltis"] {
+        let listed = json!({"agents": [{"agent": id}]}).to_string();
+        for output in [id, &listed] {
+            let offers = parse(output);
+            assert_eq!(offers[0].agent, "moltis");
+            assert_eq!(controls(&offers)["moltis"]["name"], "Lumen");
+        }
+    }
+    let installed = ["codex".into(), "moltis".into()];
+    assert_eq!(crate::missing::default("lumen", &installed), "moltis");
+}
+
 fn select(id: &str, category: &str, choices: &[&str], current: &str) -> Value {
     let choices: Vec<Value> = choices
         .iter()

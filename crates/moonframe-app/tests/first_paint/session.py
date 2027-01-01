@@ -117,7 +117,7 @@ class Session:
                         if not (child / "exe").samefile(self.acp):
                             continue
                         if b"moltis-worker" in (child / "cmdline").read_bytes().split(b"\0")[1:]:
-                            print("Verified Moltis worker from the Simple bundle", flush=True)
+                            print("Verified Lumen worker from the Simple bundle", flush=True)
                             return
                     except (FileNotFoundError, ProcessLookupError):
                         continue
@@ -187,7 +187,7 @@ class Session:
             self.manage(op="tune", revision=snapshot["revision"], choice=snapshot["default_choice"],
                         tuning=dict(wire_api="responses", stream_transport="websocket"))
         agents = json.loads(self.command([self.acp, "agents", "--json"]))
-        assert any(a["agent"] == "moltis" for a in agents["agents"])
+        assert any(a["agent"] in ("lumen", "moltis") for a in agents["agents"])
 
     def start(self):
         self.desktop()

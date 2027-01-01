@@ -425,8 +425,8 @@ fn handoff(key: String, handed: &HandedOver) -> Row {
     }
     Row::Handoff {
         key,
-        from: handed.from.map(Agent::name),
-        to: handed.to.name(),
+        from: handed.from.map(Agent::wire_name),
+        to: handed.to.wire_name(),
         kept: handed.kept,
         omitted: handed.omitted,
         resumed: handed.resumed,

@@ -9,7 +9,7 @@ use {
 };
 
 pub(crate) const UNAVAILABLE: &str =
-    "Moltis is unavailable. Re-enable it or update sheprd-acp to continue.";
+    "Lumen is unavailable. Re-enable it or update sheprd-acp to continue.";
 
 pub(crate) fn allowed_while_paused(command: &Command) -> bool {
     matches!(
@@ -19,7 +19,7 @@ pub(crate) fn allowed_while_paused(command: &Command) -> bool {
 }
 
 fn switches_to_moltis(command: &Command) -> bool {
-    matches!(command, Command::SetAgent { agent } if agent.name() == "moltis")
+    matches!(command, Command::SetAgent { agent } if agent.wire_name() == "moltis")
 }
 
 impl Chat {
@@ -133,7 +133,7 @@ pub(crate) fn restrict(chat: &mut Value, looking: bool) {
     record.insert(
         "unavailable".into(),
         json!(if looking {
-            "Checking for Moltis…"
+            "Checking for Lumen…"
         } else {
             UNAVAILABLE
         }),

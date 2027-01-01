@@ -1,4 +1,9 @@
-# A built-in Moltis harness for Sheprd and Simple
+# Lumen, the built-in agent for Sheprd and Simple
+
+Lumen uses the shared Moonkit runner extracted from Moltis. New helpers
+advertise `lumen`. The original `moltis` command remains an alias and the
+existing ACP transcript and Simple plugin keys stay stable across upgrades.
+References to Moltis below include the upstream project and earlier builds.
 
 Use **one runner in Moonkit, one chat integration in Sheprd, and two native
 settings pages**. A person with neither Codex CLI nor Claude Code installed
@@ -14,8 +19,8 @@ a final parity review, including features already implemented in part.
 
 - Moonkit has the four proposed crates plus `moonkit-local`. The latter
   keeps native inference dependencies out of network-only builds.
-- Build `sheprd-acp` with `--features moltis` or, on Unix, `--features
-  moltis-local` for shared local inference. Use this same helper in both
+- Build `sheprd-acp` with `--features lumen` or, on Unix, `--features
+  lumen-local` for shared local inference. Use this same helper in both
   apps. Sheprd exposes Models under Agents & chat. Simple exposes Models
   in Settings. They use separate profiles. Local management is the
   baseline. SSH management requires separate host-specific approval.
@@ -87,7 +92,7 @@ a final parity review, including features already implemented in part.
   generated GGUF weights. Settings captures use synthetic accounts.
   The desktop benchmark below checks when text actually appears.
 - Sheprd pins terminal and daemon chats to its own profile, including
-  switches into Moltis. Simple sets its profile on headless launches.
+  switches into Lumen. Simple sets its profile on headless launches.
   A new login or key rotates model choices even at the same endpoint.
   Concurrent helpers share a refresh and stale operations cannot restore a
   signed-out credential. Sign-out clears local access only.
@@ -104,7 +109,7 @@ a final parity review, including features already implemented in part.
 - Sheprd's `scripts/test-provider-keyring.py` exercises the Linux Secret
   Service with a disposable session bus and keyring. It covers missing
   storage, profile isolation, credential rotation and sign-out. Pass the
-  path to a helper built with `moltis` or `moltis-local`.
+  path to a helper built with `lumen` or `lumen-local`.
 - For an offline Linux packaging test, use `python3 scripts/test-provider-gguf.py
   /absolute/path/to/sheprd-acp --synthetic --exhaust-context` in Sheprd.
   This relocates the local-enabled executable and seeds temporary settings
@@ -114,7 +119,7 @@ a final parity review, including features already implemented in part.
   incomplete replies, unload and removal. MLX still requires an Apple Silicon
   host with a compatible Python and MLX-LM installation.
 - On Linux, `python3 scripts/test-provider-gguf.py target/debug/sheprd-acp
-  --download` from the Sheprd checkout uses a `moltis-local` helper and
+  --download` from the Sheprd checkout uses a `lumen-local` helper and
   temporary profile. It verifies the public TinyStories GGUF digest,
   streams real CPU output, cancels the turn, unloads the model and
   removes the registration. This text completion fixture can generate
@@ -172,7 +177,7 @@ conditions apply only to Moltis's opt-in gateway integration.
 ## Restarting a Sheprd chat
 
 Use the built-in ACP worker for both direct chats and daemon-managed
-chats. With the feature enabled, `sheprd-acp new moltis` creates a
+chats. With the feature enabled, `sheprd-acp new lumen` creates a
 daemon-managed chat. `SheprdBackend` creates the same kind of chat with
 `Agent::Moltis`. Local clients and multiplex v3 clients share its thread,
 session and interactive ACP stream. The provider profile is `sheprd`.
@@ -203,7 +208,7 @@ its composer local. If delivery is uncertain, Simple offers Restore draft
 or Dismiss. Restoring does not send. File references still need their
 original files.
 
-In Sheprd, run `cargo test -p sheprd-acp --features moltis --test
+In Sheprd, run `cargo test -p sheprd-acp --features lumen --test
 sheprd_backend_e2e` for the client round trip and the binary's
 `daemon::tests::reboot::moltis` tests for recovery policy. On Linux,
 `python3 scripts/test-moltis-reboot.py target/debug/sheprd-acp` kills
@@ -229,26 +234,27 @@ the workload. Battery life and physical disk writes were not measured.
 
 ## Phase 6 host rollback
 
-Set `SHEPRD_DISABLE_MOLTIS=1` in the environment of the helper on the
+Set `SHEPRD_DISABLE_LUMEN=1` (legacy `SHEPRD_DISABLE_MOLTIS=1`) in the environment of the helper on the
 machine running the chat. Restart a launcher or daemon that inherited
-its environment before the change. A fresh helper excludes Moltis from
+its environment before the change. A fresh helper excludes Lumen from
 both inventory formats, refuses chat starts and resumes before taking
 the prompt, and blocks provider commands and private worker startup.
 Already running processes continue. Set the switch separately on SSH
 hosts. Removing the variable and restarting restores the previous
 configuration. Anyone able to change the environment can override it.
 
-From Sheprd run `cargo test --locked -p sheprd-acp --features moltis-local
+From Sheprd run `cargo test --locked -p sheprd-acp --features lumen-local
 --test host_rollback`. On Linux, `python3 scripts/test-provider-keyring.py
 target/debug/sheprd-acp` checks that a stale sign-out during rollback
 leaves both profiles usable with their original credentials and revisions.
-The packaging test runs the embedded inventory with the switch unset,
-enabled and unset again. The same external agents must remain available
-through all three launches.
+The packaging test checks rollback and restoration with the legacy switch.
+Helpers advertising `lumen` must also honor `SHEPRD_DISABLE_LUMEN`.
+The same external agents must remain available through every launch.
 
 ## Packaging
 
-Set `MOONFRAME_REQUIRE_MOLTIS=1` when packaging Simple with Moltis.
+Set `MOONFRAME_REQUIRE_LUMEN=1` when packaging Simple with Lumen.
+The older `MOONFRAME_REQUIRE_MOLTIS=1` flag still enables the same checks.
 `scripts/bundle-app.sh` checks that the staged Models page, chat settings
 and embedded helper agree. It requires an empty Simple provider profile,
 custom endpoints and Codex login support. `scripts/release/package-apps.sh`
@@ -422,7 +428,7 @@ Retain upstream notices and tests. Split oversized source by responsibility.
 
 ## One route for a chat
 
-1. Add a built-in agent ID (working name `moltis`) to the active
+1. Add a built-in agent ID (`lumen`, legacy alias `moltis`) to the active
    `sheprd-chat-protocol/src/agents.rs` catalog. Coordinate with Moonkit
    catalog adoption so one table drives the list. Give it a built-in launch
    kind, no PATH search, package install or dependency on the Moltis gateway.

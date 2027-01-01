@@ -10,8 +10,8 @@ use {
         versions::repair,
     },
     herdr_chat_protocol::{
-        Change, ClientKind, ClientMessage, Command, CommandId, EndpointId, ServerMessage, VERSION,
-        read_frame, write_frame,
+        Agent, Change, ClientKind, ClientMessage, Command, CommandId, EndpointId, ServerMessage,
+        VERSION, read_frame, write_frame,
     },
     moonframe_providers::Handle,
     serde_json::json,
@@ -354,7 +354,7 @@ pub(crate) fn session(
             .and_then(|chat| chat.transcript.as_ref())
             .and_then(|transcript| transcript.harnesses.as_ref())
             .and_then(|harnesses| harnesses.current)
-            .map(|agent| agent.name())
+            .map(Agent::wire_name)
             && state.chat(id).is_some_and(|chat| chat.agent != agent)
         {
             let available = state.moltis_available();

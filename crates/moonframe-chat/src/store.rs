@@ -81,7 +81,7 @@ impl Chats {
             return Err("These chat records belong to another provider profile.".into());
         }
         for record in saved["chats"].as_array().into_iter().flatten() {
-            if record["agent"] != "moltis" {
+            if record["agent"].as_str().map(moonframe_chat_view::agent_id) != Some("moltis") {
                 continue;
             }
             let remote = !record["host"].is_null();
@@ -92,7 +92,7 @@ impl Chats {
                         || !record["host"]["name"].is_string()
                         || record["endpoint"].as_str() != place.as_ref().map(remote::Place::key))
             {
-                return Err("The saved Moltis computer is missing its identity.".into());
+                return Err("The saved Lumen computer is missing its identity.".into());
             }
             if !record["thread"].is_null()
                 && serde_json::from_value::<herdr_chat_protocol::thread::ThreadId>(
@@ -100,7 +100,7 @@ impl Chats {
                 )
                 .is_err()
             {
-                return Err("The saved Moltis thread ID is invalid.".into());
+                return Err("The saved Lumen thread ID is invalid.".into());
             }
         }
         Ok(saved)
@@ -127,16 +127,23 @@ impl Chats {
         state.remote.leaving = leaving.filter_map(remote::Leaving::restore).collect();
         state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
         state.interface = Interface::restore(&saved["interface"]);
-        state.preferred_agent = saved["preferred_agent"].as_str().map(str::to_owned);
+        state.preferred_agent = saved["preferred_agent"]
+            .as_str()
+            .map(moonframe_chat_view::agent_id)
+            .map(str::to_owned);
         state.quick = Quick::restore(&saved["quick"]);
         state.kept = Kept::restore(&saved["kept"]);
         for record in records {
             let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
-            let (Some(id), Some(owner), Some(agent), Some(cwd)) =
-                (text("id"), text("owner"), text("agent"), text("cwd"))
-            else {
+            let (Some(id), Some(owner), Some(agent), Some(cwd)) = (
+                text("id"),
+                text("owner"),
+                record["agent"].as_str(),
+                text("cwd"),
+            ) else {
                 continue;
             };
+            let agent = moonframe_chat_view::agent_id(agent).to_owned();
             let endpoint =
                 text("endpoint").and_then(|endpoint| endpoint.parse::<EndpointId>().ok());
             // While the app ran, so it waits for the user to resume it.

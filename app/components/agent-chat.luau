@@ -428,7 +428,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	}
 	local picker = #agents > 0 and dropdown {
 		icon = agent_icon(selected),
-		value = agent_name or selected,
+		value = chat_picks.agent_label(selected, agent_name),
 		selected = selected,
 		options = agents,
 		open = state.open == "agent",

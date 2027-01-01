@@ -100,7 +100,7 @@ echo '{"event":"result","version":1,"snapshot":{"revision":1,"providers":[],"cat
         chats.start(&host).unwrap();
         until(|| {
             chats.tick(&host);
-            published(&seen)["controls"]["moltis"]["name"] == "Moltis"
+            published(&seen)["controls"]["moltis"]["name"] == "Lumen"
         });
         let save = message(
             r#"{"models":{"op":"save","ticket":"one","revision":0,"draft":{"alias":"A","key":"fixture-only","kind":"custom","endpoint":"http://localhost/v1"}}}"#,
@@ -245,7 +245,7 @@ echo '{"version":1,"event":"result","snapshot":{"revision":1,"profile":"simple",
     /// Also exercises the actual control binary when a feature-enabled
     /// build is available. Only a loopback service and a new profile.
     #[test]
-    #[ignore = "set MOONFRAME_TEST_PROVIDER_HELPER to a local sheprd-acp built with moltis"]
+    #[ignore = "set MOONFRAME_TEST_PROVIDER_HELPER to a local sheprd-acp built with lumen"]
     fn compatible_endpoint_with_real_helper() {
         let dir = tempfile::tempdir().unwrap();
         let program = helper(

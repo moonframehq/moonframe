@@ -359,6 +359,7 @@ fn home_says_how_long_a_chat_has_worked_and_with_how_many_sub_agents() {
             ("id", "a".into()),
             ("owner", SHELL.into()),
             ("cwd", "/mods/window-1".into()),
+            ("agent", "moltis".into()),
             ("status", "live".into()),
             ("view", view),
         ]);
@@ -371,6 +372,7 @@ fn home_says_how_long_a_chat_has_worked_and_with_how_many_sub_agents() {
     ws.set_host("chat", at_work(2.0));
     let home = text(&ws, HOME);
     assert!(home.contains("2m 05s"), "{home}");
+    assert!(home.contains("Lumen"), "{home}");
     assert!(home.contains("2 sub-agents running"), "{home}");
 
     ws.set_host("chat", at_work(0.0));

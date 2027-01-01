@@ -26,7 +26,7 @@ use {
 const CATALOG: &str = "/client/.local/state/herdr/client/endpoints.json";
 
 fn moltis_start(choice: &Value) -> Value {
-    json!({"start":"moltis","host":HOST,"cwd":"user:mods/window-*","settings":{"model":choice}})
+    json!({"start":"lumen","host":HOST,"cwd":"user:mods/window-*","settings":{"model":choice}})
 }
 
 #[test]
@@ -311,7 +311,7 @@ fn resume_matching(
         app.action("look_host", json!({"look_host":HOST}))["ok"],
         true
     );
-    app.published("Moltis available again", |s| {
+    app.published("Lumen available again", |s| {
         s["hosts"][0]["controls"]["moltis"].is_object()
     });
     let resume = app.action("resume", json!({"resume":id}));

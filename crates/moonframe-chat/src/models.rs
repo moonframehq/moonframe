@@ -26,7 +26,7 @@ use {
 };
 
 const PAGE: &str = "settings-models/simple-models#page";
-const UPDATE: &str = "Update sheprd-acp to a build with Moltis and provider settings.";
+const UPDATE: &str = "Update sheprd-acp to a build with Lumen and provider settings.";
 
 struct Job {
     ticket: String,

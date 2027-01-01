@@ -171,19 +171,19 @@ symphonia = { default-features = false, features = ["mp3"], version = "0.5" }
 # Session IDs for the Web API Riptide serves (moonframe-torrent).
 getrandom           = "0.4"
 hdrhistogram        = { default-features = false, version = "7" }
-herdr-chat-protocol = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-chat-protocol", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-herdr-core-client   = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-core-client", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-herdr-credentials   = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-credentials", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-herdr-github        = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-github", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-herdr-i18n          = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-i18n", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-herdr-mcp           = { default-features = false, features = ["gateway"], git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-mcp", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-herdr-usage         = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-usage", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-herdr-vcs           = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-vcs", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
+herdr-chat-protocol = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-chat-protocol", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+herdr-core-client   = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-core-client", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+herdr-credentials   = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-credentials", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+herdr-github        = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-github", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+herdr-i18n          = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-i18n", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+herdr-mcp           = { default-features = false, features = ["gateway"], git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-mcp", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+herdr-usage         = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-usage", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+herdr-vcs           = { git = "https://github.com/sheprd-labs/sheprd", package = "sheprd-vcs", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
 quinn               = { default-features = false, version = "=0.11.12" }
-sheprd-client       = { git = "https://github.com/sheprd-labs/sheprd", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-sheprd-relay        = { default-features = false, git = "https://github.com/sheprd-labs/sheprd", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-sheprd-share        = { git = "https://github.com/sheprd-labs/sheprd", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
-sheprd-tunnel       = { git = "https://github.com/sheprd-labs/sheprd", rev = "2ec539f0b6bb134d8a03b6c44639f92821c0eae2" }
+sheprd-client       = { git = "https://github.com/sheprd-labs/sheprd", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+sheprd-relay        = { default-features = false, git = "https://github.com/sheprd-labs/sheprd", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+sheprd-share        = { git = "https://github.com/sheprd-labs/sheprd", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
+sheprd-tunnel       = { git = "https://github.com/sheprd-labs/sheprd", rev = "a8bed7188e08e8df20232374c8edc20204060f48" }
 # An app's translations (`locales/<language>/*.ftl`) and how `ui.t`,
 # `ui.number` and `ui.date` write numbers and dates in its language
 # (moonframe-core). fluent-langneg 0.13 is the one fluent-bundle matches with.

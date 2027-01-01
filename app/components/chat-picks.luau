@@ -33,6 +33,17 @@ local function agent_icon(agent: string?): any
 	return if table.find(AGENTS, name) then `agent-{name}` else "bot"
 end
 
+-- Agent keys are also used for saved access grants. Only the label changes.
+local function agent_label(agent: string, name: string?): string
+	return if agent == "moltis" or agent == "lumen" then "Lumen" else name or agent
+end
+
+local function agent_labels(keys: { string }): string
+	local labels = {}
+	for _, agent in keys do table.insert(labels, agent_label(agent)) end
+	return table.concat(labels, ", ")
+end
+
 -- The picker offers installed agents before the first prompt and the
 -- running chat's handoffs after it starts.
 local function agents(agent: string, choices: { string }?, offers: any, view: any): ({ any }, string, string?, string)
@@ -40,10 +51,10 @@ local function agents(agent: string, choices: { string }?, offers: any, view: an
 	if choices then
 		for _, name in choices do
 			local offer = offers[name]
-			table.insert(options, { id = name, label = if offer then offer.name else name, icon = agent_icon(name) })
+			table.insert(options, { id = name, label = agent_label(name, offer and offer.name), icon = agent_icon(name) })
 		end
 		local offered = offers[agent]
-		return options, agent, if offered then offered.name elseif agent == "moltis" then "Moltis" else nil, "pick_agent"
+		return options, agent, offered and offered.name, "pick_agent"
 	end
 	if not view or #(view.agents or {}) <= 1 then
 		return options, agent, nil, "pick_agent"
@@ -54,7 +65,7 @@ local function agents(agent: string, choices: { string }?, offers: any, view: an
 	end
 	local label: string? = nil
 	for _, choice in view.agents do
-		table.insert(options, { id = choice.id, label = choice.name, icon = agent_icon(choice.id), disabled = working })
+		table.insert(options, { id = choice.id, label = agent_label(choice.id, choice.name), icon = agent_icon(choice.id), disabled = working })
 		if choice.current then
 			agent, label = choice.id, choice.name
 		end
@@ -131,7 +142,7 @@ local function bind(state: any, props: any, agent: string, text: string)
 		return
 	end
 	-- A changed default on restart must never redirect these words to
-	-- another agent, even if Moltis has disappeared from the inventory.
+	-- another agent, even if Lumen has disappeared from the inventory.
 	state.agent = agent
 	if settings.model or not (props.start and props.start.draft_model) then return end
 	settings.model, picks.implicit = props.start.draft_model, true
@@ -226,6 +237,8 @@ local all = {
 	event = event,
 	picks_mode = picks_mode,
 	agent_icon = agent_icon,
+	agent_label = agent_label,
+	agent_labels = agent_labels,
 	agents = agents,
 	modes = modes,
 	start = start,

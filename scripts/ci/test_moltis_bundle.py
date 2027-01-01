@@ -73,14 +73,17 @@ class Bundle(unittest.TestCase):
                         {"kind": "openai-codex", "available": True, "supports_oauth": True}],
         }}
 
-    def helper(self, agent="moltis", disabled=("codex",)):
+    def helper(self, agent="moltis", disabled=("codex",), *, modern=False):
         self.program.write_text(f"""#!{sys.executable}
 import json, os, sys
 assert 'OPENAI_API_KEY' not in os.environ
 assert os.environ['SHEPRD_PROVIDER_PROFILE'] == 'simple'
 assert os.path.samefile('.', os.environ['HOME'])
 if sys.argv[1:] == ['agents', '--json']:
-    agents = {disabled!r} if os.environ.get("SHEPRD_DISABLE_MOLTIS") == "1" else ("codex", {agent!r})
+    off = os.environ.get("SHEPRD_DISABLE_MOLTIS") == "1"
+    if {modern!r} and os.environ.get("SHEPRD_DISABLE_LUMEN") == "1":
+        off = True
+    agents = {disabled!r} if off else ("codex", {agent!r})
     print(json.dumps({{'agents': [{{'agent': name}} for name in agents]}}))
 else:
     assert sys.argv[1:] == ['providers', '--json']
@@ -92,10 +95,19 @@ else:
     def check(self):
         check_moltis.bundle(self.program, self.root)
 
+    def test_lumen_inventory(self):
+        self.helper(agent="lumen", modern=True)
+        self.check()
+
+    def test_lumen_inventory_requires_the_new_rollback_switch(self):
+        self.helper(agent="lumen")
+        with self.assertRaisesRegex(ValueError, "rollback"):
+            self.check()
+
     def test_embedded_program_gets_disposable_profile(self):
         self.helper()
         with patch.dict(os.environ, OPENAI_API_KEY="fixture", SHEPRD_PROVIDER_PROFILE="sheprd",
-                        SHEPRD_DISABLE_MOLTIS="1"):
+                        SHEPRD_DISABLE_MOLTIS="1", SHEPRD_DISABLE_LUMEN="1"):
             self.check()
 
     def test_rollback_must_hide_only_moltis(self):
@@ -109,7 +121,7 @@ else:
         with self.assertRaisesRegex(ValueError, "embedded"):
             self.check()
         self.helper("codex")
-        with self.assertRaisesRegex(ValueError, "offer Moltis"):
+        with self.assertRaisesRegex(ValueError, "offer Lumen"):
             self.check()
         self.program.rename(self.root / "other")
         self.program.symlink_to("other")

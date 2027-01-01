@@ -22,6 +22,7 @@ const LOG_TAIL: u64 = 64 << 10;
 /// not among the `installed` and another is. With none installed, or none
 /// looked for yet, it stays `chosen`.
 pub(crate) fn default<'a>(chosen: &'a str, installed: &'a [String]) -> &'a str {
+    let chosen = moonframe_chat_view::agent_id(chosen);
     // Scripted replies can be chosen explicitly but never stand in for an agent.
     let available = installed
         .iter()
@@ -55,6 +56,7 @@ pub(crate) fn why(
 }
 
 fn not_installed(agent: &str, installed: &[Offer]) -> Option<String> {
+    let agent = moonframe_chat_view::agent_id(agent);
     if installed.iter().any(|offer| offer.agent == agent) {
         return None;
     }
@@ -94,9 +96,11 @@ fn last_words(log: &str) -> Option<String> {
 }
 
 fn name(agent: &str) -> &str {
-    agent
+    moonframe_chat_view::agent_id(agent)
         .parse::<Agent>()
-        .map_or(agent, |agent| agent.display_name())
+        .map_or(agent, |agent| {
+            moonframe_chat_view::agent_label(agent.display_name())
+        })
 }
 
 #[cfg(test)]

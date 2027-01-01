@@ -71,7 +71,7 @@ local function asked(permission: any, agent: string?): (string, string?)
 		end
 		return title, nil
 	end
-	-- Moltis route approvals use the disclosure's first line as the tool
+	-- Lumen route approvals use the disclosure's first line as the tool
 	-- preview. Leave the full disclosure in the heading, even when long.
 	if agent == "moltis" and #tool <= SHORT and string.sub(title, 1, #tool + 1) == tool .. "\n" then
 		return title, nil

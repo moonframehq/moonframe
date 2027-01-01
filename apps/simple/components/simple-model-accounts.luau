@@ -130,7 +130,7 @@ local function confirm(props: any): Element
 			small(`{props.computer} · Simple profile`),
 			ui.text { `{target.alias} · {target.model}`, weight = "medium", wrap = true },
 			ui.text { target.endpoint, wrap = true },
-			ui.text { `Save this preference? Moltis will ask before sending {review.role.data} to this model. The provider may retain data and charge for requests.`, wrap = true },
+			ui.text { `Save this preference? Lumen will ask before sending {review.role.data} to this model. The provider may retain data and charge for requests.`, wrap = true },
 		}
 	end
 	return ui.column {
@@ -245,7 +245,7 @@ return component {
 			title = find(roles, "id", state.role).label
 			choice_rows(rows, state, props)
 		else
-			table.insert(rows, small("Optional preferences for Moltis. Each task can use a different model."))
+			table.insert(rows, small("Optional preferences for Lumen. Each task can use a different model."))
 			for _, role in roles do
 				local choice = props.auxiliary[role.id]
 				local target = destination(props, choice)

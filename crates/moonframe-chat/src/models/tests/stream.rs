@@ -56,7 +56,11 @@ fn request(listener: &TcpListener, expected: &str) -> (TcpStream, Value) {
     while !header.ends_with("\r\n\r\n") {
         assert_ne!(reader.read_line(&mut header).unwrap(), 0);
     }
-    assert!(header.starts_with(expected));
+    assert!(
+        header.starts_with(expected),
+        "expected {expected:?}, got {:?}",
+        header.lines().next()
+    );
     let header = header.to_ascii_lowercase();
     let len = header
         .lines()
@@ -188,7 +192,7 @@ enum Step {
 }
 
 #[test]
-#[ignore = "set MOONFRAME_TEST_PROVIDER_HELPER to a local sheprd-acp built with moltis"]
+#[ignore = "set MOONFRAME_TEST_PROVIDER_HELPER to a local sheprd-acp built with lumen"]
 fn simple_streams_before_approval_and_finishes_after_a_tool() {
     // The chat protocol derives its socket path from this process's state
     // directory. Relaunch with a short, private path and no credentials.
@@ -242,7 +246,7 @@ fn simple_streams_before_approval_and_finishes_after_a_tool() {
     );
     let open = || Workspace::open_with(roots.clone(), false, Some(Box::new(saved.clone())));
     let mut ws = open();
-    let options = json!({"program":program,"agent":"moltis","models":"settings-models","starters":["shell"],"cwd":mods,"store":home.join("chats.json"),"suggests":false,"wakes":true,"history":true});
+    let options = json!({"program":program,"agent":"lumen","models":"settings-models","starters":["shell"],"cwd":mods,"store":home.join("chats.json"),"suggests":false,"wakes":true,"history":true});
     let (host, seen) = host(&options.to_string(), &home);
     let mut chats = Chats::default();
     chats.isolated = true;

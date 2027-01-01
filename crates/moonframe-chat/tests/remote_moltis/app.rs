@@ -59,7 +59,7 @@ impl App {
             state: Value::Null,
         };
         let ready = app.published("local inventory and saved host", |state| {
-            state["controls"]["moltis"]["name"] == "Moltis" && state["hosts"][0]["id"] == HOST
+            state["controls"]["moltis"]["name"] == "Lumen" && state["hosts"][0]["id"] == HOST
         });
         assert_eq!(
             ready["program"],

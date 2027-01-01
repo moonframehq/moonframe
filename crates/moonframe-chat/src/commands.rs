@@ -119,7 +119,7 @@ pub(crate) fn command(
                 .to_owned(),
         },
         "agent" => {
-            let name = text("agent").unwrap_or_default();
+            let name = moonframe_chat_view::agent_id(text("agent").unwrap_or_default());
             Command::SetAgent {
                 agent: serde_json::from_value::<Agent>(json!(name))
                     .map_err(|_| format!("`{name}` is not an agent the chat knows"))?,

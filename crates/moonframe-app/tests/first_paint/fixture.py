@@ -108,9 +108,11 @@ class Provider:
     def take(self, callid=None, timeout=15):
         turn = self.turns.get(timeout=timeout)
         body = turn.body
-        if body.get("model") != "fixture-model" or body.get("stream") is not True:
-            raise RuntimeError("wrong model or stream mode")
         responses = self.transport == "websocket"
+        flat_create = responses and body.get("type") == "response.create"
+        streaming = "stream" not in body if flat_create else body.get("stream") is True
+        if body.get("model") != "fixture-model" or not streaming:
+            raise RuntimeError("wrong model or stream mode")
         tools = body.get("tools", [])
         if not any((t if responses else t.get("function", {})).get("name") == "read_file" for t in tools):
             raise RuntimeError("read_file was not offered by real helper")

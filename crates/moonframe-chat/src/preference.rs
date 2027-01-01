@@ -15,6 +15,7 @@ impl State {
     }
 
     fn available_preference<'a>(&'a self, agent: &'a str) -> Option<&'a str> {
+        let agent = moonframe_chat_view::agent_id(agent);
         select_agent(Some(agent), self.agents.iter().map(String::as_str))
             .and_then(Selection::preferred)
     }
@@ -50,11 +51,11 @@ impl State {
             return;
         };
         let (_, agent) = self.pending_preferences.remove(index);
-        if accepted && self.available_preference(agent.name()).is_some() {
+        if accepted && self.available_preference(agent.wire_name()).is_some() {
             // Earlier picks may still be waiting on other chats. A later
             // rejected switch must not cancel this successful one.
             self.pending_preferences.drain(..index);
-            self.remember(agent.name());
+            self.remember(agent.wire_name());
         }
     }
 
@@ -71,6 +72,7 @@ impl State {
     }
 
     fn remember(&mut self, agent: &str) {
+        let agent = moonframe_chat_view::agent_id(agent);
         if self.preferred_agent.as_deref() != Some(agent) {
             self.preferred_agent = Some(agent.to_owned());
             self.unsaved = true;
@@ -89,6 +91,25 @@ mod tests {
         herdr_chat_protocol::{Rejection, ServerMessage, write_frame},
         moonframe_providers::Native,
     };
+
+    #[test]
+    fn lumen_preferences_follow_the_installed_chat_key() {
+        use herdr_chat_protocol::{Agent, CommandId};
+        let mut state = crate::State {
+            agents: vec!["codex".into(), "moltis".into()],
+            ..Default::default()
+        };
+        state.prefer_agent(Some("lumen")).unwrap();
+        assert_eq!(state.preferred_agent(), Some("moltis"));
+        state.prefer_agent(Some("codex")).unwrap();
+        let command = CommandId::random();
+        state.pending_preferences.push((command, Agent::Moltis));
+        state.finish_preference(command, true);
+        assert_eq!(state.preferred_agent.as_deref(), Some("moltis"));
+        state.agents.pop();
+        assert_eq!(state.preferred_agent(), None);
+        assert!(state.prefer_agent(Some("lumen")).is_err());
+    }
 
     #[test]
     fn only_a_starter_can_choose_an_installed_agent_and_the_choice_survives_a_restart() {

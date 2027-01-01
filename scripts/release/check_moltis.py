@@ -32,13 +32,13 @@ def pins(root):
             raise ValueError(f"resolve {name} at the pinned commit in Cargo.lock without local patches")
 
 
-def probe(program, args, home, request=None, *, disabled=False):
+def probe(program, args, home, request=None, *, disable=None):
     # Only the first snapshot is needed. Closing stdin early would cancel it.
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "SHEPRD_PROVIDER_PROFILE": "simple",
            "XDG_CONFIG_HOME": str(home / "config"), "XDG_STATE_HOME": str(home / "state"),
            "XDG_CACHE_HOME": str(home / "cache"), "TMPDIR": str(home)}
-    if disabled:
-        env["SHEPRD_DISABLE_MOLTIS"] = "1"
+    if disable:
+        env[disable] = "1"
     with tempfile.TemporaryFile(dir=home) as output, subprocess.Popen(
         [program, *args], cwd=home, env=env, stdin=subprocess.PIPE,
         stdout=output, stderr=subprocess.DEVNULL
@@ -65,19 +65,24 @@ def bundle(program, resources):
             or not (app / "mods/settings-models/main.luau").is_file()):
         raise ValueError("missing Simple Models page or chat settings binding")
     if program.is_symlink() or not program.is_file():
-        raise ValueError("Simple needs an embedded sheprd-acp built with the moltis feature")
+        raise ValueError("Simple needs an embedded sheprd-acp built with the lumen feature")
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
         binary = program.resolve()
-        def inventory(disabled=False):
-            report = probe(binary, ["agents", "--json"], home, disabled=disabled)
+
+        def inventory(disable=None):
+            report = probe(binary, ["agents", "--json"], home, disable=disable)
             return {entry["agent"] for entry in report["agents"]}
 
         enabled = inventory()
-        if "moltis" not in enabled:
-            raise ValueError("embedded sheprd-acp does not offer Moltis")
-        if inventory(disabled=True) != enabled - {"moltis"} or inventory() != enabled:
-            raise ValueError("embedded sheprd-acp failed Moltis host rollback and restoration")
+        external = enabled - {"lumen", "moltis"}
+        if external == enabled:
+            raise ValueError("embedded sheprd-acp does not offer Lumen")
+        switches = ["SHEPRD_DISABLE_MOLTIS"]
+        if "lumen" in enabled:
+            switches.append("SHEPRD_DISABLE_LUMEN")
+        if any(inventory(flag) != external for flag in switches) or inventory() != enabled:
+            raise ValueError("embedded sheprd-acp failed Lumen host rollback and restoration")
         event = probe(binary, ["providers", "--json"], home,
                       {"version": 1, "profile": "simple", "op": "snapshot"})
         if event["version"] != 1 or event["event"] != "result":
@@ -102,4 +107,4 @@ if __name__ == "__main__":
         else:
             bundle(*args.bundle)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        raise SystemExit(f"Simple Moltis check failed: {error}") from None
+        raise SystemExit(f"Simple Lumen check failed: {error}") from None

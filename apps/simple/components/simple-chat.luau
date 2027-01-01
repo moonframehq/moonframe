@@ -610,7 +610,7 @@ local function above(props: Props, service: any): ({ any }, any, string?)
 		-- A returning session can still lose its worker or need a new
 		-- model. Keep the draft local until the user can see that choice.
 		if chat.unavailable then
-			blocked = { chat = chat.id, waits = "Your message is kept. Send it when Moltis is available again." }
+			blocked = { chat = chat.id, waits = "Your message is kept. Send it when Lumen is available again." }
 		elseif chat.agent == "moltis" and (chat.status ~= "live" or (chat.view and chat.view.status == "starting")) then
 			blocked = { chat = chat.id, waits = "Your message is kept. Send it when the chat is connected." }
 		elseif chat.needs_model then
@@ -656,7 +656,7 @@ local function above(props: Props, service: any): ({ any }, any, string?)
 	end
 	for _, chat in (service and service.chats) or {} do
 		local agents = chat.id == props.chat and chat.view and chat.view.subagents
-		-- A board may coexist with independently stoppable Moltis jobs.
+		-- A board may coexist with independently stoppable Lumen jobs.
 		if agents and #agents > 0 and (not props.progress or chat.agent == "moltis") then
 			table.insert(rows, subagents_pill { id = `subagents-{chat.id}`, chat = chat.id, window = props.window, agents = agents, before = chat.view.subagents_before })
 			break
