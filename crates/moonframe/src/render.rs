@@ -146,9 +146,11 @@ const OVERLAY_STEP: usize = 10;
 const APP_LAYERS: usize = overlay_layer(MAX_DRAWN);
 /// The toast, over every overlay and popover.
 pub(crate) const TOAST_LAYER: usize = APP_LAYERS;
+/// An agent's question in its chat, over the toast too: a mod writes those.
+pub(crate) const QUESTION_LAYER: usize = APP_LAYERS + 1;
 /// The inspector's lowest layer (its others are just above), over the toast
 /// too, so it can pick inside an open dialog.
-pub(crate) const INSPECTOR_LAYER: usize = APP_LAYERS + 1;
+pub(crate) const INSPECTOR_LAYER: usize = APP_LAYERS + 2;
 
 /// The paint priority of the `index`th overlay open in a frame.
 const fn overlay_layer(index: usize) -> usize {
@@ -161,7 +163,7 @@ const fn overlay_layer(index: usize) -> usize {
 const _: () = {
     assert!(POPOVER_BACKDROP < POPOVER_CONTENT && POPOVER_CONTENT < OVERLAY_STEP);
     assert!(overlay_layer(MAX_DRAWN - 1) + POPOVER_CONTENT < TOAST_LAYER);
-    assert!(TOAST_LAYER < INSPECTOR_LAYER);
+    assert!(TOAST_LAYER < QUESTION_LAYER && QUESTION_LAYER < INSPECTOR_LAYER);
 };
 
 /// An open popover or overlay that may take keystrokes: the topmost one (by

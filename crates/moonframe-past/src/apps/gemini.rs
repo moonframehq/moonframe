@@ -48,9 +48,33 @@ pub(super) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
     }
 }
 
-pub(super) fn read(one: &Found) -> Option<Chat> {
+/// The folder of the project `one` is kept under.
+fn project(one: &Found) -> Option<String> {
     let project = one.path.parent()?.parent()?;
     let cwd = fs::read_to_string(project.join(".project_root")).ok()?;
+    Some(cwd.trim().to_owned())
+}
+
+/// What the first line, or the whole of an older file, says of its chat.
+#[derive(Deserialize)]
+struct About {
+    kind: Option<String>,
+}
+
+pub(super) fn cwd(one: &Found) -> Option<String> {
+    let about: About = if one.path.extension()? == "json" {
+        serde_json::from_reader(text::whole(&one.path).ok()?).ok()?
+    } else {
+        text::heads(&one.path).ok()?.next()?
+    };
+    if about.kind.as_deref() == Some("subagent") {
+        return None;
+    }
+    project(one)
+}
+
+pub(super) fn read(one: &Found) -> Option<Chat> {
+    let cwd = project(one)?;
     let (session, title, reply) = if one.path.extension()? == "json" {
         whole(&one.path)?
     } else {
@@ -58,7 +82,7 @@ pub(super) fn read(one: &Found) -> Option<Chat> {
     };
     Some(Chat {
         session,
-        cwd: cwd.trim().to_owned(),
+        cwd,
         title,
         reply,
     })

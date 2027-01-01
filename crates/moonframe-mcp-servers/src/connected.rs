@@ -9,7 +9,7 @@ use {
         state::{Known, Tools},
         view,
     },
-    herdr_mcp::gateway::{Auth, Config, PRESETS},
+    herdr_mcp::gateway::{Auth, Config, PRESETS, Record},
     moonframe_connections::{Act, Connection, Fact, Service, State},
     moonframe_providers::Handle,
     serde_json::Value,
@@ -39,9 +39,9 @@ impl Servers {
         }
     }
 
-    /// Opens the browser for `name`, and answers before the user is done.
-    pub(crate) fn sign_in(&self, name: &str) -> Result<(), String> {
-        let record = edit::find(&self.config, name)?;
+    /// Opens the browser for `record`, and answers before the user is done.
+    pub(crate) fn sign_in(&self, record: Record) -> Result<(), String> {
+        let name = &record.server.name;
         if record.server.auth != Auth::Oauth {
             return Err(format!("`{name}` takes a key, not a browser sign-in"));
         }
@@ -85,7 +85,6 @@ impl Service for Servers {
                 self.signs.cancel(id);
                 edit::remove(&self.config, id)
             },
-            Act::SignIn => self.sign_in(id),
             _ => Err("a server can't do that".to_owned()),
         };
         self.told()();
@@ -121,6 +120,7 @@ fn connection(server: &Value) -> Connection {
     let text = |key: &str| server[key].as_str().unwrap_or_default();
     let http = text("kind") == "http";
     let state = match text("state") {
+        "unknown" => State::Failed(text("problem").to_owned()),
         "sign_in" | "signing_in" => State::SignIn,
         _ => State::Connected,
     };
@@ -134,7 +134,9 @@ fn connection(server: &Value) -> Connection {
     )];
     if text("state") == "signing_in" {
         facts.push(Fact::new("Sign-in", "Finish it in your browser"));
-    } else if let Some(why) = server["problem"].as_str() {
+    } else if text("state") != "unknown"
+        && let Some(why) = server["problem"].as_str()
+    {
         facts.push(Fact::new("Last sign-in", why));
     }
     if let Some(tools) = server["tools"].as_u64() {
@@ -158,8 +160,8 @@ fn connection(server: &Value) -> Connection {
         icon: icon.to_owned(),
         color: look.map(|look| look.color.to_owned()),
         on: Some(server["enabled"] == true),
-        // A key is typed on the app's own page.
-        form: text("auth") != "oauth",
+        // The app's form carries the reviewed destination for every method.
+        form: true,
         everyone: true,
         state,
         facts,

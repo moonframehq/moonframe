@@ -2,24 +2,38 @@
 //! once as they were last fetched, then fetched again behind the window.
 
 use {
-    super::*,
-    crate::packages::repositories::{self, Repository},
-    std::path::Path,
+    crate::{
+        packages::repositories::{self, Repository},
+        plugins_window::*,
+    },
+    std::{
+        collections::{HashMap, HashSet},
+        path::Path,
+        sync::{Arc, Weak},
+    },
 };
 
 /// Where the row numbers of each repository's plugins start, apart from one
 /// another's and the reviewed ones': more than any lists.
 const APART: usize = 1_000;
 
+/// Automatic refreshes and explicit retries share the same Git process budget.
+const MAX_FETCHES: usize = 3;
+
 #[derive(Default)]
 pub(super) struct Repositories {
     found: Vec<Shown>,
+    // A removed row may still have an outstanding fetch.
+    running: HashSet<String>,
     /// How many times they were read: only the last shows.
     reads: usize,
 }
 
 struct Shown {
+    /// Running jobs hold a weak reference, invalidated on replacement or close.
+    lifetime: Arc<()>,
     repository: Repository,
+    /// Queued or already running.
     fetching: bool,
     /// Why it was not fetched again.
     problem: Option<String>,
@@ -35,6 +49,43 @@ fn cache(own: &Path) -> PathBuf {
 }
 
 impl Repositories {
+    fn replace(&mut self, found: Vec<Repository>) {
+        let mut previous: HashMap<_, _> = self
+            .found
+            .drain(..)
+            .map(|shown| {
+                (
+                    shown.repository.source,
+                    (shown.lifetime, shown.fetching, shown.problem),
+                )
+            })
+            .collect();
+        self.found.extend(found.into_iter().map(|repository| {
+            let (lifetime, queued, problem) =
+                previous.remove(&repository.source).unwrap_or_default();
+            let fetching = queued || (repository.stale && problem.is_none());
+            Shown {
+                lifetime,
+                repository,
+                fetching,
+                problem,
+            }
+        }));
+    }
+
+    fn next_fetch(&mut self, page: &page::Page) -> Option<(String, Weak<()>)> {
+        if page.hidden || self.running.len() >= MAX_FETCHES {
+            return None;
+        }
+        let shown = self
+            .found
+            .iter()
+            .find(|shown| shown.fetching && !self.running.contains(&shown.repository.id))?;
+        let id = shown.repository.id.clone();
+        self.running.insert(id.clone());
+        Some((id, Arc::downgrade(&shown.lifetime)))
+    }
+
     pub(super) fn has(&self, id: &str) -> bool {
         self.found.iter().any(|shown| shown.repository.id == id)
     }
@@ -57,6 +108,10 @@ impl PluginsWindow {
     /// Reads them as last fetched, and fetches again those that were not for
     /// a while.
     pub(super) fn read_repositories(&mut self, cx: &mut Context<Self>) {
+        if self.page.hidden {
+            self.catalogs_pending = true;
+            return;
+        }
         let Some(own) = self.own.clone() else {
             return;
         };
@@ -76,50 +131,26 @@ impl PluginsWindow {
                     return;
                 }
                 match read {
-                    Ok((found, pictures)) => this.show_repositories(found, pictures, cx),
+                    Ok((found, pictures)) => this.show_repositories(found, pictures),
                     Err(problem) => this.problem = Some(problem),
                 }
-                cx.notify();
+                this.draw_pictures(cx);
+                this.start_fetches(cx);
+                this.notify_visible(cx);
             });
         })
         .detach();
     }
 
-    fn show_repositories(
-        &mut self,
-        found: Vec<Repository>,
-        pictures: tile::Named,
-        cx: &mut Context<Self>,
-    ) {
-        let mut before = std::mem::take(&mut self.repositories.found);
-        let mut stale = Vec::new();
-        for repository in found {
-            let was = (before.iter()).position(|shown| shown.repository.id == repository.id);
-            let was = was.map(|at| before.swap_remove(at));
-            let fetching = was.as_ref().is_some_and(|was| was.fetching);
-            // One that failed is asked again by hand, or with the window.
-            let problem = was.and_then(|was| was.problem);
-            if repository.stale && !fetching && problem.is_none() {
-                stale.push(repository.id.clone());
-            }
-            self.repositories.found.push(Shown {
-                repository,
-                fetching,
-                problem,
-            });
-        }
+    fn show_repositories(&mut self, found: Vec<Repository>, pictures: tile::Named) {
+        self.repositories.replace(found);
         self.pictures.repositories = pictures;
-        self.draw_pictures(cx);
-        for id in stale {
-            self.fetch_repository(id, cx);
-        }
     }
 
-    /// Fetches the repository `id` again, on a thread of its own: it waits on
-    /// the network.
+    /// Queue an explicit retry alongside the automatic refreshes.
     fn fetch_repository(&mut self, id: String, cx: &mut Context<Self>) {
         let shown = (self.repositories.found.iter_mut()).find(|shown| shown.repository.id == id);
-        let (Some(shown), Some(own)) = (shown, self.own.clone()) else {
+        let Some(shown) = shown else {
             return;
         };
         if shown.fetching {
@@ -127,14 +158,37 @@ impl PluginsWindow {
         }
         shown.fetching = true;
         shown.problem = None;
-        cx.notify();
+        self.start_fetches(cx);
+        self.notify_visible(cx);
+    }
+
+    pub(super) fn start_fetches(&mut self, cx: &mut Context<Self>) {
+        let Some(own) = self.own.clone() else {
+            return;
+        };
+        while let Some((id, lifetime)) = self.repositories.next_fetch(&self.page) {
+            self.start_fetch(own.clone(), id, lifetime, cx);
+        }
+    }
+
+    fn start_fetch(
+        &mut self,
+        own: PathBuf,
+        id: String,
+        lifetime: Weak<()>,
+        cx: &mut Context<Self>,
+    ) {
         let app = self.folders.app_name();
         let (finish, finished) = oneshot::channel();
+        let worker = lifetime.clone();
         let asked = id.clone();
         let started = std::thread::Builder::new()
             .name("plugin-repository".to_owned())
             .spawn(move || {
-                let fetched = repositories::refresh(&own, &cache(&own), &asked, Some(&app));
+                let fetched =
+                    repositories::refresh_while(&own, &cache(&own), &asked, Some(&app), &|| {
+                        worker.strong_count() == 0
+                    });
                 let _ = finish.send(fetched.map(|repository| {
                     let pictures = tile::listed(&repository.plugins);
                     (repository, pictures)
@@ -147,11 +201,28 @@ impl PluginsWindow {
             let fetched = (finished.await)
                 .unwrap_or_else(|_| Err("it stopped before it was done".to_owned()));
             let _ = this.update(cx, |this, cx| {
-                let found = &mut this.repositories.found;
-                // It may have been removed meanwhile.
-                let Some(shown) = found.iter_mut().find(|shown| shown.repository.id == id) else {
+                this.repositories.running.remove(&id);
+                if lifetime.upgrade().is_none() {
+                    this.start_fetches(cx);
+                    return;
+                }
+                let Some(shown) = this
+                    .repositories
+                    .found
+                    .iter_mut()
+                    .find(|shown| shown.repository.id == id)
+                else {
+                    this.start_fetches(cx);
                     return;
                 };
+                if let Ok((repository, _)) = &fetched
+                    && repository.source != shown.repository.source
+                {
+                    shown.fetching = false;
+                    this.read_repositories(cx);
+                    this.start_fetches(cx);
+                    return;
+                }
                 shown.fetching = false;
                 match fetched {
                     Ok((repository, pictures)) => {
@@ -169,7 +240,8 @@ impl PluginsWindow {
                         shown.problem = Some(in_short(&problem).to_owned());
                     },
                 }
-                cx.notify();
+                this.start_fetches(cx);
+                this.notify_visible(cx);
             });
         })
         .detach();
@@ -286,5 +358,83 @@ impl PluginsWindow {
             .children(shown.fetching.then(|| Spinner::new().small()))
             .child(menu)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::plugins_window::{
+        page::Page,
+        repositories::{MAX_FETCHES, Repositories, Repository, Shown},
+    };
+
+    #[test]
+    fn replacement_catalog_invalidates_the_active_worker_and_requeues_its_id() {
+        let mut repos = Repositories::default();
+        let page = Page::default();
+        let catalog = |source: &str| Repository {
+            id: "example/team".into(),
+            source: source.into(),
+            name: "Team".into(),
+            stale: true,
+            plugins: Vec::new(),
+        };
+        repos.replace(vec![catalog("original")]);
+        let Some((id, old)) = repos.next_fetch(&page) else {
+            panic!("initial fetch")
+        };
+        repos.replace(vec![catalog("original")]);
+        assert!(old.upgrade().is_some());
+        repos.replace(vec![catalog("replacement")]);
+        assert!(old.upgrade().is_none());
+        assert!(repos.next_fetch(&page).is_none());
+        repos.running.remove(&id);
+        let Some((next, worker)) = repos.next_fetch(&page) else {
+            panic!("replacement fetch")
+        };
+        assert_eq!(next, id);
+        drop(repos);
+        assert!(worker.upgrade().is_none());
+    }
+
+    #[test]
+    fn catalog_fetches_are_bounded_even_when_a_running_row_disappears() {
+        let mut page = Page::default();
+        let mut repos = Repositories::default();
+        for index in 0..MAX_FETCHES + 2 {
+            repos.found.push(Shown {
+                lifetime: Default::default(),
+                repository: Repository {
+                    source: index.to_string().into(),
+                    id: index.to_string(),
+                    name: index.to_string(),
+                    plugins: Vec::new(),
+                    stale: true,
+                },
+                fetching: true,
+                problem: None,
+            });
+        }
+        for index in 0..MAX_FETCHES {
+            assert_eq!(
+                repos.next_fetch(&page).map(|(id, _)| id),
+                Some(index.to_string())
+            );
+        }
+        repos.found.remove(0);
+        repos.found.remove(MAX_FETCHES - 1);
+        assert_eq!(repos.next_fetch(&page).map(|(id, _)| id), None);
+        // A completion frees a slot while another Settings page is visible.
+        // Do not consume the waiting row until Plugins is shown again.
+        page.hidden = true;
+        repos.running.remove("0");
+        assert_eq!(repos.next_fetch(&page).map(|(id, _)| id), None);
+        assert_eq!(repos.running.len(), MAX_FETCHES - 1);
+        page.hidden = false;
+        assert_eq!(
+            repos.next_fetch(&page).map(|(id, _)| id),
+            Some((MAX_FETCHES + 1).to_string())
+        );
+        assert_eq!(repos.next_fetch(&page).map(|(id, _)| id), None);
     }
 }

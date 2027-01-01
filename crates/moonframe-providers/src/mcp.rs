@@ -20,6 +20,13 @@ use {
     },
 };
 
+/// The credential destination a view can show without publishing userinfo,
+/// paths, queries or fragments. Normalize escaped hosts and international names.
+pub fn server_origin(address: &str) -> Option<String> {
+    let url = url::Url::parse(address).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
+}
+
 /// What lists the servers, as ACP's `session/new` lists them
 /// (`{ name, command, args, env }`).
 static OFFERED: Mutex<Option<fn() -> Vec<Value>>> = Mutex::new(None);

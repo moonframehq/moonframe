@@ -61,7 +61,7 @@ pub fn after_exit() -> io::Result<()> {
 }
 
 /// The `.app` bundle `exe` runs from (`X.app/Contents/MacOS/x`), on macOS.
-fn bundle(exe: &Path) -> Option<PathBuf> {
+pub(crate) fn bundle(exe: &Path) -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;
     }

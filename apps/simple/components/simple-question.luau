@@ -1,6 +1,7 @@
 -- What the user is asked before an agent does one of the commands that ask
 -- (`asks` in components/simple-commands). It returns the question as `text`,
--- none for what is no longer there, and draws nothing.
+-- none for what is no longer there, and as `yes` what the button that agrees
+-- says, and draws nothing.
 
 local chat_lookup = use "chat-lookup"
 local look: any = chat_lookup {}
@@ -11,14 +12,22 @@ type Props = {
 	-- The shell's `app` and `state`.
 	app: any,
 	state: any,
-	-- The versions of the shown chat's window, each `{ id, title }`.
-	versions: { any }?,
 }
 
-local function question(props: Props): string?
+-- The choice `id` of a chat's model or effort, by its name.
+local function named(live: any, setting: string, id: string): string
+	local control = live and live.view and live.view[setting]
+	for _, choice in (control and control.choices) or {} do
+		if choice.id == id then
+			return choice.name or id
+		end
+	end
+	return id
+end
+
+local function question(props: Props): (string?, string?)
 	local app, state = props.app, props.state
 	local command, value = props.command, props.value or ""
-	local kind = look.kind_of(app, value)
 	if command == "add_mcp_server" then
 		local target = value
 		for _, preset in (app.mcp and app.mcp.presets) or {} do
@@ -26,46 +35,26 @@ local function question(props: Props): string?
 				target = `{preset.name} ({preset.target})`
 			end
 		end
-		return `Add the MCP server {target} for every chat?`
-	end
-	if command == "use_version" then
-		for _, version in props.versions or {} do
-			if version.id == value then
-				return `Go back to “{version.title}”?`
-			end
-		end
-		return nil
-	end
-	if command == "keep_app" or command == "remove_app" then
-		local name = if kind then kind.title else value
-		return if command == "keep_app" then `Keep “{name}” in the activity bar?` else `Take “{name}” off the activity bar?`
-	end
-	if command == "set_navigation" then
-		local name = if kind then kind.title else value
-		return `Show the navigation “{name}” on the left in every chat?`
-	end
-	if command == "set_layout" then
-		local name = if kind then kind.title elseif value == "single" then "One Chat" else value
-		return `Show the chats you have open as “{name}” everywhere?`
+		return `Add the MCP server {target} for every chat?`, "Add"
 	end
 	local id, choice = string.match(value, "^(%S+)%s*(.*)$")
-	local title: string? = nil
 	for _, one in look.all_chats(state, app) do
-		if `{one.window}:{one.chat}` == id then
-			title = look.title_of(look.record(app, one.chat), one)
+		if `{one.window}:{one.chat}` ~= id then
+			continue
+		end
+		local live = look.record(app, one.chat)
+		local title = look.title_of(live, one)
+		if command == "delete_chat" then
+			return `Delete the chat “{title}”?`, "Delete"
+		elseif not choice or choice == "" then
+			return nil, nil
+		elseif command == "set_model" then
+			return `Switch “{title}” to {named(live, "model", choice)}? It may cost more.`, "Switch"
+		elseif command == "set_effort" then
+			return `Change the effort of “{title}” to {named(live, "effort", choice)}? It may cost more.`, "Change"
 		end
 	end
-	if not title then
-		return nil
-	end
-	if command == "delete_chat" then
-		return `Delete the chat “{title}”?`
-	elseif command == "set_model" then
-		return `Switch the chat “{title}” to the model “{choice}”?`
-	elseif command == "set_effort" then
-		return `Set how hard the model of “{title}” thinks to “{choice}”?`
-	end
-	return nil
+	return nil, nil
 end
 
 return component {
@@ -79,7 +68,6 @@ return component {
 		["value"] = "what the agent ran it with",
 		["app"] = "the shell's `app`",
 		["state"] = "the shell's state",
-		["versions"] = "the versions of the shown chat's window",
 	},
 	example = {},
 
@@ -87,6 +75,7 @@ return component {
 		if not props.command then
 			return ui.row {}
 		end
-		return { text = question(props) }
+		local text, yes = question(props)
+		return { text = text, yes = yes }
 	end,
 }

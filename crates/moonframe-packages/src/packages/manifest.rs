@@ -257,6 +257,10 @@ pub struct App {
     /// mods on `app/url`.
     #[serde(default)]
     pub schemes: Vec<String>,
+    /// Whether it runs once: opened again, the one running comes forward,
+    /// and takes the links it was opened with.
+    #[serde(default)]
+    pub(crate) single_instance: bool,
     /// Whether `moonframe.toml` has a `[release]` table (shipped in
     /// Moonframe's `apps-v<version>` GitHub releases).
     #[serde(skip)]
