@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the Lumen study and homepage against the recorded rounds in headless Chrome."""
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,8 @@ SITE = Path(__file__).resolve().parents[1] / "site"
 LUMEN = SITE / "lumen"
 STUDY = LUMEN / "study"
 BOLT = LUMEN / "pi-bolt"
+LOG = LUMEN / "session-log"
+BUILD_NAMES = {"new": "Lumen (log)", "old": "Lumen (snapshot)"}
 NAMES = {"claude": "Claude Code", "opencode": "OpenCode", "fx": "fx"}
 CHROME = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")
 
@@ -26,16 +29,17 @@ window.addEventListener("load", () => {
   const read = table => Object.fromEntries([...table.tBodies[0].rows].map(row => [
     row.cells[0].innerText, [...row.querySelectorAll("td:not([hidden])")].map(td => td.innerText)
   ]));
+  document.querySelectorAll("details").forEach(el => el.open = true);
   const results = {};
   for (const section of document.querySelectorAll(".comparison")) {
     for (const radio of section.querySelectorAll("input")) {
       radio.click();
       for (const table of section.querySelectorAll("table")) {
-        (results[table.dataset.storage || "study"] ??= []).push(read(table));
+        const key = [section.id, table.dataset.storage].filter(Boolean).join("/") || "study";
+        (results[key] ??= []).push(read(table));
       }
     }
   }
-  document.querySelectorAll("details").forEach(el => el.open = true);
   const overflow = document.documentElement.scrollWidth > innerWidth;
   parent.postMessage({width: innerWidth, overflow, results}, "*");
 });
@@ -141,34 +145,65 @@ class LumenChart(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("invalid measurement for startup_ms", result.stderr)
 
-    def test_homepage(self):
-        expected = []
-        for key, unit in (("total_ms", "ms"), ("elapsed_ms", "ms"), ("cpu_ms", "ms"), ("idle_mib", "MiB")):
+    def test_session_log(self):
+        with tempfile.TemporaryDirectory() as tmp, ZipFile(LOG / "replay.zip") as archive:
+            for line in archive.read("SHA256SUMS").decode().splitlines():
+                digest, name = line.split()
+                self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), digest, name)
+            archive.extractall(tmp)
+            output = subprocess.check_output(
+                [sys.executable, "-B", "-O", "verify.py"], cwd=tmp, text=True, timeout=10
+            )
+            self.assertIn("total_ms reduction % 12.1 paired wins 24 / 24", output)
+            expected = []
+            for boot in ("1", "2"):
+                with (Path(tmp) / f"boot{boot}" / "lumen-session-log.csv").open(newline="") as f:
+                    expected.extend(dict(boot=boot, **row) for row in csv.DictReader(f))
+        with (LOG / "runs.csv").open(newline="") as f:
+            self.assertEqual(list(csv.DictReader(f)), expected)
+        for boot in ("1", "2"):
+            pairs = {}
+            for row in expected:
+                if row["boot"] == boot and row["storage"] == "disk":
+                    pairs.setdefault(row["run"], {})[row["agent"]] = row
+            for pair in pairs.values():
+                self.assertLess(float(pair["new"]["total_ms"]), float(pair["old"]["total_ms"]))
+                self.assertEqual(pair["new"]["prompt_bytes"], pair["old"]["prompt_bytes"])
+                reduction = 1 - int(pair["new"]["write_bytes"]) / int(pair["old"]["write_bytes"])
+                self.assertEqual(round(100 * reduction), 63)
+
+    @staticmethod
+    def chart(groups, *, writes=True):
+        metrics = ["total_ms", "elapsed_ms", "cpu_ms", "idle_mib"]
+        if writes:
+            metrics.append("write_bytes")
+        result = []
+        for key in metrics:
             values = {}
-            for name, group in self.groups.items():
+            for name, group in groups.items():
                 value = median(float(row[key]) for row in group)
-                values[name] = [f"{value:,.0f} ms" if unit == "ms" else f"{value:,.1f} MiB"]
-            expected.append(values)
-        charts = {"study": expected}
-        with (BOLT / "runs.csv").open(newline="") as f:
-            trials = list(csv.DictReader(f))
-        for mode in ("tmpfs", "disk"):
-            by_agent = {}
-            for row in trials:
-                if row["storage"] == mode:
-                    by_agent.setdefault(row["agent"].title(), []).append(row)
-            charts[mode] = []
-            for key in ("total_ms", "elapsed_ms", "cpu_ms", "idle_mib", "write_bytes"):
-                values = {}
-                for name, group in by_agent.items():
-                    value = median(float(row[key]) for row in group)
-                    if key == "write_bytes":
-                        values[name] = [f"{value / 1024**2:.2f} MiB"]
-                    elif key == "idle_mib":
-                        values[name] = [f"{value:.1f} MiB"]
-                    else:
-                        values[name] = [f"{value:,.0f} ms"]
-                charts[mode].append(values)
+                if key == "write_bytes":
+                    values[name] = [f"{value / 1024**2:.2f} MiB"]
+                elif key == "idle_mib":
+                    values[name] = [f"{value:.1f} MiB"]
+                else:
+                    values[name] = [f"{value:,.0f} ms"]
+            result.append(values)
+        return result
+
+    def test_homepage(self):
+        charts = {"study": self.chart(self.groups, writes=False)}
+        for folder, prefix in ((BOLT, ""), (LOG, "log-comparison/")):
+            with (folder / "runs.csv").open(newline="") as f:
+                trials = [row for row in csv.DictReader(f) if folder == BOLT or row["boot"] == "2"]
+            for mode in ("tmpfs", "disk"):
+                by_agent = {}
+                for row in trials:
+                    if row["storage"] != mode:
+                        continue
+                    agent = row["agent"]
+                    by_agent.setdefault(BUILD_NAMES.get(agent, agent.title()), []).append(row)
+                charts[prefix + mode] = self.chart(by_agent)
         html = (LUMEN / "index.html").read_text()
         html = html.replace('href="/', f'href="{SITE.as_uri()}/').replace('src="/', f'src="{SITE.as_uri()}/')
         html = html.replace("<head>", f'<head><base href="{LUMEN.as_uri()}/">')

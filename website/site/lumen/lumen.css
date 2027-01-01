@@ -95,8 +95,11 @@ h3 { font-size:clamp(24px,2.26vw,29px); margin:10px 0 12px }
 #pi-bolt { padding:clamp(32px,4vw,56px) 0 }
 #pi-bolt .intro { max-width:82ch }
 #pi-bolt h2 { text-wrap:balance }
-#pi-bolt h2 span, #pi-bolt h2 i { white-space:nowrap }
+#pi-bolt h2 i { white-space:nowrap }
 #pi-bolt fieldset:not([hidden]) { grid-template-columns:repeat(5,1fr); max-width:620px; margin-top:24px }
+#earlier-pi-bolt > summary { font:600 14px/1.55 var(--sans) }
+#earlier-pi-bolt .intro { margin-top:18px }
+#earlier-pi-bolt .sources a { margin-right:0 }
 .storage { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 5% }
 .storage caption { color:var(--ink); font:normal 26px var(--display); letter-spacing:-.025em }
 .storage thead th:first-child { text-align:left }
@@ -108,5 +111,6 @@ h3 { font-size:clamp(24px,2.26vw,29px); margin:10px 0 12px }
   #pi-bolt fieldset:not([hidden]) { grid-template-columns:1.4fr 1.4fr .8fr .8fr 1fr }
   #pi-bolt label { font-size:11px }
   .storage table:not(.chart) { font-size:10px }
+  #log-comparison table:not(.chart) tbody th { white-space:normal; width:72px }
   .storage table:not(.chart) tbody th { font-size:11px; padding-right:4px }
 }
