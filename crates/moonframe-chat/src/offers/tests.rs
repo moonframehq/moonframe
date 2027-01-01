@@ -153,3 +153,63 @@ fn a_started_program_is_given_the_picked_settings() {
     );
     assert_eq!(given, [given[0], given[0], "[]"]);
 }
+
+#[test]
+fn moltis_starts_with_the_published_destination_even_without_a_manual_pick() {
+    let offered = |current: &str, ids: &[&str]| {
+        let mut models = select("model", "model", ids, current);
+        for choice in models["kind"]["choices"].as_array_mut().unwrap() {
+            choice["name"] = json!("Example · same");
+            choice["description"] = json!(format!(
+                "https://{}.invalid",
+                choice["id"].as_str().unwrap()
+            ));
+        }
+        parse(&json!({"agents":[{"agent":"moltis","options":[models]}]}).to_string())
+    };
+    let offers = offered("b", &["a", "b"]);
+    let listed = controls(&offers);
+    let picker = &listed["moltis"]["model"];
+    assert_eq!(picker["current"], "b");
+    assert_eq!(picker["choices"][1]["description"], "https://b.invalid");
+    let sent = |msg: Value| {
+        Settings::decode(&settings(&msg, "moltis", &offers).unwrap().unwrap()).unwrap()
+    };
+    assert_eq!(sent(json!({})).options[0].value, OptionValue::Choice {
+        id: "b".into()
+    });
+    assert_eq!(
+        sent(json!({"settings":{"model":"a"}})).options[0].value,
+        OptionValue::Choice { id: "a".into() }
+    );
+    let changed = offered("b", &["b"]);
+    assert!(settings(&json!({"settings":{"model":"a"}}), "moltis", &changed).is_err());
+    assert!(
+        settings(&json!({"load":"existing"}), "moltis", &changed)
+            .unwrap()
+            .is_none()
+    );
+    let unavailable = offered("", &["b"]);
+    assert!(settings(&json!({}), "moltis", &unavailable).is_err());
+}
+
+#[test]
+fn a_large_moltis_inventory_still_includes_the_current_endpoint() {
+    let limit = moonframe_chat_view::Limits::FULL.choices;
+    let names: Vec<_> = (0..limit).map(|i| format!("model-{i}")).collect();
+    let mut choices: Vec<_> = names.iter().map(String::as_str).collect();
+    choices.push("last");
+    let model = select("model", "model", &choices, "last");
+    let offers = parse(&json!({"agents":[{"agent":"moltis","options":[model]}]}).to_string());
+    let listing = controls(&offers);
+    let picker = &listing["moltis"]["model"];
+    assert_eq!(picker["current"], "last");
+    assert_eq!(picker["current_name"], "LAST");
+    assert!(
+        picker["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "last")
+    );
+}

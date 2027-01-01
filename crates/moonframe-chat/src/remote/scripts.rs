@@ -124,8 +124,10 @@ fn find_program() -> String {
             ));
         }
     }
+    let profile = crate::models::profile();
     format!(
-        "program=
+        "export SHEPRD_PROVIDER_PROFILE={profile}
+program=
 for name in sheprd-acp herdr-acp; do
   for at in \"$HOME/.herdr/bin\" \"$HOME/.cargo/bin\" \"$HOME/.local/bin\"{folders}; do
     if [ -z \"$program\" ] && [ -x \"$at/$name\" ]; then program=\"$at/$name\"; fi
@@ -190,6 +192,7 @@ pub(crate) struct Start<'a> {
     pub(crate) agent: &'a str,
     /// The agent's session to go on with.
     pub(crate) load: Option<&'a str>,
+    pub(crate) thread_id: Option<herdr_chat_protocol::thread::ThreadId>,
     /// Its settings, encoded.
     pub(crate) settings: Option<&'a str>,
     pub(crate) asks: bool,
@@ -203,6 +206,12 @@ pub(crate) struct Start<'a> {
 pub(super) fn start(start: &Start<'_>) -> String {
     let mut words = ["--cwd", "\"$dir\""].map(str::to_owned).to_vec();
     match start.load {
+        Some(session) if start.agent == "moltis" => {
+            if let Some(thread) = start.thread_id {
+                words.extend(["--thread".to_owned(), thread.to_string()]);
+            }
+            words.extend(["--resume".to_owned(), shell_quote(session)]);
+        },
         Some(session) => words.extend(["--load".to_owned(), shell_quote(session)]),
         None => words.push("--choose".to_owned()),
     }

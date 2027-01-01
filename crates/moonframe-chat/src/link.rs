@@ -65,7 +65,34 @@ fn run_with(
         if closing(shared, id) {
             return;
         }
-        let ended = match connect(address) {
+        let connected = connect(address);
+        // After an unclean shutdown a Unix socket path can outlive its
+        // listener. Resolve the first attach and any simultaneous wake under
+        // one lock. Never turn an ordinary mid-chat disconnect into a resume.
+        {
+            let mut state = lock(shared);
+            if state.setup.checking_moltis.remove(id)
+                && connected.as_ref().is_err_and(|e| {
+                    matches!(
+                        e.kind(),
+                        io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+                    )
+                })
+                && let Some(chat) = state.chat_mut(id)
+            {
+                chat.phase = Phase::Ended(crate::wake::ASLEEP.into());
+                chat.pid = None;
+                chat.endpoint = None;
+                chat.drop_waiting();
+                state.settle(host, id, crate::wake::ASLEEP);
+                state.unsaved = true;
+                state.touch(id);
+                drop(state);
+                host.wake();
+                return;
+            }
+        }
+        let ended = match connected {
             Ok(stream) => {
                 failures = 0;
                 session(shared, host, id, stream)
@@ -157,6 +184,8 @@ pub(crate) fn session(
         drafts: false,
         initial_tail: 0,
         lazy_media: false,
+        reports: false,
+        roles: false,
         viewed: false,
     };
     if write_frame(&mut writer, &hello).is_err() {
@@ -172,6 +201,7 @@ pub(crate) fn session(
         let waits = state
             .chat(id)
             .is_some_and(|chat| chat.restarts() || state.versions.waits(chat));
+        writer.moltis_paused = state.moltis_paused(id);
         if let Some(chat) = state.chat_mut(id) {
             // What was sent while it started goes first, unless it waits for
             // its window too.
@@ -193,6 +223,7 @@ pub(crate) fn session(
             return false;
         };
         let told = history::Told::by(&message);
+        let mut output = false;
         let mut state = lock(shared);
         let Some(chat) = state.chat_mut(id) else {
             return true;
@@ -227,6 +258,16 @@ pub(crate) fn session(
                         if matches!(change, Change::Draft { .. }) {
                             continue;
                         }
+                        output = matches!(
+                            change,
+                            Change::Push { .. }
+                                | Change::Append { .. }
+                                | Change::Replace { .. }
+                                | Change::PermissionAsked { .. }
+                                | Change::PermissionResolved { .. }
+                                | Change::Turn { .. }
+                                | Change::Status { .. }
+                        );
                         if matches!(change, Change::Push { entry } if matches!(entry.kind, herdr_chat_protocol::EntryKind::User { .. }))
                             || matches!(change, Change::Queue { queued } if !queued.is_empty())
                         {
@@ -286,6 +327,34 @@ pub(crate) fn session(
             | ServerMessage::Media { .. }
             | ServerMessage::Outline { .. } => {},
         }
+        // A live session can change agents without replacing its socket.
+        // Re-evaluate before any automatic reply to that agent.
+        if let Some(agent) = state
+            .chat(id)
+            .and_then(|chat| chat.transcript.as_ref())
+            .and_then(|transcript| transcript.harnesses.as_ref())
+            .and_then(|harnesses| harnesses.current)
+            .map(|agent| agent.name())
+            && state.chat(id).is_some_and(|chat| chat.agent != agent)
+        {
+            let available = state.moltis_available();
+            if let Some(chat) = state.chat_mut(id) {
+                agent.clone_into(&mut chat.agent);
+                let paused = !available && chat.local_moltis();
+                if let Some(line) = &mut chat.writer {
+                    line.moltis_paused = paused;
+                }
+                state.unsaved = true;
+            }
+        }
+        if let Some(chat) = state.chat_mut(id)
+            && chat.agent == "moltis"
+            && let Some(thread) = chat.transcript.as_ref().and_then(|t| t.thread.as_ref())
+            && chat.thread_id != Some(thread.id)
+        {
+            chat.thread_id = Some(thread.id);
+            state.unsaved = true;
+        }
         let builds = state.builds;
         #[cfg(unix)]
         let automatic = !state.scheduler.suppresses_approvals(id);
@@ -308,21 +377,12 @@ pub(crate) fn session(
             chat.session = Some(session);
             state.unsaved |= chat.agent != crate::recording::AGENT;
         }
-        // Another agent took the conversation over: a resume starts it.
-        if let Some(agent) = state
-            .chat(id)
-            .and_then(|chat| chat.transcript.as_ref())
-            .and_then(|transcript| transcript.harnesses.as_ref())
-            .and_then(|harnesses| harnesses.current)
-            .map(|agent| agent.name())
-            && let Some(chat) = state.chat_mut(id)
-            && chat.agent != agent
-        {
-            agent.clone_into(&mut chat.agent);
-            state.unsaved = true;
-        }
         history::heard(&mut state, id, told);
         state.touch(id);
+        if output && state.request_frame(id) {
+            drop(state);
+            host.wake();
+        }
     }
 }
 
@@ -369,6 +429,9 @@ fn answer_own(chat: &mut Chat, builds: bool) -> bool {
     let (Some(transcript), Some(writer)) = (&chat.transcript, &mut chat.writer) else {
         return true;
     };
+    if writer.moltis_paused {
+        return true;
+    }
     writer
         .answered
         .retain(|id| transcript.permissions.iter().any(|asked| asked.id == *id));
@@ -413,6 +476,9 @@ pub(crate) fn command(
     mut command: Command,
     suggests: bool,
 ) -> bool {
+    if writer.moltis_paused && !crate::models::availability::allowed_while_paused(&command) {
+        return false;
+    }
     if suggests
         && let Command::Prompt {
             origin: Some(origin),

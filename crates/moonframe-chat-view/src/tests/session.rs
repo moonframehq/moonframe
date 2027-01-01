@@ -207,7 +207,11 @@ fn the_clock_says_how_long_the_turn_and_activities_have_run() {
     let view = prepare(&chat, &Limits::FULL);
     assert!(!ticking(&view), "an idle chat has no clock");
     chat.status = Status::Working;
-    chat.turn = Some(Turn { started_ms: 1_000 });
+    chat.turn = Some(Turn {
+        started_ms: 1_000,
+        automated: false,
+        answered: false,
+    });
     chat.activities.push(Activity {
         call_id: "a1".to_owned(),
         detail: None,
@@ -263,4 +267,115 @@ fn every_running_sub_agent_is_counted_past_those_listed() {
     let view = prepare(&chat, &Limits::FULL);
     assert!(view.activities.iter().all(|one| one.kind == "shell"));
     assert_eq!(view.running_subagents, 3);
+}
+
+fn report(call: &str, kind: ActivityKind, state: ActivityState) -> Activity {
+    Activity {
+        call_id: call.into(),
+        detail: None,
+        finished_ms: Some(8),
+        hidden_steps: vec![],
+        kind,
+        label: "Review notes".into(),
+        started_ms: 5,
+        state,
+        stoppable: false,
+    }
+}
+
+#[test]
+fn only_a_matching_killed_child_changes_a_failed_call_to_stopped() {
+    let mut chat = transcript(vec![EntryKind::Tool(tool(
+        "one",
+        ToolKind::Subagent,
+        "Sub-agent cancelled",
+        ToolStatus::Failed,
+    ))]);
+    for reports in [
+        vec![],
+        vec![report("two", ActivityKind::Subagent, ActivityState::Killed)],
+        vec![report("one", ActivityKind::Shell, ActivityState::Killed)],
+        vec![report("one", ActivityKind::Subagent, ActivityState::Failed)],
+    ] {
+        chat.activities = reports;
+        let view = prepare(&chat, &Limits::FULL);
+        let calls = group(&view.rows[0]);
+        assert_eq!(
+            (calls.failed, calls.stopped, calls.status),
+            (1, 0, "failed")
+        );
+        let row = serde_json::to_value(calls).unwrap();
+        assert!(row.get("stopped").is_none());
+        assert_eq!(row["items"][0]["status"], "failed");
+    }
+    chat.activities = vec![report("one", ActivityKind::Subagent, ActivityState::Killed)];
+    let view = prepare(&chat, &Limits::FULL);
+    let calls = group(&view.rows[0]);
+    assert_eq!(
+        (calls.failed, calls.stopped, calls.status),
+        (0, 1, "stopped")
+    );
+    let row = serde_json::to_value(calls).unwrap();
+    assert_eq!(row["items"][0]["status"], "stopped");
+    assert_eq!(row["stopped"], 1);
+    let earlier = Page::with_activities(
+        &chat.entries,
+        &chat.activities,
+        EntryId(2),
+        false,
+        &Limits::FULL,
+    );
+    assert_eq!(earlier.rows, view.rows);
+}
+
+#[test]
+fn stopped_counts_include_trimmed_calls_and_keep_other_failures_and_live_tools() {
+    let mut chat = transcript(vec![
+        EntryKind::Tool(tool(
+            "one",
+            ToolKind::Subagent,
+            "Review",
+            ToolStatus::Failed,
+        )),
+        EntryKind::Tool(tool(
+            "two",
+            ToolKind::Subagent,
+            "Review",
+            ToolStatus::Failed,
+        )),
+        EntryKind::Tool(tool(
+            "three",
+            ToolKind::Read,
+            "Read notes",
+            ToolStatus::Failed,
+        )),
+    ]);
+    chat.activities = vec![
+        report("one", ActivityKind::Subagent, ActivityState::Killed),
+        report("two", ActivityKind::Subagent, ActivityState::Failed),
+        report("three", ActivityKind::Subagent, ActivityState::Killed),
+    ];
+    let limits = Limits {
+        group: 1,
+        ..Limits::FULL
+    };
+    let view = prepare(&chat, &limits);
+    let calls = group(&view.rows[0]);
+    assert_eq!(
+        (calls.failed, calls.stopped, calls.status),
+        (2, 1, "failed")
+    );
+    assert_eq!(calls.more, 2);
+    let EntryKind::Tool(running) = &mut chat.entries[1].kind else {
+        panic!()
+    };
+    running.status = ToolStatus::InProgress;
+    chat.activities[1].state = ActivityState::Running;
+    let view = prepare(&chat, &limits);
+    let calls = group(&view.rows[0]);
+    assert_eq!(
+        (calls.failed, calls.stopped, calls.status),
+        (1, 1, "running")
+    );
+    assert_eq!(calls.current.as_deref(), Some("Review"));
 }

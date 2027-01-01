@@ -580,6 +580,27 @@ impl Worker {
             },
         )?;
         let (n, mut chat): (i64, Chat) = found.ok_or("no such chat")?;
+        if chat.agent == "moltis"
+            && (chat.host.is_some() != remote::Place::of(&chat.cwd).is_some()
+                || chat.host.as_ref().is_some_and(|host| host.id.is_empty()))
+        {
+            return Err("The saved Moltis computer is missing its identity.".into());
+        }
+        if chat.agent == "moltis"
+            && let Some((profile, thread)) = self.db.one(
+                "SELECT profile, thread FROM moltis WHERE chat = ?",
+                [n],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )?
+        {
+            if profile != crate::models::profile() {
+                return Err("This Moltis chat belongs to another provider profile.".into());
+            }
+            chat.thread_id = thread
+                .map(|s| s.parse())
+                .transpose()
+                .map_err(|_| "Invalid saved Moltis thread ID.")?;
+        }
         chat.recall(self.db.messages(n)?);
         if chat.host.is_some() {
             chat.show_kept_window();

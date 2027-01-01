@@ -264,6 +264,7 @@ pub(super) fn dispatch(
                 endpoint,
                 key,
                 idle_only: true,
+                by_hand: false,
                 text: text.clone()
             },
             false

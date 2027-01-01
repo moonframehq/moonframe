@@ -1,13 +1,65 @@
 //! What the provider shares as `app.chat`.
 
 use {
-    crate::{Chats, auto, lock, missing, now_ms, project, room, versions},
+    crate::{Chats, State, auto, lock, missing, now_ms, project, room, versions},
     moonframe_core::Data,
     moonframe_providers::Handle,
     serde_json::{Value, json},
+    std::time::{Duration, Instant},
 };
 
+/// Wake on the first visible change, then group a burst into at most one
+/// transcript projection per 16 ms. A quiet stream arms no extra timer.
+#[derive(Default)]
+pub(super) struct Frames {
+    pending: bool,
+    last: Option<Instant>,
+}
+
+impl State {
+    pub(super) fn request_frame(&mut self, id: &str) -> bool {
+        if self.frames.pending || !self.dirty || self.shown.rank(id).is_none() {
+            return false;
+        }
+        self.frames.pending = true;
+        true
+    }
+}
+
+impl Frames {
+    pub(super) fn wait(&self, now: Instant) -> Option<Duration> {
+        self.pending.then(|| {
+            self.last.map_or(Duration::ZERO, |last| {
+                Duration::from_millis(16).saturating_sub(now.saturating_duration_since(last))
+            })
+        })
+    }
+
+    fn sent(&mut self, now: Instant) {
+        if std::mem::take(&mut self.pending) {
+            self.last = Some(now);
+        }
+    }
+}
+
 impl Chats {
+    pub(super) fn publish_tick(&self, host: &Handle) {
+        let mut state = lock(&self.state);
+        if state
+            .frames
+            .wait(Instant::now())
+            .is_some_and(|left| !left.is_zero())
+        {
+            // Native::next_tick will deliver the tail even if no more text arrives.
+            return;
+        }
+        if state.ticking && now_ms().saturating_sub(state.published_ms) >= 1000 {
+            state.dirty = true;
+        }
+        drop(state);
+        self.publish(host);
+    }
+
     pub(crate) fn publish(&self, host: &Handle) {
         let mut state = lock(&self.state);
         if state.unsaved {
@@ -16,6 +68,7 @@ impl Chats {
             state.keep_records();
         }
         state.dirty |= state.teams.apply_stops();
+        state.frames.sent(Instant::now());
         if !std::mem::take(&mut state.dirty) {
             return;
         }
@@ -97,7 +150,12 @@ impl Chats {
             &published,
             copies_entries + hosts_entries + marks,
         );
+        let paused = !state.moltis_available();
+        let looking = state.setup.first_look();
         for (chat, unread) in chats.iter_mut().zip(unread) {
+            if paused {
+                crate::models::availability::restrict(chat, looking);
+            }
             if unread {
                 chat["unread"] = json!(true);
             }
@@ -115,5 +173,40 @@ impl Chats {
             Ok(data) => host.publish(data),
             Err(problem) => host.fail(problem.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shown_transcripts_wake_once_per_burst_and_flush_the_last_fragment() {
+        let mut state = State::default();
+        let now = Instant::now();
+        state.shown.show("main", |_| false);
+        state.shown.show_beside("side", |_| false);
+        assert!(!state.request_frame("main"));
+        state.touch("background");
+        assert!(!state.request_frame("background"));
+        assert_eq!(state.frames.wait(now), None);
+
+        state.touch("main");
+        assert!(state.request_frame("main"));
+        assert_eq!(state.frames.wait(now), Some(Duration::ZERO));
+        state.frames.sent(now);
+        assert_eq!(state.frames.wait(now), None);
+
+        state.touch("side");
+        assert!(state.request_frame("side"));
+        assert!(!state.request_frame("main"));
+        assert_eq!(
+            state.frames.wait(now + Duration::from_millis(5)),
+            Some(Duration::from_millis(11))
+        );
+        let due = now + Duration::from_millis(16);
+        assert_eq!(state.frames.wait(due), Some(Duration::ZERO));
+        state.frames.sent(due);
+        assert_eq!(state.frames.wait(due), None);
     }
 }

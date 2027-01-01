@@ -292,10 +292,14 @@ fn request(title: &str, tool: &str) -> (Vec<String>, Vec<String>) {
 
 /// [`request`], with what the agent calls the answer that allows it.
 fn request_answered(title: &str, tool: &str, yes: &str) -> (Vec<String>, Vec<String>) {
+    request_from("codex", title, tool, yes)
+}
+
+fn request_from(agent: &str, title: &str, tool: &str, yes: &str) -> (Vec<String>, Vec<String>) {
     let main = format!(
         r#"local chat = use "agent-chat"
 return mod {{ view = function()
-    return chat {{ id = "test", compact = true, view = {{ id = "c", status = "live", view = {{
+    return chat {{ id = "test", compact = true, view = {{ id = "c", agent = {agent}, status = "live", view = {{
         status = "working", accepts = true,
         rows = {{ {{ type = "tools", key = "e2", live = true, title = "`ls`", current = "`ls`", count = 1, status = "running", items = {{
             {{ type = "tool", id = "a", kind = "execute", title = "`inner call`", status = "running" }} }} }} }},
@@ -304,6 +308,7 @@ return mod {{ view = function()
             {{ id = "n", name = "No", kind = "reject_once", allows = false }} }} }} }},
     }} }} }}
 end }}"#,
+        agent = serde_json::to_string(agent).unwrap(),
         title = serde_json::to_string(title).unwrap(),
         tool = serde_json::to_string(tool).unwrap(),
         yes = serde_json::to_string(yes).unwrap(),
@@ -330,6 +335,36 @@ end }}"#,
         workspace.problems()
     );
     (short, shown(&workspace))
+}
+
+#[test]
+fn moltis_history_approval_keeps_the_disclosure_without_a_repeated_preview() {
+    let question = "Share this chat’s history with a new model?";
+    let title = format!(
+        "{question}\nPrevious · https://old.invalid/v1 · same\n\
+         Conversation history, attachments and tool data may be sent to the listed destinations.\n\
+         Primary · https://new.invalid/v1 · same\nFallback 1 · https://backup.invalid/v1 · same"
+    );
+    let allow = "Allow for this chat";
+    let (shown, _) = request_from("moltis", &title, question, allow);
+    assert!(shown.contains(&title), "{shown:?}");
+    assert!(!shown.iter().any(|text| text == question));
+    assert!(shown.iter().any(|text| text == allow));
+    assert_eq!(shown.iter().filter(|text| *text == "ls").count(), 1);
+
+    // A distinct call preview still matters, even with a common prefix.
+    let preview = "Share this chat’s history";
+    let (shown, _) = request_from("moltis", &title, preview, allow);
+    assert!(shown.iter().any(|text| text == preview));
+    let (other, _) = request(&title, question);
+    assert!(other.iter().any(|text| text == question));
+
+    // Keep the expand-before-allow guard for long call previews.
+    let long = "read_file ".repeat(30);
+    let (short, whole) = request_from("moltis", &format!("{long}\nDetails"), &long, allow);
+    assert!(short.iter().any(|text| text == "Show all of it"));
+    assert!(!short.iter().any(|text| text == allow));
+    assert!(whole.iter().any(|text| text == allow));
 }
 
 #[test]

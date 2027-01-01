@@ -68,6 +68,12 @@ local function control_element(name: string, control: any, props: Props): any
 		return nil
 	end
 	local value, value_name = current(control, props.picks)
+	if props.agent == "moltis" and name == "model" and props.picks and props.picks.settings then
+		local selected = props.picks.settings[control.id]
+		if selected and selected ~= value then
+			value, value_name = "", "Model unavailable · Choose another"
+		end
+	end
 	if control.kind == "toggle" then
 		return ui.button {
 			control.name,

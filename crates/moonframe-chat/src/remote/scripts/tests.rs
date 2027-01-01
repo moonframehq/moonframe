@@ -66,6 +66,7 @@ fn a_computer_without_the_program_says_so() {
         endpoint: &endpoint,
         agent: "claude",
         load: None,
+        thread_id: None,
         settings: None,
         asks: true,
         tools: false,
@@ -160,6 +161,7 @@ fn what_a_chat_starts_with_is_never_run_by_the_shell() {
         endpoint: &EndpointId::random(),
         agent: odd,
         load: Some(odd),
+        thread_id: None,
         settings: Some(odd),
         asks: false,
         tools: false,
@@ -195,4 +197,28 @@ fn a_file_that_is_a_link_is_not_the_windows() {
     assert_eq!(ask("a.luau"), "");
     std::os::unix::fs::symlink(&root, folder.join("components")).unwrap();
     assert_eq!(ask("components/row.luau"), "");
+}
+
+#[test]
+fn moltis_keeps_the_remote_thread_and_requires_the_saved_session() {
+    let id = herdr_chat_protocol::thread::ThreadId::random();
+    let script = start(&Start {
+        place: &place(),
+        endpoint: &EndpointId::random(),
+        agent: "moltis",
+        load: Some("our saved session"),
+        thread_id: Some(id),
+        settings: None,
+        asks: false,
+        tools: false,
+    });
+    assert!(script.contains(&format!(
+        "--thread {id} --resume {}",
+        shell_quote("our saved session")
+    )));
+    assert!(!script.contains("--load"));
+    assert!(script.contains(&format!(
+        "export SHEPRD_PROVIDER_PROFILE={}",
+        crate::models::profile()
+    )));
 }

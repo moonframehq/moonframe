@@ -115,8 +115,22 @@ local function list(service: any, state: State): Element
 	for index, agent in AGENTS do
 		table.insert(rows, row(agent, index == 1, table.find(installable, agent.id) ~= nil, state.mine))
 	end
+	if service.models then
+		table.insert(rows, 1, ui.row {
+			class = "agent-setup-row", shrink = false, align = "center",
+			ui.icon { "bot", size = "title" },
+			ui.column {
+				grow = true, style = { gap = 2 },
+				ui.text { "Moltis", weight = "semibold" },
+				small("Built in · Connect a provider or a local endpoint."),
+			},
+			ui.button { "Set up models", small = true, variant = "primary", to = "app:window", msg = { open = "settings-models" } },
+		})
+	end
 	local title, about = "Choose an agent to start", "Simple needs a coding agent on this computer to answer you."
-	if state.mine then
+	if service.models then
+		title, about = "Connect a model to use Moltis", "Pick a model in Settings, then return here to send your message. You can also install another agent."
+	elseif state.mine then
 		about = "Run a command in a terminal, then come back and look again."
 	elseif setup.looked == "failed" then
 		title, about = "Couldn’t look for agents", "Look again, or install one here."
@@ -124,10 +138,10 @@ local function list(service: any, state: State): Element
 	if #(service.hosts or {}) > 0 then
 		about ..= " Or pick another computer under the message box."
 	end
-	local looked = "Already have one?"
+	local looked = if service.models then "Already connected?" else "Already have one?"
 	if setup.looking then
 		looked = "Looking…"
-	elseif state.again then
+	elseif state.again and not service.models then
 		looked = if setup.looked == "failed" then "That didn’t work." else "No agent found yet."
 	end
 	return ui.column {
@@ -225,6 +239,19 @@ return component {
 
 	build = function(props: Props, state: State)
 		local service = props.service or {}
+		if service.unavailable then
+			return ui.column {
+				class = "agent-setup", grow = true, justify = "end",
+				ui.text { "Moltis is unavailable. Re-enable it or choose another agent below.", wrap = true },
+			}
+		end
+		if props.chat and service.needs_model then
+			return ui.row {
+				align = "center", gap = "small",
+				ui.column { grow = true, small(if service.alternatives then "Choose another model to continue this chat." else "Connect a model to continue this chat.") },
+				ui.button { "Models", small = true, variant = "outline", to = "app:window", msg = { open = "settings-models" } },
+			}
+		end
 		local setup = service.setup or {}
 		local problem = state.error and ui.text { state.error, size = "small", tone = "danger", wrap = true }
 		local asked = signing_in(props)

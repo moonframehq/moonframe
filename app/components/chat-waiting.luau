@@ -13,6 +13,7 @@
 
 type Props = {
 	view: any,
+	agent: string?,
 	chat: string?,
 	plan_open: boolean?,
 	plan_toggle: any,
@@ -52,7 +53,7 @@ end
 
 -- What a request asks: a heading, and the command or the call under it when
 -- it says more. Agents title a command by itself, in backticks.
-local function asked(permission: any): (string, string?)
+local function asked(permission: any, agent: string?): (string, string?)
 	local title = permission.title or ""
 	local tool = permission.tool
 	-- The call's own title, cut where it is long, may only say it again.
@@ -66,6 +67,11 @@ local function asked(permission: any): (string, string?)
 		if #title > SHORT then
 			return "Allow this?", title
 		end
+		return title, nil
+	end
+	-- Moltis route approvals use the disclosure's first line as the tool
+	-- preview. Leave the full disclosure in the heading, even when long.
+	if agent == "moltis" and #tool <= SHORT and string.sub(title, 1, #tool + 1) == tool .. "\n" then
 		return title, nil
 	end
 	return title, (string.gsub(tool, "^`(.+)`", "%1"))
@@ -131,7 +137,7 @@ local function permission_card(permission: any, more: number, props: Props): any
 		return chat_question { id = `q-{props.chat or "chat"}-{permission.id}`, permission = permission }
 	end
 	local guest = permission.guest
-	local heading, detail = asked(permission)
+	local heading, detail = asked(permission, props.agent)
 	local key = `request-{permission.id}`
 	local whole = props.whole ~= nil and props.whole[key] == true
 	local cut = not guest and detail ~= nil and #detail > SHORT

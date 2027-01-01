@@ -122,6 +122,13 @@ fn offer(listed: &Value) -> Option<Offer> {
 }
 
 impl Offer {
+    pub(crate) fn has_models(&self) -> bool {
+        self.options.iter().any(|option| {
+            option.category == OptionCategory::Model
+                && matches!(&option.kind, OptionKind::Select { choices,.. } if !choices.is_empty())
+        })
+    }
+
     fn picked(&self, option: &ConfigOption) -> Option<&OptionValue> {
         self.picked
             .as_ref()?
@@ -144,8 +151,9 @@ impl Offer {
         let options = self
             .options
             .iter()
-            // What an agent means by any other is for its running session.
-            .filter(|option| option.category != OptionCategory::Other)
+            // The built-in agent also advertises its tool policy at startup.
+            .filter(|option| option.category != OptionCategory::Other
+                || (self.agent == "moltis" && option.id == "tools"))
             .cloned()
             .map(|mut option| {
                 let picked = self.picked(&option).cloned();
@@ -158,10 +166,23 @@ impl Offer {
                     },
                     _ => {},
                 }
+                // The inventory can be longer than a Simple picker. Keep the
+                // current destination selectable even at the end of the list.
+                if self.agent == "moltis" && option.category == OptionCategory::Model
+                    && let OptionKind::Select { current, choices } = &mut option.kind
+                    && choices.len() > moonframe_chat_view::Limits::FULL.choices
+                    && let Some(i) = choices.iter().position(|c| c.id == *current)
+                    && i >= moonframe_chat_view::Limits::FULL.choices
+                {
+                    choices.swap(0, i);
+                }
                 option
             })
             .collect();
-        let controls = moonframe_chat_view::controls(modes, options);
+        let mut controls = moonframe_chat_view::controls(modes, options);
+        if self.agent == "moltis" {
+            crate::models::refresh::label(controls.model.as_mut());
+        }
         let mut controls = serde_json::to_value(controls).unwrap_or_else(|_| json!({}));
         let known = self.agent.parse::<Agent>().map(Agent::display_name);
         controls["name"] = json!(known.unwrap_or(&self.agent));
@@ -206,11 +227,53 @@ pub(crate) fn settings(
             value,
         });
     }
+    let offer = offers.iter().find(|offer| offer.agent == agent);
+    if agent == "moltis" && offer.is_none() {
+        return Err(crate::models::availability::UNAVAILABLE.into());
+    }
+    if agent == "moltis" && !offer.is_some_and(Offer::has_models) && !start["load"].is_string() {
+        return Err("Connect a model in Settings before starting Moltis.".into());
+    }
+    // Pin the actual inventory choice shown in the composer. A concurrent
+    // default change must not redirect this prompt to a different endpoint.
+    if agent == "moltis"
+        && !start["load"].is_string()
+        && !asked.iter().any(|setting| setting.id == "model")
+    {
+        let offer = offer.ok_or("Choose a model before starting Moltis.")?;
+        let option = offer
+            .options
+            .iter()
+            .find(|o| o.id == "model" && o.category == OptionCategory::Model)
+            .ok_or("Choose a model before starting Moltis.")?;
+        let OptionKind::Select { current, .. } = &option.kind else {
+            return Err("Choose a model before starting Moltis.".into());
+        };
+        let value = offer
+            .picked(option)
+            .cloned()
+            .unwrap_or_else(|| OptionValue::Choice {
+                id: current.clone(),
+            });
+        asked.push(Setting {
+            id: option.id.clone(),
+            value,
+        });
+    }
     if mode.is_none() && !auto_accept && asked.is_empty() {
         return Ok(None);
     }
-    let offer = offers.iter().find(|offer| offer.agent == agent);
     let known = offer.map_or(&[][..], |offer| &offer.options);
+    // Sheprd skips unknown choices. A removed provider must never
+    // silently send this draft to another provider's default.
+    if agent == "moltis"
+        && let Some(model) = asked.iter().find(|setting| setting.id == "model")
+        && !known
+            .iter()
+            .any(|option| option.id == model.id && option.accepts(&model.value))
+    {
+        return Err("That model is no longer available. Choose another model.".into());
+    }
     for option in known {
         if !asked.iter().any(|setting| setting.id == option.id)
             && let Some(value) = offer.and_then(|offer| offer.picked(option))
@@ -237,6 +300,7 @@ pub(crate) fn settings(
             .map(str::to_owned)
             .or_else(|| picked.and_then(|picked| picked.mode.clone())),
         options: asked,
+        model: None,
     }
     .encode()
     .map(Some)
@@ -278,6 +342,10 @@ impl Chats {
                     agents.push(recording::AGENT.into());
                 }
                 let mut state = lock(&shared);
+                // A newer inventory may already reflect a provider edit.
+                if state.setup.superseded(look) {
+                    return;
+                }
                 let told = state.setup.looked(look, Some(&agents), installable);
                 state.dirty |= told;
                 if state.agents == agents && state.offers == offers {
@@ -289,8 +357,12 @@ impl Chats {
                 }
                 state.controls =
                     moonframe_providers::from_json(&controls(&offers)).unwrap_or_default();
+                let available = state.moltis_available();
                 state.agents = agents;
                 state.offers = offers;
+                if state.moltis_available() != available {
+                    state.update_moltis_access(&host);
+                }
                 state.dirty = true;
                 drop(state);
                 host.wake();

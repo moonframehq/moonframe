@@ -25,6 +25,17 @@ case $(uname -s) in
     MINGW* | MSYS* | CYGWIN*) windows=true ;;
 esac
 
+# Windows has only `python`, which ends its lines with CRLF.
+python=$(command -v python3 || command -v python)
+which=(names)
+[[ $windows == false ]] || which+=(windows)
+apps=${APPS:-$("$python" scripts/release/apps.py "${which[@]}" | tr -d '\r')}
+[[ -n $apps ]] || { echo "no app has a [release] table" >&2; exit 1; }
+# Catch local overrides before downloading or packaging any release assets.
+if [[ ${MOONFRAME_REQUIRE_MOLTIS:-} == 1 && $apps =~ (^|[[:space:]])simple($|[[:space:]]) ]]; then
+    "$python" -B scripts/release/check_moltis.py --pins
+fi
+
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 binary=$work/moonframe
@@ -72,12 +83,6 @@ chats() {
 
 user=$work/user
 mkdir -p "$user"
-# Windows has only `python`, which ends its lines with CRLF.
-python=$(command -v python3 || command -v python)
-which=(names)
-[[ $windows == false ]] || which+=(windows)
-apps=${APPS:-$("$python" scripts/release/apps.py "${which[@]}" | tr -d '\r')}
-[[ -n $apps ]] || { echo "no app has a [release] table" >&2; exit 1; }
 for name in $apps; do
     folder=$("$python" -B scripts/profiles.py find "$name" | tr -d '\r')
     "$binary" --user "$user" app link "$folder" --yes >/dev/null

@@ -51,6 +51,7 @@ local ITEMS: { [string]: { icon: string, first: boolean?, words: string?, chat: 
 local SETTINGS: { { mod: string, open: string?, label: string, words: string, shortcut: string?, first: boolean? } } = {
 	{ mod = "settings-general", label = "Settings…", words = "general preferences shortcut menu bar", shortcut = "secondary-,", first = true },
 	{ mod = "settings-chats", label = "Chat Settings", words = "keep delete old" },
+	{ mod = "settings-models", label = "Models", words = "settings moltis providers endpoint API key" },
 	{ mod = "settings-connections", open = "settings/connections", label = "Connections", words = "settings accounts tools mcp servers" },
 	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar layout stacked beside" },
 	{ mod = "settings-environment", label = "Environment", words = "settings variables" },

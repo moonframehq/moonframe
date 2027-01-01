@@ -150,7 +150,13 @@ impl Chats {
         message: &Value,
     ) -> Result<(), String> {
         let ask = self.ask(message, "warm")?;
-        if self.program.is_none() || ask.host.is_some() || ask.agent == recording::AGENT {
+        // The selected endpoint or its authorization can change while the
+        // user types. Resolve the built-in agent only when they send.
+        if self.program.is_none()
+            || ask.host.is_some()
+            || ask.agent == recording::AGENT
+            || ask.agent == "moltis"
+        {
             return Ok(());
         }
         let stale = {

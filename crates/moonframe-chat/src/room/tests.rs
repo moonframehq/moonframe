@@ -49,6 +49,7 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         signing_birth: None,
         endpoint: None,
         session: None,
+        thread_id: None,
         phase,
         context: None,
         fresh: false,

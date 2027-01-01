@@ -422,3 +422,16 @@ fn what_needs_node_is_offered_where_it_is() {
     fs::set_permissions(&npm, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(installable(own, dir.path().as_os_str()).contains(&"copilot"));
 }
+
+#[test]
+fn a_pending_provider_reload_supersedes_inventory_from_before_the_edit() {
+    let mut setup = Setup::default();
+    let stale = setup.look();
+    let current = setup.look();
+    assert!(setup.superseded(stale));
+    assert!(!setup.looked(stale, Some(&[]), vec![]));
+    assert!(setup.looking());
+    assert!(setup.looked(current, Some(&["moltis".into()]), vec![]));
+    assert!(!setup.looking());
+    assert!(setup.superseded(current));
+}

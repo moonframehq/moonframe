@@ -27,7 +27,10 @@ pub(crate) fn default<'a>(chosen: &'a str, installed: &'a [String]) -> &'a str {
     installed
         .iter()
         // Scripted replies stand in for no agent.
-        .find(|agent| *agent != recording::AGENT)
+        // A built-in offer can still be waiting for setup. Keep the
+        // existing default for people with an external agent installed.
+        .find(|agent| *agent != recording::AGENT && *agent != "moltis")
+        .or_else(|| installed.iter().find(|agent| *agent == "moltis"))
         .map_or(chosen, String::as_str)
 }
 

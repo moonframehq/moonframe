@@ -21,6 +21,7 @@ local function pick(picks: any, send: string?, setting: string, choice: any)
 		picks.mode = choice
 	else
 		local settings = picks.settings or {}
+		if setting == "model" then picks.implicit = nil end
 		settings[setting] = choice
 		picks.settings = settings
 	end
@@ -50,7 +51,105 @@ local function start(picks: any, mode: any): any
 	return picks
 end
 
+-- A Simple draft belongs to the destination displayed when the user
+-- began writing. Keep even an unavailable choice until they pick another.
+local function bind(state: any, props: any, agent: string, text: string)
+	if agent ~= "moltis" or state.host or state.chat or props.chat then return end
+	local all = state.picks or {}
+	local picks = all[agent] or {}
+	local settings = picks.settings or {}
+	if text == "" and #state.files == 0 then
+		if picks.implicit then settings.model, picks.implicit = nil, nil end
+		return
+	end
+	-- A changed default on restart must never redirect these words to
+	-- another agent, even if Moltis has disappeared from the inventory.
+	state.agent = agent
+	if settings.model or not (props.start and props.start.draft_model) then return end
+	settings.model, picks.implicit = props.start.draft_model, true
+	picks.settings, all[agent], state.picks = settings, picks, all
+end
+
+-- A rejected start still owns its text and attachments. An intervening edit
+-- stays in the box too, and combined text may never run as a typed command.
+local function restore(state: any)
+	local waiting = state.waiting
+	if not waiting then return end
+	if state.draft == "" then
+		state.draft, state.borrowed = waiting.prompt, not waiting.typed or nil
+	else
+		state.draft, state.borrowed = `{waiting.prompt}\n{state.draft}`, true
+	end
+	for _, file in state.files do table.insert(waiting.files, file) end
+	state.files, state.waiting = waiting.files, nil
+end
+
+-- The composer clears before the provider acknowledges a prompt. Keep
+-- only its text and file references in the same private component state
+-- as an ordinary draft. A delivery receipt never carries the text.
+local function prompt(state: any, props: any, chat: string, agent: string?, draft: any): any
+	local ticket = "agent-chat"
+	if agent == "moltis" and not props.to and not props.view and not string.match(draft.prompt, "^%s*[!/]") then
+		ticket = string.format("prompt-%08x%08x", math.random(0, 0x7fffffff), math.random(0, 0x7fffffff))
+		local deliveries = state.deliveries or {}
+		table.insert(deliveries, { ticket = ticket, chat = chat, prompt = draft.prompt, files = draft.files })
+		state.deliveries = deliveries
+	end
+	return {
+		prompt = draft.prompt, files = if #draft.files > 0 then draft.files else nil,
+		typed = draft.typed, context = props.context, chat = chat, id = ticket,
+	}
+end
+
+local function receipt(state: any, reply: any): boolean
+	if not state.deliveries or not reply.reply then return false end
+	for index, item in state.deliveries do
+		if item.ticket ~= reply.reply then continue end
+		if reply.ok then
+			table.remove(state.deliveries, index)
+		else
+			item.review = true
+			state.error = reply.error
+		end
+		return true
+	end
+	return false
+end
+
+-- A missing acknowledgment does not prove failure. Never queue a retry
+-- or mix these words into a newer draft. Recovery requires a separate Send.
+local function review(state: any, chat: string?, action: any?): any
+	if not state.deliveries then return nil end
+	for index, item in state.deliveries do
+		if not item.review or item.chat ~= chat then continue end
+		local empty = state.draft == "" and #state.files == 0
+		if action then
+			if action.ticket ~= item.ticket then return nil end
+			if action.recover then
+				if not empty then return nil end
+				state.draft, state.files, state.borrowed = item.prompt, item.files, true
+				state.seq += 1
+			end
+			table.remove(state.deliveries, index)
+			state.error = nil
+			return nil
+		end
+		return ui.row {
+			wrap = true,
+			ui.text { "Delivery unconfirmed. Check the chat before resending.", size = "small", wrap = true },
+			ui.button { "Restore draft", small = true, disabled = not empty, msg = { ticket = item.ticket, recover = true } },
+			ui.button { "Dismiss", small = true, variant = "ghost", msg = { ticket = item.ticket, dismiss_draft = true } },
+		}
+	end
+	return nil
+end
+
 local all = {
+	bind = bind,
+	prompt = prompt,
+	receipt = receipt,
+	review = review,
+	restore = restore,
 	start = start,
 	picked = picked,
 	pick = pick,
