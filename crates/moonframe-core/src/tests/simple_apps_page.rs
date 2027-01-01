@@ -406,3 +406,57 @@ fn many_saved_uis_are_a_few_cards_at_a_time_and_all_in_reach() {
     reached.dedup();
     assert_eq!(reached.len(), MANY);
 }
+
+#[test]
+fn examples_to_try_scales_with_window_size_and_expands_inline() {
+    const TOTAL: usize = 15;
+    let (_dir, mut ws) = opened();
+    let list = (1..=TOTAL)
+        .map(|n| {
+            map([
+                ("id", format!("ex-{n}").as_str().into()),
+                ("title", format!("Example {n}.").as_str().into()),
+            ])
+        })
+        .collect();
+    let Data::Map(mut chat) = service() else {
+        panic!("a map")
+    };
+    chat.insert("examples".into(), map([("list", Data::List(list))]));
+    ws.set_host("chat", Data::Map(chat));
+    ws.send(SHELL, SHELL, "apps".into());
+    fine(&ws);
+
+    let shown = |ws: &Workspace| -> usize {
+        let view = format!("{:?}", ws.slot(PAGE).unwrap().view());
+        (1..=TOTAL)
+            .filter(|n| view.contains(&format!("Example {n}.")))
+            .count()
+    };
+
+    // Standard window shows more than 5 (2 rows of 5 = 10) with an inline expand button.
+    sized(&mut ws, 1100, 700);
+    let medium = shown(&ws);
+    assert!(medium > 5 && medium < TOTAL, "medium={medium}");
+    assert!(
+        format!("{:?}", ws.slot(PAGE).unwrap().view())
+            .contains(&format!("Show {} more", TOTAL - medium))
+    );
+
+    // A taller window fits more rows automatically.
+    sized(&mut ws, 1100, 980);
+    assert_eq!(shown(&ws), TOTAL);
+
+    // Narrow windows still show more than 5 examples and fit extra rows when tall.
+    sized(&mut ws, 560, 640);
+    let narrow_short = shown(&ws);
+    assert!(narrow_short > 5);
+    sized(&mut ws, 560, 960);
+    assert!(shown(&ws) > narrow_short);
+
+    // Expanding inline on a standard window reveals every example.
+    sized(&mut ws, 1100, 700);
+    ws.send(PAGE, PAGE, "more-examples".into());
+    fine(&ws);
+    assert_eq!(shown(&ws), TOTAL);
+}
