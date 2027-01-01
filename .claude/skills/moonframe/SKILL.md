@@ -2851,8 +2851,9 @@ return mod {
 		},
 		-- What it should know to choose: plain data, with the ids commands take.
 		tells = function(state, app) return { notes = state.titles } end,
-		-- What the user is asked before a command with `asks`.
-		question = function(state, app, command, id) return `Delete "{state.titles[id]}"?` end,
+		-- What the user is asked before a command with `asks`, and what the
+		-- button that agrees does: never "OK" or "Yes".
+		question = function(state, app, command, id) return `Delete "{state.titles[id]}"?`, "Delete" end,
 	},
 	...
 }
@@ -2860,10 +2861,14 @@ return mod {
 
 - `agents = true` alone is `{ view = true }`: enough for a mod whose controls
   have labels. Commands are for what takes several clicks or has no control.
-- `asks = true` for what deletes, sends or spends: the app shows the user a
-  dialog first, whatever the agent may do unasked. A control in the view says
+- `asks = true` only for what cannot be taken back: what deletes for good, sends
+  or spends, or gives an agent more reach. The app shows the user a card first,
+  whatever the agent may do unasked: over the window, or in the agent's own
+  chat while the shell shows it (`app.question` in `types/moonframe.d.luau`). Never for what harms nothing or can be
+  undone, such as a setting or a delete with an undo. A control in the view says
   it with its question, `ui.button { "Delete", msg = "delete", asks = "Delete
-  3 photos?" }`: a key or menu that sends the same message asks the same.
+  3 photos?" }`: a key or menu that sends the same message asks the same. The
+  card's button says what the control's label does.
 - The user sees each `act` before it is done: the agent's own pointer goes to
   the element, which scrolls into view and is outlined. Nothing is needed of
   the mod. A click or key of theirs in that view pauses the agent, and a pill

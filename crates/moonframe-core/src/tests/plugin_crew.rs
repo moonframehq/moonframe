@@ -339,8 +339,8 @@ fn only_the_user_s_own_words_start_a_chat() {
 fn a_member_whose_chat_is_deleted_goes_and_an_agent_has_to_ask() {
     let (_user, mut ws) = joined(&Memory::default());
     assert!(!run(&mut ws, "leave_crew", Some("1:a")));
-    let (question, _) = ws.agent_question(CREW, "leave_crew", Some("1:a")).unwrap();
-    assert_eq!(question, "Take Garden off your crew?");
+    let asked = ws.agent_question(CREW, "leave_crew", Some("1:a")).unwrap();
+    assert_eq!(asked.asks, "Take Garden off your crew?");
     ws.send(SHELL, SHELL, data(json!({ "forget": "a", "window": 1 })));
     fine(&ws);
     assert_eq!(list(&told(&ws), "members"), 0);

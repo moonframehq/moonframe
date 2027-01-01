@@ -95,6 +95,7 @@ mod press_starts_chat;
 mod progress;
 mod progress_frame_bench;
 mod project_editor;
+mod question_in_chat;
 #[cfg(all(target_os = "linux", feature = "alacritty"))]
 mod quit_key;
 mod reach_end;

@@ -4926,6 +4926,12 @@ export type App = {
 	-- Nil with nothing to offer or tell. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,
+	-- While the app asks the user for the agent of the chat that writes
+	-- `window` ("window-3"). A shell that shows that chat gives the card its
+	-- place there with `use "app-question"`; where none does, or not all of
+	-- it shows, the card goes over the window. The app draws it, and only the
+	-- user can answer it.
+	question: { window: string, height: number }?,
 	-- Whether the user lets the app post notifications (`app:notify`);
 	-- nil until the system says, read again as a window comes forward.
 	notifications: NotificationPermission?,
@@ -6097,8 +6103,9 @@ export type TabKind = {
 -- One thing an agent working in the app may ask of a mod. `msg` arrives in
 -- `update`; with `value` (what to pass, in words) the agent's text comes with
 -- it as a field's `change` does: `{ msg = msg, value = text }`, or `value`
--- set in a table `msg`. With `asks = true` the app asks the user each time, in
--- a dialog of its own: for what deletes, sends, or spends.
+-- set in a table `msg`. With `asks = true` the app asks the user each time, on
+-- a card of its own: only for what cannot be taken back (deletes for good,
+-- sends, spends) or gives an agent more reach.
 export type AgentCommand = {
 	-- a-z, 0-9 and _.
 	name: string,
@@ -6161,6 +6168,8 @@ export type AgentToolCall = {
 -- see its controls and point at them, and no more. `tells`
 -- returns what they should know, as data. `question` words what the user is
 -- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
+-- With it, name what the button that agrees does ("Delete"): up to 24
+-- characters. Without, or in a window an agent wrote, it is "Allow".
 -- `plugins`, in main.luau only: turn the app's plugins on (the app asks the
 -- user first) and off, and change the installed ones.
 export type AgentAccess<State> = {
@@ -6169,7 +6178,7 @@ export type AgentAccess<State> = {
 	plugins: boolean?,
 	tools: { AgentTool }?,
 	tells: ((state: State, app: App) -> any)?,
-	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
+	question: ((state: State, app: App, command: string, value: string?) -> ...string?)?,
 }
 
 export type Mod<State> = {
@@ -6503,6 +6512,7 @@ type UseAnswerRowProps = {
 	read undo_label: string?,
 	read to: string?,
 }
+type UseAppQuestionProps = { read id: string?, read question: { read window: string, read height: number } }
 type UseAudioClipProps = {
 	read peaks: { number }?,
 	read progress: number?,
@@ -10301,6 +10311,7 @@ type UseProps = {
 	["agent-run"]: UseAgentRunProps,
 	["ahead-behind"]: UseAheadBehindProps,
 	["answer-row"]: UseAnswerRowProps,
+	["app-question"]: UseAppQuestionProps,
 	["audio-clip"]: UseAudioClipProps,
 	["audio-meter"]: UseAudioMeterProps,
 	["avatar-stack"]: UseAvatarStackProps,

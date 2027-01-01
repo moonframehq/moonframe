@@ -643,7 +643,7 @@ fn a_saved_ui_offered_over_the_box_is_copied_for_the_new_chat() {
 }
 
 #[test]
-fn an_agent_saves_the_window_and_goes_back_only_after_the_user_says_so() {
+fn an_agent_saves_the_window_and_goes_back_with_no_question() {
     let user = folder();
     let mut ws = launch(user.path(), &Memory::default());
     show(&mut ws);
@@ -656,12 +656,8 @@ fn an_agent_saves_the_window_and_goes_back_only_after_the_user_says_so() {
         find(&settle(&mut ws), "save_ui").get("name"),
         Some(&"Runs".into())
     );
-    assert!(
-        ws.agent_command(SHELL, "use_version", Some("v1"), false)
-            .is_err()
-    );
     let (to, msg) = ws
-        .agent_command(SHELL, "use_version", Some("v1"), true)
+        .agent_command(SHELL, "use_version", Some("v1"), false)
         .unwrap();
     ws.send(&to, &to, msg);
     assert_eq!(

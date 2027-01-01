@@ -126,14 +126,13 @@ impl MoonframeApp {
         Ok(text)
     }
 
-    /// What to ask the user before `command` of the mod `name`, if anything,
-    /// and what it does.
+    /// What to ask the user before `command` of the mod `name`, if anything.
     pub(crate) fn agent_question(
         &self,
         name: &str,
         command: &str,
         value: Option<&str>,
-    ) -> Option<(String, String)> {
+    ) -> Option<moonframe_core::AgentQuestion> {
         self.workspace.agent_question(name, command, value)
     }
 

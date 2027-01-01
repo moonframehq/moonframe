@@ -26,11 +26,12 @@ mod writer;
 // keep-sorted end
 
 use {
+    crate::question::Question,
     futures::{
         FutureExt as _,
         future::{Either, LocalBoxFuture, OptionFuture, Shared, select},
     },
-    gpui_kit::{App, BackgroundExecutor, PromptLevel, Window},
+    gpui_kit::{App, BackgroundExecutor, Window},
     objc2::{MainThreadMarker, rc::Retained, runtime::ProtocolObject},
     objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataStore},
     observer::Observer,
@@ -191,13 +192,13 @@ pub(crate) fn ask_to_forget(profiles: Option<PathBuf>, window: &mut Window, cx: 
     if ASKING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let answer = window.prompt(
-        PromptLevel::Warning,
+    let answer = Question::new(
+        "log-out",
         "Sign out of the sites kept across launches?",
-        Some("Pages are signed out of the sign-ins this app kept, and they are forgotten. What pages with a profile of their own keep is deleted."),
+        "Pages are signed out of the sign-ins this app kept, and they are forgotten. What pages with a profile of their own keep is deleted.",
         &["Sign Out", "Cancel"],
-        cx,
-    );
+    )
+    .ask(window, cx);
     let executor = cx.background_executor().clone();
     cx.foreground_executor()
         .spawn(async move {
