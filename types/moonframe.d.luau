@@ -9459,6 +9459,7 @@ type UseSignInProps = {
 	read methods: { UseSignInMethod }?,
 	read to: string?,
 	read account: string?,
+	read binding: string?,
 	read done: any,
 	read dismiss: any,
 }
