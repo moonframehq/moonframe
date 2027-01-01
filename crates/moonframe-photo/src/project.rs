@@ -2,7 +2,7 @@
 //! preview resources so a newly dispatched frame can replace the last one.
 use {
     super::{
-        catalogue::{Catalogue, Edit, Notes, Variant},
+        catalogue::{Applied, Catalogue, Edit, Notes, Variant},
         files,
         film::{Recipe, Space, Stock},
         library, process,
@@ -265,13 +265,24 @@ impl Project {
             self.readonly = readonly;
             self.notes = notes;
         }
+        self.reset_history();
+        Ok(())
+    }
+
+    /// Apply duplicates the current recipe, so the preview is still valid.
+    pub fn follow_applied(&mut self, applied: Applied) {
+        self.variant = applied.variant;
+        self.notes = applied.notes;
+        self.reset_history();
+    }
+
+    fn reset_history(&mut self) {
         self.proposal = None;
         self.draft = false;
-        let recipe = self.recipe;
-        self.history = vec![recipe];
+        self.history.clear();
+        self.history.push(self.recipe);
         self.cursor = 0;
         self.loupe = None;
-        Ok(())
     }
 
     pub fn inspect(&mut self, root: &Path, center: [f32; 2]) -> Result<(), String> {

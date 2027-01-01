@@ -445,23 +445,18 @@ impl Session {
                 }
                 let recipe = p.recipe;
                 let selection = self.selection(indices)?;
-                let ids = selection
-                    .iter()
-                    .map(|(_, id)| id.as_str())
-                    .collect::<BTreeSet<_>>();
-                self.db
-                    .apply(&ids.into_iter().collect::<Vec<_>>(), recipe)?;
-                if let Some(project) = self.project.as_mut() {
-                    project.notes = self.db.notes(&project.id)?;
-                }
-                let notes = selection
-                    .iter()
-                    .map(|(_, id)| Ok((id, self.db.notes(id)?)))
-                    .collect::<Result<BTreeMap<_, _>, String>>()?;
+                let mut applied = self
+                    .db
+                    .apply(selection.iter().map(|(_, id)| id.as_str()), recipe)?;
                 for entry in &mut self.library.entries {
-                    if let Some(notes) = entry.id.as_ref().and_then(|id| notes.get(id)) {
-                        entry.notes = notes.clone();
+                    if let Some(saved) = entry.id.as_deref().and_then(|id| applied.get(id)) {
+                        entry.notes.clone_from(&saved.notes);
                     }
+                }
+                if let Some(project) = self.project.as_mut()
+                    && let Some(saved) = applied.remove(project.id.as_str())
+                {
+                    project.follow_applied(saved);
                 }
             },
             Request::Save {

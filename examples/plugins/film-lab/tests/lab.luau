@@ -25,6 +25,20 @@ local library = {
 }
 
 return {
+	["crop anchors position both axes using the slider value"] = function(test: PluginTest)
+		local app = open(test)
+		local cropped: any = table.clone(photo)
+		cropped.recipe = table.clone(photo.recipe)
+		cropped.recipe.crop = { 0.25, 0.125, 0.5, 0.75 }
+		app.answer("photo", { photo = cropped }, id)
+		app.send(id, { anchor = "x", value = 75, phase = "up" })
+		local horizontal = app.sent("photo")[1]
+		test.equal(horizontal.recipe.crop, { 0.375, 0.125, 0.5, 0.75 })
+		cropped.recipe = horizontal.recipe
+		app.answer("photo", { photo = cropped }, id)
+		app.send(id, { anchor = "y", value = 25, phase = "up" })
+		test.equal(app.sent("photo")[1].recipe.crop, { 0.375, 0.0625, 0.5, 0.75 })
+	end,
 	["navigation ignores superseded replies and drops replaced marks"] = function(test: PluginTest)
 		local app = open(test)
 		app.answer("photo", { photo = photo, library = library }, id)

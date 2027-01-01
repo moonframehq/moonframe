@@ -381,3 +381,89 @@ fn remount_revokes_a_pending_dialog_and_rolls_back_an_interrupted_drag() {
     assert!(p.recipe == original);
     assert!(session.db.recipe(&p.id).unwrap().is_none());
 }
+
+#[test]
+fn applying_to_the_open_photo_or_an_alias_follows_the_new_variant() {
+    for saved in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let path = original(root);
+        let copy = path.with_file_name("alias.png");
+        fs::copy(&path, &copy).unwrap();
+        let host = Handle::new("photo", root, Data::Nil, std::sync::Arc::new(|_| {}));
+        let mut session = Session::new(7, root).unwrap();
+        let mut project = Project::open(&path, root, &session.db).unwrap();
+        if saved {
+            let edit = Recipe {
+                exposure: 0.5,
+                ..project.recipe
+            };
+            project
+                .develop(root, &mut session.db, edit, Development::Commit)
+                .unwrap();
+        }
+        let before = project.recipe;
+        let id = project.id.clone();
+        session
+            .db
+            .record(&id, &copy, &library::stamp(&copy))
+            .unwrap();
+        session.library = Library::new(
+            vec![path.clone(), copy],
+            &session.db,
+            &AtomicBool::default(),
+        )
+        .unwrap();
+        session.library.select(0, &id);
+        for entry in &mut session.library.entries {
+            entry.thumb = Some(library::thumbnail(&entry.path, root, false).unwrap().file);
+        }
+        session.project = Some(project);
+        // Include both aliases for an implicit recipe, only the other path
+        // for a previously saved edit. Either way create just one variant.
+        let indices = ((if saved {
+            2
+        } else {
+            1
+        })..=2)
+            .map(|index| Mark {
+                index,
+                id: id.clone(),
+            })
+            .collect();
+        let applied = session
+            .request(Request::Apply { indices }, root, root, &host, || false)
+            .unwrap();
+        assert_eq!(applied["photo"]["notes"]["variants"], 2);
+        assert_eq!(applied["photo"]["undo"], false);
+        assert!(
+            session
+                .library
+                .entries
+                .iter()
+                .all(|e| e.notes.variants == 2)
+        );
+        let edit = Recipe {
+            exposure: 1.5,
+            ..before
+        };
+        session
+            .request(
+                Request::Develop {
+                    recipe: edit,
+                    draft: false,
+                    zoomed: false,
+                },
+                root,
+                root,
+                &host,
+                || false,
+            )
+            .unwrap();
+        assert!(session.db.recipe(&id).unwrap() == Some(edit));
+        let mut reopened = Project::open(&path, root, &session.db).unwrap();
+        assert!(reopened.recipe == edit);
+        reopened.variant(root, &mut session.db, false).unwrap();
+        assert!(reopened.recipe == before);
+    }
+}

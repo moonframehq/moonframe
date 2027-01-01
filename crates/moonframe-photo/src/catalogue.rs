@@ -4,10 +4,21 @@ use {
     super::film::Recipe,
     rusqlite::{Connection, OptionalExtension, params},
     serde::Serialize,
-    std::{fs, path::Path},
+    std::{
+        collections::{BTreeMap, btree_map::Entry},
+        fs,
+        path::Path,
+    },
 };
 
 pub(super) struct Catalogue(Connection);
+
+/// The exact variant and metadata written by a successful batch. Reading
+/// the active number after commit could pick up another window's switch.
+pub(super) struct Applied {
+    pub variant: Variant,
+    pub notes: Notes,
+}
 
 /// The stored bytes are an optimistic revision token, including absence for
 /// the implicit first variant. This also works with existing schema 1 files.
@@ -145,21 +156,24 @@ impl Catalogue {
     }
 
     pub fn notes(&self, id: &str) -> Result<Notes, String> {
-        self.0
-            .query_row(
-                "SELECT rating,tags,coalesce(album,''),(SELECT count(*) FROM variants WHERE id=?1)
+        Self::read_notes(&self.0, id)
+    }
+
+    fn read_notes(db: &Connection, id: &str) -> Result<Notes, String> {
+        db.query_row(
+            "SELECT rating,tags,coalesce(album,''),(SELECT count(*) FROM variants WHERE id=?1)
             FROM originals LEFT JOIN membership USING(id) WHERE id=?1",
-                [id],
-                |r| {
-                    Ok(Notes {
-                        rating: r.get(0)?,
-                        tags: r.get(1)?,
-                        album: r.get(2)?,
-                        variants: r.get(3)?,
-                    })
-                },
-            )
-            .map_err(problem)
+            [id],
+            |r| {
+                Ok(Notes {
+                    rating: r.get(0)?,
+                    tags: r.get(1)?,
+                    album: r.get(2)?,
+                    variants: r.get(3)?,
+                })
+            },
+        )
+        .map_err(problem)
     }
 
     pub fn organize(
@@ -297,20 +311,31 @@ impl Catalogue {
         Ok(saved)
     }
 
-    pub fn apply(&mut self, ids: &[&str], recipe: Recipe) -> Result<(), String> {
+    pub fn apply<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a str>,
+        recipe: Recipe,
+    ) -> Result<BTreeMap<&'a str, Applied>, String> {
+        let mut applied = BTreeMap::new();
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(problem)?;
         for id in ids {
+            let Entry::Vacant(entry) = applied.entry(id) else {
+                continue;
+            };
             let old = Self::current(&tx, id)?;
             old.require_editable()?;
             if old.raw.is_none() {
                 Self::write(&tx, id, old.number, Recipe::default())?;
             }
-            Self::append(&tx, id, recipe)?;
+            let variant = Self::append(&tx, id, recipe)?;
+            let notes = Self::read_notes(&tx, id)?;
+            entry.insert(Applied { variant, notes });
         }
-        tx.commit().map_err(problem)
+        tx.commit().map_err(problem)?;
+        Ok(applied)
     }
 
     pub fn next(&self, id: &str, old: &Variant) -> Result<Variant, ReadError> {

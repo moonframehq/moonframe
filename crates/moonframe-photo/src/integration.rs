@@ -282,7 +282,10 @@ fn proposals_are_private_and_require_confirmation() {
             r#"{"version":2}"#,
         ])
         .unwrap();
-    assert!(db.apply(&[&project.id, other], Recipe::default()).is_err());
+    assert!(
+        db.apply([project.id.as_str(), other], Recipe::default())
+            .is_err()
+    );
     assert!(db.recipe(&project.id).unwrap() == Some(stored));
 }
 
