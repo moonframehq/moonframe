@@ -9,7 +9,7 @@ return component {
 	category = "Simple",
 	icon = "sparkles",
 	description = "An example chat as a picture of its window over its title; one not opened yet has a dot.",
-	when = "`example-gallery` and `simple-welcome` draw it.",
+	when = "`example-gallery` draws it.",
 	props = {
 		["example"] = "one of `app.chat.examples.list`. A click sends { example = id }",
 	},

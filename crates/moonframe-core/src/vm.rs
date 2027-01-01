@@ -3,6 +3,9 @@
 //! call, and globals frozen once `ui`, `mod`, `style`, `component`, `use`, and
 //! `log` are in place.
 
+mod ahead;
+pub(crate) use ahead::compile_ahead;
+
 use {
     crate::component::Library,
     mlua::{

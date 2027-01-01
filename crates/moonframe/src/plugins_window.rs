@@ -100,6 +100,12 @@ enum Asked {
 /// What is installed, and the pictures it brings.
 type Read = (Vec<Plugin>, tile::Named);
 
+#[cfg(feature = "mcp-servers")]
+pub(crate) struct CatalogsImported;
+
+#[cfg(feature = "mcp-servers")]
+impl Global for CatalogsImported {}
+
 pub(crate) struct PluginsWindow {
     folders: Folders,
     /// A list to read instead of the published one.
@@ -110,6 +116,7 @@ pub(crate) struct PluginsWindow {
     bundled: Vec<Listing>,
     /// The repositories of plugins the user added.
     repositories: repositories::Repositories,
+    catalogs_pending: bool,
     listed: Listed,
     installed: Vec<Plugin>,
     /// Whether that was read once. Nothing changes before: a read started
@@ -231,7 +238,7 @@ impl PluginsWindow {
         // What a plugin draws may have changed behind this window.
         let raised = cx.observe_window_activation(window, |this, window, cx| {
             this.sync_page(window, cx);
-            if window.is_window_active() {
+            if window.is_window_active() && !this.page.hidden {
                 this.draw_pictures(cx);
                 // As may whether it has settings.
                 cx.notify();
@@ -255,6 +262,7 @@ impl PluginsWindow {
             list,
             bundled: Vec::new(),
             repositories: repositories::Repositories::default(),
+            catalogs_pending: false,
             listed: Listed::Loading,
             installed: Vec::new(),
             read: false,
@@ -287,6 +295,11 @@ impl PluginsWindow {
                 }
             }),
         );
+        #[cfg(feature = "mcp-servers")]
+        this._heard
+            .push(cx.observe_global::<CatalogsImported>(|this, cx| {
+                this.read_repositories(cx);
+            }));
         this.read_bundled(cx);
         this.read_repositories(cx);
         this.load(cx);
@@ -319,7 +332,7 @@ impl PluginsWindow {
                 this.spaces.shipped = made;
                 this.draw_pictures(cx);
                 this.read_versions(cx);
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();
@@ -347,7 +360,7 @@ impl PluginsWindow {
                 };
                 this.draw_pictures(cx);
                 this.read_versions(cx);
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();
@@ -377,7 +390,7 @@ impl PluginsWindow {
                     Ok(installed) => this.show_installed(installed, cx),
                     Err(problem) => this.problem = Some(problem),
                 }
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();
@@ -390,7 +403,6 @@ impl PluginsWindow {
         self.draw_pictures(cx);
         self.read_versions(cx);
         self.measure(cx);
-        cx.notify();
     }
 
     fn install(&mut self, listing: Listing, cx: &mut Context<Self>) {
@@ -535,7 +547,7 @@ impl PluginsWindow {
                             answer,
                         },
                     });
-                    cx.notify();
+                    this.notify_visible(cx);
                 });
             }
             let (done, installed) = finished.await.unwrap_or_else(|_| {
@@ -582,7 +594,7 @@ impl PluginsWindow {
                 if this.problem.is_some() {
                     this.read_bundled(cx);
                 }
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();

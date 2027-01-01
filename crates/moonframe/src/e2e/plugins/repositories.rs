@@ -120,4 +120,16 @@ fn a_repository_is_added_and_its_plugins_installed_one_by_one(cx: &mut TestAppCo
     });
     assert!(runs(&app, cx, "clock"));
     assert!(cx.debug_bounds("plugin-more-0").is_some());
+
+    // Import the same catalog outside this already open Plugins window.
+    #[cfg(feature = "mcp-servers")]
+    {
+        packages::repositories::register(user.path(), &[acme.display().to_string()], false)
+            .unwrap();
+        cx.update(|_, cx| cx.set_global(crate::plugins_window::CatalogsImported));
+        until(cx, "imported catalog in the existing window", |cx| {
+            cx.debug_bounds("plugins-repository-0").is_some()
+                && cx.debug_bounds("plugin-install-1002").is_some()
+        });
+    }
 }

@@ -5,10 +5,16 @@
 config = ["show_unread_count"]
 keep   = []
 name   = "simple"
-# The chats' windows and the saved ones show as instances (components/
-# window-frame): their own copies would load and draw unseen at every launch,
-# one for each window ever made.
-on_mount = ["saved-*", "window-*"]
+# Chat windows, saved windows and Git panes show as instances. Their own
+# copies would draw unseen. Developer Tools mounts Activity on selection.
+on_mount = [
+  # keep-sorted start
+  "devtools-activity",
+  "git-workspace",
+  "saved-*",
+  "window-*",
+  # keep-sorted end
+]
 plugins = [
   # keep-sorted start
   "../../examples/plugins/agent-desk",
@@ -92,9 +98,13 @@ plugins_on = [
 # app dependency even when Voice was installed before it included the mic.
 requires = ["../../examples/plugins/voice/voice-chat", "../../examples/projects"]
 # Links to Simple (simple://app/<id>, simple://saved/<id>) open that app or
-# saved UI: components/simple-links. They never start an agent.
+# saved UI: components/simple-links; simple://window/<id> the window of one
+# installed as an app (components/install-app). They never start an agent.
 schemes = ["simple"]
-title   = "Simple"
+# Opened again, or by a link or an installed UI's launcher, the one running
+# comes forward: two would each keep the chats' state.
+single_instance = true
+title           = "Simple"
 
 [release]
 cask        = "moonframe-simple"

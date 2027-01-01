@@ -3,12 +3,11 @@
 -- (not as its own navigation entry). The `agent_skill` provider takes changes
 -- only from this mod and the shell, so it is `guarded`.
 
-local skill_setting = use "skill-setting"
-
 return mod {
 	title = "Plugins",
 	region = "settings",
 	guarded = true,
+	agents = { view = "ask" },
 	tab = { title = "Plugins", icon = "layout-dashboard" },
 	styles = {
 		[".plugins-skill"] = {
@@ -25,7 +24,7 @@ return mod {
 		return ui.column {
 			class = "plugins-skill",
 			shrink = false,
-			skill_setting { id = "skill", skill = app.agent_skill },
+			(use "skill-setting") { id = "skill", skill = app.agent_skill },
 		}
 	end,
 }

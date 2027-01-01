@@ -300,7 +300,7 @@ fn project(cwd: &str) -> String {
 
 /// Whether a chat in `cwd` is one of an app's on Moonframe, which lists it
 /// itself: those work in `moonframe/profiles/<app>/` in the user's settings.
-fn own(cwd: &str) -> bool {
+pub(crate) fn own(cwd: &str) -> bool {
     let parts: Vec<_> = Path::new(cwd)
         .components()
         .filter_map(|part| match part {

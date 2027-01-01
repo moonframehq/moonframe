@@ -23,17 +23,18 @@ pub struct MainWindowOptions {
 /// opens a little below and right of the front main window, and keeps no
 /// state across launches (only the first window does). Does nothing
 /// before the app has started. A window hidden in place of closing
-/// (`stay_open`) comes back instead.
+/// (`stay_open`) comes back instead, as does the one closed while another
+/// window stands alone (`home`).
 pub fn open_main_window(cx: &mut App) {
-    if staying::show(cx) {
+    if staying::show(cx) || home::bring_back(cx) {
         return;
     }
     open_main_window_with(MainWindowOptions::default(), |_, _, _| {}, |_, _| {}, cx);
 }
 
 /// Opens another main window as [`open_main_window`] does, placed and
-/// started as `options` say: always a new one, even with one hidden in
-/// place of closing.
+/// started as `options` say: always a new one, even with one that
+/// would come back.
 ///
 /// `setup` runs in the window before it draws, with the number a view of
 /// its layout ([`crate::ViewInit::window`]) and a provider's messages from

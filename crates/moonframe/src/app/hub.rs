@@ -26,6 +26,7 @@ mod dispatch;
 mod files;
 mod open;
 mod scheduler;
+mod settings_writer;
 // keep-sorted end
 
 pub use open::{MainWindowOptions, open_main_window, open_main_window_with};
@@ -82,6 +83,7 @@ pub(crate) struct Hub {
     pub(super) tailor: Option<activity::TailorHub>,
     /// Rate-limiting and debounced saving for `app:zoom` across every window.
     pub(super) zoom: zooming::Zoom,
+    pub(super) settings_writer: settings_writer::Writer,
     /// Open scratch windows across all main windows: canonical folder to
     /// `(entry name, owning window)`.
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
@@ -131,6 +133,12 @@ impl Hub {
     #[cfg(feature = "desktop")]
     pub(super) fn desktop(&self) -> Option<&moonframe_providers::desktop::DesktopHost> {
         self.launch.providers.desktop.as_ref()
+    }
+
+    /// What agents' calls reach the windows by, for a test to call as one.
+    #[cfg(all(test, unix, feature = "markdown", feature = "connections"))]
+    pub(super) fn windows(&self) -> Windows {
+        self.launch.windows.clone()
     }
 
     pub(super) fn entries(&self) -> &moonframe_core::entries::Entries {
@@ -235,11 +243,15 @@ impl Hub {
             scheduler::listen(events, cx);
             // Processes are told to leave as the app quits, and waited for.
             cx.on_app_quit(|hub, cx| {
-                hub.zoom.flush();
+                hub.flush_zoom(cx.background_executor());
+                let settings = hub.settings_writer.drain();
                 let bg = cx.background_executor().clone();
                 let quit_tailor = hub.tailor.as_ref().map(|tailor| tailor.begin_quit(bg));
                 hub.providers.shutdown();
                 async move {
+                    if let Some(task) = settings {
+                        task.await;
+                    }
                     if let Some(flush) = quit_tailor {
                         flush.await;
                     }
@@ -309,6 +321,7 @@ impl Hub {
                 history,
                 tailor: None,
                 zoom: zooming::Zoom::default(),
+                settings_writer: settings_writer::Writer::default(),
                 scratch: HashMap::new(),
                 plugins: None,
                 visible_mods_only: workspace.visible_mods_only(),
@@ -320,7 +333,10 @@ impl Hub {
         windows.serve(cx);
         entries::listen(hub.read(cx).launch.entries.clone(), cx);
         cx.on_window_closed(|cx, id| {
-            if let Some(hub) = hub_of(cx) {
+            // An app with a window that stands alone goes on from there.
+            if !home::closed(id, cx)
+                && let Some(hub) = hub_of(cx)
+            {
                 hub.update(cx, |hub, _| hub.window_closed(id));
             }
         })
@@ -339,8 +355,9 @@ impl Hub {
         }
         hear_notification_clicks(cx);
         menu_bar::listen(cx);
-        links::deliver(cx);
+        links::deliver(&folders, cx);
         take_panes(&folders, cx);
+        launchers::refresh(&folders, cx);
         #[cfg(feature = "updates")]
         {
             updates::check_hourly(&folders, cx);
@@ -872,7 +889,10 @@ fn take_panes(folders: &Folders, cx: &mut App) {
                             crate::launcher::toggle();
                         } else if request.forward {
                             // Another launch of this app, which runs once.
-                            app.come_forward(cx);
+                            // One that opens a window leaves the main one be.
+                            if !links::opens_window(&request.links) {
+                                app.come_forward(cx);
+                            }
                             links::opened(request.links);
                         } else {
                             app.open_pane(request, cx);

@@ -2,12 +2,6 @@
 -- MCP servers it knows, those other apps here have, and any other by hand.
 -- What is added already is in the list Settings draws, not here.
 
-local account_row = use "account-row"
-local mcp_add = use "mcp-add"
-local own_app = use "own-app"
-local search_field = use "search-field"
-local sign_in = use "sign-in"
-
 type Props = { accounts: any?, mcp: any? }
 
 type State = {
@@ -49,6 +43,10 @@ end
 -- What a server the user added asks of them: to finish in their browser, or
 -- its key, by the names it has.
 local function finish_form(one: any): any
+	-- A new binding creates a fresh component, including its private fields.
+	if not one.binding or not one.target or one.target == "" then
+		return ui.text { "Reopen Connections to verify the destination.", wrap = true }
+	end
 	local methods: { any } = {}
 	if one.auth == "oauth" then
 		methods = { { kind = "browser" } }
@@ -61,8 +59,10 @@ local function finish_form(one: any): any
 	else
 		methods = { { kind = "token", placeholder = if one.keys then one.keys[1] else "Token" } }
 	end
-	return sign_in {
-		id = `finish-{one.name}`,
+	return (use "sign-in") {
+		id = `finish-{one.binding}`,
+		binding = one.binding,
+		about = one.target,
 		name = one.name,
 		icon = "globe",
 		auth = { status = if one.state == "signing_in" then "pending" else "signed_out", error = one.problem },
@@ -166,9 +166,9 @@ return component {
 			state.problem = nil
 			state.agent_problem = nil
 			return state, { { to = "provider:mcp", msg = { add = { service = msg.connect, client_id = msg.client_id, read_only = msg.read_only == true or nil }, id = "connect" } } }
-		elseif msg.reply == "connect" and msg.ok and msg.name then
+		elseif msg.reply == "connect" and msg.ok and msg.name and msg.binding then
 			state.service = nil
-			return state, { { to = "provider:mcp", msg = { sign_in = msg.name, id = "change" } } }
+			return state, { { to = "provider:mcp", msg = { sign_in = msg.name, binding = msg.binding, id = "change" } } }
 		elseif msg.reply == "connect" then
 			state.busy = false
 			state.problem = msg.error or "That did not work."
@@ -181,6 +181,8 @@ return component {
 	end,
 
 	build = function(props: Props, state: State): any
+		local account_row = use "account-row"
+		local search_field = use "search-field"
 		local accounts: any = props.accounts or {}
 		local mcp: any = props.mcp or {}
 		local found: { any } = {}
@@ -189,18 +191,24 @@ return component {
 				table.insert(found, server(one, state, import_about(one), "download", { import = one.name, source = one.source }))
 			end
 		end
-		-- Added, and of no use until the user types its key or signs in. One
-		-- that waits for a first browser sign-in is in the list of connections.
+		-- A configuration set can add several servers at once. Show each
+		-- destination beside the local key or browser sign-in it needs.
 		local unfinished: { any } = {}
 		for _, one in mcp.servers or {} do
-			local waits = one.state == "signing_in" or (one.state == "sign_in" and (one.auth ~= "oauth" or one.problem ~= nil))
-			if waits and matches(state, one.name, one.target) then
+			local waits = one.state == "signing_in" or one.state == "sign_in"
+			if one.state == "unknown" and matches(state, one.name, one.target) then
+				table.insert(unfinished, ui.column {
+					key = `check-{one.name}`,
+					ui.text { `{one.name}: {one.problem}`, wrap = true, tone = "danger" },
+					ui.button { "Retry", small = true, msg = "look" },
+				})
+			elseif waits and matches(state, one.name, one.target) then
 				local id = `finish:{one.name}`
 				local open = state.service == id or (state.service == nil and not state.closed[id])
 				table.insert(unfinished, account_row {
 					name = one.name,
 					icon = "globe",
-					about = if one.auth == "oauth" then "Did not sign in" else "Needs its key",
+					about = if one.auth == "oauth" then "Browser sign-in" else "Needs its key",
 					auth = { status = if one.state == "signing_in" then "pending" else "signed_out" },
 					open = open,
 					msg = if open then { close = id } else { service = id },
@@ -219,7 +227,7 @@ return component {
 					auth = service.auth,
 					open = open,
 					msg = { service = service.id },
-					open and sign_in {
+					open and (use "sign-in") {
 						id = service.id,
 						name = service.name,
 						icon = service.icon,
@@ -244,7 +252,7 @@ return component {
 					auth = { status = "signed_out" },
 					open = open,
 					msg = { service = preset.id },
-					open and own_app { id = preset.id, service = preset.id, name = preset.name, app = preset.own_app, busy = state.busy },
+					open and (use "own-app") { id = preset.id, service = preset.id, name = preset.name, app = preset.own_app, busy = state.busy },
 				})
 			else
 				local about = if preset.needs then `Needs {preset.needs}` else preset.about or preset.target
@@ -295,7 +303,7 @@ return component {
 				class = "catalogue-own",
 				ui.text { "Something else", size = "small", weight = "semibold" },
 				ui.text { "Any MCP server, by its address or a command. Every chat in Simple can use it.", size = "small", tone = "muted", wrap = true },
-				mcp_add { id = "own", options = true },
+				(use "mcp-add") { id = "own", options = true },
 			},
 			mcp.error and ui.text { mcp.error, class = "catalogue-note", size = "small", tone = "danger", wrap = true },
 		}

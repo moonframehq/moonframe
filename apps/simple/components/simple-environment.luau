@@ -5,14 +5,9 @@
 -- as the user types it. The agents' SSH and GPG keys are variables too, so
 -- they show here, but Security (components/simple-security) changes them.
 
-local checkbox = use "checkbox"
-local given_to_field = use "given-to-field"
 local given_to_pill = use "given-to-pill"
 local icon_button = use "icon-button"
-local menu = use "menu"
-local notice = use "notice"
 local pill = use "pill"
-local segmented = use "segmented"
 
 type Props = { env: any?, agents: { string }? }
 
@@ -96,6 +91,8 @@ local function shows(state: State, var: any): boolean
 end
 
 local function editor(state: State, props: Props): any
+	local checkbox = use "checkbox"
+	local given_to_field = use "given-to-field"
 	local draft = state.draft :: Draft
 	local kept = draft.kept_secret
 	return ui.column {
@@ -149,6 +146,7 @@ local function more(state: State, var: any): any
 	if not open then
 		return button
 	end
+	local menu = use "menu"
 	return ui.popover {
 		open = true,
 		dismiss = "close-menu",
@@ -170,16 +168,31 @@ local function more(state: State, var: any): any
 	}
 end
 
+-- Who gets it, for its row's name. A folder's own name stays on the screen:
+-- agents hear that name too.
+local function given(var: any): string
+	if var.refused then
+		return "Not given"
+	elseif var.scope.kind == "folder" then
+		return "Given in one folder"
+	elseif var.scope.kind == "agents" then
+		return `Given only to {table.concat(var.scope.agents or {}, ", ")}`
+	end
+	return "Given everywhere"
+end
+
 -- A key made for agents: a click opens Security, where it is changed.
 local function row(state: State, var: any): any
 	local made = var.ssh ~= nil or var.gpg ~= nil
 	local shown = if var.gpg then var.gpg.email else var.shown
+	local pending = ""
 	if var.ssh then
 		local waiting = #(var.ssh.waiting or {})
 		shown = if waiting > 0
 			then (if waiting == 1 then "1 host to confirm" else `{waiting} hosts to confirm`)
 			elseif #var.ssh.hosts > 0 then table.concat(var.ssh.hosts, ", ")
 			else "Not on a host yet"
+		pending = if waiting > 0 then `. {shown}` else ""
 	end
 	return ui.row {
 		key = `var-{var.id}`,
@@ -189,6 +202,8 @@ local function row(state: State, var: any): any
 		to = if made then "app:window" else nil,
 		msg = if made then { open = SECURITY } else { edit = var.id },
 		context = if made then nil else { menu = var.id },
+		-- An agent that points at it hears its name, not what it holds.
+		accessibility_label = if made then `{var.name}{pending}. {given(var)}. Change in Security` else `Edit {var.name}. {given(var)}`,
 		ui.row {
 			width = 200,
 			gap = "small",
@@ -449,7 +464,7 @@ return component {
 		return ui.column {
 			gap = "normal",
 			ui.text { `Terminals and agents start with these. Anything they run can read a secret, so give each only where it's needed. {if env.in_file then "A" else "Secrets stay in the Keychain; a"} change reaches what starts next.`, size = "small", tone = "muted", wrap = true },
-			env.in_file and notice {
+			env.in_file and (use "notice") {
 				id = "in-file",
 				tone = "warning",
 				title = "This development build can't use the Keychain",
@@ -464,7 +479,7 @@ return component {
 			not empty and ui.row {
 				align = "center",
 				gap = "small",
-				segmented {
+				(use "segmented") {
 					small = true,
 					event = "filter",
 					selected = state.filter,

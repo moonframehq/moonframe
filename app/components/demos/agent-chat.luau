@@ -26,6 +26,7 @@ local function picker(id: string, name: string, current: string, choices: { any 
 	return {
 		id = id, name = name, send = if id == "mode" then "mode" else "setting", kind = "select",
 		current = current, current_name = current_name, choices = choices,
+		free = current == "bypassPermissions",
 	}
 end
 
@@ -71,6 +72,7 @@ local function view(state: any): any
 				{ id = "default", name = "Ask first" },
 				{ id = "acceptEdits", name = "Accept edits" },
 				{ id = "plan", name = "Plan" },
+				{ id = "bypassPermissions", name = "Bypass permissions", free = true },
 			}),
 			model = picker("model", "Model", state.model, {
 				{ id = "opus", name = "Opus 5.5", description = "Best for everyday, complex tasks" },
@@ -258,6 +260,10 @@ return mod {
 			state.agent = msg.agent
 		elseif msg.mode then
 			state.mode = msg.mode
+			-- A mode that never asks answers what waits, but no question with choices.
+			if msg.mode == "bypassPermissions" and state.permissions[1] and not state.permissions[1].question then
+				state.permissions = {}
+			end
 		elseif msg.setting then
 			state[msg.setting] = msg.value
 		elseif msg.auto ~= nil then

@@ -137,9 +137,25 @@ impl Native for Provider {
         let Some(planner) = &mut self.planner else {
             return;
         };
+        // A host close releases every reader in that window. A component
+        // leaving can release only the watch owned by its parent.
+        let closed = from.is_empty()
+            && host.origin().window().is_some()
+            && message.get("closed").and_then(Data::as_bool) == Some(true);
+        let leaving =
+            !from.is_empty() && message.get("watch").and_then(Data::as_bool) == Some(false);
+        if closed || leaving {
+            if let Some(private) = &mut self.private {
+                private.unwatch(host.origin(), from);
+                if private.idle() {
+                    self.last = None;
+                }
+            }
+            return;
+        }
         if let Some(private) = &mut self.private {
-            if message.get("watch").is_some() {
-                if private.watch(host, from) {
+            if let Some(watch) = message.get("watch") {
+                if watch.as_bool() == Some(true) && private.watch(host.origin(), from) {
                     // A remounted activity needs the snapshot even when unchanged.
                     self.last = None;
                     self.publish(host);

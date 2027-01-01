@@ -48,10 +48,7 @@ fn actual_worker_never_broadcasts_or_crosses_windows() {
     ] {
         workers.send_for("edit", bad, 1, request.clone()).unwrap();
     }
-    let mut send = |id, value| {
-        workers
-            .send_for("edit", OWNER, id, from_json(&value).unwrap())
-            .unwrap();
+    let receive = |id| {
         let event = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let Event::Sent {
             to, origin, msg, ..
@@ -62,6 +59,12 @@ fn actual_worker_never_broadcasts_or_crosses_windows() {
         assert_eq!(to, OWNER);
         assert_eq!(origin, Some(id));
         to_json(&msg)
+    };
+    let mut send = |id, value| {
+        workers
+            .send_for("edit", OWNER, id, from_json(&value).unwrap())
+            .unwrap();
+        receive(id)
     };
     let save = send(2, json!({"panel":"save"}));
     let token = &save["token"];
@@ -90,6 +93,16 @@ fn actual_worker_never_broadcasts_or_crosses_windows() {
         send(1, json!({"watch":true}))["project"]["document"]["name"],
         "Private"
     );
+    send(2, json!({"new":{"name":"Kept"}}));
+    workers
+        .send_for("edit", "", 1, from_json(&json!({"closed":true})).unwrap())
+        .unwrap();
+    workers.send_for("edit", OWNER, 1, request.clone()).unwrap();
+    let fresh = receive(1);
+    assert!(!fresh.to_string().contains("Private"));
+    assert_eq!(fresh["project"]["can_undo"], false);
+    workers.send_for("edit", OWNER, 2, request).unwrap();
+    assert_eq!(receive(2)["project"]["document"]["name"], "Kept");
     assert!(!root.join("never.json").exists());
     assert!(!root.join("current.json").exists());
 }
