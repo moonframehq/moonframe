@@ -34,16 +34,17 @@ Preview locally with any static server, from `site/`:
 cd website/site && python3 -m http.server 8000
 ```
 
-The [Lumen benchmarks](site/lumen/) use the same pinned Sheprd revision for
-the release helper and the evaluator. From `website/site/lumen/`, run
-`python3 replay.py --summary runs.csv` to recalculate the chart locally.
-Run `python3 website/tools/test-lumen.py` from the repo root to compare all
-chart views with the CSV at phone and desktop widths. Set `CHROME` to a Chrome
-or Chromium executable if neither is on your PATH.
-To refresh it, follow the Linux setup in the page’s replay section and run
-`python3 replay.py --evals` in a scratch directory with a copy of the script.
-Keep the results from one complete run. Update the CSV, both Markdown scorecards,
-table, comparison text, build pins and versions together.
+The [Lumen benchmarks](site/lumen/) link to an offline [interactive study](site/lumen/study/).
+The replay ZIP includes the raw observations, pinned evaluator patch, checksums
+and instructions. The Sheprd evaluator generates the study HTML, CSV and JSON.
+Refresh these files and the ZIP together from one verified journal. Update the
+homepage table and copy to match. Keep the earlier five-round tmpfs test separate.
+From `website/site/lumen/`, `python3 replay.py --summary runs.csv` still reports
+the earlier numbers.
+
+Run `python3 website/tools/test-lumen.py` from the root to check the study,
+homepage and interactive charts at phone and desktop widths. Set `CHROME` to
+a Chrome or Chromium executable if neither is on your PATH.
 
 After adding or changing components, refresh the browser's data from the
 repo root:
