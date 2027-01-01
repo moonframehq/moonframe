@@ -80,44 +80,53 @@ end
 
 -- What the chat came to: its answer's text, `false` if it can't, nil while
 -- it works.
-local function answer(service: any, id: string): any
+-- Also tell the owner whether the chat is listed and working. A missing
+-- chat after it was listed, or an empty completed turn, ends the request.
+local function status(service: any, id: string, detectEmpty: boolean?): (any, boolean, boolean)
 	for _, chat in (service and service.chats) or {} do
 		if chat.id ~= id then
 			continue
 		end
 		if chat.status == "failed" or chat.status == "ended" then
-			return false
+			return false, true, false
 		end
 		local view = chat.view
 		if not view then
-			return nil
+			return nil, true, false
 		end
 		-- It wants a tool, which nobody is there to allow.
 		if #(view.permissions or {}) > 0 or view.status == "failed" or view.status == "exited" then
-			return false
+			return false, true, false
 		end
 		if view.status ~= "idle" then
-			return nil
+			return nil, true, true
 		end
 		local rows = view.rows or {}
 		local refused = false
 		for index = #rows, 1, -1 do
 			local row = rows[index]
 			if row.type == "answer" then
-				return if row.streaming then nil else row.text or ""
+				return (if row.streaming then nil else row.text or ""), true, true
 			elseif row.type == "user" then
+				if detectEmpty then
+					return false, true, false
+				end
 				break
 			end
 			-- Signed out or over its limit, an agent answers nothing: only a
 			-- notice says why, and the chat is idle again.
 			refused = refused or (row.type == "notice" and row.level == "error")
 		end
-		return if refused then false else nil
+		return (if refused then false else nil), true, false
 	end
-	return nil
+	return nil, false, false
 end
 
-local all = { plan = plan, why_not = why_not, start = start, answer = answer }
+local function answer(service: any, id: string): any
+	return (status(service, id))
+end
+
+local all = { plan = plan, why_not = why_not, start = start, answer = answer, status = status }
 
 return component {
 	title = "Quiet Chat",

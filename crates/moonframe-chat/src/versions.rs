@@ -67,6 +67,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "mend_try",
     "mend_windows",
     "preview_ui",
+    "release_change",
     "rename_ui",
     "save_ui",
     "send_ui",
@@ -104,6 +105,7 @@ pub(crate) struct Versions {
     /// already taken.
     work: Arc<Mutex<()>>,
     pub(crate) mends: mends::Mends,
+    changes: BTreeMap<(moonframe_providers::Origin, String), String>,
     previews: HashMap<String, Arc<mends::preview::Draft>>,
 }
 
@@ -125,6 +127,9 @@ struct Window {
     /// Its files are not those of `saved`.
     #[serde(default)]
     changed: bool,
+    /// Keep immediate Undo available even when editing the oldest retained version.
+    #[serde(skip)]
+    rollback: Option<String>,
     /// The oldest first.
     list: Vec<Version>,
 }
@@ -220,6 +225,7 @@ impl Job {
         };
         files::write(&self.kept().join(&version.id).join("window"), files)?;
         self.note(&mut version, now)?;
+        window.rollback = None;
         window.current.clone_from(&version.id);
         window.list.push(version);
         Ok(())
@@ -243,21 +249,24 @@ impl Job {
 
     /// Drops the oldest versions past [`MOST`], and writes the index.
     fn write(&self, window: &mut Window) -> Result<(), String> {
-        let keeps =
-            |version: &Version, current: &str| version.saved.is_some() || version.id == current;
+        let mut expired = Vec::new();
+        let keeps = |version: &Version| {
+            version.saved.is_some()
+                || version.id == window.current
+                || window.rollback.as_ref() == Some(&version.id)
+        };
         while window.list.iter().filter(|v| v.saved.is_none()).count() > MOST {
-            let Some(at) = window
-                .list
-                .iter()
-                .position(|version| !keeps(version, &window.current))
-            else {
+            let Some(at) = window.list.iter().position(|version| !keeps(version)) else {
                 break;
             };
-            let old = window.list.remove(at);
-            let _ = fs::remove_dir_all(self.kept().join(old.id));
+            expired.push(window.list.remove(at).id);
         }
         let index = serde_json::to_vec(window).map_err(|error| error.to_string())?;
-        files::put(&self.kept().join(INDEX), &index).map_err(|error| error.to_string())
+        files::put(&self.kept().join(INDEX), &index).map_err(|error| error.to_string())?;
+        for id in expired {
+            let _ = fs::remove_dir_all(self.kept().join(id));
+        }
+        Ok(())
     }
 }
 
@@ -413,6 +422,7 @@ pub(crate) fn closed(shared: &Shared, chats: &[(String, String)]) {
     let versions = &mut state.versions;
     for (id, _) in chats {
         versions.looked.remove(id);
+        versions.changes.retain(|_, quiet| quiet != id);
         if let Some(draft) = versions.previews.remove(id) {
             thread::spawn(move || drop(draft));
         }
@@ -468,6 +478,20 @@ fn change<T>(
     now: &Now,
     then: impl FnOnce(&Job, &mut Window, &Files) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_window(shared, job, now, |job, mut window, files| {
+        let result = then(job, &mut window, files);
+        publish(shared, job, window)?;
+        result
+    })
+}
+
+/// Hold the version lock through publication or recovery of a failed edit.
+fn with_window<T>(
+    shared: &Shared,
+    job: &Job,
+    now: &Now,
+    then: impl FnOnce(&Job, Window, &Files) -> Result<T, String>,
+) -> Result<T, String> {
     let work = Arc::clone(&lock(shared).versions.work);
     let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
     let files = files::read(&job.folder())?.ok_or("this chat has no window yet")?;
@@ -481,7 +505,10 @@ fn change<T>(
             .unwrap_or_default()
     };
     job.keep(&mut window, &files, now)?;
-    let done = then(job, &mut window, &files);
+    then(job, window, &files)
+}
+
+fn publish(shared: &Shared, job: &Job, mut window: Window) -> Result<(), String> {
     let saved = window
         .saved
         .as_ref()
@@ -512,7 +539,7 @@ fn change<T>(
         let _ = fs::remove_dir_all(job.kept());
     }
     state.dirty = true;
-    done
+    Ok(())
 }
 
 /// Does the `action` of `message`, sent by `from` of the mod `owner`, on a

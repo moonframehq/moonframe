@@ -835,7 +835,11 @@ impl Chats {
                 self.shell(host, owner, message)
             },
             "tools" => self.set_tools(host, (from, owner), message),
+            "start" if owner == "shell" && text("change_for").is_some() => {
+                self.start_change(host, from, message)
+            },
             "start" => self.start_chat(host, owner, message).map(Some),
+            "release_change" if owner == "shell" => self.release_change(host, from, message),
             "warm" => {
                 // Nothing waits on it: a chat it can't start ahead says why
                 // as it starts.

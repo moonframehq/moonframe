@@ -10,7 +10,7 @@ mod views;
 pub use {
     check::{Diagnostic, Severity, check, check_in},
     files::EntryFiles,
-    rehearse::{Rehearsal, Rehearsed, rehearse},
+    rehearse::{Rehearsal, Rehearsed, rehearse, rehearse_entry},
     scenarios::CheckOptions,
     typecheck::typecheck,
     views::ViewSnapshot,
@@ -65,6 +65,8 @@ pub const SCRATCH: &str = "scratch";
 /// nothing of the app's, opens nothing and sends nothing out. The app's own,
 /// never an embedder's. See [`Entries::add_received`].
 pub const RECEIVED: &str = "received";
+/// A confined, disposable copy. Neither it nor its children are saved.
+pub const TRYOUT: &str = "tryout";
 
 /// Whether `name` is a received mod's (`received:<id>`), a mounted copy of
 /// one, or an instance one drew: what the window must run no command, open
@@ -207,7 +209,7 @@ impl Entries {
     /// default policy, and no provider it ships ever runs. Its name, or why
     /// not.
     pub fn add_scratch(&self, id: &str, path: impl Into<PathBuf>) -> Result<String, String> {
-        self.add_alone(SCRATCH, id, path.into())
+        self.add_alone(SCRATCH, id, path.into(), None)
     }
 
     /// Adds the mod in `path`, which someone else sent, as `received:<id>`:
@@ -215,23 +217,42 @@ impl Entries {
     /// state is saved as any mod's, and starts as the `state.json` beside
     /// `path` says ([`crate::Workspace::window_state`]). Its name, or why not.
     pub fn add_received(&self, id: &str, path: impl Into<PathBuf>) -> Result<String, String> {
-        self.add_alone(RECEIVED, id, path.into())
+        let path = path.into();
+        let sent = crate::workspace::SentState::load(&path);
+        self.add_alone(RECEIVED, id, path, sent)
+    }
+
+    /// Confined as a received entry, with an in-memory snapshot and no persistence.
+    pub fn add_tryout(
+        &self,
+        id: &str,
+        path: PathBuf,
+        state: &serde_json::Value,
+    ) -> Result<String, String> {
+        let sent = match state {
+            serde_json::Value::Null => None,
+            serde_json::Value::Object(parts) => {
+                Some(crate::workspace::SentState::new(parts.clone()))
+            },
+            _ => return Err("expected a window snapshot".into()),
+        };
+        self.add_alone(TRYOUT, id, path, sent)
     }
 
     /// Adds a mod under one of the app's own namespaces, which no root
     /// registers.
-    fn add_alone(&self, namespace: &str, id: &str, path: PathBuf) -> Result<String, String> {
+    fn add_alone(
+        &self,
+        namespace: &str,
+        id: &str,
+        path: PathBuf,
+        sent: Option<crate::workspace::SentState>,
+    ) -> Result<String, String> {
         if !plain_name(id) {
             return Err(format!("invalid entry id `{id}`"));
         }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         let name = format!("{namespace}:{id}");
-        // Load any sent state before taking the lock so callers on background
-        // threads never block registry readers, and the window thread never
-        // touches disk while drawing.
-        let sent = (namespace == RECEIVED)
-            .then(|| crate::workspace::SentState::load(&path))
-            .flatten();
         let changed = {
             let mut registry = self
                 .0
@@ -358,6 +379,7 @@ fn valid_namespace(name: &str) -> bool {
                 | "shell"
                 | "parent"
                 | RECEIVED
+                | TRYOUT
                 | SCRATCH
         )
 }
@@ -366,7 +388,7 @@ fn valid_namespace(name: &str) -> bool {
 pub fn module_name(name: &str) -> bool {
     match name.split_once(':') {
         Some((namespace, id)) => {
-            (matches!(namespace, RECEIVED | SCRATCH) || valid_namespace(namespace))
+            (matches!(namespace, RECEIVED | TRYOUT | SCRATCH) || valid_namespace(namespace))
                 && plain_name(id)
         },
         None => crate::style::valid_name(name),

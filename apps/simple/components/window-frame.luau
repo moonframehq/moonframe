@@ -47,8 +47,10 @@ return component {
 		local main: any = nil
 		if props.main ~= false then
 			local config = app and app.config
+			local versions = app and app.chat and app.chat.versions
+			local version = versions and versions[props.mod]
 			main = if props.change_chat and (not config or config.change_this ~= false) and string.match(props.mod, "^window%-%d+$")
-				then change_this { id = `edit-{props.change_chat}`, mod = props.mod, chat = props.change_chat }
+				then change_this { id = `edit-{props.change_chat}`, mod = props.mod, chat = props.change_chat, revision = version and version.current }
 				else ui.mount { props.mod, id = "shown", props = { shown = true } }
 		end
 		local parts: { any } = {}

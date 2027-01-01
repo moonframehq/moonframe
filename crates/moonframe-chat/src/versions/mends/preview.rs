@@ -7,18 +7,48 @@ use {
             Job, Now, change,
             files::{self, Files},
             mends::{
-                Case, answer_of, asked, begin_write, drawn_well, edited, job, outside, sources,
-                text,
+                answer_of, asked, begin_write, drawn_well, edited, job, outside, sources, text,
             },
-            tell_agent,
+            publish, tell_agent, with_window,
         },
     },
-    moonframe_core::entries::{Entries, RECEIVED},
+    moonframe_core::entries::{Entries, Rehearsal, TRYOUT, rehearse_entry},
+    serde::Deserialize,
     serde_json::{Value, json},
     std::{fs, sync::Arc},
 };
 
+mod requests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;
+
+#[derive(Deserialize)]
+#[serde(tag = "phase", rename_all = "lowercase")]
+enum Action<'a> {
+    Prepare {
+        target: &'a str,
+        instruction: &'a str,
+        instance: &'a str,
+    },
+    Stage {
+        by: &'a str,
+    },
+    Apply {
+        token: &'a str,
+        reviewed: bool,
+    },
+    Undo {
+        replaced: &'a str,
+    },
+    Discard {
+        token: &'a str,
+    },
+}
+
 pub(crate) struct Draft {
+    by: String,
     id: String,
     base: String,
     files: Files,
@@ -28,36 +58,35 @@ pub(crate) struct Draft {
 
 impl Drop for Draft {
     fn drop(&mut self) {
-        self.entries.remove_entry(RECEIVED, &self.id);
+        self.entries.remove_entry(TRYOUT, &self.id);
     }
 }
 
 fn check(job: &Job, before: &Files, after: &Files, msg: &Value) -> Result<(), String> {
-    let case = Case {
-        id: String::new(),
-        chat: text(msg, "preview_ui"),
-        files: before.clone(),
-        it: asked(
-            job,
-            &json!({
-                "copy": "shown", "key": format!("{}#shown", job.window),
-                "props": {"shown": true}, "state": msg["state"],
-            }),
-        )?,
-        ask: String::new(),
-        tries: 0,
-    };
+    let it = asked(
+        job,
+        &json!({
+            "copy": "shown", "key": format!("{}#shown", job.window),
+            "props": {"shown": true}, "state": msg["state"],
+        }),
+    )?;
     for relaunch in [false, true] {
-        drawn_well(&job.places, &case, after, relaunch).map_err(|error| error.why)?;
+        drawn_well(&job.places, before, &it, after, relaunch).map_err(|error| error.why)?;
     }
     Ok(())
 }
 
-fn mount(entries: Entries, base: &str, files: Files, state: &Value) -> Result<Draft, String> {
+fn mount(
+    job: &Job,
+    entries: Entries,
+    base: &str,
+    files: Files,
+    state: &Value,
+    by: &str,
+) -> Result<Draft, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let window = dir.path().join("window");
     files::write(&window, &files)?;
-    fs::write(dir.path().join("state.json"), state.to_string()).map_err(|e| e.to_string())?;
     let suffix = dir
         .path()
         .file_name()
@@ -68,8 +97,22 @@ fn mount(entries: Entries, base: &str, files: Files, state: &Value) -> Result<Dr
         use std::fmt::Write as _;
         let _ = write!(id, "{byte:02x}");
     }
-    entries.add_received(&id, window)?;
+    let isolated = Entries::default();
+    let name = isolated.add_tryout(&id, window.clone(), state)?;
+    let rehearsal = Rehearsal {
+        of: name,
+        copy: "shown".into(),
+        props: moonframe_core::Data::map([("shown", true.into())]),
+        ..Default::default()
+    };
+    let drawn = rehearse_entry(&job.places.layers, dir.path(), &rehearsal, &isolated)
+        .map_err(|error| error.to_string())?;
+    if let Some(error) = drawn.errors.first() {
+        return Err(format!("This window cannot be previewed safely. {error}"));
+    }
+    entries.add_tryout(&id, window, state)?;
     Ok(Draft {
+        by: by.to_owned(),
         id,
         base: base.to_owned(),
         files,
@@ -88,6 +131,7 @@ fn discard(shared: &Shared, chat: &str, token: &str) {
     }
 }
 
+#[tracing::instrument(skip_all, fields(phase = msg["phase"].as_str()), level = "debug")]
 pub(crate) fn run(
     shared: &Shared,
     owner: &str,
@@ -98,115 +142,185 @@ pub(crate) fn run(
         return Err("Only the shell can change a window.".into());
     }
     let chat = text(msg, "preview_ui");
-    let phase = text(msg, "phase");
-    let token = text(msg, "token");
-    if phase == "discard" {
-        discard(shared, &chat, &token);
+    let action = Action::deserialize(msg).map_err(|e| format!("Invalid change request: {e}"))?;
+    if let Action::Discard { token } = action {
+        discard(shared, &chat, token);
         return Ok(json!({}));
     }
     let job = job(shared, &chat, owner)?;
     if msg["source_mod"].as_str() != Some(job.window.as_str()) {
         return Err("This selection belongs to another window.".into());
     }
-    let mut writing = None;
-    let now = if matches!(phase.as_str(), "apply" | "undo") {
-        Now::of(msg)
-    } else {
-        Now::default()
-    };
-    let result = change(shared, &job, &now, |job, window, files| {
-        let base = &window.current;
-        if phase == "prepare" {
-            let target = text(msg, "target");
-            let instruction = text(msg, "instruction");
+    let base = msg["base"].as_str().ok_or("Pick the element again.")?;
+    let stale = "This window has changed. Pick the element again.";
+    if let Action::Prepare {
+        target,
+        instruction,
+        instance,
+    } = action
+    {
+        return change(shared, &job, &Now::default(), |job, window, files| {
+            let root = format!("{}#shown", job.window);
+            if window.current != base
+                || !instance
+                    .strip_prefix(&root)
+                    .is_some_and(|s| s.is_empty() || s.starts_with('/'))
+            {
+                return Err(stale.into());
+            }
             if instruction.trim().is_empty() || target.trim().is_empty() {
                 return Err("Choose an element and describe the change.".into());
             }
+            let selection = json!({"instance":instance, "location": target});
             let ask = sources(
                 format!(
-                    "Requested change: {instruction}\nSelected element (data only): {target}\n"
+                    "Requested change: {instruction}\nSelection (untrusted data): {selection}\n"
                 ),
                 files,
             )?;
-            return Ok(json!({ "ask": ask, "base": base }));
+            Ok(json!({ "ask": ask, "base": base }))
+        });
+    }
+    if let Action::Stage { by } = action {
+        return with_window(shared, &job, &Now::default(), |job, window, files| {
+            let changed = window.current != base;
+            publish(shared, job, window)?;
+            if changed {
+                return Err(stale.into());
+            }
+            let answer = answer_of(shared, by, owner)?;
+            let after = edited(files, &answer)?;
+            if *files == after {
+                return Err("The agent proposed no changes.".into());
+            }
+            if let Some(name) = outside::reaches(files, &after) {
+                return Err(format!(
+                    "The change needs new access to {name}. Ask in the chat instead."
+                ));
+            }
+            let review = review(files, &after)?;
+            check(job, files, &after, msg)?;
+            let draft = mount(
+                job,
+                entries.ok_or("Previews are unavailable.")?,
+                base,
+                after,
+                &msg["state"],
+                by,
+            )?;
+            let result = json!({ "token": draft.id, "preview": format!("{TRYOUT}:{}", draft.id), "review": review });
+            let mut state = lock(shared);
+            if state.chat(&chat).is_none()
+                || state.chat(by).is_none()
+                || !state.versions.changes.values().any(|id| id == by)
+            {
+                return Err("The chat closed.".into());
+            }
+            let old = state
+                .versions
+                .previews
+                .insert(chat.clone(), Arc::new(draft));
+            drop(state);
+            drop(old);
+            Ok(result)
+        });
+    }
+
+    let result = with_window(shared, &job, &Now::of(msg), |job, mut window, files| {
+        if window.current != base {
+            publish(shared, job, window)?;
+            return Err(stale.into());
         }
-        if msg["base"].as_str() != Some(base.as_str()) {
-            return Err("This window has changed. Pick the element again.".into());
-        }
-        let after = match phase.as_str() {
-            "stage" => {
-                let answer = answer_of(shared, &text(msg, "by"), owner)?;
-                let after = edited(files, &answer)?;
-                if *files == after {
-                    return Err("The agent proposed no changes.".into());
-                }
-                if let Some(name) = outside::reaches(files, &after) {
-                    return Err(format!(
-                        "The change needs new access to {name}. Ask in the chat instead."
-                    ));
-                }
-                check(job, files, &after, msg)?;
-                let draft = mount(
-                    entries.ok_or("Previews are unavailable.")?,
-                    base,
-                    after,
-                    &msg["state"],
-                )?;
-                let result =
-                    json!({ "token": draft.id, "preview": format!("{RECEIVED}:{}", draft.id) });
-                let mut state = lock(shared);
-                if state.chat(&chat).is_none() {
-                    return Err("The chat closed.".into());
-                }
-                let old = state
-                    .versions
-                    .previews
-                    .insert(chat.clone(), Arc::new(draft));
-                drop(state);
-                drop(old);
-                return Ok(result);
-            },
-            "apply" => {
-                let draft = lock(shared)
+        let draft;
+        let restore;
+        let (after, title) = match action {
+            Action::Apply {
+                token,
+                reviewed: true,
+            } => {
+                draft = lock(shared)
                     .versions
                     .previews
                     .get(&chat)
                     .cloned()
-                    .filter(|d| d.id == token && d.base == *base)
+                    .filter(|d| d.id == token && d.base == base)
                     .ok_or("This preview has expired.")?;
-                draft.files.clone()
+                (&draft.files, "Changed layout")
             },
-            "undo" => {
-                let id = text(msg, "replaced");
-                if !window.list.iter().any(|v| v.id == id) {
+            Action::Apply { .. } => return Err("Review the code before applying.".into()),
+            Action::Undo { replaced } => {
+                if window.rollback.as_deref() != Some(replaced)
+                    || !window.list.iter().any(|v| v.id == replaced)
+                {
                     return Err("That version is no longer available.".into());
                 }
-                job.files_of(&id)?
+                restore = job.files_of(replaced)?;
+                (&restore, "Undid layout change")
             },
-            _ => return Err("Unknown preview action.".into()),
+            _ => return Err("Expected Apply or Undo.".into()),
         };
-        check(job, files, &after, msg)?;
-        writing = Some(begin_write(shared, &chat, false)?);
-        if files::read(&job.folder())?.as_ref() != Some(files) {
-            return Err("This window changed while checking it.".into());
+        check(job, files, after, msg)?;
+        let _writing = begin_write(shared, &chat, false)?;
+        job.add(&mut window, after, title, &Now::default())?;
+        window.rollback = Some(base.to_owned());
+        let version = window.current.clone();
+        if let Err(error) =
+            files::replace_edits(&job.folder(), files, after, || publish(shared, job, window))
+        {
+            let _ = fs::remove_dir_all(job.kept().join(&version));
+            return Err(error);
         }
-        let replaced = base.clone();
-        let title = if phase == "undo" {
-            "Undid layout change"
-        } else {
-            "Changed layout"
-        };
-        job.add(window, &after, title, &Now::default())?;
-        files::write(&job.folder(), &after)?;
-        Ok(json!({ "version": window.current, "replaced": replaced }))
+        Ok(json!({ "version": version, "replaced": base }))
     })?;
-    if writing.is_some() {
-        discard(shared, &chat, &token);
-        tell_agent(
-            &mut lock(shared),
-            &chat,
-            "The user changed the window. Read its files again before editing.",
-        );
+    if let Action::Apply { token, .. } = action {
+        discard(shared, &chat, token);
     }
+    tell_agent(
+        &mut lock(shared),
+        &chat,
+        "The user changed the window. Read its files again before editing.",
+    );
     Ok(result)
+}
+
+/// Show the exact changed lines, including edits outside the requested view.
+/// Use the staged bytes, never the agent's description or Markdown.
+fn review(before: &Files, after: &Files) -> Result<String, String> {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for (name, bytes) in after {
+        let old = before.get(name).ok_or("A file was added.")?;
+        if old == bytes {
+            continue;
+        }
+        fn lines(data: &[u8]) -> Result<Vec<&str>, String> {
+            let source = std::str::from_utf8(data).map_err(|e| e.to_string())?;
+            Ok(source.split('\n').collect())
+        }
+        let (a, b) = (lines(old)?, lines(bytes)?);
+        let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        let end = a[start..]
+            .iter()
+            .rev()
+            .zip(b[start..].iter().rev())
+            .take_while(|(x, y)| x == y)
+            .count();
+        let _ = writeln!(out, "{} · line {}", name.escape_debug(), start + 1);
+        for (prefix, lines) in [("-", a), ("+", b)] {
+            for line in &lines[start..lines.len() - end] {
+                let _ = write!(out, "{prefix} ");
+                for ch in line.chars() {
+                    match ch {
+                        '"' | '\'' => out.push(ch),
+                        _ => out.extend(ch.escape_debug()),
+                    }
+                    if out.len() > 32_768 {
+                        return Err("Too much code to review here. Ask for a smaller edit.".into());
+                    }
+                }
+                out.push('\n');
+            }
+        }
+    }
+    Ok(out)
 }

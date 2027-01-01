@@ -63,7 +63,7 @@ fn look(app: &App, state: &Value) -> Value {
 }
 
 /// The hidden chat, whose agent said `answer`.
-fn said(app: &App, answer: &str) {
+pub(super) fn said(app: &App, answer: &str) {
     let mut chat = Chat::starting("q".into(), "shell".into(), "claude".into(), "/mends".into());
     let mut whole = serde_json::to_value(transcript("idle", &["Repair it"])).unwrap();
     let mut entries = whole["entries"].as_array().unwrap().clone();
@@ -846,8 +846,12 @@ fn change_this_previews_a_copy_and_reverses_only_the_current_change() {
     let entries = moonframe_core::entries::Entries::default();
     let run = |msg: Value| preview::run(&app.shared, "shell", &msg, Some(entries.clone()));
     let state = json!({"#shown": {"ticked": 3, "note": "private text"}});
+    lock(&app.shared)
+        .versions
+        .changes
+        .insert((Default::default(), "editor".into()), "q".into());
     let ask = run(json!({
-        "preview_ui": "a", "source_mod": "window-1", "phase": "prepare", "target": "Done", "instruction": "Say completed",
+        "preview_ui": "a", "source_mod": "window-1", "phase": "prepare", "target": "main.luau:6", "instance": "window-1#shown", "instruction": "Say completed", "base": app.versions()[0]["id"],
         "state": state,
     }))
     .unwrap();
@@ -866,6 +870,7 @@ fn change_this_previews_a_copy_and_reverses_only_the_current_change() {
     other["source_mod"] = json!("window-2");
     assert!(run(other).is_err());
     let draft = run(stage).unwrap();
+    assert!(draft["review"].as_str().unwrap().contains("completed"));
     assert!(
         entries
             .snapshot()
@@ -877,6 +882,9 @@ fn change_this_previews_a_copy_and_reverses_only_the_current_change() {
         "preview_ui": "a", "source_mod": "window-1", "phase": "apply", "token": draft["token"],
         "base": ask["base"], "state": state,
     });
+    assert!(run(apply.clone()).is_err());
+    let mut apply = apply;
+    apply["reviewed"] = json!(true);
     lock(&app.shared).versions.mends.off = true;
     let done = run(apply.clone()).unwrap();
     assert!(entries.snapshot().is_empty());
@@ -910,12 +918,16 @@ fn change_this_rejects_broken_edits_and_never_overwrites_new_work() {
     assert!(run(stage.clone()).is_err());
     assert!(entries.snapshot().is_empty());
     said(&app, GOOD);
+    lock(&app.shared)
+        .versions
+        .changes
+        .insert((Default::default(), "editor".into()), "q".into());
     let draft = run(stage).unwrap();
     let newer = LIST.replace("done", "finished");
     app.file("window-1/main.luau", &newer);
     assert!(
         run(json!({
-            "preview_ui": "a", "source_mod": "window-1", "phase": "apply", "token": draft["token"], "base": base,
+            "preview_ui": "a", "source_mod": "window-1", "phase": "apply", "token": draft["token"], "base": base, "reviewed": true,
         }))
         .is_err()
     );

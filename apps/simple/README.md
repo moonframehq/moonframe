@@ -700,11 +700,13 @@ that breaks while it shows keeps its last view, with the error over it.
 
 On a local chat window, **Change this…** starts Moonframe’s element picker.
 Right-click still belongs to the window’s own menus. On unclaimed space it
-offers the picker too. Select an element, confirm the selection and describe
-a visual change. Preview sends the selection and Luau source to the agent
-named under the field. The inspector report and saved state stay local.
+offers the picker too. Select an element and describe
+a visual change. Preview sends the instance, source location and Luau code to the agent
+named under the field. The picker leaves the inspector’s saved selection alone. The displayed label and saved state stay local.
 
-Compare **Original** and **Preview** before choosing **Apply** or **Discard**.
+Compare **Original** and **Preview**, then choose **Review code…** or **Discard**.
+The review shows removed and added lines. Changes can affect behavior even
+when the preview looks right. Choose **Apply code** only if you trust those changes.
 The preview is a confined copy, so actions requiring outside access may be
 unavailable. Edits made inside the copy are temporary. Apply keeps the live
 window’s data and creates a version. **Undo** reverses the change while it’s

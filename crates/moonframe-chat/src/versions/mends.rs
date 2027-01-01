@@ -45,7 +45,7 @@ use {
 };
 
 mod outside;
-pub(super) mod preview;
+pub(crate) mod preview;
 
 pub(super) const ACTIONS: &[&str] = &["mend_look", "mend_try", "mend_windows"];
 
@@ -598,26 +598,27 @@ fn again(why: impl Into<String>) -> Refused {
 /// (`relaunched`), as `init` may do another thing there.
 fn drawn_well(
     places: &Places,
-    case: &Case,
+    original: &Files,
+    rehearsal: &Rehearsal,
     files: &Files,
     relaunched: bool,
 ) -> Result<(), Refused> {
     let it = Rehearsal {
         relaunched,
-        ..case.it.clone()
+        ..rehearsal.clone()
     };
     let mut keeps = it.state.clone();
     let mut known = Vec::new();
     if relaunched {
         // What the window itself starts over at a launch, or fails at then, is
         // not the repair's doing.
-        let was = try_out(places, &case.files, &it)?;
+        let was = try_out(places, original, &it)?;
         for (part, was) in &was.state {
             if let Some(kept) = keeps.get_mut(part) {
                 *kept = still_there(kept, was);
             }
         }
-        if !case.it.relaunched {
+        if !rehearsal.relaunched {
             known = was.errors;
         }
     }
@@ -659,8 +660,8 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
     {
         let work = Arc::clone(&lock(shared).versions.work);
         let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
-        drawn_well(&job.places, case, &files, false)?;
-        drawn_well(&job.places, case, &files, true)?;
+        drawn_well(&job.places, &case.files, &case.it, &files, false)?;
+        drawn_well(&job.places, &case.files, &case.it, &files, true)?;
     }
     let now = super::Now {
         state: Some(to_json(&Data::Map(case.it.state.clone()))),
