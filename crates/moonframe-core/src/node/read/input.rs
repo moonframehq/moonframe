@@ -38,6 +38,7 @@ impl Build for Input {
         "code",
         "line",
         "caret",
+        "remote_carets",
         "placeholders",
         "marks",
         "scrolled",
@@ -70,6 +71,24 @@ impl Build for Input {
                 .key("secret")
                 .fail("a secret is one line; drop `multiline`"));
         }
+        let remote_carets = fields.get::<Vec<i64>>("remote_carets")?.unwrap_or_default();
+        if remote_carets.len() > 32 || (secret && !remote_carets.is_empty()) {
+            return Err(fields
+                .cx()
+                .key("remote_carets")
+                .fail("at most 32 remote carets, none in a secret field"));
+        }
+        let remote_carets = remote_carets
+            .into_iter()
+            .map(|at| {
+                usize::try_from(at).map_err(|_| {
+                    fields
+                        .cx()
+                        .key("remote_carets")
+                        .fail("expected a byte offset")
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let marks = fields.get::<Vec<Vec<i64>>>("marks")?.unwrap_or_default();
         // What is wrong with a pair is wrong whatever the text.
         text_marks::byte_ranges("", &marks)
@@ -207,6 +226,7 @@ impl Build for Input {
             typewriter,
             line: caret_line(fields, code.is_some())?,
             caret: fields.get("caret")?,
+            remote_carets,
             placeholders: fields.get("placeholders")?.unwrap_or(false),
             marks,
             code,

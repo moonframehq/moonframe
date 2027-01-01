@@ -6,6 +6,7 @@ use {
     crate::{
         Limits,
         auto::{Sender, told},
+        poke::poked,
         suggest, text, tool, unframe,
     },
     herdr_chat_protocol::{
@@ -39,6 +40,9 @@ pub enum Row {
         /// Auto sent it, not the user.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         auto: bool,
+        /// The plugin that woke the chat with it, for another agent.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        poke: Option<String>,
     },
     /// The agent's answer, Markdown.
     Answer {
@@ -441,7 +445,11 @@ pub(crate) fn guest_name(guest: &Guest) -> String {
 
 /// A prompt as its bubble shows it: no context frame, no file lines.
 fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &Limits) -> Row {
-    let (context, prompt) = unframe(text);
+    let (context, prompt) = if guest.is_none() {
+        unframe(text)
+    } else {
+        (None, text)
+    };
     let mut lines: Vec<&str> = prompt.split('\n').collect();
     let mut names = Vec::new();
     for _ in 0..files {
@@ -460,7 +468,11 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
         files: names,
         context: context.is_some(),
         guest: guest.map(guest_name),
-        auto: told(text).0 == Some(Sender::Auto),
+        auto: guest.is_none() && told(text).0 == Some(Sender::Auto),
+        poke: guest
+            .is_none()
+            .then(|| poked(text).0.map(|by| text::head(by, 100)))
+            .flatten(),
     }
 }
 

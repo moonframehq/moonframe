@@ -29,7 +29,7 @@ fn only_the_guarded_picker_receives_its_page_in_its_own_window() {
         Arc::new(move |event| {
             let _ = send.send(event);
         }),
-        crate::natives::natives(),
+        crate::natives::natives(&crate::app::Windows::default()),
         Some(Default::default()),
     );
     assert!(!providers.running(NAME));
@@ -70,6 +70,25 @@ fn only_the_guarded_picker_receives_its_page_in_its_own_window() {
     fs::write(&picked, "city,cost\nCairo,9").unwrap();
     providers.send_for(NAME, OWNER, 7, page.clone()).unwrap();
     assert_eq!(receive(7)["page"]["rows"], json!([["7"]]));
+    providers
+        .send_for(NAME, OWNER, 7, request(json!({"action":"refresh"})))
+        .unwrap();
+    assert_eq!(receive(7)["page"]["rows"], json!([["Cairo", "9"]]));
+    given::give(OWNER, &picked.canonicalize().unwrap());
+    providers
+        .send_for(
+            NAME,
+            OWNER,
+            8,
+            request(json!({"action":"open","path":picked})),
+        )
+        .unwrap();
+    assert_eq!(receive(8)["page"]["rows"], json!([["Cairo", "9"]]));
+    providers
+        .send_for(NAME, "", 8, request(json!({"closed":true})))
+        .unwrap();
+    providers.send_for(NAME, OWNER, 8, page.clone()).unwrap();
+    assert_eq!(receive(8)["problem"], MISSING);
     providers
         .send_for(NAME, OWNER, 7, request(json!({"action":"refresh"})))
         .unwrap();

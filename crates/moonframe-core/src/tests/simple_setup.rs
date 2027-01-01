@@ -120,6 +120,7 @@ fn the_agents_show_only_once_none_was_found() {
         "OpenCode",
         "Copilot",
         "Kimi Code",
+        "OMP",
         "Pi",
         "Gemini",
         "Muse Code",
@@ -211,6 +212,7 @@ fn what_can_be_installed_here_is_and_the_rest_is_a_command() {
     press(&mut ws, SETUP, "Install it myself");
     assert_eq!(count(&ws, "Install"), 0);
     assert!(drawn(&ws, SETUP).contains("https://claude.ai/install.sh"));
+    assert!(drawn(&ws, SETUP).contains("https://omp.sh/install"));
     press(&mut ws, SETUP, "Install it for me");
     assert_eq!(count(&ws, "Install"), 2);
     // The look that finds what they ran.
@@ -329,4 +331,42 @@ fn a_chat_whose_agent_is_signed_out_asks_over_its_box() {
     assert_eq!(sent[0].get("method"), Some(&"oauth".into()));
     // A chat's own can't be put away: it can do nothing without.
     assert!(!drawn(&ws, &form).contains("Not now"));
+}
+
+/// Its agent has servers that Connections does not list.
+#[test]
+fn a_chat_that_also_has_sheprds_servers_says_so_until_told() {
+    let (_user, mut ws) = simple();
+    publish(&mut ws, json!(["claude"]), ready(json!({})), json!([]));
+    ws.send(
+        TALK,
+        TALK,
+        data(&json!({ "msg": "send", "value": "Hello" })),
+    );
+    let started =
+        json!({ "reply": "agent-chat-start", "ok": true, "chat": "c1", "cwd": "/mods/window-1" });
+    ws.send("provider:chat", TALK, data(&started));
+    let chat = |rest: Value| {
+        let mut chat =
+            json!({ "id": "c1", "owner": "shell", "cwd": "/mods/window-1", "status": "live" });
+        for (key, value) in rest.as_object().unwrap() {
+            chat[key] = value.clone();
+        }
+        json!([chat])
+    };
+    let slot = "shell/agent-chat#talk-1/sheprds-servers#sheprds-c1";
+    let show = |ws: &mut Workspace, rest: Value| {
+        publish(ws, json!(["claude"]), ready(json!({})), chat(rest));
+    };
+    show(&mut ws, json!({}));
+    assert!(ws.slot(slot).is_none());
+    show(&mut ws, json!({ "sheprds": true }));
+    assert!(drawn(&ws, slot).contains("MCP servers set up in Sheprd\""));
+    show(
+        &mut ws,
+        json!({ "sheprds": true, "host": { "id": "h1", "name": "studio" } }),
+    );
+    assert!(drawn(&ws, slot).contains("Update Sheprd on studio"));
+    press(&mut ws, slot, "OK");
+    assert!(!drawn(&ws, slot).contains("Sheprd"));
 }

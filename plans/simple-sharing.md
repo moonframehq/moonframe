@@ -2,8 +2,8 @@
 
 Status (2026-12-29). Step 1 is mostly built, as is the received-window mode
 of step 0. Step 2 has read-only chat links and controls. The shared
-window is still planned. Step 3 has in-process document editing, with
-no remote editing yet. See `design/simple-sharing/mockups.luau` for the
+window is still planned. Step 3 has native document editing over
+Sheprd relays. The invitation UI and guest views are still to build. See `design/simple-sharing/mockups.luau` for the
 agreed design.
 
 You share a Simple chat with people, live: they read the conversation, use the
@@ -366,9 +366,60 @@ One guest edit writes at most 64 KiB, a document past 2 MiB takes no more guest
 edits (one that tries is disconnected and told why), and no edit nests it
 deeper than 32 tables and lists.
 
-This runs inside one process. Live Links remain read-only. A remote session
-still needs authenticated edit grants and transport, plus the guest UI.
-Never send the internal snapshot to a viewer. It includes deleted history.
+**Relay editing.** Enable the `editing` feature of `moonframe-share` and use
+`moonframe_share::editing` on a background Tokio runtime. Live Links remain
+read-only. The document transport is separate from the transcript and only
+runs when a native owner starts it.
+
+1. Call `Server::listen(Relay::public())` or supply only the configured
+   private relay. Each server holds a single pinned QUIC listener. Call
+   `server.invite(&invitations, owner, doc, lifetime)` once per guest.
+   The owner chooses a specific existing document. Keep the returned
+   `Host` to keep the grant alive. Drop it to revoke this guest.
+2. Deliver `host.invitation()` privately. Treat the entire link as a
+   credential. The first recipient to authenticate can edit until the
+   grant ends. It does not verify a person's name. Rejoining needs a
+   new invitation. Each guest has a relay dial key and a separate pair
+   of temporary identities pinned inside a Sheprd session tunnel.
+3. On the guest, call `Client::new(Relay::public()).join(link)`. The
+   receiver selects among its own trusted endpoints and pins. Read
+   `guest.value()` and `guest.revision()` together. Wait on
+   `guest.changed()` for pushes, or send `guest.edit(revision, edit)`.
+   A stale action gets a fresh view and must be reconsidered by the user.
+
+Only current JSON values with row ids cross the tunnel. The host keeps
+each editor's Loro replica in process. Its snapshot includes deleted
+history and never leaves the owner. The wire accepts set, insert, move
+and remove, bounded to 64 KiB and 32 requests per second. The owner
+acknowledges changes after merging and sends full views up to 2 MiB.
+Structured document edits still wait for a round trip and require an
+online owner. Their browser and Simple editing controls remain open.
+
+**Shared note in Simple.** Open Shared note in the title bar, check your
+display name and choose Start blank note. Copy one-use invite for each
+guest. They paste it in the same panel in Simple and press Enter. Anyone
+with an unused invitation can read and edit that note. Names are
+self-reported. Keep the invitation private. A Live Link stays read-only.
+
+One note holds up to 8 KiB of plain text and eight people including the
+host. Each guest uses a separate encrypted tunnel on the same listener.
+The note starts blank and shares no chat or agent state. Closing the panel
+hides your cursor and keeps you connected. Leave or close the originating
+window to disconnect. End for all or closing the host window ends the
+session, which also expires after 12 hours. Copy text you want to keep.
+
+Typing updates the local draft immediately. While an edit is in flight,
+later keystrokes stay local until its reply. The host merges separate
+changes and orders simultaneous insertions. If replacements overlap, the
+writer can copy their draft and switch to the live text. This conservative
+merge treats distant changes in one batch as a single replacement.
+Presence and cursors live only for the connection. Cursor movement sends
+byte offsets without note text. The panel shows named previews and GPUI
+paints inline carets when its draft matches the confirmed text.
+
+Run `cargo test -p moonframe-share --features editing --lib` for the loopback
+relay. The ignored tests `public_owner_and_guest_round_trip` and
+`public_relay_edits_round_trip` use synthetic documents on the public pool.
 
 Run `cargo test -p moonframe-sync --features provider` for concurrent edits,
 isolation and revocation. Run `cargo test -p moonframe --features shared,markdown --lib e2e::shared_documents`

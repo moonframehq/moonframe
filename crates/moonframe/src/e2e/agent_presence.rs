@@ -3,7 +3,10 @@
 
 use {
     super::*,
-    crate::presence::{Plan, Presence, may_act, still_may_act},
+    crate::{
+        app::agents::Caller,
+        presence::{Plan, Presence, may_act, still_may_act},
+    },
     moonframe_core::{AgentTool, Data, SHELL, ViewAct},
     std::{collections::BTreeMap, sync::mpsc, time::Duration},
 };
@@ -206,11 +209,16 @@ fn a_stopped_agent_s_call_to_a_tool_is_refused_as_it_is_about_to_go(cx: &mut Tes
         takes: BTreeMap::new(),
         reads: false,
         asks: true,
+        elsewhere: false,
+    };
+    let calling = || Caller {
+        window: "calling".to_owned(),
+        host: None,
     };
     let call = |window: &mut Window| {
         let called = window.cx.update(|_, cx| {
             app.update(cx, |app, cx| {
-                app.call_for_agent("calling", ("gone", &tool), (Data::Nil, "c1"), true, cx)
+                app.call_for_agent(calling(), ("gone", &tool), (Data::Nil, "c1"), true, cx)
             })
         });
         called.unwrap_err()
@@ -397,7 +405,11 @@ fn the_shell_hears_whose_agent_calls_its_tool(cx: &mut TestAppContext) {
         app.update(cx, |app, cx| {
             let tool = app.agent_tool(SHELL, "note").unwrap();
             let call = (Data::Nil, "c1");
-            app.call_for_agent("window-3", (SHELL, &tool), call, false, cx)
+            let caller = Caller {
+                window: "window-3".to_owned(),
+                host: None,
+            };
+            app.call_for_agent(caller, (SHELL, &tool), call, false, cx)
                 .unwrap();
         });
     });
@@ -407,4 +419,145 @@ fn the_shell_hears_whose_agent_calls_its_tool(cx: &mut TestAppContext) {
         "{}",
         window.log()
     );
+}
+
+#[gpui_kit::test]
+fn an_agent_points_at_a_control_until_the_user_presses(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    let app = window.app.clone();
+    let points = |window: &mut Window<'_>, name: &str, says: Option<&str>| {
+        let reference = window.reference("button", name);
+        let seen = window.cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.agent_points("points", (SHELL, &reference), says, cx)
+                    .unwrap()
+            })
+        });
+        window.settle();
+        assert_eq!(seen.unwrap().try_recv(), Ok(true), "{name} is drawn");
+    };
+    let before = window.log();
+    points(&mut window, "[ ] Chore 25", Some("This one"));
+    let pointed = |window: &mut Window<'_>| {
+        let app = window.app.clone();
+        window.cx.read_entity(&app, |app, _| app.presence.pointed())
+    };
+    let row = window.bounds("chore-25");
+    let shown = pointed(&mut window);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].1.as_deref(), Some("This one"));
+    assert!(shown[0].0.unwrap().intersects(&row), "{shown:?} at {row:?}");
+    assert!(!window.shows("agent-Pause"), "there is nothing to pause");
+    // The next step moves on from there, and nothing was ever clicked.
+    points(&mut window, "[ ] Chore 24", None);
+    assert_eq!(pointed(&mut window).len(), 1);
+    assert_eq!(window.log(), before);
+    // The press is the user's own, and pauses nobody.
+    window.click("chore-24");
+    assert_eq!(window.log(), format!("{before}|chore-24"));
+    assert!(pointed(&mut window).is_empty());
+    assert!(may_act("points").is_ok());
+}
+
+#[gpui_kit::test]
+fn a_glow_goes_with_its_control_and_not_to_another(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    let app = window.app.clone();
+    let reference = window.reference("button", "[ ] Chore 25");
+    window.cx.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.agent_points("scrolled", (SHELL, &reference), None, cx)
+                .unwrap()
+        })
+    });
+    window.settle();
+    let glows = |window: &mut Window<'_>| {
+        let pointed = (window.cx).read_entity(&app, |app, _| app.presence.pointed());
+        pointed.first().and_then(|(at, _)| *at)
+    };
+    let before = window.bounds("chore-25");
+    assert!(glows(&mut window).unwrap().intersects(&before));
+
+    window.wheel("chore-25", 20.);
+    let after = window.bounds("chore-25");
+    assert_ne!(before.top(), after.top(), "it scrolled");
+    let glow = glows(&mut window).unwrap();
+    assert!(
+        (glow.top() - after.top()).abs() < px(1.),
+        "{glow:?} {after:?}"
+    );
+
+    // Out of view it glows no more, nor when it is back.
+    window.wheel("chore-24", -10_000.);
+    assert_eq!(glows(&mut window), None);
+    assert!((window.cx).read_entity(&app, |app, _| app.presence.is_empty()));
+}
+
+#[gpui_kit::test]
+fn a_press_on_nothing_draws_the_glow_away(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    let app = window.app.clone();
+    let reference = window.reference("button", "[ ] Chore 25");
+    window.cx.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.agent_points("dismissed", (SHELL, &reference), None, cx)
+                .unwrap()
+        })
+    });
+    window.settle();
+    let told = std::rc::Rc::new(std::cell::Cell::new(0));
+    let hears = told.clone();
+    let _heard =
+        (window.cx).update(|_, cx| cx.observe(&app, move |_, _| hears.set(hears.get() + 1)));
+    let mut press = || {
+        told.set(0);
+        window.cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.agents_pressed(&gpui_kit::MouseDownEvent::default(), window, cx);
+            });
+        });
+        window.cx.run_until_parked();
+        told.get()
+    };
+    assert_eq!(press(), 1, "the window draws without it");
+    assert_eq!(press(), 0, "with none left there is nothing to draw");
+    assert!((window.cx).read_entity(&app, |app, _| app.presence.is_empty()));
+}
+
+/// A shell the user is asked about, with a way around that is free.
+const AROUND: &str = r##"
+return mod {
+	guarded = true,
+	agents = { view = "ask" },
+	init = function() return { log = "" } end,
+	update = function(state, msg) logged(state, msg) end,
+	view = function(state)
+		return shell(state, ui.column {
+			ui.row { class = "writing", height = 30, msg = "writing", asks = false, ui.text "Writing" },
+			ui.row { class = "allow", height = 30, msg = "allow", ui.text "Allow" },
+			ui.row { class = "other", height = 30, msg = "other", ui.text "Other" },
+		})
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn in_the_shell_the_user_works_on_beside_an_agent(cx: &mut TestAppContext) {
+    let mut window = open(cx, AROUND);
+    let allow = window.reference("button", "Allow");
+    let (plan, _) = window.goes("around", &allow);
+    assert!(plan.asks.unwrap().contains("Allow"));
+    let writing = window.reference("button", "Writing");
+    let (plan, _) = window.goes("around", &writing);
+    assert_eq!(plan.asks, None);
+    window.settle();
+    window.acts("around", &writing, &plan).unwrap();
+    assert!(window.log().ends_with("writing"));
+    window.click("other");
+    assert!(
+        may_act("around").is_ok(),
+        "elsewhere is the user's own work"
+    );
+    window.click("writing");
+    assert!(still_may_act("around").unwrap_err().contains("paused"));
 }

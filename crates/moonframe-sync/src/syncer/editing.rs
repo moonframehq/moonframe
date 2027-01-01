@@ -4,8 +4,11 @@
 use {
     crate::{
         DocId, Document, Error, Limits,
+        provider::{json_size, replaced_json_size},
         syncer::{Command, Syncer},
     },
+    futures::task::AtomicWaker,
+    loro::ContainerID,
     std::{
         collections::BTreeMap,
         sync::{
@@ -25,6 +28,9 @@ const DELTA_BYTES: usize = 2 * EDIT_BYTES;
 /// Past this size a document takes no more guest edits. Below what
 /// [`Editors::join`] sends, so guests can't leave it too large to share.
 const DOC_BYTES: usize = 2 << 20;
+/// Past this projected JSON size a document takes no more guest edits, leaving
+/// room for the relay `View` envelope inside a 2 MiB frame.
+pub const MAX_VIEW_BYTES: usize = DOC_BYTES - 128;
 const CLOSED: &str = "this editing session has ended";
 const FULL: &str = "the document is full: it takes no more guest edits";
 
@@ -32,18 +38,42 @@ const FULL: &str = "the document is full: it takes no more guest edits";
 /// including work already waiting on the sync thread.
 pub struct Grant(Arc<Lease>);
 
+impl Grant {
+    /// Give this grant a deadline once. The sync thread checks the same
+    /// deadline before merging, even when the transport task is delayed.
+    pub fn expire_at(&self, deadline: std::time::Instant) {
+        let _ = self.0.deadline.set(deadline);
+    }
+}
+
 struct Lease {
+    deadline: OnceLock<std::time::Instant>,
     active: AtomicBool,
     /// Why it ended: the document had no room for this editor's change.
     full: AtomicBool,
     tx: SyncSender<Frame>,
+    wake: AtomicWaker,
 }
 
 impl Lease {
+    fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+            && self
+                .deadline
+                .get()
+                .is_none_or(|until| std::time::Instant::now() < *until)
+    }
+
     fn close(&self) {
         self.active.store(false, Ordering::Release);
         // Wake an idle editor. A full queue already wakes it.
-        let _ = self.tx.try_send(Frame::Closed);
+        self.send(Frame::Closed);
+    }
+
+    fn send(&self, frame: Frame) -> bool {
+        let sent = self.tx.try_send(frame).is_ok();
+        self.wake.wake();
+        sent
     }
 
     fn close_full(&self) {
@@ -81,8 +111,7 @@ impl Drop for Subscriber {
 }
 
 fn active(weak: &Weak<Lease>) -> Option<Arc<Lease>> {
-    weak.upgrade()
-        .filter(|lease| lease.active.load(Ordering::Acquire))
+    weak.upgrade().filter(|lease| lease.is_active())
 }
 
 pub(crate) struct Port {
@@ -112,9 +141,11 @@ impl Invitations {
         let commands = self.0.get().ok_or("not started")?;
         let (tx, incoming) = mpsc::sync_channel(QUEUE);
         let grant = Grant(Arc::new(Lease {
+            deadline: OnceLock::new(),
             active: AtomicBool::new(true),
             full: AtomicBool::new(false),
             tx,
+            wake: AtomicWaker::new(),
         }));
         let lease = Arc::downgrade(&grant.0);
         commands
@@ -140,12 +171,12 @@ impl Port {
         }
     }
 
-    pub(crate) fn check(&self) -> Result<(), String> {
+    fn live(&self) -> Result<Arc<Lease>, String> {
         let Some(lease) = self.lease.upgrade() else {
             return Err(CLOSED.to_owned());
         };
-        if lease.active.load(Ordering::Acquire) {
-            return Ok(());
+        if lease.is_active() {
+            return Ok(lease);
         }
         let full = lease.full.load(Ordering::Acquire);
         Err(if full {
@@ -156,6 +187,29 @@ impl Port {
         .to_owned())
     }
 
+    pub(crate) fn check(&self) -> Result<(), String> {
+        self.live().map(drop)
+    }
+
+    // Register before reading so a frame or revocation cannot be lost
+    // between an empty receive and parking the relay task.
+    pub(crate) async fn next(&mut self) -> Result<Frame, String> {
+        use std::{sync::mpsc::TryRecvError, task::Poll};
+        std::future::poll_fn(move |cx| {
+            let lease = match self.live() {
+                Ok(lease) => lease,
+                Err(error) => return Poll::Ready(Err(error)),
+            };
+            lease.wake.register(cx.waker());
+            match self.incoming.try_recv() {
+                Ok(frame) => Poll::Ready(Ok(frame)),
+                Err(TryRecvError::Disconnected) => Poll::Ready(Err(CLOSED.to_owned())),
+                Err(TryRecvError::Empty) => Poll::Pending,
+            }
+        })
+        .await
+    }
+
     pub(crate) fn ready(&self) -> Result<(), String> {
         self.check()?;
         if self.pending >= QUEUE / 2 {
@@ -164,7 +218,13 @@ impl Port {
         Ok(())
     }
 
-    pub(crate) fn submit(&mut self, bytes: Vec<u8>, weight: usize) -> Result<(), String> {
+    pub(crate) fn submit(
+        &mut self,
+        bytes: Vec<u8>,
+        weight: usize,
+        json_growth: usize,
+        replaced: Option<(ContainerID, String)>,
+    ) -> Result<(), String> {
         self.check()?;
         if bytes.len() > DELTA_BYTES || weight > EDIT_BYTES {
             return Err("edit too large".to_owned());
@@ -175,6 +235,8 @@ impl Port {
                 lease: self.lease.clone(),
                 bytes,
                 weight,
+                json_growth,
+                replaced,
             }))
             .map_err(|_| CLOSED.to_owned())?;
         self.pending += 1;
@@ -192,15 +254,25 @@ pub(super) struct Submission {
     bytes: Vec<u8>,
     /// What the edit may add once saved, beyond its bytes.
     weight: usize,
+    /// Upper bound on JSON bytes this edit may add to the projected view.
+    json_growth: usize,
+    /// Live map container and key replaced by a non-nil `Set`, if any.
+    replaced: Option<(ContainerID, String)>,
+}
+
+#[derive(Clone, Copy)]
+struct Size {
+    snapshot: usize,
+    json: usize,
 }
 
 #[derive(Default)]
 pub(super) struct Editors {
     subscribers: Vec<Subscriber>,
-    /// The most each joined document may be: its last snapshot plus what each
-    /// guest edit since may have added, so one doesn't export it to find out.
+    /// Upper bounds on each joined document's saved snapshot and projected JSON
+    /// view, so normal guest edits don't export or walk the document.
     /// Missing after an owner's edit.
-    sizes: BTreeMap<DocId, usize>,
+    sizes: BTreeMap<DocId, Size>,
 }
 
 impl Editors {
@@ -220,10 +292,15 @@ impl Editors {
             return;
         };
         let size = snapshot.len();
-        if size <= Limits::default().update_bytes
-            && lease.tx.try_send(Frame::Snapshot(snapshot)).is_ok()
-        {
-            self.sizes.insert(sub.doc.clone(), size);
+        if size > Limits::default().update_bytes {
+            return;
+        }
+        let json = json_size(document.loro());
+        if json <= MAX_VIEW_BYTES && lease.send(Frame::Snapshot(snapshot)) {
+            self.sizes.insert(sub.doc.clone(), Size {
+                snapshot: size,
+                json,
+            });
             self.subscribers.push(sub);
         }
     }
@@ -259,35 +336,82 @@ impl Editors {
         if changed {
             self.broadcast(&submission.doc, &submission.bytes, Some(&submission));
         }
-        if lease.tx.try_send(Frame::Accepted).is_err() {
+        if !lease.send(Frame::Accepted) {
             lease.close();
         }
         changed
     }
 
-    /// Whether the document has room for a guest's change.
+    /// Whether the document has room for a guest's change in both its saved
+    /// snapshot and its projected JSON view.
     fn fits(&mut self, submission: &Submission, doc: &Document) -> bool {
-        let more = submission.bytes.len().saturating_add(submission.weight);
-        let fits = |size: usize| size.saturating_add(more) <= DOC_BYTES;
-        if let Some(size) = self.sizes.get_mut(&submission.doc)
-            && fits(*size)
-        {
-            *size += more;
-            return true;
-        }
-        // The estimate only grows, so measure again before refusing.
-        let Ok(snapshot) = doc.snapshot() else {
-            return false;
+        let more_snapshot = submission.bytes.len().saturating_add(submission.weight);
+        let more_json = submission.json_growth;
+        let mut replaced = None;
+        let mut replaced_bytes = || {
+            *replaced.get_or_insert_with(|| {
+                submission
+                    .replaced
+                    .as_ref()
+                    .map_or(0, |target| replaced_json_size(doc.loro(), target))
+            })
         };
-        let fits = fits(snapshot.len());
-        let size = snapshot.len()
-            + if fits {
-                more
-            } else {
-                0
-            };
-        self.sizes.insert(submission.doc.clone(), size);
-        fits
+        if let Some(size) = self.sizes.get_mut(&submission.doc)
+            && size.snapshot.saturating_add(more_snapshot) <= DOC_BYTES
+        {
+            if size.json.saturating_add(more_json) <= MAX_VIEW_BYTES {
+                size.snapshot += more_snapshot;
+                size.json += more_json;
+                return true;
+            }
+            if size.json <= MAX_VIEW_BYTES {
+                let net = size
+                    .json
+                    .saturating_sub(replaced_bytes())
+                    .saturating_add(more_json);
+                if net <= MAX_VIEW_BYTES {
+                    size.snapshot += more_snapshot;
+                    // Keep a true upper bound even if a concurrent LWW edit retains the old value.
+                    size.json = size.json.max(net);
+                    return true;
+                }
+            }
+        }
+        // Each estimate only grows, so re-measure only whichever bound was
+        // missing or crossed, without copying or mutating the document.
+        let cached = self.sizes.get(&submission.doc).copied();
+        let snapshot = match cached
+            .map(|size| size.snapshot)
+            .filter(|size| size.saturating_add(more_snapshot) <= DOC_BYTES)
+        {
+            Some(size) => size,
+            None => match doc.snapshot() {
+                Ok(bytes) => bytes.len(),
+                Err(_) => return false,
+            },
+        };
+        let replaced_len = replaced_bytes();
+        let json = match cached.map(|size| size.json).filter(|&size| {
+            size <= MAX_VIEW_BYTES
+                && size.saturating_sub(replaced_len).saturating_add(more_json) <= MAX_VIEW_BYTES
+        }) {
+            Some(size) => size,
+            None => json_size(doc.loro()),
+        };
+        let net_json = json.saturating_sub(replaced_len).saturating_add(more_json);
+        let ok = snapshot.saturating_add(more_snapshot) <= DOC_BYTES
+            && json <= MAX_VIEW_BYTES
+            && net_json <= MAX_VIEW_BYTES;
+        let next = if ok {
+            Size {
+                snapshot: snapshot + more_snapshot,
+                json: json.max(net_json),
+            }
+        } else {
+            Size { snapshot, json }
+        };
+        self.sizes.insert(submission.doc.clone(), next);
+        ok
     }
 
     pub(super) fn broadcast(&mut self, id: &DocId, bytes: &[u8], source: Option<&Submission>) {
@@ -311,12 +435,9 @@ impl Editors {
             // Losing even one delta would strand later edits. Disconnect
             // slow readers instead of blocking the owner's sync thread.
             bytes.len() <= Limits::default().update_bytes
-                && lease
-                    .tx
-                    .try_send(Frame::Update(Arc::clone(
-                        update.get_or_insert_with(|| Arc::from(bytes)),
-                    )))
-                    .is_ok()
+                && lease.send(Frame::Update(Arc::clone(
+                    update.get_or_insert_with(|| Arc::from(bytes)),
+                )))
         });
     }
 }

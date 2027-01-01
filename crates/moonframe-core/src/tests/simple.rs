@@ -342,12 +342,12 @@ fn the_user_is_asked_about_a_command_by_the_names_they_know() {
         (
             "add_mcp_server",
             "linear",
-            "Add the MCP server Linear (its URL) for every chat, here and in Sheprd?",
+            "Add the MCP server Linear (its URL) for every chat?",
         ),
         (
             "add_mcp_server",
             "https://a.test",
-            "Add the MCP server https://a.test for every chat, here and in Sheprd?",
+            "Add the MCP server https://a.test for every chat?",
         ),
         ("use_version", "v1", "Go back to “A map”?"),
         ("keep_app", "gone", "Keep “gone” in the activity bar?"),
@@ -389,7 +389,11 @@ fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     );
     let told = |ws: &Workspace| {
         let shell = ws.agent_offers().remove(0);
-        assert_eq!((shell.name.as_str(), shell.view), (SHELL, false));
+        // Its view is there to point at, and to use as the user says yes.
+        assert_eq!(
+            (shell.name.as_str(), shell.view),
+            (SHELL, crate::AgentView::Ask)
+        );
         shell.tells.unwrap()
     };
     let listed = |ws: &Workspace| match told(ws).get("chats") {
@@ -433,7 +437,8 @@ fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     for command in ["answer", "mode", "set_mode", "auto_accept"] {
         assert!(run(&mut ws, command, Some("x"), true).is_err(), "{command}");
     }
-    assert!(ws.agent_view(SHELL).is_err());
+    // It may point at them all; a click asks the user, but on ways around.
+    assert!(ws.asks_first(SHELL) && !ws.agent_views().contains(SHELL));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
@@ -560,6 +565,98 @@ fn a_chat_opened_asks_for_all_of_it_even_in_a_view_already_there() {
             "{chat}: {sent:?}"
         );
     }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn the_next_simple_chat_warms_and_starts_the_agent_picked_in_the_last_one() {
+    let (_user, mut ws) = simple(&[]);
+    let Data::Map(mut known) = service(&[]) else {
+        panic!("a map");
+    };
+    let pi = Data::from("pi");
+    known.insert(
+        "agents".into(),
+        Data::List(vec!["claude".into(), pi.clone()]),
+    );
+    ws.set_host("chat", Data::Map(known.clone()));
+    ws.take_outbox();
+    ws.send(TALK, TALK, Data::map([("pick_agent", pi.clone())]));
+    assert!(
+        ws.take_outbox()
+            .iter()
+            .any(|(to, _, msg)| { to == "chat" && msg.get("prefer_agent") == Some(&pi) })
+    );
+    known.insert("preferred_agent".into(), pi.clone());
+    ws.set_host("chat", Data::Map(known));
+    assert_eq!(start(&mut ws).get("start"), Some(&pi));
+    started(&mut ws, "c1", "/mods/window-7");
+    ws.take_outbox();
+
+    ws.send(SHELL, SHELL, "new".into());
+    let next = "shell/agent-chat#talk-2";
+    assert!(ws.take_outbox().iter().any(|(to, from, msg)| {
+        to == "chat" && from.starts_with(next) && msg.get("warm") == Some(&pi)
+    }));
+    let send = Data::map([("msg", "send".into()), ("value", "another idea".into())]);
+    ws.send(next, next, send);
+    assert!(
+        ws.take_outbox().iter().any(|(to, from, msg)| {
+            to == "chat" && from == next && msg.get("start") == Some(&pi)
+        })
+    );
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn a_prompt_sent_before_the_agent_is_known_waits_and_goes_to_that_one() {
+    let (_user, mut ws) = simple(&[]);
+    let Data::Map(mut known) = service(&[]) else {
+        panic!("a map");
+    };
+    known.insert("deciding".into(), true.into());
+    ws.set_host("chat", Data::Map(known.clone()));
+    ws.take_outbox();
+    let send = Data::map([("msg", "send".into()), ("value", "an idea".into())]);
+    ws.send(TALK, TALK, send);
+    let starts = |ws: &mut Workspace| -> Vec<Data> {
+        let out = ws.take_outbox().into_iter();
+        out.filter(|(_, _, msg)| msg.get("start").is_some())
+            .map(|(_, _, msg)| msg)
+            .collect()
+    };
+    assert!(starts(&mut ws).is_empty());
+
+    let codex = Data::from("codex");
+    known.insert("deciding".into(), false.into());
+    known.insert("default".into(), codex.clone());
+    known.insert("agents".into(), Data::List(vec![codex.clone()]));
+    ws.set_host("chat", Data::Map(known.clone()));
+    ws.slot(TALK).unwrap().view();
+    let sent = starts(&mut ws);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].get("start"), Some(&codex));
+    // Once.
+    ws.set_host("chat", Data::Map(known));
+    assert!(starts(&mut ws).is_empty());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn a_handoff_asks_the_provider_to_remember_it_before_leaving_for_earlier_chats() {
+    let (_user, mut ws) = simple(&[]);
+    start(&mut ws);
+    started(&mut ws, "c1", "/mods/window-7");
+    ws.send(TALK, TALK, Data::map([("switch_agent", "pi".into())]));
+    ws.send(SHELL, SHELL, "history".into());
+    let (_, _, switch) = ws
+        .take_outbox()
+        .into_iter()
+        .find(|(to, _, msg)| to == "chat" && msg.get("agent") == Some(&"pi".into()))
+        .unwrap();
+    assert_eq!(switch.get("chat"), Some(&"c1".into()));
+    assert_eq!(switch.get("remember_agent"), Some(&true.into()));
+    assert_eq!(switch.get("id"), Some(&"agent-chat".into()));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 

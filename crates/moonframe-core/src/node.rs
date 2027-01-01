@@ -73,6 +73,7 @@ pub enum Node {
     Cells(Cells),
     RevisionTimeline(RevisionTimeline),
     Hatch(Hatch),
+    Progress(Progress),
     /// A street map from a tile provider, with pins and routes.
     Map(Map),
     Terminal(Terminal),
@@ -298,6 +299,19 @@ impl Node {
     }
 }
 
+/// What a control's `asks` says of an agent's click on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Asks {
+    /// Nothing: the user is asked where its mod's `agents` has them asked
+    /// before each act (`view = "ask"`).
+    #[default]
+    Unsaid,
+    /// `asks = false`: nobody is asked, in such a view too.
+    Never,
+    /// The question the user answers first, whatever the view.
+    First(String),
+}
+
 /// What an element does besides its click: on stacks, buttons and items,
 /// and on texts, badges, icons and images, which take no click.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -321,7 +335,7 @@ pub struct Extras {
     pub accessibility_label: Option<String>,
     /// `asks`: what the app asks the user before an agent clicks it, however
     /// much that agent may do unasked. The user's own click asks nothing.
-    pub asks: Option<String>,
+    pub asks: Asks,
     /// `held = true`: a click's `msg` says which keys were held (`shift`,
     /// `alt`, `ctrl`, `cmd`, `secondary`, each `true` when it was), as a
     /// list's ⌘-click or ⇧-click selection needs; the press still reaches
@@ -557,6 +571,24 @@ pub struct Hatch {
     pub look: Look,
     /// Pixels between stripes.
     pub gap: f32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub grow: bool,
+}
+
+/// A horizontal progress bar: filled smoothly to `value` (0 to 1), or a
+/// continuous sweeping bar when `busy` is true or `value` is unset. Styled by
+/// `progress`: `background` is the track, `color` (or `gradient`) the fill,
+/// `radius` the corner rounding, and `transition` the determinate easing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub look: Look,
+    /// Fraction done, 0 to 1; `None` draws an indeterminate sweep.
+    pub value: Option<f32>,
+    /// Indeterminate progress: overrides `value` with a continuous sweep.
+    pub busy: bool,
+    /// Theme role for the fill, under an explicit stylesheet `color`/`gradient`.
+    pub tone: Option<Tone>,
     pub width: Option<f32>,
     pub height: Option<f32>,
     pub grow: bool,

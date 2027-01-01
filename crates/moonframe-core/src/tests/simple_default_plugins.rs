@@ -16,6 +16,8 @@ use {
     serde_json::json,
 };
 
+const WELCOME: &str = "shell/agent-chat#talk-1/simple-welcome#welcome";
+
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -138,7 +140,7 @@ fn each_default_plugin_can_be_switched_off_independently() {
         ws.send(SHELL, SHELL, "examples".into());
         let gallery = format!(
             "{:?}",
-            ws.slot("shell/chat-history#list").unwrap().view().unwrap()
+            ws.slot("shell/apps-page#apps").unwrap().view().unwrap()
         );
         assert_eq!(
             gallery.contains("Plan a weekend in Big Sur"),
@@ -408,15 +410,13 @@ fn simple_hides_missing_plugin_entries_and_examples() {
 
     // Only examples whose plugins are present appear in starters and Examples.
     ws.set_host("chat", sample_examples());
-    let talk = format!(
-        "{:?}",
-        ws.slot("shell/agent-chat#talk-1").unwrap().view().unwrap()
-    );
-    assert!(talk.contains("See 1 examples"), "{talk}");
+    let talk = format!("{:?}", ws.slot(WELCOME).unwrap().view().unwrap());
+    assert!(talk.contains("Compare two job offers"), "{talk}");
+    assert!(!talk.contains("Plan a weekend in Big Sur"), "{talk}");
     ws.send(SHELL, SHELL, "examples".into());
     let history = format!(
         "{:?}",
-        ws.slot("shell/chat-history#list").unwrap().view().unwrap()
+        ws.slot("shell/apps-page#apps").unwrap().view().unwrap()
     );
     assert!(history.contains("Compare two job offers"), "{history}");
     assert!(!history.contains("Plan a weekend in Big Sur"), "{history}");
@@ -431,15 +431,13 @@ fn simple_hides_missing_plugin_entries_and_examples() {
     assert!(palette.contains("\"Agents\""), "{palette}");
 
     ws.set_host("chat", sample_examples());
-    let talk = format!(
-        "{:?}",
-        ws.slot("shell/agent-chat#talk-1").unwrap().view().unwrap()
-    );
-    assert!(talk.contains("See 3 examples"), "{talk}");
+    let talk = format!("{:?}", ws.slot(WELCOME).unwrap().view().unwrap());
+    assert!(talk.contains("Plan a weekend in Big Sur"), "{talk}");
+    assert!(talk.contains("Find any chat you had"), "{talk}");
     ws.send(SHELL, SHELL, "examples".into());
     let history = format!(
         "{:?}",
-        ws.slot("shell/chat-history#list").unwrap().view().unwrap()
+        ws.slot("shell/apps-page#apps").unwrap().view().unwrap()
     );
     assert!(history.contains("Compare two job offers"), "{history}");
     assert!(history.contains("Plan a weekend in Big Sur"), "{history}");

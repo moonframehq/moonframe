@@ -28,8 +28,9 @@
 //! The folder is `$XDG_DATA_HOME/moonframe/<profile>/documents` (by default
 //! under `~/.local/share`), started the first time with the documents
 //! `[settings] samples` names, newest first, from the provider's `samples`
-//! folder. Each edit is journaled before it is published, then recovered at
-//! the next start if the app stopped before its debounced write.
+//! folder. A journal covers the interval until a debounced write. If the
+//! journal fails, keep the pending draft in memory and report the failure
+//! until the file is saved.
 
 // keep-sorted start
 mod access;
@@ -94,6 +95,9 @@ impl Provider {
     }
 
     fn publish(&mut self, host: &Handle) {
+        if self.access.idle() {
+            return;
+        }
         let Some(library) = &mut self.library else {
             return;
         };
@@ -125,10 +129,7 @@ impl Native for Provider {
         if library.pending.is_some() {
             return Some(QUIET.saturating_sub(library.typed.elapsed()));
         }
-        Some(
-            self.looked
-                .map_or(LOOK, |last| LOOK.saturating_sub(last.elapsed())),
-        )
+        self.looked.map(|last| LOOK.saturating_sub(last.elapsed()))
     }
 
     fn tick(&mut self, host: &Handle) {
@@ -137,7 +138,7 @@ impl Native for Provider {
         };
         let written = library.pending.is_some() && quiet(library.typed, QUIET);
         if written && let Err(problem) = library.flush() {
-            // The journal keeps the edit; try again after another wait.
+            // Keep retrying even after the last reader leaves.
             library.typed = Instant::now();
             // A successful retry must clear the error even for identical text.
             self.last = None;
@@ -151,6 +152,23 @@ impl Native for Provider {
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        // A host close releases every reader in that window. A component
+        // leaving can release only the watch owned by its parent.
+        let closed = from.is_empty()
+            && host.origin().window().is_some()
+            && message.get("closed").and_then(Data::as_bool) == Some(true);
+        let leaving =
+            !from.is_empty() && message.get("watch").and_then(Data::as_bool) == Some(false);
+        if closed || leaving {
+            if self.access.private() {
+                self.access.unwatch(host.origin(), from);
+                if self.access.idle() {
+                    self.looked = None;
+                    self.last = None;
+                }
+            }
+            return;
+        }
         if !self.access.may_read(from) {
             return;
         }
@@ -184,26 +202,25 @@ impl Native for Provider {
             }
             save["opened"] = current.opened.clone().into();
         }
-        if let Err(problem) = library.receive(&message) {
+        let result = library.receive(&message);
+        // Retain the latest private draft even if journaling failed. A fresh
+        // mount needs it, and other editors must no longer write over it.
+        if private_edit
+            && let Some((path, text)) = &library.pending
+            && let Some(current) = library.current.as_mut().filter(|c| c.path == *path)
+        {
+            current.text = Some(text.clone());
+            self.access.edited(host.origin(), from);
+            self.last = None;
+        }
+        if let Err(problem) = result {
             self.last = None;
             self.access.error(host, &problem.to_string());
             return;
         }
-        if private_edit {
-            // The editor already has this text. Keep it for a fresh mount,
-            // but rescan and send the list only after the debounced write.
-            if let Some((path, text)) = &library.pending
-                && let Some(current) = library.current.as_mut().filter(|c| c.path == *path)
-            {
-                current.text = Some(text.clone());
-                self.access.edited(host.origin(), from);
-                // Even undoing back to the last published text invalidates
-                // other editors' tokens.
-                self.last = None;
-            }
-            return;
+        if !private_edit {
+            self.publish(host);
         }
-        self.publish(host);
     }
 }
 
@@ -273,6 +290,8 @@ struct Library {
     current: Option<Current>,
     /// The file and text not written yet.
     pending: Option<(PathBuf, String)>,
+    /// Persist the warning across snapshots and remounts until a write succeeds.
+    save_error: Option<String>,
     /// When the last edit came.
     typed: Instant,
     /// This run's lock, held as long as it runs.
@@ -291,6 +310,7 @@ impl Library {
             opened: 0,
             current: None,
             pending: None,
+            save_error: None,
             typed: Instant::now(),
             lock,
         })
@@ -300,6 +320,12 @@ impl Library {
     /// if it changed on disk since this editor opened/saved it, keep a conflict
     /// copy of the disk version before writing so external edits are not lost.
     fn flush(&mut self) -> io::Result<()> {
+        let result = self.write_pending();
+        self.save_error = result.as_ref().err().map(ToString::to_string);
+        result
+    }
+
+    fn write_pending(&mut self) -> io::Result<()> {
         let Some((path, body)) = &self.pending else {
             return Ok(());
         };
@@ -388,10 +414,13 @@ impl Library {
         }
         // After the flush, which may have moved the base on.
         let base = self.current.as_ref().and_then(|c| c.base.as_deref());
-        self.folder.journal(&path, body, base)?;
+        let journal = self.folder.journal(&path, body, base);
         self.pending = Some((path, body.to_owned()));
         self.typed = Instant::now();
-        Ok(())
+        if let Err(problem) = &journal {
+            self.save_error = Some(problem.to_string());
+        }
+        journal
     }
 
     /// Into the trash, or back out. Each looks only in the folder it moves
@@ -483,7 +512,7 @@ impl Library {
         let hidden = documents.len().saturating_sub(MAX_DOCUMENTS);
         documents.truncate(MAX_DOCUMENTS);
         let value = |current: Option<&Current>| {
-            json!({
+            let mut snapshot = json!({
                 "documents": documents,
                 "hidden": hidden,
                 "current": current.map(|doc| {
@@ -492,7 +521,11 @@ impl Library {
                     value
                 }),
                 "folder": self.folder.root.to_string_lossy(),
-            })
+            });
+            if let Some(problem) = &self.save_error {
+                snapshot["save_error"] = format!("Saving failed, retrying: {problem}").into();
+            }
+            snapshot
         };
         let published = value(self.current.as_ref());
         let line = published.to_string();

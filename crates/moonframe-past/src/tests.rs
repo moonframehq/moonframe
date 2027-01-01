@@ -2,6 +2,7 @@
 #[cfg(unix)]
 mod elsewhere;
 mod find;
+mod latest;
 mod opencode;
 mod window;
 // keep-sorted end

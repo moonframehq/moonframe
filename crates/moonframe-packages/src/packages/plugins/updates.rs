@@ -55,7 +55,8 @@ pub struct Newer {
     pub version: Option<String>,
     /// What is new in it, in its author's words.
     pub news: Option<String>,
-    /// The Moonframe it needs, where this one is older.
+    /// The Moonframe it needs, where this one is too old for it (see
+    /// [`Listing::needs`]).
     pub needs: Option<String>,
     /// The installed one was changed since, or may have been.
     pub edited: bool,
@@ -168,10 +169,7 @@ fn newer(
     Ok(Some(Newer {
         version: listing.version.clone(),
         news: listing.news.clone(),
-        needs: listing
-            .moonframe
-            .clone()
-            .filter(|needs| !manifest::runs(needs)),
+        needs: listing.needs(),
         edited: kept.is_none_or(|kept| kept.installed.files != here),
         left: kept.is_some_and(|kept| kept.left.as_ref() == Some(&is)),
         is,
@@ -244,12 +242,8 @@ fn put(
         if change.entry.bundled != listing.is_bundled() {
             return Err("it did not come from there".to_owned());
         }
-        if let Some(needs) = listing
-            .moonframe
-            .as_ref()
-            .filter(|needs| !manifest::runs(needs))
-        {
-            return Err(manifest::too_old(needs));
+        if let Some(problem) = listing.too_new() {
+            return Err(problem);
         }
         let incoming = Incoming::new(own)?;
         match &listing.bundled {
@@ -574,7 +568,7 @@ impl<'a> Change<'a> {
         ask: &dyn Fn(Vec<Ask>) -> bool,
         save: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        let contents = self.read(incoming)?;
+        let mut contents = self.read(incoming)?;
         if contents.app.is_some() {
             return Err("it is a whole app now, not a plugin".to_owned());
         }
@@ -589,19 +583,26 @@ impl<'a> Change<'a> {
         if asked && !ask(lines) {
             return Err(DECLINED.to_owned());
         }
+        if !self.entry.bundled {
+            contents.build_providers(incoming)?;
+        }
         if self.untouched && !self.as_installed() {
             return Err(DECLINED.to_owned());
         }
-        replaced::keep(&contents, self.own, &self.writers)?;
-        // Not asked, what has no answer yet stays off.
-        consent::choose(&contents, self.own, asked, &mut |_, _, _| Ok(false))?;
-        let placed = self.place(incoming)?;
-        if let Err(problem) = save() {
-            placed.undo();
-            return Err(problem);
-        }
-        placed.done();
-        Ok(())
+        let pending = contents.prepare(&|approved| {
+            replaced::keep(approved, self.own, &self.writers)?;
+            // Not asked, what has no answer yet stays off.
+            consent::choose(approved, self.own, asked, &mut |_, _, _| Ok(false))
+        })?;
+        pending.apply(|| {
+            let placed = self.place(incoming)?;
+            if let Err(problem) = save() {
+                placed.undo();
+                return Err(problem);
+            }
+            placed.done();
+            Ok(())
+        })
     }
 
     /// Keeps the `commit` installed now in `list`, if it is pinned to one,

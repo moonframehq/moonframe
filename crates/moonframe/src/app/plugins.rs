@@ -31,8 +31,13 @@ pub(super) fn on_actions(cx: &mut App) {
         use crate::settings_window::Page;
         if let Some(app) = hub::front(cx) {
             app.update(cx, |app, cx| {
-                let page = match app.settings_pages().into_iter().next() {
-                    Some(first) => Page::App(first.name),
+                let pages = app.settings_pages();
+                let first = pages
+                    .iter()
+                    .find(|page| !crate::settings_window::is_embedded(&page.name))
+                    .or_else(|| pages.first());
+                let page = match first {
+                    Some(first) => Page::App(first.name.clone()),
                     // Its key works in every app; one with nothing connected
                     // and no page of its own has none.
                     None if moonframe_connections::shared().is_empty() => return,
@@ -83,6 +88,15 @@ impl MoonframeApp {
     }
 }
 
+#[cfg(not(feature = "connections"))]
+impl MoonframeApp {
+    /// The window that shows plugins' settings, while it is open.
+    pub(crate) fn settings_open(&self, cx: &App) -> Option<WindowId> {
+        let open = self.hub.read(cx).plugins?;
+        windows::is_open(open, cx).then(|| open.window_id())
+    }
+}
+
 impl MoonframeApp {
     /// The mod that draws the settings of the installed plugin in `folder`:
     /// its own, of the `settings` region.
@@ -95,6 +109,11 @@ impl MoonframeApp {
     /// Whether the installed plugin in `folder` gives agents tools now.
     pub(crate) fn plugin_gives_tools(&self, folder: &Path) -> bool {
         self.workspace.gives_agents_tools(folder)
+    }
+
+    /// Whether the app itself ships a settings mod named `name`.
+    pub(crate) fn has_settings_page(&self, name: &str) -> bool {
+        self.workspace.region("settings").contains(&name) && self.workspace.shipped_module(name)
     }
 }
 
@@ -136,6 +155,28 @@ impl MoonframeApp {
                 })
             })
             .collect()
+    }
+
+    /// The Settings window, while it is open and this app's pages are in it.
+    pub(crate) fn settings_shown(
+        &self,
+        cx: &App,
+    ) -> Option<(WindowId, Entity<crate::settings_window::SettingsWindow>)> {
+        let (window, shown) = self.hub.read(cx).plugins.clone()?;
+        let shown = shown.upgrade().filter(|_| windows::is_open(window, cx))?;
+        let ours = shown.read(cx).main_window() == Some(self.main_window);
+        ours.then(|| (window.window_id(), shown))
+    }
+
+    /// The Settings window, while it is open, whichever main window's.
+    #[cfg(any(feature = "acp", feature = "chat"))]
+    pub(crate) fn any_settings(&self, cx: &App) -> Option<WindowId> {
+        let (window, _) = self.hub.read(cx).plugins.clone()?;
+        windows::is_open(window, cx).then(|| window.window_id())
+    }
+
+    pub(crate) fn settings_open(&self, cx: &App) -> Option<WindowId> {
+        self.settings_shown(cx).map(|(window, _)| window)
     }
 
     /// Opens the app's Settings at `page`, or raises them there.

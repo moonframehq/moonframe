@@ -10,6 +10,7 @@ mod picked;
 mod settings;
 
 const LIST: &str = "shell/chat-history#list";
+const PAGE: &str = "shell/apps-page#apps";
 
 fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
     Data::map(fields)
@@ -236,7 +237,8 @@ fn listed(ws: &Workspace) -> Vec<String> {
     ];
     let mut words = words(ws, LIST);
     // The rail says Received too, before the list.
-    if let Some(at) = words.iter().position(|word| word == "Examples") {
+    let end = |word: &String| word == "Folders" || word == "New folder";
+    if let Some(at) = words.iter().position(end) {
         words.drain(..at);
     }
     words.retain(|word| starts.iter().any(|start| word.starts_with(start)));
@@ -672,15 +674,15 @@ fn a_page_asked_for_before_the_list_closed_is_not_the_next_ones() {
 }
 
 #[test]
-fn saved_uis_are_a_place_of_earlier_chats_with_a_search_of_their_own() {
-    let shelf = "shell/chat-history#list/saved-uis#saved";
+fn saved_uis_are_a_place_of_the_apps_page_with_a_search_of_their_own() {
+    let shelf = "shell/apps-page#apps/saved-uis#saved";
     let (_user, mut ws) = opened();
     assert!(ws.slot(shelf).is_none());
-    assert!(says(&ws, LIST, "Saved UIs"));
-    tell(&mut ws, map([("go", "saved".into())]));
+    assert!(!says(&ws, LIST, "Saved UIs"));
+    ws.send(SHELL, SHELL, "show-saved".into());
     fine(&ws);
     assert!(says(&ws, shelf, "When Simple opens"));
-    assert!(says(&ws, LIST, "Favorites"));
+    assert!(ws.slot(LIST).is_none());
     // The keys find in what shows; asked for, the chats come back.
     let typed = |msg: &'static str, value: &'static str| {
         map([("msg", msg.into()), ("value", value.into())])
@@ -692,8 +694,9 @@ fn saved_uis_are_a_place_of_earlier_chats_with_a_search_of_their_own() {
     ws.send(SHELL, SHELL, "show-chats".into());
     fine(&ws);
     assert!(ws.slot(shelf).is_none());
+    assert!(says(&ws, LIST, "Favorites"));
     // The menu goes there from another place. Escape clears the search, then
-    // leaves.
+    // goes back to all the apps, then leaves.
     ws.send(SHELL, SHELL, "show-saved".into());
     ws.send(shelf, shelf, typed("query", "map"));
     ws.send(shelf, shelf, typed("escape", "map"));
@@ -701,12 +704,16 @@ fn saved_uis_are_a_place_of_earlier_chats_with_a_search_of_their_own() {
     assert_eq!(state.get("query"), Some(&"".into()));
     ws.send(shelf, shelf, typed("escape", ""));
     fine(&ws);
-    assert!(ws.slot(LIST).is_none());
+    assert!(ws.slot(shelf).is_none());
+    assert!(says(&ws, PAGE, "Your apps"));
+    ws.send(PAGE, PAGE, "escape".into());
+    fine(&ws);
+    assert!(ws.slot(PAGE).is_none() && ws.slot(LIST).is_none());
     ws.send(SHELL, SHELL, "show-saved".into());
     assert!(ws.slot(shelf).is_some());
     ws.send(SHELL, SHELL, "examples".into());
     fine(&ws);
-    assert!(says(&ws, LIST, "Plan a weekend"));
+    assert!(says(&ws, PAGE, "Plan a weekend"));
 }
 
 #[test]
@@ -752,7 +759,7 @@ fn classed(node: &Node, class: &str) -> usize {
 }
 
 #[test]
-fn with_no_chat_the_list_opens_on_the_examples() {
+fn an_example_opens_from_the_apps_page_and_starts_a_chat() {
     let (_user, mut ws) = simple();
     let Data::Map(mut shared) = service(1, 0, 0, 1) else {
         panic!("a map");
@@ -760,16 +767,16 @@ fn with_no_chat_the_list_opens_on_the_examples() {
     shared.insert("copies".into(), Data::List(vec![]));
     ws.set_host("chat", Data::Map(shared));
     ws.take_outbox();
-    ws.send(SHELL, SHELL, "history".into());
+    ws.send(SHELL, SHELL, "apps".into());
     fine(&ws);
-    assert!(says(&ws, LIST, "Plan a weekend"));
+    assert!(says(&ws, PAGE, "Plan a weekend"));
     assert!(sent(&mut ws).iter().all(|msg| msg.get("history").is_none()));
-    tell(&mut ws, map([("example", "trip".into())]));
+    ws.send(PAGE, PAGE, map([("example", "trip".into())]));
     assert_eq!(
         asked(&mut ws, "show_example").get("show_example"),
         Some(&"trip".into())
     );
-    assert!(ws.slot(LIST).is_none());
+    assert!(ws.slot(PAGE).is_none());
     // One's own starts from it, in a new chat that is asked at once.
     ws.send(SHELL, SHELL, map([("start_from", "Plan my trip.".into())]));
     fine(&ws);
@@ -792,14 +799,14 @@ fn the_launcher_opens_the_examples_whatever_chats_there_are() {
     let (_user, mut ws) = simple();
     ws.set_host("chat", service(1, 5, 0, 1));
     ws.send(SHELL, SHELL, "examples".into());
-    assert!(says(&ws, LIST, "Plan a weekend"));
-    // The next time it opens as usual.
+    assert!(says(&ws, PAGE, "Plan a weekend"));
+    // Earlier Chats takes its place, and has none.
     ws.send(SHELL, SHELL, "history".into());
-    ws.send(SHELL, SHELL, "history".into());
+    assert!(ws.slot(PAGE).is_none());
     assert!(!says(&ws, LIST, "Plan a weekend"));
     ws.send(SHELL, SHELL, "examples".into());
-    assert!(says(&ws, LIST, "Plan a weekend"));
-    tell(&mut ws, "read-examples");
+    assert!(says(&ws, PAGE, "Plan a weekend"));
+    ws.send(PAGE, PAGE, "read-examples".into());
     let out = sent(&mut ws);
     assert!(
         out.iter()

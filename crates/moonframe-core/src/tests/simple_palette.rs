@@ -262,7 +262,7 @@ fn a_loaded_chat_the_page_lacks_goes_by_its_age() {
 #[test]
 fn a_search_of_the_chats_leaves_the_saved_uis() {
     let (_dir, mut ws) = with_chats(three());
-    let shelf = "shell/chat-history#list/saved-uis#saved";
+    let shelf = "shell/apps-page#apps/saved-uis#saved";
     tell(&mut ws, "show-saved".into());
     assert!(ws.slot(shelf).is_some());
     ws.take_outbox();

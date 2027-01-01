@@ -74,8 +74,14 @@ pub struct Grants {
     pub start_chats: bool,
     /// Keeps a chat from being deleted for its age, with `app:keep-chat`.
     pub keep_chats: bool,
+    /// Wakes a chat with a message that is not the user's, with
+    /// `app:poke-chat`.
+    pub poke_chats: bool,
     /// Works the pages of its own `ui.browser`s, with `app:page`.
     pub pages: bool,
+    /// Draws the way back and forward (the region `header-start`): it reads
+    /// where the user has been, and takes them there with `app:go`.
+    pub trail: bool,
 }
 
 impl Grants {
@@ -88,7 +94,9 @@ impl Grants {
             brief,
             start_chats,
             keep_chats,
+            poke_chats,
             pages,
+            trail,
         } = other;
         self.read_chats >= read_chats
             && self.suggest >= suggest
@@ -96,6 +104,8 @@ impl Grants {
             && self.brief >= brief
             && self.start_chats >= start_chats
             && self.keep_chats >= keep_chats
+            && self.poke_chats >= poke_chats
+            && self.trail >= trail
             && self.pages >= pages
     }
 }
@@ -498,6 +508,13 @@ impl Roots {
     pub(crate) fn reads_chats(&self, source: &Path) -> bool {
         self.layer_of(source)
             .is_some_and(|layer| layer.plugin.is_none_or(|grants| grants.read_chats))
+    }
+
+    /// Whether what is at `source` may show where the user has been: the
+    /// app's own and the user's may, a package only as the user allows.
+    pub(crate) fn shows_trail(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| layer.plugin.is_none_or(|grants| grants.trail))
     }
 
     /// Whether what is at `source` may read what a provider keeps private:

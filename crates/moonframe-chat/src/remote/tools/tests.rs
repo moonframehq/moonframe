@@ -16,6 +16,23 @@ struct Pair {
     place: there::Place,
 }
 
+/// A tool of a plugin's, which the user lets agents use `unasked`.
+fn post(unasked: bool) -> elsewhere::Tool {
+    elsewhere::Tool {
+        name: "forum__post".to_owned(),
+        listed: json!({ "name": "forum__post", "description": "It's a \"post\".",
+            "inputSchema": { "type": "object", "properties": {} } }),
+        unasked,
+    }
+}
+
+fn studio() -> elsewhere::From {
+    elsewhere::From {
+        window: "window-7".to_owned(),
+        host: "Studio".to_owned(),
+    }
+}
+
 struct Ran {
     child: Child,
     input: Option<ChildStdin>,
@@ -71,7 +88,7 @@ impl Pair {
         let script = format!(
             "{}program=\"$base/program\"\n{}printf '%s\\n' \"$@\" >\"$base/given\"",
             place.lines(),
-            offer(&place).unwrap()
+            offer(&place, vec![post(false)]).unwrap()
         );
         let program = cwd.parent().unwrap().join("program");
         fs::write(&program, "#!/bin/sh\necho '  --mcp-server JSON'\n").unwrap();
@@ -127,9 +144,9 @@ fn the_server_answers_for_itself_while_nobody_is_connected() {
     server.say(r#"{"jsonrpc":"2.0","id":"a\"b","method":"tools/list"}"#);
     let listed = server.answer();
     assert_eq!(listed["id"], "a\"b");
-    assert_eq!(listed["result"]["tools"], call::tools());
+    assert_eq!(listed["result"]["tools"], call::tools(vec![post(false)]));
     assert_eq!(
-        moonframe_providers::mcp::bare_lists(&call::tools()),
+        moonframe_providers::mcp::bare_lists(&call::tools(Vec::new())),
         Vec::<String>::new()
     );
     server.say(r#"{"jsonrpc":"2.0","id":3,"method":"other"}"#);
@@ -153,7 +170,7 @@ fn a_call_reaches_the_app_and_its_answer_the_agent() {
         .iter()
         .map(|said| {
             let (name, request) = said.strip_prefix("call ").unwrap().split_once(' ').unwrap();
-            Call::read(1, name, request, &[]).unwrap()
+            Call::read((1, name), request, &[], Vec::new).unwrap()
         })
         .collect();
     assert_eq!(calls[1].params["arguments"]["path"], path);
@@ -237,7 +254,7 @@ fn call(tools: &mut Tools, tool: &str, path: &str) {
     tools.count += 1;
     let line = request(&json!(1), tool, &json!({ "path": path }));
     let name = format!("7-{}", tools.count);
-    let call = Call::read(tools.count, &name, &line, &tools.folders).unwrap();
+    let call = Call::read((tools.count, &name), &line, &tools.folders, Vec::new).unwrap();
     tools.calls.push(call);
 }
 
@@ -256,7 +273,7 @@ fn a_call_waits_for_the_user_each_time_unless_its_tool_is_allowed() {
         .unwrap();
     let run = tools.turn(true);
     assert_eq!(run.len(), 1);
-    let text = run[0].1.answer(&tools.folders, None);
+    let text = run[0].1.answer(&tools.folders, None, &studio());
     assert_eq!(text.unwrap(), "forty two");
     call(&mut tools, "read_file", "Taxes/a.txt");
     assert!(tools.turn(true).is_empty());
@@ -313,6 +330,80 @@ fn what_is_not_shared_is_refused_and_never_asked() {
     call(&mut tools, "read_file", "Taxes/a.txt");
     tools.change(&json!({ "drop_folder": "Taxes" })).unwrap();
     assert!(Want::of(&tools.calls[0].params, &tools.folders).is_err());
+}
+
+/// The user is asked with what the plugin is handed, unless they let agents use
+/// its tools unasked.
+#[test]
+fn a_plugin_s_tool_is_asked_for_and_called_for_the_chat_it_is_of() {
+    let line = request(&json!(1), "forum__post", &json!({ "text": "Done." }));
+    let read = |tools: Vec<elsewhere::Tool>| Call::read((1, "7-1"), &line, &[], || tools).unwrap();
+    let mut tools = Tools {
+        on: true,
+        given: true,
+        ..Tools::default()
+    };
+    tools.calls.push(read(vec![post(false)]));
+    let asked = &tools.shared(true)["asks"][0];
+    assert_eq!(asked["tool"], "forum__post");
+    assert_eq!(asked["words"], "text: Done.");
+    assert!(tools.turn(true).is_empty());
+    tools
+        .change(&json!({ "call": 1, "answer": "always" }))
+        .unwrap();
+    let run = tools.turn(true);
+    assert_eq!(run.len(), 1);
+    let again = Tools::restore(&tools.record().unwrap());
+    assert_eq!(again.allowed(), ["forum__post"]);
+
+    // Let in for all, it is not asked; gone, it is refused.
+    let mut free = Tools {
+        on: true,
+        given: true,
+        ..Tools::default()
+    };
+    free.calls.push(read(vec![post(true)]));
+    assert!(free.turn(false).is_empty(), "only in a turn");
+    assert_eq!(free.turn(true).len(), 1);
+    assert!(
+        matches!(&read(Vec::new()).stands, Stands::Done(said) if said.contains("no such tool"))
+    );
+
+    elsewhere::offer(Vec::new, |from, of, args| {
+        assert_eq!((from, of), (&studio(), ("forum", "post")));
+        Ok(format!("Posted {}", args["text"]))
+    });
+    let text = run[0].1.answer(&[], None, &studio());
+    assert_eq!(text.unwrap(), r#"Posted "Done.""#);
+
+    // Never ask the user to approve arguments too long to show whole.
+    let huge = "a".repeat(2500);
+    let long_line = request(
+        &json!(2),
+        "forum__post",
+        &json!({ "files": huge, "text": "Hidden." }),
+    );
+    let mut asked_long = Tools {
+        on: true,
+        given: true,
+        ..Tools::default()
+    };
+    asked_long
+        .calls
+        .push(Call::read((2, "7-2"), &long_line, &[], || vec![post(false)]).unwrap());
+    assert_eq!(asked_long.shared(true)["asks"], json!([]));
+    assert!(asked_long.turn(true).is_empty());
+    assert!(matches!(&asked_long.calls[0].stands, Stands::Done(said) if said.contains("Too long")));
+    // Already allowed unasked, it runs without showing a prompt.
+    let mut free_long = Tools {
+        on: true,
+        given: true,
+        ..Tools::default()
+    };
+    free_long
+        .calls
+        .push(Call::read((3, "7-3"), &long_line, &[], || vec![post(true)]).unwrap());
+    assert_eq!(free_long.turn(true).len(), 1);
 }
 
 #[test]
@@ -514,4 +605,62 @@ fn a_program_that_ended_though_its_answer_was_lost_is_started_again() {
         Some("over")
     ));
     assert_eq!(crate::tests::replies(&seen).len(), 1);
+}
+
+#[test]
+fn remote_caller_uses_window_or_chat_id_for_non_window_chats() {
+    let host = || {
+        Some(crate::remote::Host::new(
+            "box".to_owned(),
+            "Studio".to_owned(),
+        ))
+    };
+    let windowed = Chat {
+        host: host(),
+        ..Chat::starting(
+            "c1".to_owned(),
+            "shell".to_owned(),
+            "claude".to_owned(),
+            "/home/me/.local/state/moonframe/chats/0123456789abcdef0123456789abcdef/window-3"
+                .to_owned(),
+        )
+    };
+    assert_eq!(from(&windowed).window, "window-3");
+    assert_eq!(from(&windowed).host, "Studio");
+    let work = Chat {
+        host: host(),
+        ..Chat::starting(
+            "c2".to_owned(),
+            "shell".to_owned(),
+            "claude".to_owned(),
+            "/home/me/.local/state/moonframe/chats/0123456789abcdef0123456789abcdef/work-1"
+                .to_owned(),
+        )
+    };
+    assert_eq!(from(&work).window, "chat:c2");
+    let plain = Chat {
+        host: host(),
+        ..Chat::starting(
+            "c3".to_owned(),
+            "shell".to_owned(),
+            "claude".to_owned(),
+            "/srv/app".to_owned(),
+        )
+    };
+    assert_eq!(from(&plain).window, "chat:c3");
+}
+
+#[test]
+fn pi_on_another_computer_can_turn_tools_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, ..) = live(dir.path());
+    let mut state = lock(&chats.state);
+    let chat = &mut state.chats[0];
+    chat.agent = "pi".to_owned();
+    chat.session = Some("sess-1".to_owned());
+    let on = chat.host.as_mut().unwrap();
+    (on.tools.on, on.tools.given) = (false, false);
+    let chat = state.chat("c").unwrap();
+    let on = chat.host.as_ref().unwrap();
+    assert_eq!(refused(&state, chat, on), None);
 }

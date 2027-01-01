@@ -9,6 +9,7 @@ use {
 // keep-sorted start
 mod opened;
 mod prompt_to_app;
+mod saved;
 mod senders;
 #[path = "../../moonframe-core/tests/support/simple_manifest.rs"]
 mod simple_manifest;
@@ -141,33 +142,6 @@ fn a_new_chat_never_takes_the_id_of_a_saved_one() {
     // The clock reads as it did when both were made.
     assert_eq!(chats.new_id(1000), "1000-3");
     assert_eq!(chats.new_id(1000), "1000-4");
-}
-
-/// The next launch still tells the app's MCP servers from an agent's own.
-#[test]
-fn the_servers_a_chat_was_given_are_saved() {
-    let dir = tempfile::tempdir().unwrap();
-    let saved = ["1000-1", "1000-2"]
-        .map(|id| json!({ "id": id, "owner": "chat", "agent": "claude", "cwd": "/" }));
-    let [mut with, older] = saved;
-    with["given"] = json!(["plugin-brain"]);
-    // Where it was before its agent ran, wherever that leads now.
-    with["folder"] = json!("/work");
-    let store = dir.path().join("chats.json");
-    std::fs::write(&store, json!({ "chats": [with, older] }).to_string()).unwrap();
-    let settings = r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#;
-    for _ in 0..2 {
-        let (chats, _host, _seen) = chats(dir.path(), settings);
-        let state = lock(&chats.state);
-        assert_eq!(state.chat("1000-1").unwrap().given, ["plugin-brain"]);
-        assert!(state.chat("1000-2").unwrap().given.is_empty());
-        let folder = |id| state.chat(id).unwrap().folder.clone();
-        assert_eq!(
-            (folder("1000-1"), folder("1000-2")),
-            (Some("/work".into()), None)
-        );
-        chats.save(&state);
-    }
 }
 
 /// A chat ended while the app was closed resumes as its own mod shows it.
@@ -680,6 +654,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             validation: None,
             settings: None,
             given: Vec::new(),
+            sheprds: false,
             transcript: None,
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),
@@ -970,6 +945,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             validation: None,
             settings: None,
             given: Vec::new(),
+            sheprds: false,
             transcript: Some(transcript),
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),

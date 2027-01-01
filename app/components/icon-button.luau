@@ -7,6 +7,8 @@ type Props = {
 	tooltip: string?,
 	msg: any,
 	command: any,
+	hold: any,
+	context: any,
 	variant: string?,
 	size: string?,
 	active: boolean?,
@@ -14,6 +16,7 @@ type Props = {
 	disabled: boolean?,
 	tone: string?,
 	to: string?,
+	asks: (string | false)?,
 }
 
 local VARIANTS = { ghost = true, outline = true, solid = true }
@@ -29,6 +32,8 @@ return component {
 		["tooltip"] = "text shown under the pointer (also its name for the user)",
 		["msg"] = "message a click sends",
 		["command"] = "an app command to run instead of `msg`",
+		["hold"] = "message a long press sends, which is then no click",
+		["context"] = "message a right-click sends",
 		["variant"] = "\"ghost\" (default), \"outline\" or \"solid\"",
 		["size"] = "\"normal\" (32px, default) or \"small\" (26px)",
 		["active"] = "show it pressed, for a toggle that is on",
@@ -36,6 +41,7 @@ return component {
 		["disabled"] = "greys it out and ignores clicks",
 		["tone"] = "\"danger\" for a destructive action, \"accent\" for something that is on",
 		["to"] = "mod to send `msg` to, if not the drawing one",
+		["asks"] = "what the app asks the user before an agent clicks it; false for nothing, in a mod that asks about the rest",
 	},
 	styles = {
 		[".icon-button"] = { radius = 8, gap = 4, color = "muted-foreground" },
@@ -98,8 +104,11 @@ icon_button { icon = "delete", tooltip = "Delete", msg = "delete", size = "small
 			justify = "center",
 			selected = props.active == true,
 			tooltip = props.tooltip,
+			asks = props.asks,
 			msg = if props.disabled then nil else props.msg,
 			command = if props.disabled then nil else props.command,
+			hold = if props.disabled then nil else props.hold,
+			context = if props.disabled then nil else props.context,
 			to = if props.disabled then nil else props.to,
 			ui.icon { name = props.icon :: any },
 			badge and ui.row { class = "icon-button-badge", ui.text { tostring(props.badge) } },

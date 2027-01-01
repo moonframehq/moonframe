@@ -88,6 +88,18 @@ fn grown(start: f64, length: f64, wanted: f64, screen: (f64, f64)) -> (f64, f64)
     (kept.clamp(screen.0, screen_end - longer), longer)
 }
 
+/// Brings `window` over the app's others, and leaves the keyboard where the
+/// user types. Elsewhere than on macOS a window in front has it.
+#[cfg(any(feature = "acp", feature = "chat"))]
+pub(crate) fn raise(window: &Window) {
+    #[cfg(target_os = "macos")]
+    if let Some(native) = macos::native(window) {
+        native.orderFront(None);
+    }
+    #[cfg(not(target_os = "macos"))]
+    window.activate_window();
+}
+
 /// Gives `window` what its mod asked for as it opened.
 pub(crate) fn apply(window: &Window, place: &WindowPlace) {
     if !(place.on_top || place.desktop || place.private) {

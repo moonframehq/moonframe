@@ -11,10 +11,13 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Send a Copy…", msg = "send-copy" },
 	} },
 	{ title = "View", items = {
+		{ label = "Back", msg = { trail = -1 }, shortcut = "secondary-[", region = "header-start" },
+		{ label = "Forward", msg = { trail = 1 }, shortcut = "secondary-]", region = "header-start" },
 		{ label = "Command Palette…", msg = "palette", shortcut = "secondary-k" },
 		-- The header has their icons: only the keys are kept.
 		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y", hidden = true },
 		{ label = "Saved UIs", msg = "show-saved", shortcut = "secondary-shift-y", hidden = true },
+		{ label = "Apps", msg = "apps" },
 		{ label = "Agents", msg = { activity = "agents" }, mod = "agents" },
 		{ label = "Schedules", msg = { activity = "schedules" }, mod = "schedules" },
 		{ label = "Mute Agent Popups", msg = "mute-popups", checked = { mute_popups = true } },
@@ -57,7 +60,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "set_navigation", about = "Make a navigation the user's own everywhere: what shows on the left in every chat. For this chat alone, set `navigation` in its window's `props` instead.", msg = "set-navigation", value = "an `id` in `navigation.styles`, or a chat's `window` that draws its own, such as window-3", asks = true },
 	{ name = "set_layout", about = "Make a layout the user's own everywhere: how the chats they have open show together. For this chat alone, set `layout` in its window's `props` instead.", msg = "set-layout", value = "an `id` in `layout.styles`", asks = true },
 	{ name = "show_tools", about = "Open the panel of the user's MCP servers under the message box, to sign in or turn one on or off for the chat shown, or, on Home, the page of Settings that lists them. Not for a chat on another computer, which has its own.", msg = "show-tools" },
-	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL", asks = true },
+	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL. Not one with `user_adds_in_settings`: tell them to add it in Settings, Connections", asks = true },
 }
 
 return component {

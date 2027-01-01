@@ -171,16 +171,65 @@ jobs:
         run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
 
   package:
-    name: Package
+    name: Package (${{ matrix.platform }})
     needs: validate
     if: needs.validate.outputs.framework == 'true'
+    strategy:
+      fail-fast: ${{ github.event_name == 'push' }}
+      matrix:
+        platform: [macos, linux, windows]
     permissions:
       contents: read
     uses: ./.github/workflows/package.yml # zizmor: ignore[self-repository]
     with:
       ref: ${{ needs.validate.outputs.sha }}
+      platforms: ${{ format('["{0}"]', matrix.platform) }}
       number: ${{ github.run_number }}
       part: moonframe
+      signed: ${{ needs.validate.outputs.macos_signed == 'true' }}
+      fail_fast: ${{ github.event_name == 'push' }}
+
+  # A push release whose packaging or SBOM fails or times out cannot sign or
+  # publish, yet the CI gate could keep holding the release queue for hours.
+  # Cancel it immediately; a manual dispatch keeps its run to rerun only the
+  # failed job.
+  stop-failed-package:
+    name: Cancel failed release (package)
+    needs: package
+    if: >-
+      !cancelled() &&
+      (needs.package.result == 'failure' || needs.package.result == 'cancelled') &&
+      github.repository == 'moonframehq/moonframe' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.actor == 'penso' && github.triggering_actor == 'penso'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # cancel this run
+    steps:
+      - name: Cancel this release, whose packaging did not pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+
+  stop-failed-sbom:
+    name: Cancel failed release (SBOM)
+    needs: sbom
+    if: >-
+      !cancelled() &&
+      (needs.sbom.result == 'failure' || needs.sbom.result == 'cancelled') &&
+      github.repository == 'moonframehq/moonframe' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.actor == 'penso' && github.triggering_actor == 'penso'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # cancel this run
+    steps:
+      - name: Cancel this release, whose SBOM did not pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
 
   sbom:
     name: SBOM

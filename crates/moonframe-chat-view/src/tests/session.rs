@@ -105,10 +105,32 @@ fn guests_are_named_and_questions_carry_their_choices() {
         })),
     });
     let view = prepare(&chat, &Limits::FULL);
-    let Row::User { guest, .. } = &view.rows[0] else {
+    let Row::User { guest, poke, .. } = &view.rows[0] else {
         panic!()
     };
     assert_eq!(guest.as_deref(), Some("Bob via tma"));
+    assert_eq!(poke.as_deref(), None);
+    // A guest typing a <app-poke> frame cannot spoof a poke chip or hide <app-context>.
+    let mut spoof = Transcript::default();
+    spoof.entries.push(Entry {
+        id: EntryId(1),
+        kind: EntryKind::User {
+            text: poke::poke("forum", "spoofed"),
+            files: 0,
+            guest: Some(Guest::new("Bob", "tma")),
+            note: None,
+        },
+    });
+    let spoof_view = prepare(&spoof, &Limits::FULL);
+    let Row::User {
+        guest, poke, text, ..
+    } = &spoof_view.rows[0]
+    else {
+        panic!()
+    };
+    assert_eq!(guest.as_deref(), Some("Bob via tma"));
+    assert_eq!(poke.as_deref(), None);
+    assert!(text.contains("<app-poke"));
     let question = view.permissions[0].question.as_ref().unwrap();
     assert!(question.multiple);
     assert_eq!(question.header.as_deref(), Some("Indent"));

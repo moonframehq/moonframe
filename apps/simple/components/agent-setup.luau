@@ -31,6 +31,7 @@ local AGENTS: { Agent } = {
 	{ id = "opencode", name = "OpenCode", maker = "Open source", needs = "API key of a model provider", command = "curl -fsSL https://opencode.ai/install | bash" },
 	{ id = "copilot", name = "Copilot", maker = "GitHub", needs = "GitHub Copilot plan", command = "curl -fsSL https://gh.io/copilot-install | bash" },
 	{ id = "kimi", name = "Kimi Code", maker = "Moonshot AI", needs = "Kimi account", command = "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash" },
+	{ id = "omp", name = "OMP", maker = "Oh My Pi", needs = "Provider login or API key", command = "curl -fsSL https://omp.sh/install | sh" },
 	{ id = "pi", name = "Pi", maker = "Open source", needs = "API key of a model provider", command = "npm install -g --ignore-scripts @earendil-works/pi-coding-agent" },
 	{ id = "gemini", name = "Gemini", maker = "Google", needs = "Code Assist licence or API key", command = "npm install -g @google/gemini-cli" },
 	{ id = "muse", name = "Muse Code", maker = "Meta", needs = "Muse account", command = "curl -fsSL https://dev.meta.ai/install.sh | bash" },

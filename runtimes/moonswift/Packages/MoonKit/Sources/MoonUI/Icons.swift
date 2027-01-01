@@ -33,6 +33,7 @@ enum Icons {
         "agent-kimi": "moon.stars",
         "agent-kiro": "wand.and.stars",
         "agent-muse": "infinity",
+        "agent-omp": "o.square",
         "agent-opencode": "chevron.left.forwardslash.chevron.right",
         "agent-pi": "function",
         "agent-qwen": "sparkles",

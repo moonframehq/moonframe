@@ -1713,6 +1713,12 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   user turns it on, or by the user's click in it. The shell hears `app/show`
   with `{ mod, region, title, text?, turned_on, by }` (docs/plugins.md,
   "Showing itself").
+- `app:stop`, `msg` `{ title, icon?, data? }`: the user went to another screen
+  of the mod, a stop for the app's back and forward buttons. As they come back
+  the mod hears `app/return` with that `data` (docs/plugins.md, "Going back to a
+  screen"). `app:go`, `{ by = -1 }`, `{ by = 1 }` or `{ n }`, is for the mod of
+  the region `header-start` that draws the buttons; a package's needs the
+  permission `trail.show`, as they say where the user has been.
 - `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
   `text`. As `app:suggest`, with the permission `chats.start`, and only in the
   `update` a user's click in that mod, or Enter in its field, set off, once for
@@ -1728,6 +1734,10 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
   hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
   names of the packages that may. `examples/plugins/crew` uses both.
+- `app:poke-chat`, `msg` `{ chat, text, reply? }`: the chat's agent gets `text`
+  as a message marked as a plugin's, not the user's, and goes to work on it. As
+  `app:suggest`, with the permission `chats.poke`; the shell hears
+  `app/poke-chat` with `{ chat, text, by }`. `examples/plugins/forum` uses it.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
   send with a copy of the window. `id` is its mounted copy, read as last saved
@@ -1803,6 +1813,9 @@ A row or column hears more than clicks:
   (`pressure`, 0 to 1), once per press. Nested, the smallest element over
   the place takes a gesture. Elsewhere they are never sent, so keep another
   way to do the same.
+- `hold = <msg>` is sent once a press has stayed 400 ms, with the button
+  still down; its release is then no click. Nothing shows that it is there, so
+  offer the same with `context` (a right-click).
 - `drop = <msg>` gets files dropped from other apps (`paths`); the mod's
   `ui.image` may show them from then on.
 - In the trusted Player root, gate a WAV target on
@@ -2126,7 +2139,7 @@ Text-like elements take their main value positionally:
 | `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `find`, `find_index`, `found`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
 | `ui.markdown "# Notes"` | `text`, `size`, `tone`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; `size` (a step or pixels, else the inherited size) is the body's, and headings, code and the gaps between blocks scale from it; a `line_height` style spaces the body's lines; its body text takes the color around it, as a `ui.text` does (a `color` from its rules or `style`, an ancestor's, or `tone`, which outranks them), while code, quotes and alerts keep their parts' colors and links the `markdown-link` part's; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
 | `ui.input { id = "q", value = state.q, change = "q" }` | `id`, `value`, `placeholder`, `change`, `submit`, `keys`, `to`, `multiline`, `rows`, `disabled`, `focus`, `mono`, `secret`, `paste`, `width`, `grow`, `browser`, `class`, `style` | a text field the host edits (caret, selection, IME, undo); see "Text input" |
-| `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-pi`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). An app's own icon is `app-NAME`: the file `icons/app-NAME.svg` beside its Luau (in the app's folder, a package's, or the user's, a higher one winning) or in a host app's assets, a single-colour 24x24 SVG with `stroke="currentColor"` (or `fill`) so it takes the text's color; one nothing ships draws a dashed placeholder, and `--check` names it. `spin = true` turns it, for loaders |
+| `ui.icon "cpu"` | `name`, `tone`, `size`, `spin`, extras | a bundled icon at the text's size and color: Lucide glyphs (`git-branch`, `git-pull-request`, `circle-dot`, `terminal`, `pin`, `trash-2`, ...), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-omp` `agent-pi`, and brands `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-github` `brand-gitlab` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`. An unknown name is an error that lists them all (also in `types/moonframe.d.luau` as `IconName`). An app's own icon is `app-NAME`: the file `icons/app-NAME.svg` beside its Luau (in the app's folder, a package's, or the user's, a higher one winning) or in a host app's assets, a single-colour 24x24 SVG with `stroke="currentColor"` (or `fill`) so it takes the text's color; one nothing ships draws a dashed placeholder, and `--check` names it. `spin = true` turns it, for loaders |
 | `ui.image "avatar.png"` | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), extras, `class`, `style` | a picture from a file: `src` is relative to the drawing mod's folder, `~/...`, or absolute, but must be inside the app's folders (`app/`, `~/.config/moonframe`) or the image cache `$XDG_CACHE_HOME/Moonframe/images` (default `~/.cache/moonframe/images`), at most 16 MB. Not a URL (the host has no HTTP client and views must not fetch): have a provider download into the image cache and pass the path. A missing or disallowed file draws an empty box of `width` x `height`, not an error. A `radius` rule rounds it (avatars); `fit = "cover"` fills a square |
 | `ui.line { points = { 3, 5, 2, 8 } }` | `points`, `min`, `max`, `baseline`, `area`, `dots` (`last` `all`), `stroke`, `dashed`, `width`, `height`, `class`, `style` | a line through values evenly spaced across its box (fills its parent without `width`/`height`): trends, curves in tables, forecasts. Style `color` strokes it, `background` fills the area to `baseline` (with `area = true`), `border_color` draws the baseline dashed. Use it for any line or curve, a dashed rule (two equal points with `dashed = true`) included |
 | `ui.cells { cells = "aabs.", columns = 50, looks = { a = "accent", s = "warning" } }` | `cells`, `columns`, `size`, `gap`, `radius`, `looks`, `class`, `style` | up to 10,000 small squares as one element, a letter each, for a fleet that changes several times a second; a look is a color or `{ color, scale }`, a letter without one leaves a hole |
@@ -2822,8 +2835,8 @@ No WIT change is needed.
 ## Agents that manage the app
 
 An agent the app runs (`app.acp`, `app.chat`) can do what the user can, where
-a mod says so with `agents`. It gets four tools: `look`, `act`, `run` and
-`appear`. Give every mod that shows or does something this field, so "hide
+a mod says so with `agents`. It gets five tools: `look`, `act`, `run`,
+`point` and `appear`. Give every mod that shows or does something this field, so "hide
 the sidebar" or "tick the first one" works by asking:
 
 ```lua
@@ -2856,9 +2869,23 @@ return mod {
   the mod. A click or key of theirs in that view pauses the agent, and a pill
   at its foot has Pause and Stop. In a hidden window an act goes at once.
   `appear` lets the agent choose its pointer's name, color and cursor.
-- Unset, agents can't touch the mod. Leave it unset for one that shows an
-  agent's questions or sets how much it may do, or it would answer itself; such
-  a mod is `guarded`, and may offer commands but not its view.
+- `point` shows the user where something is: the pointer goes to an element,
+  which glows, with a line of the agent's beside it, until they press
+  somewhere. It does nothing to the element, so it never asks. Both work in a
+  mod's own window and in Settings as in the main one, and `app:settings` is
+  Settings' navigation: `act` opens a page, `point` shows the way to it.
+- `view = "ask"` is for a mod that shows an agent's questions or sets how much
+  it may do, as Simple's shell: agents see its controls (no texts, nothing
+  typed) and point at them, and the app asks the user before each act. Put
+  `asks = false` on a control that only shows something else, such as a tab,
+  for an agent to click it unasked; `icon-button` passes it on.
+- `view = "point"` is for a page of secrets or keys, as Simple's Security:
+  agents see its controls and point at them, and never act there. The name of a
+  control is read: keep values out of its label and tooltip.
+- In both, a clickable row with no `accessibility_label` or `tooltip` reads as
+  "(unnamed row)", not as the words in it.
+- A `guarded` mod can offer its view in those two ways only.
+- Unset, agents can't touch the mod.
 - What another mod draws inside this one is that mod's to offer.
 - `plugins = true` in the `agents` of `main.luau`, and nowhere else, lets them
   manage the app's plugins as `app:plugins`: `turn_on` (the app asks the user),
@@ -4235,16 +4262,15 @@ installs its plugins by name; `docs/plugins.md` has the format.
 Installs clone into `~/.config/moonframe/packages/<host>/<owner>/<repo>`
 and are listed in `~/.config/moonframe/packages.toml`; an open window
 picks up every change. Mods, components and styles are sandboxed Luau;
-providers that run as the user (process providers, Wasm, which is
-built from source, and native ones, which replace a built-in provider
+providers that run as the user (process providers, source builds of
+Wasm providers, and native ones, which replace a built-in provider
 with the package's settings) are shown and must be approved, or passed
 `--yes`.
-**Packages ship source only**: install, update and link refuse a package
-holding a `provider.wasm` or any other file that is not text (images
-aside), so the user, or an agent, can review everything it runs before
-installing. A Wasm provider in a package ships its crate (`Cargo.toml`,
-`src/`) and never a build; gitignore `target/`. When asked whether a
-package is safe, read its providers' source and commands, not just the
+**Prebuilt Wasm** runs without Rust. Ship `providers/<name>/provider.wasm`
+beside a `kind = "wasm"` manifest. Keep its crate in a `source/` subfolder
+if sharing both. A sibling `Cargo.toml` is for source-only builds.
+Exclude `target/`. When asked whether a package is safe, check the origin
+of any bytecode and review the providers' capabilities, source, commands and
 mods. A package's `kind = "native"` provider replaces the built-in one
 of that name with its own `[settings]`: a `providers/git` widening git's
 `writers` lets that package's mods commit and push, so read those too.

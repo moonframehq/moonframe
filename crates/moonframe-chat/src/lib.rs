@@ -66,6 +66,9 @@
 //!   the chat's `view.opened`, until `{ close_subagent = "<call id>", chat }`.
 //! - `{ agent = "<agent>", chat }` hands the conversation to another
 //!   installed agent while the chat is idle (a new chat offers them all).
+//!   With `remember_agent = true`, remember a local handoff on acceptance.
+//! - `{ prefer_agent = "<agent>" }` remembers the choice for new chats as
+//!   `app.chat.preferred_agent` while installed, across windows and launches.
 //! - `{ auto = bool, chat }` has it send what its agent suggests next by
 //!   itself (see `auto`, and `app.chat.auto`).
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
@@ -93,7 +96,7 @@
 //! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id,
 //! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
-//! asks?, unread, view?, host?, sign_in? }`, with `status` `"starting" "live" "reconnecting" "ended"
+//! asks?, unread, view?, host?, sign_in?, sheprds? }`, with `status` `"starting" "live" "reconnecting" "ended"
 //! "failed"`, `waiting` while its agent asks something, `asks` what kind of
 //! thing (`"question"`, one with choices, or `"permission"`), `unread` once
 //! a turn ended while no window showed it, until one does (only in an app
@@ -107,7 +110,10 @@
 //! `{ id, name, state, error?, agents?, controls? }`, with `state` `"unknown"
 //! "looking" "failed" "ready"`. `default` is the agent a new
 //! chat starts with: `[settings] agent`, or while that is not installed here
-//! the first that is (see `missing`). `[settings] keep` is how many
+//! the first that is (see `missing`); `"recent"` is the one the user had a
+//! chat with last as the app first ran (see `recent`). `deciding` says that it,
+//! or `preferred_agent`, may still change as the first look for agents ends, so
+//! a prompt had better wait. `[settings] keep` is how many
 //! chats are remembered (24, at most 200) before the oldest ended ones go.
 //! When all of them are more than one publish holds, those not shown
 //! last share less, the oldest first: a `view` without `rows`, at worst none.
@@ -152,10 +158,13 @@ mod offers;
 mod output;
 mod own;
 mod place;
+mod poke;
+mod preference;
 mod program;
 mod project;
 mod publish;
 mod quick;
+mod recent;
 mod recording;
 mod remote;
 mod room;
@@ -234,6 +243,9 @@ pub(crate) struct Chat {
     /// The names of the MCP servers its program was started with: an agent may
     /// have others of its own, under any name.
     pub(crate) given: Vec<String>,
+    /// Its agent also has the MCP servers set up in Sheprd, though this app
+    /// keeps a list of its own: its program can't leave them out.
+    pub(crate) sheprds: bool,
     pub(crate) transcript: Option<Transcript>,
     pub(crate) output_revisions: output::Revisions,
     /// The sub-agents whose steps a view shows.
@@ -274,6 +286,7 @@ impl Chat {
             validation: None,
             settings: None,
             given: Vec::new(),
+            sheprds: false,
             transcript: None,
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),
@@ -298,6 +311,7 @@ pub(crate) struct Pending {
 
 #[derive(Default)]
 pub(crate) struct State {
+    window_capabilities: Option<fn() -> std::collections::BTreeMap<String, bool>>,
     teams: helpers::Teams,
     sharing: share::Sharing,
     #[cfg(unix)]
@@ -307,6 +321,11 @@ pub(crate) struct State {
     pub(crate) warm: Option<warm::Warm>,
     pub(crate) pending: HashMap<CommandId, Pending>,
     pub(crate) agents: Vec<String>,
+    /// What `[settings] agent` asks new chats to start with.
+    default_agent: recent::DefaultAgent,
+    preferred_agent: Option<String>,
+    /// Local handoffs awaiting acceptance, in the order the user chose them.
+    pending_preferences: Vec<(CommandId, herdr_chat_protocol::Agent)>,
     /// What each agent offers a new chat, and that as `app.chat.controls`,
     /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
@@ -343,6 +362,7 @@ pub(crate) struct State {
     pub(crate) remote: remote::Remote,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
+    pub(crate) pokes: poke::Pokes,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
     /// The styles the user picked for the parts of the window.
@@ -402,6 +422,8 @@ impl State {
         let Some(pending) = self.pending.remove(&id) else {
             return;
         };
+        self.finish_preference(id, false);
+        self.pokes.rejected(&pending.chat, id);
         let answer = json!({
             "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
         });
@@ -444,6 +466,8 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    note: Option<share::note::Active>,
+    closing_notes: Vec<std::sync::mpsc::Receiver<()>>,
     copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
     models: models::Management,
@@ -483,7 +507,6 @@ pub struct Chats {
     cwd: PathBuf,
     /// Where the chats' records are saved, and their programs' logs go.
     store: Option<PathBuf>,
-    default_agent: String,
     serial: u64,
     output_cache: Option<output::Cached>,
 }
@@ -546,11 +569,6 @@ impl Native for Chats {
                 place::repository(host.dir()).unwrap_or_else(|| home.clone().unwrap_or_default())
             },
         };
-        self.default_agent = settings
-            .get("agent")
-            .and_then(Value::as_str)
-            .unwrap_or("claude")
-            .to_owned();
         match recording::configure(&settings, host.dir(), self.program.as_deref()) {
             Ok(fixture) => self.fixture = fixture,
             Err(error) => self.fixture_error = Some(error),
@@ -564,6 +582,8 @@ impl Native for Chats {
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
         let saved = self.saved()?;
+        lock(&self.state).default_agent =
+            recent::DefaultAgent::restore(&settings["agent"], &saved["recent_agent"]);
         lock(&self.state).shown = shown::Shown::restore(&saved["shown"]);
         // Where the chats that are not loaded work, unless nobody can tell.
         let unloaded = if on("history") {
@@ -641,6 +661,9 @@ impl Native for Chats {
         if let Some(request) = message.get("models") {
             return self.manage_models(host, from, request);
         }
+        if self.heard_note(host, from, &message) {
+            return;
+        }
         if let Some(control) = message.get("helper") {
             if self.starters.allows(from) && owner(from) == "shell" {
                 self.control_helper(host, control);
@@ -691,6 +714,8 @@ impl Drop for Chats {
     /// A reload or the app quitting: the connections end, so their threads
     /// do. Recordings end here; regular chats keep running for the next attach.
     fn drop(&mut self) {
+        let note_deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        self.stop_note();
         let mut state = lock(&self.state);
         state.detached = true;
         self.flush_records(&state);
@@ -731,6 +756,7 @@ impl Drop for Chats {
         if let Some(thread) = history {
             history::finish(thread);
         }
+        self.finish_notes(note_deadline);
     }
 }
 
@@ -807,6 +833,7 @@ impl Chats {
                 message,
             ),
             "look_host" => self.look_host(message),
+            "prefer_agent" => lock(&self.state).prefer_agent(text(action)),
             "prompt" if self.runs && bang::typed(message).is_some() => {
                 self.shell(host, owner, message)
             },
@@ -845,6 +872,7 @@ impl Chats {
             "favorite" => keep::favorite(&self.state, owner, message),
             "interface" => interface::handle(&self.state, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
+            "poke" => self.poke(host, from, message),
             "keep_chat" | "keep_only" => {
                 kept::handle(&self.state, host, (from, owner), action, message)
             },
@@ -871,15 +899,17 @@ impl Chats {
                     });
                     commands::command(action, message, frame)
                 });
-                match command {
-                    Ok(command) => {
-                        let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
-                        let sent = self.command(from, id, command, reply, action);
-                        self.runs_told(id, sent.is_ok(), ran);
-                        sent
-                    },
-                    Err(error) => Err(error),
-                }
+                command.and_then(|command| {
+                    let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+                    if let Command::SetAgent { agent } = command
+                        && message.get("remember_agent") == Some(&Value::Bool(true))
+                    {
+                        return lock(&self.state).handoff(from, id, agent, reply);
+                    }
+                    let sent = self.command(from, id, command, reply, action);
+                    self.runs_told(id, sent.is_ok(), ran);
+                    sent
+                })
             },
         };
         Some((action, result))
@@ -921,71 +951,7 @@ impl Chats {
     }
 }
 
-/// Sends `command` as [`Chats::command`] does.
-fn send_command(
-    state: &mut State,
-    from: &str,
-    id: &str,
-    command: Command,
-    (reply, action): (Value, &'static str),
-) -> Result<Option<Value>, String> {
-    state.check_moltis_command(id, &command)?;
-    let (command, answered) = auto::mark(state, id, command);
-    let suggests = state.suggests;
-    let waits = hold::waits(state, id, &command);
-    let restarts = state.chat(id).is_some_and(Chat::restarts);
-    let chat = state
-        .chat_mut(id)
-        .filter(|chat| chat.owner == owner(from))
-        .ok_or_else(|| "no such chat".to_owned())?;
-    subagents::validate_stop(chat, &command, waits)?;
-    let command_id = CommandId::random();
-    let prompts = matches!(
-        &command,
-        Command::Prompt { text, .. } if !bang::is_slash_command(text)
-    );
-    let supersedes = matches!(command, Command::Cancel | Command::SendNow { .. })
-        || matches!(command, Command::Prompt { .. }) && (!chat.fresh || !prompts);
-    let uploads = chat.uploads(&command);
-    match chat.writer.as_mut() {
-        Some(writer) if !uploads && !waits && chat.held.is_empty() => {
-            if !link::command(writer, command_id, command, suggests) {
-                return Err("the chat's program did not take it".to_owned());
-            }
-        },
-        None if !restarts && !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
-            return Err("the chat is not running".to_owned());
-        },
-        _ => {
-            let kept = if uploads {
-                chat.upload(command_id, command)
-            } else {
-                chat.hold(command_id, command)
-            };
-            if !kept {
-                return Err("the chat is not ready yet".to_owned());
-            }
-        },
-    }
-    if supersedes {
-        chat.validation = None;
-    }
-    // The start's context belongs to the first prompt sent, even one that
-    // brought its own instead.
-    if prompts {
-        chat.context = None;
-        chat.fresh = false;
-    }
-    state.autos.answered(id, answered);
-    state.pending.insert(command_id, Pending {
-        chat: id.to_owned(),
-        to: from.to_owned(),
-        reply,
-        action,
-    });
-    // Answered when the program acknowledges it.
-    Ok(None)
-}
+use commands::send as send_command;
 
 fn now_ms() -> u64 {
     SystemTime::now()

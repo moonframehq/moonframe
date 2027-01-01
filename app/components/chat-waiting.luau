@@ -9,7 +9,8 @@
 -- to the module that draws it: `{ answer = permission, option }`,
 -- `{ answer_question = permission, answers }` (from `chat-question`),
 -- `{ unqueue = id }`, `{ send_now = id }`, `{ fold = "request-<permission>" }`
--- (show what it asks whole, or short again) and `plan_toggle`.
+-- (show what it asks whole, or short again), `plan_toggle`, and what turns
+-- the asking off in this chat, as `chat-controls` sends it.
 
 type Props = {
 	view: any,
@@ -20,6 +21,7 @@ type Props = {
 	whole: { [string]: boolean }?,
 }
 
+local chat_bypass: any = use "chat-bypass" {}
 local chat_question = use "chat-question"
 
 -- An answer longer than this wraps in a line of its own: a button keeps to
@@ -142,6 +144,7 @@ local function permission_card(permission: any, more: number, props: Props): any
 	local whole = props.whole ~= nil and props.whole[key] == true
 	local cut = not guest and detail ~= nil and #detail > SHORT
 	local unseen = cut and not whole
+	local offered = chat_bypass.beside(props.view, permission)
 	-- The short answers share a row; a long one takes a line of its own.
 	local buttons: { any } = {}
 	local long: { any } = {}
@@ -152,7 +155,7 @@ local function permission_card(permission: any, more: number, props: Props): any
 		if unseen and not string.find(option.kind or "", "^reject") then
 			continue
 		end
-		local msg = { answer = permission.id, option = option.id }
+		local msg = { answer = permission.id, option = option.id, offered = offered ~= nil or nil }
 		local label, covers = scoped(option.name)
 		if covers == permission.title or covers == heading then
 			covers = nil
@@ -176,6 +179,20 @@ local function permission_card(permission: any, more: number, props: Props): any
 				msg = msg,
 			})
 		end
+	end
+	-- It allows this one too, so only once all of it shows.
+	local bypass = if unseen then nil else offered
+	local skip = bypass and ui.button {
+		"Bypass permissions in this chat",
+		icon = "zap",
+		small = true,
+		variant = "ghost",
+		msg = bypass.msg,
+		tooltip = `{if bypass.name then `Switches to {bypass.name}` else "Turns on auto-accept"}: allows this and all that follows without asking\nOnly here, and you can turn it back under the message box`,
+	}
+	if skip and #long == 0 then
+		table.insert(buttons, ui.spacer())
+		table.insert(buttons, skip)
 	end
 	return ui.column {
 		class = "chat-waiting-permission",
@@ -208,6 +225,8 @@ local function permission_card(permission: any, more: number, props: Props): any
 		},
 		ui.row { gap = "small", wrap = true, shrink = false, table.unpack(buttons) },
 		#long > 0 and ui.column { gap = "small", shrink = false, table.unpack(long) },
+		-- Beside a long answer's line it would read as part of it.
+		#long > 0 and skip and ui.row { shrink = false, skip },
 		more > 0 and ui.text { `{more} more after this`, size = "small", tone = "muted" },
 	}
 end

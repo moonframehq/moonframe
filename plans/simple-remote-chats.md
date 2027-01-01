@@ -113,6 +113,12 @@ first, and what they lead to has to be in the folder. Hidden names are neither
 read nor listed. A home folder, or what holds it, can't be shared. The path is
 looked up again after the answer, and refused if it leads elsewhere by then.
 
+**Plugins.** A plugin's tool with `elsewhere = true` comes with these, as
+`<mod>__<tool>`, by the same path. The app asks for each as for the others, unless
+the user lets agents use that plugin's tools unasked. The plugin is told the chat
+and the computer by the app: what runs on that computer can write a call as the
+chat, but not as another.
+
 **Turning on and off.** Servers are given to an agent as it starts, so one that
 runs is ended between turns and started again on its session. Off takes effect at
 once, and the script tells the agent so. At most four chats of a computer have

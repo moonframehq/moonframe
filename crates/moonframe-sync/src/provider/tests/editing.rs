@@ -120,6 +120,19 @@ fn an_editor_is_bound_to_one_existing_document_until_it_is_forgotten() -> TestRe
 }
 
 #[test]
+fn an_oversized_json_document_fails_closed_at_invite() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell(
+        "trip",
+        json!({"doc":"oversized","set":["pad"],"value":"\u{0001}".repeat(350_000)}),
+    )?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "oversized")?;
+    assert!(guest.receive(WAIT).is_err());
+    Ok(())
+}
+
+#[test]
 fn revocation_discards_a_queued_edit_and_pending_reads_only_for_that_editor() -> TestResult {
     let dir = tempfile::tempdir()?;
     let mut owner = rig(dir.path())?;
@@ -161,6 +174,98 @@ fn revocation_discards_a_queued_edit_and_pending_reads_only_for_that_editor() ->
         owner.settled()?["trip"]["plan"],
         json!({"title":"second","kept":true})
     );
+    Ok(())
+}
+
+#[test]
+fn expiry_discards_a_queued_edit_even_while_the_grant_is_still_held() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell(
+        "trip",
+        json!({"doc":"plan","set":["title"],"value":"first"}),
+    )?;
+    let (grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    // Hold the real sync worker, queue an edit, then expire the grant before it runs.
+    let (started, sync_held) = mpsc::channel();
+    let (resume, waiting) = mpsc::channel();
+    let barrier = owner.shared.syncer.as_ref().ok_or("offline")?.read(
+        crate::provider::doc_id("trip", "plan")?,
+        move |_| {
+            let _ = started.send(());
+            waiting.recv_timeout(WAIT)
+        },
+    )?;
+    sync_held.recv_timeout(WAIT)?;
+    let edit = from_json(&json!({"doc":"plan","set":["late"],"value":true}))?;
+    assert!(guest.edit(&edit)?);
+    grant.expire_at(std::time::Instant::now());
+    resume.send(())?;
+    barrier.recv_timeout(WAIT)??;
+    assert!(guest.edit(&edit).is_err());
+    assert!(guest.receive(WAIT).is_err());
+    assert_eq!(owner.settled()?["trip"]["plan"], json!({"title":"first"}));
+    drop(grant);
+    Ok(())
+}
+
+#[test]
+fn concurrent_edits_cannot_save_a_view_past_the_json_limit() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    // Each control character escapes to 6 bytes in JSON (~2,070,000 bytes),
+    // while compressing tightly inside Loro's binary snapshot.
+    owner.tell(
+        "trip",
+        json!({"doc":"plan","set":["pad"],"value":"\u{0001}".repeat(345_000)}),
+    )?;
+    let (_ga, mut a) = owner.shared.invitations.invite("trip", "plan")?;
+    let (_gb, mut b) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut a, Change::Opened)?;
+    receive(&mut b, Change::Opened)?;
+    let (started, sync_held) = mpsc::channel();
+    let (resume, waiting) = mpsc::channel();
+    let barrier = owner.shared.syncer.as_ref().ok_or("offline")?.read(
+        crate::provider::doc_id("trip", "plan")?,
+        move |_| {
+            let _ = started.send(());
+            waiting.recv_timeout(WAIT)
+        },
+    )?;
+    sync_held.recv_timeout(WAIT)?;
+    // Each edit adds ~18 KiB in JSON: either fits, together they exceed MAX_VIEW_BYTES.
+    assert!(a.edit(&from_json(
+        &json!({"doc":"plan","set":["a"],"value":"\u{0001}".repeat(3_000)})
+    )?)?);
+    assert!(b.edit(&from_json(
+        &json!({"doc":"plan","set":["b"],"value":"\u{0001}".repeat(3_000)})
+    )?)?);
+    resume.send(())?;
+    barrier.recv_timeout(WAIT)??;
+    receive(&mut a, Change::Accepted)?;
+    // Drain the broadcast from `a`, then `b`'s own edit is rejected as full.
+    let refusal = loop {
+        match b.receive(WAIT) {
+            Ok(Some(Change::Updated)) => continue,
+            Err(error) => break error,
+            other => return Err(format!("expected full refusal, got {other:?}").into()),
+        }
+    };
+    assert!(refusal.contains("full"), "{refusal}");
+    let settled = owner.settled()?["trip"]["plan"].clone();
+    assert!(settled.get("a").is_some());
+    assert!(settled.get("b").is_none());
+    let encoded = serde_json::to_vec(&settled)?;
+    assert!(encoded.len() <= crate::provider::editing::MAX_VIEW_BYTES);
+    // Replacing the large field with 30 KiB (more than the ~27 KiB headroom)
+    // still shrinks the view and succeeds without losing the session.
+    let replacement = "x".repeat(30_000);
+    assert!(a.edit(&from_json(
+        &json!({"doc":"plan","set":["pad"],"value":replacement})
+    )?)?);
+    receive(&mut a, Change::Accepted)?;
+    assert_eq!(owner.settled()?["trip"]["plan"]["pad"], replacement);
     Ok(())
 }
 
@@ -417,5 +522,28 @@ fn guest_edit_timings() -> TestResult {
             times[30], times[59]
         );
     }
+    // Near the 2 MiB JSON view ceiling, where the cached estimate crosses
+    // MAX_VIEW_BYTES and re-measures json_size without exporting a snapshot.
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell(
+        "trip",
+        json!({"doc":"plan","set":["pad"],"value":"\u{0001}".repeat(349_400)}),
+    )?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    let mut times = Vec::new();
+    for n in 0..60 {
+        let edit = from_json(&json!({"doc":"plan","set":["n"],"value":n}))?;
+        let start = std::time::Instant::now();
+        assert!(guest.edit(&edit)?);
+        receive(&mut guest, Change::Accepted)?;
+        times.push(start.elapsed());
+    }
+    times.sort_unstable();
+    println!(
+        "guest edit to accepted, near 2 MiB JSON limit: median {:?}, max {:?}",
+        times[30], times[59]
+    );
     Ok(())
 }

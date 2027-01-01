@@ -240,6 +240,8 @@ pub(crate) fn session(
                 chat.transcript = Some(*transcript);
                 chat.output_revisions.on_snapshot();
                 chat.reached();
+                let summary = crate::poke::Summary::of(chat.transcript.as_ref());
+                state.pokes.observe_snapshot(id, summary);
                 state.learn_commands(id, false);
                 #[cfg(unix)]
                 state.scheduler.disconnect(id);
@@ -253,6 +255,8 @@ pub(crate) fn session(
                     Some(Ok(())) => {
                         chat.cursor = Some(cursor);
                         chat.output_revisions.on_change(change);
+                        let summary = crate::poke::Summary::of(chat.transcript.as_ref());
+                        state.pokes.observe(id, summary);
                         // What is being typed in another client: no view
                         // here draws it.
                         if matches!(change, Change::Draft { .. }) {
@@ -292,13 +296,23 @@ pub(crate) fn session(
             } => {
                 #[cfg(unix)]
                 state.scheduler.observe(id, &message);
+                if rejected.is_some() {
+                    state.pokes.rejected(id, command);
+                }
                 state.sharing.acknowledge(id, command, rejected.is_none());
                 if rejected.is_some()
                     && let Some(chat) = state.chat_mut(id)
                 {
                     repair::unsent(chat, Some(command));
                 }
-                if let Some(pending) = state.pending.remove(&command) {
+                if let std::collections::hash_map::Entry::Occupied(entry) =
+                    state.pending.entry(command)
+                    && entry.get().chat == id
+                {
+                    let pending = entry.remove();
+                    if pending.action == "agent" {
+                        state.finish_preference(command, rejected.is_none());
+                    }
                     let answer = match rejected {
                         Some(why) => json!({
                             "reply": pending.reply, "action": pending.action,
@@ -318,7 +332,13 @@ pub(crate) fn session(
                 has_more,
                 trimmed,
             } => {
-                earlier::arrived(&mut state, host, command, &entries, has_more, trimmed);
+                if state
+                    .pending
+                    .get(&command)
+                    .is_some_and(|pending| pending.chat == id && pending.action == "earlier")
+                {
+                    earlier::arrived(&mut state, host, command, &entries, has_more, trimmed);
+                }
                 continue;
             },
             // Answers to commands, or a revision, this client never asks for.

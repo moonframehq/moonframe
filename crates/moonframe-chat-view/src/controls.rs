@@ -5,7 +5,7 @@ use {
     crate::{Limits, text, unframe},
     herdr_chat_protocol::{
         ActivityKind, ConfigOption, EntryKind, Modes, OptionCategory, OptionKind, PermissionKind,
-        PlanPriority, PlanStatus, Question, Transcript, Usage,
+        PlanPriority, PlanStatus, Question, ToolKind, Transcript, Usage,
     },
     serde::Serialize,
 };
@@ -22,6 +22,10 @@ pub struct PermissionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
     pub options: Vec<PermissionChoice>,
+    /// Its answers also pick the mode the agent goes on in, as those to a plan
+    /// do.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picks_mode: bool,
     /// The question in full, when the agent asked one with choices:
     /// answered with `{ answer = chat, permission = id, answers }`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,15 +189,13 @@ pub(crate) fn permissions(transcript: &Transcript, limits: &Limits) -> Vec<Permi
         .iter()
         .take(limits.permissions)
         .map(|permission| {
-            let tool = permission.call_id.as_deref().and_then(|call| {
+            let call = permission.call_id.as_deref().and_then(|call| {
                 transcript
                     .entries
                     .iter()
                     .rev()
                     .find_map(|entry| match &entry.kind {
-                        EntryKind::Tool(tool) if tool.call_id == call => {
-                            text::first_line(&text::called(&tool.title), 500)
-                        },
+                        EntryKind::Tool(tool) if tool.call_id == call => Some(tool),
                         _ => None,
                     })
             });
@@ -204,7 +206,8 @@ pub(crate) fn permissions(transcript: &Transcript, limits: &Limits) -> Vec<Permi
                     .call_id
                     .as_deref()
                     .map(|call| text::head(call, 256)),
-                tool,
+                tool: call.and_then(|tool| text::first_line(&text::called(&tool.title), 500)),
+                picks_mode: call.is_some_and(|tool| tool.kind == ToolKind::SwitchMode),
                 options: permission
                     .options
                     .iter()
@@ -269,7 +272,11 @@ pub(crate) fn queue(transcript: &Transcript, limits: &Limits) -> Vec<QueuedView>
         .iter()
         .take(limits.queue)
         .map(|queued| {
-            let (context, prompt) = unframe(&queued.text);
+            let (context, prompt) = if queued.guest.is_none() {
+                unframe(&queued.text)
+            } else {
+                (None, queued.text.as_str())
+            };
             QueuedView {
                 id: queued.id.0.to_string(),
                 text: text::head(prompt, limits.text),
@@ -281,7 +288,10 @@ pub(crate) fn queue(transcript: &Transcript, limits: &Limits) -> Vec<QueuedView>
                     .collect(),
                 held: queued.held,
                 steered: queued.steered,
-                guest: queued.guest.as_ref().map(crate::rows::guest_name),
+                guest: (queued.guest.as_ref().map(crate::rows::guest_name)).or_else(|| {
+                    let by = crate::poke::poked(&queued.text).0?;
+                    Some(format!("Poke from {}", text::head(by, 100)))
+                }),
             }
         })
         .collect()

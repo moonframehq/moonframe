@@ -36,7 +36,7 @@ impl Chats {
                     "created": chat.created, "pid": chat.pid,
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
                     "session": chat.session, "thread": chat.thread_id, "favorite": chat.favorite,
-                    "given": chat.given,
+                    "given": chat.given, "sheprds": chat.sheprds,
                     "host": chat.host.as_ref().map(remote::Host::record),
                     "ended": match &chat.phase {
                         // Still to wake, if the user never opened it.
@@ -57,6 +57,7 @@ impl Chats {
             "profile": crate::models::profile(),
             "chats": records, "warm": warm, "bar": state.bar.shared(), "leaving": leaving,
             "interface": state.interface.shared(),
+            "preferred_agent": state.preferred_agent, "recent_agent": state.default_agent.record(),
             "quick": state.quick.record(), "kept": state.kept.record(),
             "mends": state.versions.mends.record(),
             "shown": state.shown.record(|id| state.chats.iter().any(|chat| chat.id == id)),
@@ -126,6 +127,7 @@ impl Chats {
         state.remote.leaving = leaving.filter_map(remote::Leaving::restore).collect();
         state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
         state.interface = Interface::restore(&saved["interface"]);
+        state.preferred_agent = saved["preferred_agent"].as_str().map(str::to_owned);
         state.quick = Quick::restore(&saved["quick"]);
         state.kept = Kept::restore(&saved["kept"]);
         for record in records {
@@ -175,6 +177,11 @@ impl Chats {
                     Phase::Ended(wake::ASLEEP.to_owned())
                 },
                 given: serde_json::from_value(record["given"].clone()).unwrap_or_default(),
+                // A version that didn't save this never left Sheprd's out, and
+                // the program it started still runs. One started anew says.
+                sheprds: record
+                    .get("sheprds")
+                    .map_or(running, |saved| *saved == Value::Bool(true)),
                 favorite: record.get("favorite") == Some(&Value::Bool(true)),
                 ..Chat::starting(id, owner, agent, cwd)
             };

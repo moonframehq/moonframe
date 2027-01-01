@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from plan import PRODUCTS, RELEASED, ROOT, plan
-from release_plan import bundled, in_production, last_release, releases, unreleased, without_apps
+from release_plan import bundled, in_production, last_release, merges_since, releases, unreleased, waits_for, without_apps
 
 spec = spec_from_file_location("stamp_version", ROOT / "scripts/release/stamp-version.py")
 stamp_version = module_from_spec(spec)
@@ -112,6 +112,52 @@ class ReleasePlan(unittest.TestCase):
             # An old run started again once a later one is out.
             self.assertEqual(unreleased("v3"), [])
             self.assertIsNone(unreleased("v4"))
+
+    def test_an_app_changed_with_moonframe_waits_for_it(self):
+        parts = ["apps/simple", "examples/plugins/forum"]
+        host = "crates/moonframe/src/settings_window.rs"
+        for files, waits in (
+            # Simple 1.11.206: a page of Settings the released Moonframe listed twice.
+            (["apps/simple/mods/settings-plugins/main.luau", host], True),
+            # And a plugin with a permission it did not know.
+            (["examples/plugins/forum/moonframe.toml", "crates/moonframe-core/src/workspace/suggest.rs"], True),
+            (["apps/simple/main.luau", "app/components/progress.luau"], True),
+            # Built into the executable, whatever their kind.
+            (["apps/simple/main.luau", "crates/moonframe/src/web_view/host.js"], True),
+            (["apps/simple/main.luau", "crates/moonframe-acp/src/guide.md"], True),
+            (["apps/simple/main.luau"], False),
+            (["apps/simple/main.luau", "crates/moonframe-html/README.md"], False),
+            ([host], False),
+            (["apps/folio/main.luau", host], False),
+            (["apps/simple/main.luau", "crates/moonframe-core/src/tests/simple_update.rs", "docs/plugins.md",
+              "crates/moonframe/src/e2e/simple_fit.rs", "crates/moonframe-chat/src/tests.rs",
+              "crates/moonframe-core/benches/plugins_bench.rs"], False),
+        ):
+            with self.subTest(files):
+                self.assertEqual(waits_for(parts, [("0 before", ["README.md"]), ("1 it", files)]), "1 it" if waits else None)
+        # Two merges that have nothing to do with each other.
+        self.assertIsNone(waits_for(parts, [("1 app", ["apps/simple/main.luau"]), ("2 host", [host])]))
+
+    def test_a_merge_counts_with_all_it_brought(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch("release_plan.ROOT", Path(directory)), \
+                mock.patch("plan.ROOT", Path(directory)):
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                                "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                               cwd=directory, check=True, stdout=subprocess.DEVNULL)
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "released")
+            git("tag", "v1.11.1")
+            git("switch", "-q", "-c", "topic")
+            for name in ("app", "host"):
+                Path(directory, name).touch()
+                git("add", name)
+                git("commit", "-qm", name)
+            git("switch", "-q", "main")
+            git("merge", "-q", "--no-ff", "-m", "both", "topic")
+            [(title, files)] = merges_since("v1.11.1")
+            self.assertTrue(title.endswith(" both"), title)
+            self.assertEqual(sorted(files), ["app", "host"])
 
     def test_an_app_on_its_own_takes_no_other_release_name(self):
         names = [app["name"] for app in bundled.apps()]
@@ -269,6 +315,37 @@ class Workflow(unittest.TestCase):
         # A product's failure stops no app's release.
         self.assertNotIn("run cancel", self.APPS)
         self.assertIn("actions: write", gate)
+        # Failed or timed-out packaging/SBOM jobs cancel push releases right away.
+        for watcher, upstream in (("stop-failed-package", "package"), ("stop-failed-sbom", "sbom")):
+            with self.subTest(job=watcher):
+                job = self.job(self.RELEASE, watcher)
+                self.assertIn(f"    needs: {upstream}\n", job)
+                self.assertIn("!cancelled() &&", job)
+                self.assertIn(f"(needs.{upstream}.result == 'failure' || needs.{upstream}.result == 'cancelled') &&", job)
+                self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' &&", job)
+                self.assertIn("github.actor == 'penso' && github.triggering_actor == 'penso'", job)
+                self.assertIn("actions: write # cancel this run", job)
+                self.assertNotIn("actions/checkout", job)
+                self.assertNotIn("secrets.", job)
+                self.assertIn('gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"', job)
+        pkg_call = self.job(self.RELEASE, "package")
+        self.assertIn("fail-fast: ${{ github.event_name == 'push' }}\n", pkg_call)
+        self.assertIn("platform: [macos, linux, windows]\n", pkg_call)
+        self.assertIn("fail_fast: ${{ github.event_name == 'push' }}\n", pkg_call)
+        package = (ROOT / ".github/workflows/package.yml").read_text()
+        self.assertIn("format('{0}-{1}', github.run_id, inputs.platforms)", package)
+        self.assertIn("fail-fast: ${{ inputs.fail_fast == true }}\n", package)
+        self.assertNotIn("fail-fast: false", package)
+        self.assertIn("uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]", package)
+        action = (ROOT / ".github/actions/windows-build-env/action.yml").read_text()
+        self.assertIn("Add-MpPreference -ExclusionPath", action)
+        self.assertNotIn("DisableRealtimeMonitoring", action)
+        self.assertIn("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", action)
+        self.assertEqual(action.count("# keep-sorted start"), 2)
+        self.assertEqual(action.count("# keep-sorted end"), 2)
+        iss = (ROOT / "scripts/release/installer.iss").read_text()
+        for directive in ("LZMAUseSeparateProcess=yes\n", "CompressionThreads=auto\n", "LZMANumBlockThreads=4\n"):
+            self.assertIn(directive, iss)
 
     def test_moonframe_ships_without_waiting_for_the_apps(self):
         self.assertIn("part: moonframe\n", self.job(self.RELEASE, "package"))
@@ -325,11 +402,18 @@ class Workflow(unittest.TestCase):
         check = self.job(self.APP, "check")
         self.assertIn("github.triggering_actor == 'penso'", check)
         self.assertIn('released-app.sh check "$APP"', check)
+        self.assertRegex(check, r'(?s)if \[\[ -n "\$WAITS" \]\]; then.*elif scripts/release/released-app.sh check')
         self.assertIn("if: needs.check.outputs.ready == 'true'", self.job(self.APP, "package"))
         self.assertIn("needs: [check, package]\n", self.job(self.APP, "publish"))
         # Nothing is built or checked with a credential within reach.
         for name in ("check", "package"):
             self.assertNotRegex(self.job(self.APP, name), r"environment:|secrets|: write")
+
+    def test_the_check_installs_every_plugin_the_app_offers(self):
+        script = (ROOT / "scripts/release/released-app.sh").read_text()
+        check = script.split('if [[ $what == check ]]; then')[1].split("\nfi\n")[0]
+        self.assertIn('mod link "$path" --yes', check)
+        self.assertIn('done <<<"$parts"', check)
 
     def test_called_releases_find_the_environments_secrets(self):
         self.assertIn("secrets.MACOS_CERTIFICATE_P12_BASE64", self.PRODUCT)
@@ -344,7 +428,19 @@ class Workflow(unittest.TestCase):
             text = (ROOT / f".github/workflows/{name}.yml").read_text()
             self.assertNotRegex(text, r"vars\.CI_|self-hosted|^\s+(macos|linux|linux_arm):.*outputs", name)
         call = self.job(self.PRODUCT, "package")
-        self.assertEqual(set(re.findall(r"(?m)^      (\w+): \$", call)), {"matrix", "ref", "number"})
+        self.assertEqual(set(re.findall(r"(?m)^      (\w+): \$", call)), {"matrix", "ref", "number", "signed"})
+
+    def test_only_a_build_that_is_signed_afterwards_may_use_the_keychain(self):
+        signed = "signed: ${{ needs.validate.outputs.macos_signed == 'true' }}\n"
+        for workflow in (self.RELEASE, self.PRODUCT):
+            self.assertIn(signed, self.job(workflow, "package"))
+        flag = "MOONFRAME_SIGNED_BUILD: ${{ inputs.signed && '1' || '' }}\n"
+        for name, job in (("package", "macos-build"), ("products", "product")):
+            self.assertIn(flag, self.job((ROOT / f".github/workflows/{name}.yml").read_text(), job))
+        # A pull request's are never signed.
+        self.assertNotIn("signed:", (ROOT / ".github/workflows/ci.yml").read_text())
+        source = (ROOT / "crates/moonframe-providers/src/signed.rs").read_text()
+        self.assertIn('option_env!("MOONFRAME_SIGNED_BUILD")', source)
 
     def test_every_release_is_a_beta_then_promoted(self):
         for workflow, latest in ((self.RELEASE, "--latest"), (self.PUBLISH_APPS, "--latest=false"), (self.PRODUCT, "--latest=false")):

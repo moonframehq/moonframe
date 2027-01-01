@@ -36,6 +36,7 @@ mod show;
 mod status_item;
 mod suggest;
 mod text;
+mod trail;
 mod update;
 mod variants;
 mod web_window;
@@ -76,6 +77,7 @@ pub use {
     status_item::{MAX_DROPPED, StatusEntry, StatusIcon, StatusItem, StatusLook},
     suggest::{MAX_SUGGESTED, MAX_SUGGESTED_LINES, Suggestion},
     text::{Selected, TextOf, TextRequest},
+    trail::{Trail, TrailGo},
     update::Update,
     variants::TryVariant,
     window::{PaneWindow, SETTINGS_CONNECTIONS, ScratchWindow, WindowRequest},
@@ -188,7 +190,7 @@ pub enum Request {
     /// `app:brief`: what the agent of each new chat is told, none to say
     /// nothing more.
     Brief(Option<Brief>),
-    /// `app:start-chat` and `app:keep-chat`: what else an installed package
+    /// `app:start-chat`, `app:keep-chat` and `app:poke-chat`: what else an installed package
     /// asks of the chats, which the workspace hands to the shell too.
     Chats(ChatAsk),
     /// `app:show`: an installed package has the shell show where one of its
@@ -197,6 +199,9 @@ pub enum Request {
     /// `app:suggest`: an installed package's words for the user's message
     /// box, which the workspace hands to the shell itself.
     Suggest(Suggestion),
+    /// `app:stop`, `app:go` and `app:return`: the way back and forward, which
+    /// the workspace hands to the shell and the mods itself.
+    Trail(Trail),
     /// `app:text`: the text a mod or a region draws, and the window's most
     /// recent text selection, back to the mod that asked.
     Text(TextRequest),
@@ -355,8 +360,12 @@ requests! {
     "answer" => |msg| agents::answer(msg).map(Request::Answer),
     "brief" => |msg| agents::brief(msg).map(Request::Brief),
     "keep-chat" => |msg| chat_asks::keep(msg).map(Request::Chats),
+    "poke-chat" => |msg| chat_asks::poke(msg).map(Request::Chats),
     "start-chat" => |msg| chat_asks::start(msg).map(Request::Chats),
     "show" => |msg| show::show(msg).map(Request::Show),
+    "go" => |msg| trail::go(msg).map(Request::Trail),
+    "return" => |msg| trail::back(msg).map(Request::Trail),
+    "stop" => |msg| trail::stop(msg).map(Request::Trail),
     "suggest" => |msg| suggest::suggest(msg).map(Request::Suggest),
     "text" => |msg| text::text(msg).map(Request::Text),
     "grow" => |msg| grow::grow(msg).map(Request::Grow),

@@ -2,7 +2,7 @@
 -- offers to teach their agents outside Simple to build plugins too. The
 -- `agent_skill` provider says when (`offer`; or `update`, as the skill changed
 -- since the user edited their copy of it), and either answer is for good;
--- Settings, General, keeps the choice (components/skill-setting).
+-- Settings, Plugins, keeps the choice (components/skill-setting).
 
 type Props = { id: string?, skill: any }
 

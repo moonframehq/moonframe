@@ -1,7 +1,7 @@
 //! What the provider shares as `app.chat`.
 
 use {
-    crate::{Chats, State, auto, lock, missing, now_ms, project, room, versions},
+    crate::{Chats, State, auto, lock, now_ms, project, room, versions},
     moonframe_core::Data,
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -85,7 +85,8 @@ impl Chats {
             "commands": state.commands,
             "program": program,
             "agents": state.agents,
-            "default": missing::default(&self.default_agent, &state.agents),
+            "default": state.default_agent(),
+            "deciding": state.deciding(),
             "cwd": self.cwd.display().to_string(),
             "chats": [],
             "examples": state.examples.shared(),
@@ -107,6 +108,7 @@ impl Chats {
             published["scheduler"] = state.scheduler.badge.clone();
         }
         if self.copy_link.is_some() {
+            published["shared_notes"] = Value::Bool(self.starters.allows("shell"));
             let eligible = state
                 .chats
                 .iter()
@@ -115,6 +117,9 @@ impl Chats {
                 .collect();
             published["live_links"] = Value::Object(eligible);
             published["sharing"] = state.sharing.status();
+        }
+        if let Some(agent) = state.preferred_agent() {
+            published["preferred_agent"] = json!(agent);
         }
         if !helpers.is_empty() {
             published["helpers"] = json!(helpers);

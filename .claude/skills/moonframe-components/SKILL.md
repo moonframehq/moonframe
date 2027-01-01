@@ -72,9 +72,10 @@ for the API, limits, caller identity and build policies.
 | Element | Use it for | Keys |
 | --- | --- | --- |
 | `ui.text "..."` | any text; a bare string child is plain text | `text`, `tone`, `size` (a step, `small` `normal` `large` `title` `headline` `display` `hero`, or pixels from 6 to 96: `size = 15`, growing with the page zoom), `weight` (`light` `normal` `medium` `semibold` `bold`), `truncate` (one line), `lines` (at most N lines), `wrap = false` (keep lines whole, for code that scrolls sideways), `syntax` (color it as code in this language, a line at a time), `marks = { { start, end } }` (spans drawn marked, as a search hit: character positions, 1-based and inclusive as `string.sub` takes them; the `text-mark` part styles them), extras |
-| `ui.icon "name"` | a bundled icon at the text's size and color; `spin = true` turns it (loaders). Lucide glyphs (git: `git-branch` `git-commit-horizontal` `git-merge` `git-pull-request` `git-pull-request-draft` `git-pull-request-closed` `git-compare` `circle-dot`), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-pi`, brands `brand-github` `brand-gitlab` `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`; the full list is `IconName` in types/moonframe.d.luau. An app adds its own as `app-NAME` (lowercase words joined by hyphens): `icons/app-NAME.svg` in the host's assets or in one of the app's folders beside its Luau (a single-colour 24x24 SVG drawn in `currentColor`), or `circle-dashed`, a placeholder, where the app lacks it, which `--check` names | `name`, `tone`, `size`, `spin`, extras |
+| `ui.icon "name"` | a bundled icon at the text's size and color; `spin = true` turns it (loaders). Lucide glyphs (git: `git-branch` `git-commit-horizontal` `git-merge` `git-pull-request` `git-pull-request-draft` `git-pull-request-closed` `git-compare` `circle-dot`), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-omp` `agent-pi`, brands `brand-github` `brand-gitlab` `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`; the full list is `IconName` in types/moonframe.d.luau. An app adds its own as `app-NAME` (lowercase words joined by hyphens): `icons/app-NAME.svg` in the host's assets or in one of the app's folders beside its Luau (a single-colour 24x24 SVG drawn in `currentColor`), or `circle-dashed`, a placeholder, where the app lacks it, which `--check` names | `name`, `tone`, `size`, `spin`, extras |
 | `ui.image "avatar.png"` | a picture from a file inside the app's folders or `~/.cache/moonframe/images` (relative to the mod, `~/`, or absolute; no URLs: a provider downloads into that cache); `radius` rounds it into an avatar | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), `zoom` (screen pixels per picture pixel, 1 is 100 %: a viewer that fills its parent unless sized) panned to `center = { x, y }` (fractions of the picture), `overlay = { elements }` drawn over the picture wherever it lands (their `area` is in fractions of the picture: a crop frame, spots), `measure` (sent with the picture's `width`, `height`, `box_width`, `box_height` and the `fit` zoom when they, `measure`, or `to` change), extras |
 | `ui.badge "..."` | a small pill: counts, tags, states | `text`, `tone`, extras |
+| `ui.progress { value = 0.64 }` | a horizontal progress bar: filled smoothly to `value` (0 to 1), or a continuous sweeping bar when `busy = true` or `value` is unset. Styled by `progress`: `background` is the track, `color` (or `gradient`) the fill, `radius` the pill rounding, and `transition` the determinate easing; respects `animation_speed` and Reduce Motion | `value`, `busy`, `tone`, `width`, `height`, `grow`, `class`, `style` |
 | `ui.terminal { id = "main" }` | a live shell that fills its space | `id`, `cwd`, `draft` (a command typed at the prompt for the user to run with Return, never run by itself: only one a native provider offers, such as `app.media.install.command`, and another starts no shell; keys count once it has been in sight for a moment with nobody typing), `engine` (`alacritty`, `ghostty`), `exit` (sent once, with `exited = true` added, as the shell exits; without it Enter starts another) |
 | `ui.browser { id = "docs", url = "https://..." }` | a web page in a native view that fills its space (macOS, Windows; Linux offers the system browser); drive it with `command = "browser-back"` (`-forward`, `-reload`, `-stop`) and `browser = "<id>"` on a control | `id`, `url` (http, https, file), `zoom`, `navigate` (sent with `url`, `title`, `loading`, `back`, `forward` added) and `loading` (with `loading`, `url`); a `ui.input { browser = "<id>" }` is its address bar; `folder = "/abs/path"` (with `storage = "<key>"` to keep its localStorage) shows a local folder's `index.html` as a folder app, in an opaque origin with no network; `profile = "<name>"` keeps a web page's cookies and storage apart from the app's other pages, for the mod; `popups = { "login.example" }` lets its pages open sized sign-in popups onto those hosts (macOS); a web page's content blocking (macOS): `block` (hosts refused with their subdomains where they are a third party to the page, an empty success to it), `hide` (CSS selectors by site, `"*"` for all, each its own rule) and `blocking` (false turns both off; a change reloads) |
 | `ui.document { html = state.html }` | HTML shown sealed in a native view that fills its space (macOS, Windows): no script runs and nothing loads but the document (pictures and fonts inline as `data:`), in the app's light or dark look, for a briefing, a shared file's preview or a note; `editable = true` edits it in place | `id`, `html` or `src` (a file, named as `ui.image` names pictures: in the app's folders or the image cache, where a provider writes a page too large to publish), `held = true` (with `link`: its click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `link` (sent with `url`, `text`: links are never followed, `#part` scrolls), `scroll` (with `y`, `height`, `content_height`), `scroll_to` (a `y`, an element `id`, or `{ y \| id, seq }`), `select` (with `text`, `x`, `y`, `width`, `height`), `editable`, `change` and `done` (with `html`, the whole document; `done` also with `edited`, typed into since the last `done` or the load), `app_keys` (keys handed back to the app while the document has the keyboard, named as a menu's `shortcut`: `{ "/", "?", "escape", "alt-down" }`; each reaches the window as if typed with nothing focused, never while typing in the document, and Escape not while a popover or modal dialog in it is open; no `ctrl`, `cmd` or `secondary`), `find`, `find_index` and `found` (with `count`) as `ui.markdown`'s |
@@ -242,6 +243,7 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   `start` `move` `end`), `smart_zoom = <msg>` a two-finger double tap,
   `swipe = <msg>` a finished swipe (`direction` `back` `forward` `up` `down`)
   and `force = <msg>` a force click (`pressure`), each with `x`, `y`;
+  `hold = <msg>` gets a long press, whose release is then no click;
   `drop = <msg>` gets files dropped from other
   apps (`paths`), which that mod's `ui.image` may then show; `cursor` sets the pointer's
   shape (`crosshair`, `grab`, `grabbing`, `ew-resize`, `ns-resize`,
@@ -493,13 +495,19 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`board-threads`](#board-threads) | Data | Inside `diagram-board` only, or a view of your own of a board. |
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
+| [`chat-bypass`](#chat-bypass) | Data | Inside `agent-chat` and `chat-waiting` only, or a chat of your own with a card for its agent's questions. |
+| [`chat-colors`](#chat-colors) | Data | In the instructions of an agent whose answers `chat-markdown` (or `agent-chat`) draws: `INSTRUCTIONS .. "\n\n" .. chat_colors {}`. Not where the answer is kept as a file or drawn by `ui.markdown`, which shows the marks as written; `chat_markdown { plain = answer }` takes them out of one you save. |
 | [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
+| [`chat-connect`](#chat-connect) | Data | `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
+| [`chat-decided`](#chat-decided) | Data | `agent-chat` draws it once `app.chat.deciding` is over; use it in a composer of your own that holds prompts back so. |
+| [`chat-draft`](#chat-draft) | Data | Inside `agent-chat` only, or a composer of your own that keeps the same state. |
 | [`chat-drops`](#chat-drops) | Data | Inside `agent-chat` only, or a composer of your own whose field takes dropped files (`ui.input`'s `drop`). |
 | [`chat-earlier`](#chat-earlier) | Data | Inside `agent-chat` only, or a transcript of your own look in an instance of its own. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
+| [`chat-held`](#chat-held) | Data | Inside `agent-chat` only, or a composer of your own that draws `chat-decided`. |
 | [`chat-machine`](#chat-machine) | Data | In a composer of your own that starts chats on the `chat` provider; `agent-chat` draws it with `machines = true`. |
 | [`chat-mark`](#chat-mark) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. For a notice with words that fold use `chat-notice`. |
 | [`chat-message`](#chat-message) | Data | Each turn of a conversation with an agent or a person, stacked in a scrolling column over a `composer`. For a comment on a pull request use `comment-card`; for a notification use `toast`. |
@@ -1478,7 +1486,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 
 #### `chat-markdown`
 
-**Chat Markdown.** Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, source chips, and words set larger with `:big[…]` (or `small`, `huge`, `giant`).
+**Chat Markdown.** Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, source chips, words set larger with `:big[…]` (or `small`, `huge`, `giant`), and words in the theme's colors with `:green[…]` (or `red`, `orange`, `yellow`, `blue`, `purple`, `accent`).
 
 **When:** A chat answer in markdown, including one still streaming in (pass `cursor` while it grows) or citing its sources with `[label](cite:source)` chips. For a whole document, a note or a README use `markdown` (drawn by the host, with links the mod handles); for a file to edit use `markdown-editor`; for plain text use `ui.text`; for a file's source use `code-view`; for ordered steps alone use `numbered-list`.
 
@@ -1487,6 +1495,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 | `cursor` | the text is still being written: new words fade in, open marks style what follows them, and a dot follows the last word |
 | `id` | the answer's own id, unique in the mod (a message's): with it, a line that is only `[label](machine:NAME)` shows that machine's screen; without, it stays a link |
 | `link` | message a link click sends, with `url` added, as `markdown` sends it |
+| `plain` | an answer to give back as a string instead, without the marks only this component draws, code untouched: for one saved as a file |
 | `text` | the markdown; a `[label](cite:source)` link draws a source chip, and a line that is only `[label](machine:NAME)` that Sheprd virtual machine's screen, live |
 | `to` | mod to send `link` to, if not the drawing one |
 | `tooltips` | what a link to each address shows on hover, `{ [url] = text }`, over the link's own title (`[text](url "title")`): where a wrapped address leads |
@@ -1496,7 +1505,7 @@ A whole mod using it, with state: `app/components/demos/call-stage.luau`.
 ```lua
 local chat_markdown = use "chat-markdown"
 
-chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).\n\n| Term | Emphasis |\n|---|---|\n| Clay Software | Software that keeps taking the shape of your needs |\n| Live Software | Changes land at once, with no redeploy |\n\n- **Clay Software** — the most memorable.\n- **Self-Rewriting Software** — the most literal.\n\n```lua\nlocal markdown = use \"chat-markdown\"\n```" }
+chat_markdown { text = "A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, one in :green[**color**], a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).\n\n| Term | Emphasis |\n|---|---|\n| Clay Software | Software that keeps taking the shape of your needs |\n| Live Software | Changes land at once, with no redeploy |\n\n- **Clay Software** — the most memorable.\n- **Self-Rewriting Software** — the most literal.\n\n```lua\nlocal markdown = use \"chat-markdown\"\n```" }
 ```
 
 A whole mod using it, with state: `app/components/demos/chat-markdown.luau`.
@@ -1927,6 +1936,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `accessibility_label` | what it sets, for a screen reader and for agents, where its name is beside it, as in a `settings-row` |
 | `align` | "start" (default) or "end": which edge of the button the menu lines up with |
 | `chevron` | icon at the button's end (default "chevron-down"; "chevrons-up-down" for a select) |
 | `disabled` | greys the button out and ignores clicks |
@@ -1945,6 +1955,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 | `plain` | only small text that opens the menu, with no box, icon or chevron, for a line of settings under a field |
 | `selected` | id of the current option; it gets a check |
 | `side` | "bottom" (default) or "top" |
+| `strong` | with `plain`, darker than the text around it |
 | `submenu_highlighted` | keyboard-highlighted row of the open submenu (id or index) |
 | `to` | mod to send messages to, if not the drawing one |
 | `toggle` | message the button sends (open or close) |
@@ -1952,7 +1963,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 | `value` | text on the button; defaults to the selected option's label |
 | `width` | menu width in pixels (default 220) |
 
-**Styles:** `.dropdown-chevron` `.dropdown-disabled` `.dropdown-icon` `.dropdown-label` `.dropdown-plain` `.dropdown-plain:hover` `.dropdown-plain:selected` `.dropdown-popover` `.dropdown-trigger` `.dropdown-trigger:hover` `.dropdown-trigger:selected`
+**Styles:** `.dropdown-chevron` `.dropdown-disabled` `.dropdown-icon` `.dropdown-label` `.dropdown-plain` `.dropdown-plain:hover` `.dropdown-plain:selected` `.dropdown-popover` `.dropdown-strong` `.dropdown-trigger` `.dropdown-trigger:hover` `.dropdown-trigger:selected`
 
 ```lua
 local dropdown = use "dropdown"
@@ -2082,9 +2093,12 @@ A whole mod using it, with state: `app/components/demos/huddle-bar.luau`.
 | Prop | Meaning |
 | --- | --- |
 | `active` | show it pressed, for a toggle that is on |
+| `asks` | what the app asks the user before an agent clicks it; false for nothing, in a mod that asks about the rest |
 | `badge` | a small count or dot text beside the icon |
 | `command` | an app command to run instead of `msg` |
+| `context` | message a right-click sends |
 | `disabled` | greys it out and ignores clicks |
+| `hold` | message a long press sends, which is then no click |
 | `icon` | icon name |
 | `msg` | message a click sends |
 | `size` | "normal" (32px, default) or "small" (26px) |
@@ -2387,7 +2401,10 @@ activity_timeline {
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
+| `deciding` | with no `agent`, a first prompt waits until this is over: `app.chat.deciding` |
+| `empty` | an element in place of the empty chat's title and suggestions, such as a welcome |
 | `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
+| `host_modes` | the same for each other computer, by its id; `modes` where one is left out |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
@@ -2395,10 +2412,11 @@ activity_timeline {
 | `no_agents` | leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself |
 | `placeholder` | the composer's grey text |
 | `recipes` | add layout ideas matching the first local prompt to the brief |
+| `remember_agent` | remember local picks and successful handoffs in `app.chat.preferred_agent` |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
-| `setup` | { card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays |
+| `setup` | { card, waits?, later? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays; with `later`, the card waits until a prompt was held back so, or its button under the field is pressed |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
@@ -2690,6 +2708,7 @@ chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, w
 | --- | --- |
 | `accepts` | false while nothing can be sent |
 | `field` | the `ui.input` to write in |
+| `note` | an element after those, said once about one of them |
 | `settings` | elements at the start of the lower line, such as `chat-controls { compact = true }` |
 | `starting` | the chat is asked for and not there yet: what it starts with is settled |
 | `tools` | a component's element after those, given `starting` |
@@ -2706,6 +2725,41 @@ local chat_box = use "chat-box"
 chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" } }
 ```
 
+#### `chat-bypass`
+
+**Chat Bypass.** The functions that say how a chat stops asking before each thing its agent does, and the note beside its settings that says where, the first time an agent asks.
+
+**When:** Inside `agent-chat` and `chat-waiting` only, or a chat of your own with a card for its agent's questions.
+
+| Prop | Meaning |
+| --- | --- |
+| `mode` | the name of the mode that asks; unset where the agent has none |
+| `note` | draws the note rather than returning the functions; its × sends `{ bypass_known = true }` |
+
+**Styles:** `.chat-bypass-close` `.chat-bypass-close:hover` `.chat-bypass-note`
+
+```lua
+local chat_bypass = use "chat-bypass"
+
+chat_bypass { mode = "Default", note = true }
+```
+
+#### `chat-colors`
+
+**Chat Colors.** What to tell an agent of the colors its answers may use, as a string; with `names`, the colors.
+
+**When:** In the instructions of an agent whose answers `chat-markdown` (or `agent-chat`) draws: `INSTRUCTIONS .. "\n\n" .. chat_colors {}`. Not where the answer is kept as a file or drawn by `ui.markdown`, which shows the marks as written; `chat_markdown { plain = answer }` takes them out of one you save.
+
+| Prop | Meaning |
+| --- | --- |
+| `names` | give the list of color names instead |
+
+```lua
+local chat_colors = use "chat-colors"
+
+chat_colors { shows = true }
+```
+
 #### `chat-commands`
 
 **Chat Commands.** The functions behind a chat's message box: the agent's slash commands that complete `/word`, their menu and keys, and the line that says what `!` does.
@@ -2716,6 +2770,23 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 local chat_commands = use "chat-commands"
 
 chat_commands { shows = true }
+```
+
+#### `chat-connect`
+
+**Chat Connect.** The button under a chat's field that opens the setup of an agent, and puts it away again.
+
+**When:** `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there.
+
+| Prop | Meaning |
+| --- | --- |
+| `open` | the card shows: the button puts it away |
+| `setup` | `agent-chat`'s: without its `later` the card shows already, so this only says there is no agent yet |
+
+```lua
+local chat_connect = use "chat-connect"
+
+chat_connect { setup = { later = true } }
 ```
 
 #### `chat-controls`
@@ -2731,6 +2802,7 @@ chat_commands { shows = true }
 | `controls` | the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? } |
 | `open` | the open dropdown: "mode", "model", "effort" or "setting-<id>" |
 | `picks` | before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them |
+| `strong` | the mode stands out from the rest, as something beside it speaks of it |
 
 **Styles:** `.chat-controls-auto-accept` `.chat-controls-quiet` `.chat-controls-quiet-auto-accept` `.chat-controls-quiet-auto-accept:hover`
 
@@ -2769,6 +2841,30 @@ chat_copy { key = row.key, text = row.text, mine = true, copied = state.copied =
 if msg.copied then
 	state.copied = if msg.on then msg.copied elseif state.copied == msg.copied then nil else state.copied
 end
+```
+
+#### `chat-decided`
+
+**Chat Decided.** Sends its parent `decided` as it is first drawn, so a prompt that waited for the agent to be known goes out; draws nothing.
+
+**When:** `agent-chat` draws it once `app.chat.deciding` is over; use it in a composer of your own that holds prompts back so.
+
+```lua
+local chat_decided = use "chat-decided"
+
+chat_decided {  }
+```
+
+#### `chat-draft`
+
+**Chat Draft.** The functions that say what is being written in `agent-chat`'s message box, and add a package's words to it; it draws nothing.
+
+**When:** Inside `agent-chat` only, or a composer of your own that keeps the same state.
+
+```lua
+local chat_draft = use "chat-draft"
+
+chat_draft { shows = true }
 ```
 
 #### `chat-drops`
@@ -2832,6 +2928,18 @@ chat_empty { icon = "message-square", suggestions = { "What does this app do?", 
 local chat_files = use "chat-files"
 
 chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
+```
+
+#### `chat-held`
+
+**Chat Held.** The functions that keep a prompt sent before its agent is known, and words spoken beside a draft, until `chat-decided` says it is; it draws nothing.
+
+**When:** Inside `agent-chat` only, or a composer of your own that draws `chat-decided`.
+
+```lua
+local chat_held = use "chat-held"
+
+chat_held { shows = true }
 ```
 
 #### `chat-machine`
@@ -2972,6 +3080,7 @@ chat_picks { shows = true }
 | `files` | names of the files sent with it |
 | `guest` | who wrote it, when not the user |
 | `key` | the row's key, so it stays in place as others arrive |
+| `poke` | the plugin that woke the chat with it, for another agent |
 | `text` | the words |
 
 **Styles:** `.chat-prompt` `.chat-prompt-context` `.chat-prompt-file` `.chat-prompt-guest`
@@ -3112,7 +3221,7 @@ chat_suggested { id = "example", offer = { by = "review-queue", n = 1, text = "R
 
 #### `chat-tool-ask`
 
-**Chat Tool Ask.** A call an agent on another computer made of this one's tools (look at the chat's window, list or read a shared folder), with the real path and Allow, Always in this chat, or Don't allow; nothing while none waits.
+**Chat Tool Ask.** A call an agent on another computer made of this one's tools (look at the chat's window, list or read a shared folder, a plugin's), with the real path or what the plugin is handed, and Allow, Always in this chat, or Don't allow; nothing while none waits.
 
 **When:** `agent-chat` draws it over the composer; elsewhere, for a chat of `app.chat` whose `host.tools.asks` has some.
 
@@ -4552,22 +4661,24 @@ A whole mod using it, with state: `app/components/demos/profile-card.luau`.
 
 #### `progress`
 
-**Progress.** A thin rounded progress bar filled to a fraction, or a striped busy bar with a spinner, with an optional label and percentage.
+**Progress.** A thin rounded progress bar filled smoothly to a fraction, or a sweeping indeterminate bar, with an optional label and percentage.
 
 **When:** Progress of a task: a download, an index, a build step. Use `busy = true` when the size is unknown. For a reading such as memory use `meter`; for a quota with a reset use `usage-bar`; for a spinner alone use `ui.icon { name = "loader-circle", spin = true }`.
 
 | Prop | Meaning |
 | --- | --- |
-| `busy` | unknown size: a striped track and a spinning loader |
+| `busy` | unknown size: a smooth sweeping indeterminate bar |
+| `class` | extra class for the bar (`background` is the track, `color` or `gradient` the fill) |
 | `detail` | text above the bar, right (default the percentage) |
 | `height` | bar thickness in pixels (default 4) |
 | `label` | text above the bar, left |
 | `percent` | false hides the percentage |
+| `style` | inline style for the bar |
 | `tone` | accent (default) \| success \| warning \| danger \| muted |
 | `value` | 0 to 1 |
 | `width` | bar width in pixels (default 240) |
 
-**Styles:** `.progress` `.progress-danger` `.progress-detail` `.progress-fill` `.progress-label` `.progress-muted` `.progress-spin` `.progress-stripe` `.progress-success` `.progress-track` `.progress-warning`
+**Styles:** `.progress` `.progress-bar` `.progress-detail` `.progress-label`
 
 ```lua
 local progress = use "progress"
@@ -6630,6 +6741,7 @@ A whole mod using it, with state: `app/components/demos/settings-row.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `accessibility_label` | what it sets, for a screen reader and for agents, where its name is beside it, as in a `settings-row` |
 | `clearable` | show a × while it has a value |
 | `event` | key of its messages, default "shortcut": { shortcut = "record" } on a click, { shortcut = "set", keys = "cmd-shift-p" } for the chord pressed, { shortcut = "cancel" } on Escape or leaving the field, { shortcut = "clear" } from the × |
 | `id` | keeps the field apart from another (default "shortcut") |
@@ -6774,6 +6886,7 @@ A whole mod using it, with state: `app/components/demos/swatches.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `accessibility_label` | what it switches, for a screen reader and for agents, where its name is beside it and not in `label`, as in a `settings-row` |
 | `description` | muted line under the label |
 | `disabled` | greys it out and ignores clicks |
 | `label` | text beside the switch |

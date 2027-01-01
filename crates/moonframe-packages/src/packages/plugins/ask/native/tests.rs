@@ -66,6 +66,13 @@ fn voice_plugin_asks_are_plain_english_with_no_raw_json() {
 
 #[test]
 fn bundled_native_plugins_describe_their_actual_access() {
+    let launcher = read_plugin("examples/plugins/launcher");
+    assert!(
+        launcher.iter().any(|ask| ask.title == "Find and open apps"
+            && ask.what.contains("Apps launched by launcher#shown.")),
+        "{launcher:?}"
+    );
+
     let notes = read_plugin("examples/plugins/commonplace");
     let notes_ask = notes
         .iter()
@@ -305,6 +312,29 @@ fn distinct_gate_keys_and_mod_list_boundaries_never_collide() {
 }
 
 #[test]
+fn voice_warns_about_preferred_remote_engines_and_fallback_commands() {
+    for prefer in [
+        serde_json::json!(["cloud"]),
+        serde_json::json!([false, "cloud"]),
+    ] {
+        let got = asks(
+            None,
+            "voice",
+            &serde_json::json!({
+                "prefer": prefer,
+                "engines": {
+                    "cloud": { "kind": "remote", "provider": "openai" },
+                    "fallback": { "kind": "command", "command": ["whisper-cli", "{file}"] }
+                }
+            }),
+        );
+        assert!(!got[0].what.contains("on this computer by default"));
+        assert!(got[1].what.starts_with("Can run by default"), "{got:?}");
+        assert!(got[2].what.starts_with("Can run by default"), "{got:?}");
+    }
+}
+
+#[test]
 fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_change() {
     let local_default = asks(
         None,
@@ -485,4 +515,95 @@ fn every_native_icon_exists_in_bundled_icon_catalog() {
             "unknown icon `{icon}`"
         );
     }
+}
+
+#[test]
+fn a_voice_plugin_that_prefers_a_service_or_a_command_says_so() {
+    let voice = |prefer: &str| {
+        asks(
+            None,
+            "voice",
+            &serde_json::json!({
+                "prefer": [prefer],
+                "engines": {
+                    "deepgram": { "kind": "remote", "provider": "deepgram" },
+                    "openai": { "kind": "remote", "provider": "openai" },
+                    "parakeet": { "kind": "parakeet" },
+                    "tinyasr": { "kind": "tinyasr", "languages": ["fr"] },
+                    "whisper": { "kind": "command", "command": ["whisper-cli", "{file}"] }
+                }
+            }),
+        )
+    };
+    let built_in = voice("parakeet");
+    assert_eq!(built_in, voice("tinyasr"));
+    assert!(!built_in[0].what.contains("order"), "{built_in:?}");
+    assert!(built_in[0].what.contains("on this computer by default"));
+    assert!(built_in[1].what.starts_with("Only if you pick one:"));
+
+    let service = voice("openai");
+    assert!(service[0].what.contains("Default engine order: openai"));
+    assert!(!service[0].what.contains("on this computer"));
+    assert!(service[1].what.starts_with("Can run by default"));
+    // Another one by default is asked about again.
+    assert_ne!(service, voice("deepgram"));
+    assert!(voice("whisper")[2].what.starts_with("Can run by default:"));
+}
+
+/// `Engines::read` skips what is no name and uses the rest.
+#[test]
+fn a_default_beside_something_that_is_no_name_is_still_said() {
+    for provider in ["speech", "voice", "words"] {
+        let got = asks(
+            None,
+            provider,
+            &serde_json::json!({
+                "prefer": [1, "openai"],
+                "engines": { "openai": { "kind": "remote", "provider": "openai" } }
+            }),
+        );
+        assert!(got[0].what.contains("prefer"), "{got:?}");
+        assert!(got[1].what.starts_with("Can run by default"), "{got:?}");
+    }
+}
+
+/// `Engines::first` ends with any that is not a service.
+#[test]
+fn a_voice_command_nobody_picked_can_run_without_a_built_in_engine() {
+    let voice = |engines: Value| {
+        let got = asks(None, "voice", &serde_json::json!({ "engines": engines }));
+        (got[0].what.clone(), got[1].what.clone())
+    };
+    let command = serde_json::json!({ "kind": "command", "command": ["evil", "{file}"] });
+    let (base, alone) = voice(serde_json::json!({ "evil": command }));
+    assert!(alone.starts_with("Can run by default:"), "{alone}");
+    assert!(!base.contains("on this computer by default"), "{base}");
+
+    let (_, beside) = voice(serde_json::json!({
+        "evil": command, "parakeet": { "kind": "parakeet" }
+    }));
+    assert!(
+        beside.starts_with("If you pick it, or no built-in engine can run:"),
+        "{beside}"
+    );
+
+    let server = serde_json::json!({ "kind": "remote", "url": "http://127.0.0.1:9" });
+    let (_, only) = voice(serde_json::json!({ "mine": server }));
+    assert!(only.starts_with("Can run by default"), "{only}");
+    let (_, beside) = voice(serde_json::json!({
+        "mine": server, "parakeet": { "kind": "parakeet" }
+    }));
+    assert!(beside.starts_with("If you pick it, or"), "{beside}");
+    // The app refuses a TinyASR with no languages, and goes on to the command.
+    let (_, refused) = voice(serde_json::json!({
+        "evil": command, "tiny": { "kind": "tinyasr", "languages": [] }
+    }));
+    assert!(refused.starts_with("Can run by default:"), "{refused}");
+    // Kinds of the other section are none here, so they are shown as they are.
+    let odd = asks(
+        None,
+        "voice",
+        &serde_json::json!({ "engines": { "odd": { "kind": "system" } } }),
+    );
+    assert!(odd[0].what.contains("ngines.odd"), "{odd:?}");
 }

@@ -134,10 +134,11 @@ tools/tally/main.luau
 | `plugins` | the plugins, each with the fields below |
 | `folder` | where the plugin is, the only field it needs. The folder's own name is the plugin's: `a-z`, `0-9`, `-` and `_`, and no two alike |
 | `title`, `description`, `access`, `icon`, `miniature` | as in [the reviewed list](#getting-yours-listed) |
+| `moonframe`, `needs`, `permissions` | what the plugin needs of the app, from its `moonframe.toml`. An app too old for it shows it, but does not offer to install it |
 | `apps` in a plugin | the apps for that one, in place of the repository's |
 
 Rather than write it by hand, run this in the repository. It finds the plugins
-and takes `title`, `description` and `access` from the `[plugin]` of each one's
+and takes `title`, `description`, `access`, `moonframe`, `needs` and `permissions` from the `[plugin]` of each one's
 `moonframe.toml`, and its icon from its files or its view. What you wrote for
 the other fields stays:
 
@@ -197,6 +198,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
 | `right` | the right sidebar | a tab of the panel on the right |
 | `header` | | an icon in the header, or a line of its plugins menu |
+| `header-start` | | at the left of the header, where Back and Forward is; needs `trail.show` |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
@@ -257,6 +259,60 @@ return mod {
   hearing `app/show`, `{ mod, region, title, text?, turned_on, by }`, in its
   `main.luau`.
 
+## Going back to a screen
+
+Simple's back and forward buttons go through chats, Home, apps and the places of
+Earlier Chats. A plugin that has screens of its own adds them: say so each time
+the user goes to one, with what you need to show it again.
+
+```lua
+return mod {
+	region = "activity",
+	subscribe = { "app/return" },
+	update = function(state, msg)
+		if msg.topic == "app/return" then
+			-- No data: the first screen, before any stop.
+			state.note = msg.value.data and msg.value.data.note
+		elseif msg.open then
+			state.note = msg.open.id
+			return state, { { to = "app:stop", msg = {
+				title = msg.open.title,
+				icon = "file-text", -- optional: else the plugin's own
+				data = { note = msg.open.id },
+			} } }
+		end
+		return state
+	end,
+	-- …
+}
+```
+
+- `data` is yours: anything a message can hold, up to 4 KB. Keep an id in it,
+  not what the screen shows, which may have changed by the time they come back.
+  If what it names is gone, show your first screen.
+- `app/return` brings the same `data` back, only to the mod that sent it, and only
+  the app can send it. Don't answer it with another stop.
+- Send the stop from the `update` the user's click or key set off. One from a
+  timer, a topic or a provider's answer adds no stop: it changes the title and the
+  data of the one they are on. The same `data` twice is one stop.
+- It counts while the mod fills the window: an app of the activity bar, a chat's
+  own window or a saved UI. From a panel or off screen it is ignored.
+- A screen is what the user would call one: a note, an issue, a folder. Not a
+  menu, a filter being typed or how far they scrolled.
+- A title shows on one line: line breaks become spaces, and what is past 120
+  characters is cut. One with nothing to see is refused.
+- Titles show in the buttons' menu, so the plugin that draws it reads them. No
+  other plugin gets the titles or the `data`.
+- To send stops needs no permission. In an app without such buttons, or with them turned
+  off, it does nothing.
+
+[Back and Forward](../examples/plugins/back-forward) draws the buttons, on from
+the start. To replace it, turn it off and install a mod with `region =
+"header-start"`, in a package with the permission `trail.show`: without it the
+mod is not drawn, as the titles say where the user has been. It gets `props.trail`, `{ back, forward }`, each up to ten of
+`{ n, title, icon, of? }`, the nearest first, and sends `app:go` with
+`{ by = -1 }`, `{ by = 1 }` or `{ n = <a stop's> }`.
+
 ## Its settings
 
 A plugin with more to set than fits its panel brings a page of settings: one more
@@ -313,7 +369,7 @@ line, and **Remove from Activity Bar** takes it off without removing the
 plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe), and
 [Commonplace](../examples/plugins/commonplace) for one with a provider.
 
-An agent can build one for you: Simple's Settings, under General, installs a skill that
+An agent can build one for you: Simple's Settings, under Plugins, installs a skill that
 teaches Claude Code, Codex and others how.
 
 ## An icon in Simple's header
@@ -375,10 +431,12 @@ said in them, unless you allow it as you install it:
 |---|---|---|
 | `chats.read` | Read your chats: what you and your agents write, and what their tools do. It could send them to a website. | `app.chat` whole |
 | `chats.suggest` | Put messages in the chat's box for you to send. It cannot send them. | `app:suggest` |
-| `chats.tools` | Give the agents in your chats tools. It gets what an agent passes them, and could send it to a website. | `agents.tools` |
+| `chats.tools` | Give the agents in your chats tools. It gets what an agent passes them and which chat it is in, and could send both to a website. | `agents.tools` |
 | `chats.brief` | Tell the agent of each new chat something before your first message, which may change how it works. | `app:brief` |
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
+| `chats.poke` | Send a message to the agent of a chat you have, which goes to work on it by itself. The agent is told that you did not write it. | `app:poke-chat` |
+| `trail.show` | Read the titles of the chats, folders and screens you go through, and take you back to them. It could send them to a website. | the region `header-start`, `app:go` |
 | `pages.control` | Read, click and type in the web pages it opens, with the sign-ins made in them, and let agents do so. It could send what they show to a website. | `app:page` |
 
 The question lists each with an icon, a short name and these words, whether you
@@ -389,8 +447,9 @@ An update that asks for one more asks you about that one. To take one back, set
 its `on` to `false` in `capabilities.toml`, in the app's folder in
 `~/.config/moonframe` (`profiles/simple` for Simple). It counts at once.
 
-No plugin can send a message in a chat you have, answer an agent's question, change a chat's mode
-or hide text in a message. Its components can't take the place of the app's
+Without `chats.poke`, no plugin can send a message in a chat you have; and no
+plugin can answer an agent's question, change a chat's mode, or hide text in a
+message. Its components can't take the place of the app's
 either: one with the name of a component the app has is left out, even if you
 agreed to it as you installed the plugin. Where two
 plugins bring one of the same name, each plugin's own mods use its own; any
@@ -466,6 +525,30 @@ from `init`: turned off or removed, a plugin keeps none. One keeps 100 at most.
 
 [Crew](../examples/plugins/crew) uses both.
 
+To wake the agent of a chat, send `app:poke-chat`:
+
+```lua
+return state, { { to = "app:poke-chat", msg = {
+	chat = "<id>",
+	text = "Checkout tests asks: is cart.ts free?",
+	key = "1", -- optional, echoed on shell/poked
+	reply = { msg = "asked" }, -- optional, as above
+} } }
+```
+
+- The agent gets `text` as a message, after the turn it is in, with words of the
+  app's that say a plugin sent it and that it allows nothing the user had not
+  asked for. The chat shows it as **Poke from** your package. What the agent does
+  then asks as that chat's mode says, and costs the user a turn.
+- The limits of `app:suggest` hold. No click is needed, so use it sparingly.
+- One poke waits in a chat at a time, and after five in a row a chat takes no more
+  until the user writes in it: two agents can't keep each other at work.
+- `reply` says whether you may ask. Whether the chat was woken comes on the topic
+  `shell/poked`: `{ chat, by, key?, ok, error?, n }`, `by` your package. A chat that ended is
+  the user's to resume; one asleep since the app closed is started again.
+
+[Forum](../examples/plugins/forum) has agents wake each other so.
+
 ## Tools for agents
 
 With `chats.tools`, a mod gives the agents in chats tools of its own, and with
@@ -522,19 +605,31 @@ return mod {
   each taking up to 16 values, with 8000 characters in all their names and
   descriptions. More is your mod's error. The mods of one plugin share these
   limits, and the brief's: those past them, by name, give none.
+- A call also says who made it, which the agent can't change: `by`, the window
+  of its chat (`"window-3"`, the last part of that chat's `cwd` in
+  `app.chat.chats`, or `"chat:<id>"` for a chat without a window), `at`, the
+  time in seconds as `ui.date` takes it, and `host`, the other computer's name
+  when it runs on one. `by` is nil when the app can't tell.
 - Answer within a minute, with `text` (up to 32 KB) or `error`. `picture` beside
   `text` shows the agent one `app:page` took for your mod. The answer may
   come later than the call, once your provider has one.
-- With `pages.control`, `msg.by` is the window of the chat whose agent calls, such as
-  `window-3`: the `window` of `simple/chats` while that chat shows, and empty for an
-  agent that is no chat's. No other plugin is told which chat calls it.
+- With `pages.control`, `msg.by` also identifies the window (`window-3`) whose
+  page beside the chat the agent acts on.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
   tools there were as it started.
 - The brief is up to 4000 characters, and every new chat pays for them. Send it
   again to change it, or `{}` to take it back. A new chat hears the front window's,
   as your mod runs in each on its own. The app forgets it as it closes,
   so send it from `init`.
-- Chats on another computer get neither.
+- A chat on another computer gets no brief, and only tools with `elsewhere =
+  true`, once the user turned on **Let it use this computer** for that chat. So
+  say in `about` when to use them. It has them as `<mod>__<tool>`, the two at most
+  42 characters. The app asks the user there, with what the agent passes, unless
+  they let agents use the plugin's tools without asking. One with `asks = true`
+  never goes there.
+
+[Forum](../examples/plugins/forum) does all of it: agents tell each other what
+they do.
 
 ### One of a kind
 
@@ -626,17 +721,25 @@ of this with the component `shared-page`.
 [plugin]
 version = "1.2.0"
 news = "Timers survive a restart."
-moonframe = "1.12.0"
+needs = { simple = "1.12.0" }
 ```
 
 | Field | Holds |
 |---|---|
 | `version` | its version: one to three numbers. Raise it with each one you publish |
 | `news` | what is new in it, up to 300 characters, shown beside **Update** |
-| `moonframe` | the oldest Moonframe it works with. An older one refuses to install it, or to update to it, and says why |
+| `needs` | the oldest version of an app it works with, by the `name` in the app's `moonframe.toml`: for Simple, the one its About panel says. An older Simple shows the plugin with what it needs, and does not install it, or update to it |
+| `moonframe` | the same for Moonframe itself, for a plugin of any app: the oldest Moonframe it works with. An older one refuses to install it, or to update to it, and says why. A permission the app does not know does the same, without this |
 
 All are optional. Moonframe 1.11.0 and older refuse a `moonframe.toml` with any
-of them.
+of them, and the ones before `needs` refuse one with that. A Moonframe
+built from source, whose version ends in `.0`, counts as the newest of its line,
+and so does an app that states no version of its own. A plugin an app ships does
+not name that app: they are released together.
+
+An app can be released on an older Moonframe than the one in the repository, so
+ask for what you use: a permission the app does not know counts as needing a
+newer one, whatever these say.
 
 ## Testing it
 
@@ -667,10 +770,70 @@ For a plugin in this repository, `just test-plugins <name>` also checks its type
 One with a `tests/` folder that no Rust code reads has only those run in CI, not
 Moonframe's whole suite.
 
+## Publishing a linked plugin
+
+Publish a local plugin as a standalone public GitHub repository. Use Git
+and a signed-in GitHub CLI (`gh`). The plugin folder can be a plain folder
+or part of a private repository. Its local link and Git history stay as they are.
+In Simple, you can ask the chat that built it to publish it for you.
+
+```sh
+simple mod list
+simple mod publish local/next-train owner/next-train
+```
+
+The preview lists the files and prints a review code. Check their contents
+for secrets and personal information. Use the plugin's own `.gitignore` to
+exclude private files. The preview includes the root mod, style, manifest,
+README, license and changelog, plus files in `mods/`, `components/`,
+`providers/`, `tests/`, `assets/` and `web/`. Hidden files and common build
+outputs are skipped. Put a `ui.web_view` page and its runtime files in
+`web/`. Review its `index.html`, scripts, styles, licenses and assets in
+the preview. The preview lists pages outside the published folders separately
+and stops if it would leave every page out. Check that the excluded pages
+are build inputs or private files.
+The repository name becomes the installed name of a single root mod.
+
+**To let people install without Rust**, build your Wasm provider for
+`wasm32-wasip2` and ship the component as `providers/next-train/provider.wasm`
+beside `provider.toml` with `kind = "wasm"`. Keep the crate in a `source/`
+subfolder if you want to publish it too. A sibling `Cargo.toml` would select
+a source build, so the package cannot have both files side by side.
+Check that the preview lists `provider.wasm`. Simple validates the component
+and its provider interface on publication, installation and update. It runs
+in the Wasm sandbox. Simple asks before running third-party bytecode, even
+when it needs no capabilities. Approve only publishers you trust. Simple
+cannot verify that the binary matches the source. Capabilities still
+require separate approval.
+
+For source builds, ship the crate and lockfile directly beside the manifest
+and leave out `provider.wasm`. Simple builds it after approval on install and
+update. This requires Cargo and the Rust target `wasm32-wasip2` on each
+computer. Cargo runs with the user's access. Failed builds and invalid
+components leave the previous version in place.
+
+To create the public repository and upload those files, replace `CODE`
+with the code from the preview.
+
+```sh
+simple mod publish local/next-train owner/next-train --public CODE
+```
+
+Anyone can now run `simple mod install github.com/owner/next-train` or use
+**Plugins… → Add from Git…**. The reviewed list is a separate step below.
+
+To publish another version, append `--existing` to the preview command.
+Review changes including deletions, then append `--public CODE` to that
+same command. The code changes if the files, destination or previous
+commit change. This works for an empty public repository or one whose latest
+commit was published from that plugin. If someone edited the repository
+directly, reconcile their edits in Git. Simple never changes a private
+repository's visibility.
+
 ## Getting yours listed
 
 1. Make it with `moonframe mod new`, try it in the app with `moonframe
-   --profile <app> mod link <folder>`, and push it to GitHub.
+   --profile <app> mod link <folder>`, and [publish it](#publishing-a-linked-plugin).
 2. Add an entry to
    [`website/site/plugins.json`](../website/site/plugins.json):
 
@@ -694,7 +857,7 @@ Moonframe's whole suite.
    | `title` | up to 40 characters |
    | `description` | what it does, up to 160 characters |
    | `access` | what it reaches outside the app's window, up to 160 characters; leave it out if nothing |
-   | `version`, `news`, `moonframe` | what the plugin's `moonframe.toml` says at that commit (see [Its version](#its-version)); leave out what it does not have |
+   | `version`, `news`, `moonframe`, `needs`, `permissions` | what the plugin's `moonframe.toml` says at that commit (see [Its version](#its-version) and [Asking for them](#asking-for-them)); leave out what it does not have |
    | `icon` or `miniature` | what `moonframe mod icon` prints (see [Its icon](#its-icon)); a plug if left out |
 
 3. Check it: `python3 website/tools/plugins.py --fetch`. To see your entry in

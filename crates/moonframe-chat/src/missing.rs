@@ -4,6 +4,7 @@
 use {
     crate::{offers::Offer, program, recording},
     herdr_chat_protocol::Agent,
+    moonkit_agents::{Selection, select_agent},
     std::{
         ffi::OsStr,
         fs::File,
@@ -21,17 +22,18 @@ const LOG_TAIL: u64 = 64 << 10;
 /// not among the `installed` and another is. With none installed, or none
 /// looked for yet, it stays `chosen`.
 pub(crate) fn default<'a>(chosen: &'a str, installed: &'a [String]) -> &'a str {
-    if installed.iter().any(|agent| agent == chosen) {
-        return chosen;
-    }
-    installed
+    // Scripted replies can be chosen explicitly but never stand in for an agent.
+    let available = installed
         .iter()
-        // Scripted replies stand in for no agent.
-        // A built-in offer can still be waiting for setup. Keep the
-        // existing default for people with an external agent installed.
-        .find(|agent| *agent != recording::AGENT && *agent != "moltis")
-        .or_else(|| installed.iter().find(|agent| *agent == "moltis"))
-        .map_or(chosen, String::as_str)
+        .map(String::as_str)
+        .filter(|&agent| agent != recording::AGENT || agent == chosen);
+    // A built-in offer may still need setup. Prefer an installed external
+    // agent unless the user picked the built-in or it is the only choice.
+    let external = available.clone().any(|agent| agent != "moltis");
+    let available = available.filter(|&agent| agent != "moltis" || chosen == agent || !external);
+    select_agent(Some(chosen), available)
+        .map(Selection::agent)
+        .unwrap_or(chosen)
 }
 
 /// Why `agent`'s chat did not start, for the user: that it is not installed,

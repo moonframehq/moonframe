@@ -2,7 +2,9 @@
 # Copilot, Gemini, OpenCode, Pi), so Simple can offer to carry one on.
 # `app.past.apps` names the agents that have some; no chat is opened to tell
 # that, and none until the user asks for them. They are read where they are:
-# nothing of them is copied, changed or kept. Those had
+# nothing of them is copied, changed or kept. Apart from this provider, a new
+# Simple looks once at when, where and by whom chats were had, never at what
+# they say, to start with the agent used last (`agent` in providers/chat). Those had
 # on another of the user's computers are copied from it once they ask. Native: Rust built into
 # the app (crates/moonframe-past, the `past` feature).
 interval = 60.0

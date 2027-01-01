@@ -103,6 +103,39 @@ return mod {
 }
 
 #[gpui_kit::test]
+fn revision_timeline_empty_chat_rail_waits_for_a_prompt(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = "", full = false } end,
+    update = function(state, msg)
+        if msg == "toggle" then state.full = not state.full
+        else logged(state, msg.revision) end
+    end,
+    view = function(state)
+        return shell(state, ui.column {
+            ui.row { class = "toggle", msg = "toggle", ui.text "Toggle" },
+            ui.revision_timeline {
+                entries = if state.full then { { id = "a", label = "Prompt" } } else {},
+                side = "left", labels = "hover", preview = true, select = "pick",
+                width = 200, height = 120,
+            },
+        })
+    end,
+}
+"#,
+    );
+    assert!(!window.shows("revision-timeline"));
+    window.click("toggle");
+    let bounds = window.bounds("revision-timeline");
+    window.click_at(point(bounds.left() + px(10.0), bounds.center().y));
+    assert_eq!(window.log(), "|a");
+    window.click("toggle");
+    assert!(!window.shows("revision-timeline"));
+}
+
+#[gpui_kit::test]
 fn revision_timeline_reveals_unchanged_endpoints(cx: &mut TestAppContext) {
     let mut window = open(cx, TIMELINE);
     let bounds = window.bounds("revision-timeline");
@@ -122,6 +155,99 @@ fn revision_timeline_reveals_unchanged_endpoints(cx: &mut TestAppContext) {
         window.click_at(endpoint);
         assert_eq!(window.log(), log, "{key} must reveal the selected endpoint");
     }
+}
+
+/// The pointer is checked against the last painted ticks before the shorter
+/// list is painted, here with the pointer still and the list cut by a key.
+#[gpui_kit::test]
+fn revision_timeline_list_cut_by_a_key_under_a_resting_pointer(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+local entries = {}
+for i = 1, 6 do
+    table.insert(entries, { id = `r{i}`, day = `Day {i}`, label = `Turn {i}` })
+end
+return mod {
+    init = function() return { log = '', entries = entries } end,
+    update = function(state, msg)
+        state.selected = msg.revision
+        if msg.revision == 'r6' then state.entries = { entries[1], entries[2] } end
+        logged(state, msg.revision)
+    end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            entries = state.entries, selected = state.selected, select = 'pick',
+            side = 'left', dates = true, preview = true, width = 160, height = 180,
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    window.click_at(point(bounds.left() + px(10.0), bounds.top() + px(22.0)));
+    assert_eq!(window.log(), "|r1");
+    window.keys("end");
+    window.settle();
+    assert_eq!(window.log(), "|r1|r6");
+    window.click_at(point(bounds.left() + px(10.0), bounds.bottom() - px(22.0)));
+    assert_eq!(window.log(), "|r1|r6|r2", "the new ticks are the targets");
+}
+
+/// A pointer parked above a `preview = true` rail is outside its bounds and
+/// must not be treated as over the rail when entries change.
+#[gpui_kit::test]
+fn revision_timeline_preview_ignores_pointer_outside_bounds(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+local entries = {
+    { id = 'r1', day = 'Day 1', label = 'First' },
+    { id = 'r2', day = 'Day 2', label = 'Second' },
+    { id = 'r3', day = 'Day 3', label = 'Third' },
+}
+return mod {
+    init = function() return { log = '', selected = 'r1', entries = entries } end,
+    update = function(state, msg)
+        if msg == 'trim' then
+            state.entries = { entries[1], entries[2] }
+            logged(state, 'trim')
+        elseif type(msg) == 'table' and msg.msg == 'pick' then
+            state.selected = msg.revision
+            logged(state, msg.revision)
+        end
+    end,
+    view = function(state)
+        return shell(state, ui.column {
+            ui.row { class = 'trim', msg = 'trim', ui.text 'Trim' },
+            ui.revision_timeline {
+                entries = state.entries, selected = state.selected, select = 'pick',
+                side = 'left', dates = true, preview = true, width = 200, height = 180,
+            },
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    // Park the pointer above the timeline in the rail's X band and trigger an update.
+    window.cx.simulate_mouse_move(
+        point(
+            bounds.left() + px(10.0),
+            (bounds.top() - px(8.0)).max(px(1.0)),
+        ),
+        None,
+        Modifiers::none(),
+    );
+    window.click("trim");
+    window.settle();
+    assert_eq!(window.log(), "|trim");
+    // Moving into the preview card zone must still exclude selection.
+    window.click_at(point(bounds.right() - px(10.0), bounds.center().y));
+    assert_eq!(window.log(), "|trim");
+    // Clicking the rail itself still selects cleanly.
+    window.click_at(point(bounds.left() + px(10.0), bounds.bottom() - px(22.0)));
+    assert_eq!(window.log(), "|trim|r2");
 }
 
 #[gpui_kit::test]
@@ -411,6 +537,43 @@ return mod {
     assert_eq!(window.log(), "|a");
 }
 
+/// The cursor check runs before paint replaces the ticks, so a shorter list
+/// under a resting pointer must not be read at the longer one's indices.
+#[gpui_kit::test]
+fn revision_timeline_shrinking_entries_drops_painted_ticks(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function()
+        return { log = '', entries = {
+            { id = 'a', day = 'Today', label = 'First' },
+            { id = 'b', day = 'Today', label = 'Second' },
+            { id = 'c', day = 'Today', label = 'Third' },
+        } }
+    end,
+    update = function(state, msg)
+        state.entries = { state.entries[1] }
+        logged(state, msg.revision)
+    end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            id = 'rail', entries = state.entries, select = 'pick', side = 'left',
+            dates = true, preview = true, width = 160, height = 180,
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    let tick = point(bounds.left() + px(10.0), bounds.center().y);
+    window.click_at(tick);
+    window.settle();
+    assert_eq!(window.log(), "|b");
+    window.click_at(tick);
+    assert_eq!(window.log(), "|b|a");
+}
+
 fn floating_rail(container: &str) -> String {
     r#"
 return mod {
@@ -516,4 +679,72 @@ fn revision_timeline_card_respects_host_bounds_and_menus(cx: &mut TestAppContext
     window.settle();
     assert!(visible_card(&mut window, 108.0).is_none());
     crate::render::unconfine(id);
+}
+
+/// Frame render cost of empty and populated `ui.revision_timeline` rails:
+///
+///   cargo test --release --locked -p moonframe --lib --no-default-features --features markdown \
+///     e2e::revision_timeline::revision_timeline_frame_cost -- --ignored --nocapture
+#[gpui_kit::test]
+#[ignore = "a benchmark: run it with --ignored in release"]
+fn revision_timeline_frame_cost(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+
+    let harness = |entries: &str, side: &str, labels: &str, preview: bool| {
+        format!(
+            r#"
+local entries = {entries}
+return mod {{
+    init = function() return {{ turn = 0 }} end,
+    update = function(state) state.turn += 1 end,
+    view = function(state)
+        return ui.row {{
+            gap = "normal",
+            ui.revision_timeline {{
+                entries = entries,
+                side = "{side}",
+                labels = "{labels}",
+                preview = {preview},
+                select = "pick",
+                width = 200,
+                height = 240,
+            }},
+            ui.text {{ `Turn {{state.turn}}` }},
+        }}
+    end,
+}}
+"#
+        )
+    };
+    let populated = "(function() local t = {} for i = 1, 40 do t[i] = { id = `p{i}`, label = `Prompt {i}` } end return t end)()";
+    for (name, script) in [
+        ("empty hover rail", harness("{}", "left", "hover", true)),
+        ("empty none rail", harness("{}", "left", "none", false)),
+        ("empty all rail", harness("{}", "right", "all", false)),
+        (
+            "populated hover rail (40)",
+            harness(populated, "left", "hover", true),
+        ),
+    ] {
+        let window = open(cx, &script);
+        let mut frames: Vec<Duration> = Vec::with_capacity(200);
+        for turn in 0..220 {
+            window
+                .app
+                .update(window.cx, |app, cx| app.deliver("shell", "turn".into(), cx));
+            let frame = window.cx.update(|window, cx| {
+                let start = Instant::now();
+                window.refresh();
+                window.draw(cx).clear(cx);
+                start.elapsed()
+            });
+            if turn >= 20 {
+                frames.push(frame);
+            }
+        }
+        frames.sort_unstable();
+        let median = frames[frames.len() / 2];
+        let p95 = frames[(frames.len() * 95) / 100];
+        println!("{name}: median={median:?} p95={p95:?}");
+    }
 }

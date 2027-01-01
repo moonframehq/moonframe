@@ -110,6 +110,7 @@ jobs:
       matrix: ${{ needs.validate.outputs.matrix }}
       ref: ${{ needs.validate.outputs.sha }}
       artifact_prefix: release-
+      signed: ${{ needs.validate.outputs.macos_signed == 'true' }}
       number: ${{ inputs.number }}
 
   sign-macos:

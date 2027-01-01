@@ -24,6 +24,7 @@ mod floating;
 mod fly;
 mod focus_keys;
 mod gallery;
+pub(crate) mod hold;
 pub(crate) mod images;
 mod input;
 mod input_drop;
@@ -43,6 +44,7 @@ mod place;
 mod plot;
 mod pointer;
 mod popover;
+mod progress;
 mod reach_end;
 mod reveal;
 mod revision_timeline;
@@ -251,6 +253,9 @@ impl<'w> Place<'w> {
             // The innermost control takes the click: a tab's close button
             // does not also select the tab.
             cx.stop_propagation();
+            if hold::ends() {
+                return;
+            }
             let action = match &action {
                 Action::Send { to, msg } if held => Action::Send {
                     to: to.clone(),
@@ -391,6 +396,9 @@ pub(crate) struct Painter<'w, 'm> {
     resizing: bool,
     /// The elements agents go to, and what scrolls around the node drawn.
     spots: spots::Wanted,
+    /// The path of the innermost wanted element being drawn, whose corners
+    /// are noted.
+    noting: Option<String>,
     /// Where what is drawn is noted, in a window on the desktop.
     solid: Option<solid::Notes>,
     /// Whether a popover or an overlay takes the clicks beside it.
@@ -455,7 +463,8 @@ impl<'w, 'm> Painter<'w, 'm> {
             outside: Vec::new(),
             reveal: Vec::new(),
             resizing: false,
-            spots: Vec::new(),
+            spots: spots::Wanted::default(),
+            noting: None,
             solid: None,
             catches: false,
             scrollers: Vec::new(),
@@ -565,6 +574,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             .size_full()
             .flex()
             .flex_col()
+            .child(hold::watch())
             .child(shell)
             .children(backdrops)
             .children(overlays)
@@ -745,7 +755,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             .stylesheet()
             .resolve_in(part, look, states, local);
         // Its own part's radius, which comes first, not a part inside it.
-        if (self.sink.is_some() || !self.spots.is_empty())
+        if (self.sink.is_some() || self.noting.as_ref() == Some(&place.path))
             && let Some(radius) = resolved.base.radius
         {
             self.radii
@@ -819,8 +829,9 @@ impl<'w> Draw<'w> for Node {
             std::cmp::Ordering::Greater => return div().into_any_element(),
         }
         let Some(sink) = painter.sink.clone() else {
-            let child = painter.draw_noted(self, place, cx);
-            return spots::noted(painter, self, place, child);
+            return spots::noted(painter, self, place, |painter| {
+                painter.draw_noted(self, place, cx)
+            });
         };
         let crumb = Crumb::node(
             self,
@@ -834,9 +845,10 @@ impl<'w> Draw<'w> for Node {
             ..place.clone()
         };
         let outer = painter.outer.replace(crumb.clone());
-        let child = painter.draw_noted(self, &place, cx);
+        let child = spots::noted(painter, self, &place, |painter| {
+            painter.draw_noted(self, &place, cx)
+        });
         painter.outer = outer;
-        let child = spots::noted(painter, self, &place, child);
         let styled = painter.radii.borrow_mut().remove(&place.path);
         Tracked {
             child,
@@ -871,6 +883,7 @@ fn draw_node<'w>(
         Node::Cells(cells) => cells.draw(painter, place, cx),
         Node::RevisionTimeline(timeline) => timeline.draw(painter, place, cx),
         Node::Hatch(hatch) => hatch.draw(painter, place, cx),
+        Node::Progress(progress) => progress.draw(painter, place, cx),
         Node::Map(map) => map.draw(painter, place, cx),
         Node::Terminal(terminal) => terminal.draw(painter, place, cx),
         Node::Browser(browser) => browser.draw(painter, place, cx),

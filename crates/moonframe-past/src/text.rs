@@ -3,6 +3,7 @@
 
 use {
     crate::apps::Look,
+    serde::de::DeserializeOwned,
     serde_json::Value,
     std::{
         fs::File,
@@ -23,6 +24,14 @@ const SHOWN: usize = 120;
 /// The JSON lines from the start of the file at `path`, up to [`HEAD`] of it,
 /// read only as far as they are asked for.
 pub(crate) fn begins(path: &Path) -> io::Result<impl Iterator<Item = Value> + use<>> {
+    heads(path)
+}
+
+/// As [`begins`], each line that is a `T` read as one: what `T` leaves out,
+/// such as what was said, is passed over.
+pub(crate) fn heads<T: DeserializeOwned>(
+    path: &Path,
+) -> io::Result<impl Iterator<Item = T> + use<T>> {
     let file = BufReader::new(open(path)?.take(HEAD));
     Ok(file
         .split(b'\n')
