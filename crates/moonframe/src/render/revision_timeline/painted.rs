@@ -14,8 +14,8 @@ pub(super) struct Lens {
     pub strength: f32,
 }
 
-/// One tick laid out for a frame, with its precomputed day-boundary flag and
-/// unclipped width. Its `tick.index` is guaranteed valid in [`Painted::model`].
+/// One tick laid out for a frame, with its day-boundary flag and unclipped
+/// width. Its `tick.index` is guaranteed valid in [`Painted::model`].
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PaintedTick {
     pub tick: Tick,
@@ -28,7 +28,7 @@ pub(super) struct PaintedTick {
 pub(super) struct Painted {
     model: Rc<RevisionTimeline>,
     selected: Option<usize>,
-    ticks: Vec<PaintedTick>,
+    ticks: Vec<Tick>,
     max_tick_width: f32,
 }
 
@@ -41,7 +41,7 @@ impl Painted {
         lens: Lens,
     ) -> Self {
         let selected = selected.filter(|&index| index < model.entries.len());
-        let raw_ticks = geometry::ticks(
+        let ticks = geometry::ticks(
             model.entries.len(),
             start,
             height,
@@ -49,20 +49,10 @@ impl Painted {
             lens.strength,
             &model.metrics,
         );
-        let mut max_tick_width: f32 = 0.0;
-        let ticks = raw_ticks
-            .into_iter()
-            .map(|tick| {
-                let is_major = major(&model, tick.index);
-                let width = tick_width(&model, tick, selected, is_major);
-                max_tick_width = max_tick_width.max(width);
-                PaintedTick {
-                    tick,
-                    major: is_major,
-                    width,
-                }
-            })
-            .collect();
+        let max_tick_width = ticks
+            .iter()
+            .map(|&tick| tick_width(&model, tick, selected, major(&model, tick.index)))
+            .fold(0.0, f32::max);
         Self {
             model,
             selected,
@@ -84,28 +74,44 @@ impl Painted {
     }
 
     pub(super) fn entries(&self) -> impl Iterator<Item = (PaintedTick, &Revision)> {
-        self.ticks
-            .iter()
-            .map(|&painted| (painted, &self.model.entries[painted.tick.index]))
+        self.ticks.iter().map(|&tick| {
+            let is_major = major(&self.model, tick.index);
+            let width = tick_width(&self.model, tick, self.selected, is_major);
+            (
+                PaintedTick {
+                    tick,
+                    major: is_major,
+                    width,
+                },
+                &self.model.entries[tick.index],
+            )
+        })
     }
 
     pub(super) fn tick_y(&self, index: usize) -> Option<f32> {
         self.ticks
             .iter()
-            .find(|painted| painted.tick.index == index)
-            .map(|painted| painted.tick.y)
+            .find(|tick| tick.index == index)
+            .map(|tick| tick.y)
     }
 
     pub(super) fn nearby_max_width(&self, y: f32, radius: f32, floor: f32) -> f32 {
         self.ticks
             .iter()
-            .filter(|near| (near.tick.y - y).abs() < radius)
-            .map(|near| near.width)
+            .filter(|near| (near.y - y).abs() < radius)
+            .map(|&near| {
+                tick_width(
+                    &self.model,
+                    near,
+                    self.selected,
+                    major(&self.model, near.index),
+                )
+            })
             .fold(floor, f32::max)
     }
 
     pub(super) fn nearest(&self, y: f32) -> Option<usize> {
-        geometry::nearest_by(&self.ticks, |painted| painted.tick, y)
+        geometry::nearest(&self.ticks, y)
     }
 
     /// Returns the nearest painted entry's index in `current`, matching by stable
@@ -120,7 +126,7 @@ impl Painted {
     }
 
     pub(super) fn position(&self, y: f32) -> Option<f32> {
-        geometry::position_by(&self.ticks, |painted| painted.tick, y)
+        geometry::position(&self.ticks, y)
     }
 
     /// The longest painted tick: shared by preview placement and rail hit testing.
