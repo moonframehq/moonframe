@@ -15,11 +15,12 @@ the message box on this computer, even after you quit Simple. Switching agents
 during a chat updates that choice too. Before your first pick, or while that
 agent is unavailable, Simple uses Claude or the first installed agent.
 
-Until you have a chat of your own, a new one says what Simple does and shows
-three examples to open: the agent factory, and two that turn to others, one
-every five seconds (`components/simple-welcome`). They hold still under the
-pointer and behind another window. They need no agent. The first window an
-agent builds for you says once that you can ask to change it.
+New chats show up to six example apps above the prompt suggestions. Scroll
+sideways or use the arrows to browse, then open the stack at the end for the
+gallery. The first launch makes room for full previews. Shorter windows show
+thumbnails. Each launch favors examples you haven’t opened, and you can hide
+the row from the gallery. Examples need no agent. The first window an agent
+builds for you says once that you can ask to change it.
 
 The agents installed on your computer are listed under the message box, to pick
 the one a new chat starts with. With none, **Install an agent** there, or

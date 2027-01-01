@@ -532,19 +532,28 @@ local function others_ask(service: any, current: string?): boolean
 	return false
 end
 
--- What a user with no chat of their own sees over the box; nil for the others,
--- and where a new chat already has something to start from.
-local function welcome_of(props: Props, service: any): any
-	if props.chat or props.seed or props.folder or props.blank or props.inside or props.beside then
-		return nil
-	elseif not service or service.available == false or not service.examples or service.examples.hidden or has_own(service) then
-		return nil
+local function welcome_of(props: Props, service: any, suggestions: { any }): (any, boolean)
+	if props.chat or props.seed or props.folder or props.blank or props.inside or props.beside or props.aside or props.suggested then
+		return nil, false
+	elseif not service or service.available == false or not service.examples or service.examples.hidden then
+		return nil, false
 	end
 	local examples = look.examples(service, props.app)
-	if not examples or examples.hidden then
-		return nil
+	if not examples or examples.hidden then return nil, false end
+	-- Previously opened examples also carry their entire conversations.
+	-- Keep those out of the two component boundaries above the shelf.
+	local previews = {}
+	for _, item in examples.list do
+		table.insert(previews, {
+			id = item.id, title = item.title, picture = item.picture, icon = item.icon, unread = item.unread,
+		})
 	end
-	return simple_welcome { id = "welcome", examples = examples.list, launches = props.launches, low = props.launcher, active = props.app.window ~= nil and props.app.window.active ~= false and not props.app.window.hidden, room = "welcome" }
+	local first = not has_own(service)
+	local height = props.app.window and props.app.window.height
+	return simple_welcome {
+		id = "welcome", examples = previews, launches = props.launches,
+		first = first, height = height, room = "welcome", suggestions = suggestions,
+	}, first
 end
 
 -- Whether the chat's window is the only one there is, so the user's first.
@@ -814,8 +823,9 @@ return component {
 		if not props.chat then
 			modes, host_modes = modes_of(app, props.aside ~= nil)
 		end
-		local welcome = welcome_of(props, service)
-		local setup = if props.chat then nil else setup_of(service, props.room, welcome ~= nil)
+		local suggestions = if tree then {} else fitting(offered(props), ((app.window and app.window.width) or 680) - 40)
+		local welcome, first = welcome_of(props, service, suggestions)
+		local setup = if props.chat then nil else setup_of(service, props.room, first)
 		if tree then
 			title = if props.launcher then "" else `What should change in {tree.name}?`
 			-- An agent's card may show, but one there already waits for the
@@ -836,7 +846,7 @@ return component {
 			-- under another name could get the rights a provider grants it.
 			cwd = if tree then tree.path else `user:mods/{window}`,
 			title = title,
-			placeholder = if voice and voice.placeholder then voice.placeholder elseif welcome then "Or say what you need…" elseif props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
+			placeholder = if voice and voice.placeholder then voice.placeholder elseif first then "Or say what you need…" elseif welcome or props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
@@ -867,7 +877,7 @@ return component {
 			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or remote },
 			voice = voice and voice.mic,
 			no_agents = true,
-			suggestions = if tree then {} else fitting(offered(props), ((app.window and app.window.width) or 680) - 40),
+			suggestions = if welcome then nil else suggestions,
 		}
 	end,
 }

@@ -1,9 +1,9 @@
 //! What a new user of Simple sees: the welcome with its examples, an agent to
 //! install only once something is sent, and one hint at their first window.
 use {
-    super::*,
     crate::{
         AppLayer, Request, Room, Roots, SHELL, WindowState,
+        tests::*,
         view_access::{Acting, ViewAct},
     },
     serde_json::{Value, json},
@@ -117,18 +117,18 @@ fn a_new_user_is_welcomed_with_examples_to_open() {
     let welcome = drawn(&ws, WELCOME);
     assert!(welcome.contains("You ask. Simple builds the window."));
     assert!(welcome.contains("Run a factory of agents"), "{welcome}");
-    assert!(!drawn(&ws, TALK).contains("Plan a weekend trip"));
+    assert!(drawn(&ws, WELCOME).contains("Plan a weekend trip"));
     // The launcher grew for it.
     assert_eq!(shell_state(&ws, "roomy"), Some(true.into()));
 
     press(&mut ws, WELCOME, "Run a factory of agents");
     assert_eq!(shell_state(&ws, "example"), Some("factory".into()));
     ws.send(SHELL, SHELL, "new".into());
-    press(&mut ws, WELCOME, "More examples");
+    press(&mut ws, WELCOME, "more examples");
     assert_eq!(shell_state(&ws, "place"), Some("examples".into()));
     ws.send(SHELL, SHELL, "new".into());
 
-    // The user's own chat ends it, as hiding the examples does.
+    // Hiding examples removes the whole shelf. A returning user loses only the intro.
     let mut hidden = examples();
     hidden["hidden"] = true.into();
     publish(&mut ws, json!({ "examples": hidden }));
@@ -138,7 +138,8 @@ fn a_new_user_is_welcomed_with_examples_to_open() {
     assert!(ws.slot(WELCOME).is_some());
     let own = json!([{ "id": "c1", "owner": "shell", "cwd": "/mods/window-1", "status": "live" }]);
     publish(&mut ws, json!({ "chats": own }));
-    assert!(ws.slot(WELCOME).is_none());
+    assert!(!cards(&ws).is_empty());
+    assert!(!drawn(&ws, WELCOME).contains("You ask."));
 }
 
 /// The titles on the cards, in order.
@@ -172,72 +173,102 @@ fn each_launch_begins_with_other_examples_beside_the_factory() {
         drop(ws);
     }
     for shown in &seen {
-        assert_eq!((shown.len(), shown[0].as_str()), (3, FACTORY), "{seen:?}");
+        assert_eq!(shown.first().unwrap(), FACTORY);
+        assert_eq!(shown.len(), 6);
+        assert_eq!(
+            shown
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            shown.len()
+        );
     }
-    assert!(seen[0][1..].iter().all(|title| !seen[1].contains(title)));
+    assert_ne!(seen[0], seen[1]);
 }
 
 #[test]
-fn the_cards_turn_one_at_a_time_for_as_long_as_they_show() {
+fn a_returning_user_can_scroll_resize_and_open_the_gallery() {
     let user = tempfile::tempdir().unwrap();
     let mut ws = launch(user.path(), &Memory::default());
-    let window = |active: bool| WindowState {
-        active,
-        size: Some((760, 500)),
+    let window = |height| WindowState {
+        active: true,
+        size: Some((680, height)),
         ..WindowState::default()
     };
-    ws.set_window(window(true));
-    publish(&mut ws, json!({}));
-    let waits = |ws: &mut Workspace| {
-        ws.take_outbox()
-            .iter()
-            .any(|(to, _, msg)| to == "clock" && msg.get("start").is_some())
-    };
-    let done = data(&json!({ "clock": "simple-welcome", "done": true }));
-    let hover = |phase: &str| data(&json!({ "msg": "cards", "phase": phase }));
-    assert!(waits(&mut ws));
-    let first = cards(&ws);
-
-    // Not on each second it counts, under the pointer or behind another window.
-    ws.send(
-        "provider:clock",
-        WELCOME,
-        data(&json!({ "clock": "simple-welcome", "left": 3 })),
-    );
-    ws.send(WELCOME, WELCOME, hover("hover"));
-    ws.send("provider:clock", WELCOME, done.clone());
-    assert_eq!(cards(&ws), first);
-    ws.send(WELCOME, WELCOME, hover("leave"));
-    assert!(waits(&mut ws));
-    ws.set_window(window(false));
-    ws.send("provider:clock", WELCOME, done.clone());
-    assert_eq!(cards(&ws), first);
-    ws.set_window(window(true));
-    assert!(waits(&mut ws));
-
-    let mut seen: std::collections::BTreeSet<String> = first.iter().cloned().collect();
-    let mut back = 0;
-    for _ in 0..60 {
-        let before = cards(&ws);
-        ws.send("provider:clock", WELCOME, done.clone());
-        let now = cards(&ws);
-        let changed = now.iter().filter(|title| !before.contains(title)).count();
-        assert_eq!((now.len(), now[0].as_str(), changed), (3, FACTORY, 1));
-        back += usize::from(now == first);
-        seen.extend(now);
-        assert!(waits(&mut ws), "it rests");
-    }
-    assert!(seen.len() > 5, "{seen:?}");
-    assert!(back > 1, "it never comes round");
-
-    // Its timer goes with it.
-    ws.send(SHELL, SHELL, data(&json!({ "example": "factory" })));
-    assert!(ws.slot(WELCOME).is_none());
+    ws.set_window(window(184));
+    publish(&mut ws, json!({ "history": { "total": 1 } }));
+    assert!(!drawn(&ws, WELCOME).contains("You ask."));
     assert!(
-        ws.take_outbox()
-            .iter()
-            .any(|(to, _, msg)| to == "clock" && msg.get("stop").is_some())
+        ws.take_requests().iter().any(|(_, request)| matches!(
+            request,
+            Request::Grow(Room::AtLeast { height: 248.0, .. })
+        ))
     );
+    ws.set_window(window(248));
+    let first = cards(&ws);
+    assert!(!first.is_empty());
+    assert!(drawn(&ws, WELCOME).contains("Plan a weekend trip"));
+    assert!(ws.take_outbox().iter().all(|(to, ..)| to != "clock"));
+
+    let measure = |x| data(&json!({"measured":true, "width":640,"content_width":1280,"x":x}));
+    ws.send(WELCOME, WELCOME, measure(0));
+    ws.send(
+        WELCOME,
+        WELCOME,
+        data(&json!({"msg":"cards","phase":"hover"})),
+    );
+    assert!(!drawn(&ws, WELCOME).contains("Previous examples"));
+    press(&mut ws, WELCOME, "Next examples");
+    ws.send(WELCOME, WELCOME, measure(640));
+    assert!(!drawn(&ws, WELCOME).contains("Next examples"));
+    ws.set_window(window(480));
+    assert_eq!(cards(&ws), first);
+    press(&mut ws, WELCOME, "Previous examples");
+    ws.send(WELCOME, WELCOME, measure(0));
+    ws.set_window(window(248));
+    assert_eq!(cards(&ws), first);
+    press(&mut ws, WELCOME, "more examples");
+    assert_eq!(shell_state(&ws, "place"), Some("examples".into()));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn unread_examples_come_first_and_stay_put_when_read() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = launch(user.path(), &Memory::default());
+    let mut choices = examples();
+    for item in choices["list"].as_array_mut().unwrap() {
+        item["unread"] = json!(item["id"] == "hours");
+    }
+    publish(
+        &mut ws,
+        json!({"examples": choices, "history": {"total": 2}}),
+    );
+    let first = cards(&ws);
+    assert_eq!(first.first().unwrap(), "See where your time goes");
+    publish(&mut ws, json!({"history": {"total": 2}}));
+    assert_eq!(cards(&ws), first);
+    press(&mut ws, WELCOME, &first[0]);
+    assert_eq!(shell_state(&ws, "example"), Some("hours".into()));
+}
+
+#[test]
+fn suggestions_beside_the_examples_still_reach_the_chat_and_shell() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = launch(user.path(), &Memory::default());
+    publish(
+        &mut ws,
+        json!({"saved": [{"id":"a", "name":"My saved board"}]}),
+    );
+    press(&mut ws, WELCOME, "My saved board");
+    assert_eq!(shell_state(&ws, "seed"), Some("a".into()));
+    assert!(ws.slot(WELCOME).is_none());
+
+    ws.send(SHELL, SHELL, "new".into());
+    publish(&mut ws, json!({"agents":[]}));
+    press(&mut ws, WELCOME, "Plan a weekend trip");
+    assert!(drawn(&ws, TALK).contains("Plan a weekend trip from where I am"));
+    assert!(ws.slot(SETUP).is_some());
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
@@ -398,7 +429,7 @@ fn the_first_window_says_once_that_it_can_be_changed() {
     }
 }
 
-/// What the window's drawing takes as a card turns, and with each word of an
+/// What the window's drawing takes as the shelf scrolls, and with each word of an
 /// answer beside the user's first window. `MOONFRAME_SIMPLE_REPO=DIR` times
 /// another checkout:
 /// `cargo test --release -p moonframe-core onboarding_cost -- --ignored --nocapture`
@@ -416,16 +447,17 @@ fn onboarding_cost() {
     let mut ws = launch(user.path(), &Memory::default());
     publish(&mut ws, json!({}));
     if ws.slot(WELCOME).is_some() {
-        let done = data(&json!({ "clock": "simple-welcome", "done": true }));
-        let turned = (0..ROUNDS).map(|_| {
-            let done = done.clone();
+        let measures = [0, 400]
+            .map(|x| data(&json!({"measured":true,"width":640,"content_width":1280,"x":x})));
+        let scrolled = (0..ROUNDS).map(|i| {
+            let done = measures[i % 2].clone();
             let started = std::time::Instant::now();
-            ws.send("provider:clock", WELCOME, done);
+            ws.send(WELCOME, WELCOME, done);
             let took = started.elapsed();
             ws.take_outbox();
             took
         });
-        told("a card turning", turned.collect());
+        told("scrolling examples", scrolled.collect());
     }
 
     let (_user, mut ws) = with_windows(&[1], &Memory::default());

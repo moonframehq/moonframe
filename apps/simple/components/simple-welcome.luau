@@ -1,177 +1,226 @@
--- What a new user sees in place of an empty chat, until they have a chat of
--- their own: what Simple does, and a few of its examples to open. Those need
--- no agent, so installing one waits until something is sent
--- (`setup` in components/simple-chat).
+-- The same scroll position and cards survive the change from thumbnails to
+-- full previews. Only a new launch picks a different set.
+local chat_empty = use "chat-empty"
+local example_picture = use "example-picture"
 
-local example_card = use "example-card"
-local history_watch = use "history-watch"
+type Props = {
+	id: string?, examples: { any }, launches: number?, first: boolean?, height: number?, room: any, suggestions: { any }?,
+}
+type State = {
+	launch: number, ids: { string }, over: boolean, width: number, page: number,
+	left: boolean, right: boolean, reveal: { key: string?, x: number?, y: number?, seq: any? }?,
+}
 
-type Props = { id: string?, examples: { any }, launches: number?, low: boolean?, active: boolean?, room: any }
--- `step` counts the cards turned, and starts over once all are back in place.
--- `launch` is the one, by `launches`, whose window was asked to make room.
-type State = { step: number, over: boolean, launch: number? }
+local FEATURED = 6
+local GAP = 8
+local COMPACT = 248
+local LABELS: { [string]: string } = {
+	-- keep-sorted start
+	factory = "Agent Factory",
+	hours = "Time tracker",
+	leads = "Sales tracker",
+	mission = "Agent monitor",
+	morning = "Morning brief",
+	move = "Move planner",
+	offers = "Job offers",
+	office = "Agent office",
+	["own-chats"] = "Chat explorer",
+	run = "10k training",
+	stack = "App stack",
+	star = "Moonframe",
+	toast = "Wedding toast",
+	trip = "Big Sur trip",
+	verbs = "Spanish verbs",
+	-- keep-sorted end
+}
 
--- Always the first: agents at work is what most who come here know.
-local FIRST = "factory"
--- The two beside it take turns with these, a new pair first at each launch.
-local TURNS = { "stack", "mission", "morning", "office", "trip", "own-chats", "offers", "hours" }
--- How long a card shows before the next one turns, in seconds.
-local SECONDS = 5
-local TIMER = "simple-welcome"
-
--- The examples in the order of this launch, those the app has. Any other
--- stands in where too few of them are there.
-local function ordered(examples: { any }, launches: number): (any, { any })
-	local by_id: { [string]: any } = {}
-	for _, example in examples do
-		by_id[example.id] = example
+-- Keep the featured IDs as examples are opened. Reconcile the list with
+-- the installed plugins, which can change while Simple is running.
+local function featured(props: Props, kept: { string }): ({ string }, { [string]: any })
+	local by_id, ids, used = {}, {}, {}
+	for _, item in props.examples do
+		by_id[item.id] = item
 	end
-	local first = by_id[FIRST]
-	local turns: { any } = {}
-	for step = 0, #TURNS - 1 do
-		local id = TURNS[(launches * 2 + step) % #TURNS + 1]
-		if by_id[id] then
-			table.insert(turns, by_id[id])
-			by_id[id] = nil
+	local function add(id: string)
+		if by_id[id] and not used[id] and #ids < FEATURED then
+			table.insert(ids, id)
+			used[id] = true
 		end
 	end
-	for _, example in examples do
-		if #turns < 2 and example ~= first and by_id[example.id] then
-			table.insert(turns, example)
+	for _, id in kept do add(id) end
+	if props.first then add("factory") end
+	local count = #props.examples
+	for _, unread in { true, false } do
+		for step = 0, count - 1 do
+			if #ids == FEATURED then return ids, by_id end
+			local item = props.examples[((props.launches or 0) * 3 + step) % count + 1]
+			if (item.unread == true) == unread then add(item.id) end
 		end
 	end
-	return first, turns
+	return ids, by_id
 end
 
--- Which of `count` the two places show after `step` turns: they turn one
--- after the other, and never show the same.
-local function places(step: number, count: number): (number, number)
-	return (2 * math.ceil(step / 2)) % count + 1, (2 * math.floor(step / 2) + 1) % count + 1
+-- Leave the leading edge of the next example visible. With more room,
+-- fit more whole cards before it.
+local function stride(width: number): number
+	local across = math.max(1, math.floor((width - 36) / 182))
+	return math.clamp(math.floor((width - 36) / across), 150, 216)
 end
 
--- Whether another card is to turn. Not behind another window, where no timer
--- runs either.
-local function turning(props: Props, state: State): boolean
-	local _, turns = ordered(props.examples, props.launches or 0)
-	return props.active == true and not props.low and not state.over and #turns > 2
+local function card(item: any, width: number, large: boolean): Element
+	local picture = item.picture
+	local preview = if picture then example_picture { picture = picture, width = if large then width - 2 else 74 }
+		else ui.icon { name = item.icon or "sparkles", tone = "muted" }
+	local label = if large then item.title else LABELS[item.id] or item.title
+	local tile: (StackProps) -> Element = if large then ui.column else ui.row
+	return tile {
+		key = item.id, class = "welcome-tile", state = if large then "large" else nil,
+		width = width, shrink = false, align = if large then "stretch" else "center",
+		msg = { example = item.id }, accessibility_label = item.title, tooltip = item.title,
+		if large then preview else ui.row {
+			width = 47, height = 38, shrink = false, align = "center", justify = "center",
+			style = { radius = 6, clip = true }, preview,
+		},
+		ui.row {
+			align = "center", style = if large then { padding = { 9, 10 } } else nil,
+			ui.text { label, size = "small", weight = "medium", truncate = true },
+		},
+	}
 end
 
-local function wait(): any
-	return { to = "provider:clock", msg = { start = TIMER, seconds = SECONDS } }
+-- A prompt belongs to the enclosing agent-chat. A saved window opens
+-- in its parent, the shell, as it does without the shelf.
+local function chips(suggestions: { any }): Element
+	local items = {}
+	for _, suggestion in suggestions do
+		local item = table.clone(suggestion)
+		item.to = if item.to == "parent" then "shell" else "parent"
+		table.insert(items, item)
+	end
+	return ui.column { shrink = false, chat_empty { title = "", suggestions = items, compact = true } }
+end
+
+local function stack(count: number, large: boolean): Element
+	local label = if count > 0 then `Browse {count} more examples` else "Browse examples"
+	return ui.column {
+		key = "gallery", width = 76, shrink = false, align = "center", justify = "center",
+		gap = "small", msg = "examples", tooltip = label, accessibility_label = label,
+		ui.row {
+			width = 44, height = 38,
+			ui.row { class = "welcome-back", float = { top = 0, left = 9 } },
+			ui.row { class = "welcome-back", float = { top = 3, left = 1 } },
+			ui.row {
+				class = "welcome-front", float = { top = 6, left = 5 }, align = "center", justify = "center",
+				if count > 0 then ui.text { `+{count}`, size = "small", weight = "medium" } else ui.icon { name = "layout-grid", size = "small" },
+			},
+		},
+		large and ui.text { "More", size = "small", tone = "muted" },
+	}
+end
+
+local function edge(left: boolean, over: boolean): Element
+	local side = if left then "left" else "right"
+	return ui.column {
+		width = 38, float = if left then { top = 0, bottom = 0, left = 0 } else { top = 0, bottom = 0, right = 0 },
+		justify = "center", align = if left then "start" else "end",
+		style = { gradient = { from = "background/0", to = "background", angle = if left then 270 else 90 } },
+		over and ui.row {
+			class = "welcome-arrow", align = "center", justify = "center",
+			msg = { step = if left then -1 else 1 }, tooltip = if left then "Previous examples" else "Next examples",
+			ui.icon { name = `chevron-{side}` :: any, size = 16 },
+		},
+	}
 end
 
 return component {
 	title = "Simple Welcome",
 	category = "Simple",
 	icon = "sparkles",
-	description = "Says what Simple does, over three examples to open; two of them turn to others while it shows.",
-	when = "Simple's empty chat, until the user has one of their own (components/simple-chat).",
+	description = "A scrollable row of example apps with compact thumbnails or full previews.",
+	when = "Over the composer in an unseeded new chat.",
 	props = {
-		["examples"] = "`app.chat.examples.list`",
-		["launches"] = "how often Simple was opened before, which picks the examples to begin with",
-		["active"] = "the window is the one in front: the cards turn only then",
-		["low"] = "the window is only as high as the field: one button shows",
-		["room"] = "sent to the shell as this first shows in a launch, for a window with less room than it needs",
+		["examples"] = "examples available with the installed plugins",
+		["launches"] = "launch number for the featured selection",
+		["first"] = "show the introduction until the user has their own chat",
+		["suggestions"] = "prompts and saved windows above the composer",
+		["height"] = "available window height",
+		["room"] = "message to the shell for first-run sizing",
 	},
 	styles = {
-		[".simple-welcome"] = { padding = { 14, 18, 8, 18 }, gap = 20 },
-		[".simple-welcome-cards"] = { gap = 10 },
-		[".simple-welcome-place"] = { clip = true },
-		-- One rolls out as the next rolls in.
-		[".simple-welcome-card"] = { transition = "slide-fade 420ms cubic-bezier(0.32, 0.72, 0, 1)" },
+		[".welcome-tile"] = { background = "card", border = "all", border_color = "border", radius = 10, clip = true, padding = 5, gap = 9 },
+		[".welcome-tile:large"] = { padding = 0, gap = 0 },
+		[".welcome-tile:hover"] = { border_color = "muted-foreground/60" },
+		[".welcome-back"] = { width = 34, height = 30, radius = 7, background = "secondary", border = "all", border_color = "border" },
+		[".welcome-front"] = { width = 34, height = 30, radius = 7, background = "card", border = "all", border_color = "border" },
+		[".welcome-arrow"] = { width = 28, height = 28, radius = 14, background = "card", border = "all", border_color = "border", shadow = "small" },
+		[".welcome-arrow:hover"] = { background = "secondary" },
 	},
-	example = {
-		examples = {
-			{ id = "factory", title = "Run a factory of agents", picture = { width = 206, height = 104, marks = "0,0,206,104,secondary/60" } },
-			{ id = "stack", title = "See what Simple is made of", picture = { width = 206, height = 104, marks = "0,0,206,104,secondary/60" } },
-		},
-	},
+	example = { examples = { { id = "factory", title = "Run a factory of agents" } } },
 
-	-- Room is asked for once a launch: a window made small again since stays so.
-	-- `restored` can't tell, as it is also set when this comes back after an example.
-	init = function(previous: State?, props: Props, restored: boolean): (State, { any }?)
+	init = function(previous: State?, props: Props)
 		local launch = props.launches or 0
-		local state: State = if previous and not restored then previous else { step = 0, over = false, launch = previous and previous.launch }
-		state.over = false
-		if state.launch == launch or props.room == nil then
-			return state, nil
+		local same = previous and previous.launch == launch
+		local state: State = {
+			launch = launch, ids = featured(props, if same and previous then previous.ids or {} else {}),
+			width = 640, page = 0, left = false, right = false, over = false,
+		}
+		if same or not props.room then return state end
+		if props.first then return state, { { to = "shell", msg = props.room } } end
+		if props.height and props.height < COMPACT then
+			return state, { { to = "app:grow", msg = { width = 640, height = COMPACT } } }
 		end
-		state.launch = launch
-		return state, { { to = "shell", msg = props.room } }
+		return state
 	end,
 
-	leave = function(): { any }
-		return { { to = "provider:clock", msg = { stop = TIMER } } }
-	end,
-
-	update = function(state: State, msg: any, props: Props): (State?, { any }?)
-		if msg == "wait" then
-			return state, { wait() }
-		elseif type(msg) == "table" and msg.clock then
-			-- It also counts the seconds down, which nothing shows.
-			if not msg.done or not turning(props, state) then
-				return nil, nil
-			end
-			local _, turns = ordered(props.examples, props.launches or 0)
-			state.step = (state.step + 1) % (2 * #turns)
-			return state, { wait() }
+	update = function(state: State, msg: any)
+		if type(msg) == "table" and msg.measured then
+			local width, x = msg.width, msg.x
+			local left, right = x > 1, x + width < msg.content_width - 1
+			local page = math.round(x / stride(width))
+			if width == state.width and left == state.left and right == state.right and page == state.page then return nil end
+			state.left, state.right, state.width, state.page = left, right, width, page
+			return state
 		elseif type(msg) == "table" and msg.msg == "cards" then
 			local over = msg.phase ~= "leave"
-			if over == state.over then
-				return nil, nil
-			end
+			if over == state.over then return nil end
 			state.over = over
-			return state, nil
+			return state
+		elseif type(msg) == "table" and msg.step then
+			local target = math.max(0, state.page + msg.step * 2)
+			state.reveal = { x = target * stride(state.width), seq = if state.reveal then state.reveal.seq + 1 else 1 }
+			return state
 		end
 		return state, { { to = "shell", msg = msg } }
 	end,
 
 	build = function(props: Props, state: State)
-		if props.low then
-			return ui.row {
-				grow = true,
-				align = "end",
-				style = { padding = { 0, 20, 8, 20 } },
-				ui.button { `See {#props.examples} examples`, icon = "sparkles", small = true, variant = "outline", msg = "examples" },
-			}
-		end
-		local first, turns = ordered(props.examples, props.launches or 0)
-		local shown: { any } = { first }
-		if #turns > 2 then
-			local left, right = places(state.step, #turns)
-			table.insert(shown, turns[left])
-			table.insert(shown, turns[right])
-		else
-			table.move(turns, 1, #turns, #shown + 1, shown)
-		end
+		local height = props.height or 516
+		local large = height >= 344
 		local cards: { any } = {}
-		for _, example in shown do
-			-- All are new here, so none says so.
-			local new = table.clone(example)
-			new.unread = false
-			table.insert(cards, ui.column {
-				class = "simple-welcome-place",
-				shrink = false,
-				gap = "none",
-				ui.column { key = example.id, class = "simple-welcome-card", shrink = false, gap = "none", example_card { example = new } },
-			})
+		local width = stride(state.width) - GAP
+		local ids, by_id = featured(props, state.ids)
+		for _, id in ids do
+			table.insert(cards, card(by_id[id], width, large))
 		end
+		table.insert(cards, stack(#props.examples - #ids, large))
 		return ui.column {
-			class = "simple-welcome",
-			grow = true,
-			scroll = true,
-			ui.column {
-				shrink = false,
-				align = "center",
-				gap = "small",
+			grow = true, justify = "end", gap = "none",
+			props.first and height >= 424 and ui.column {
+				align = "center", gap = "small", style = { padding = { 0, 0, 20, 0 } },
 				ui.text { "You ask. Simple builds the window.", size = "title", weight = "semibold", wrap = true },
 				ui.text { "Open one and try it. No setup needed.", tone = "muted", wrap = true },
 			},
-			-- Nothing turns under the pointer, which may be about to click.
-			ui.row { class = "simple-welcome-cards", shrink = false, justify = "center", wrap = true, pointer = "cards", hover = true, table.unpack(cards) },
-			ui.row { shrink = false, justify = "center", ui.button { "More examples", small = true, variant = "ghost", msg = "examples" } },
-			-- As the cards may turn again, the first wait; each turn asks for the next.
-			turning(props, state) and history_watch { id = "turns", msg = "wait" },
+			ui.row {
+				key = "shelf", style = { margin = { 0, 20, 14, 20 } }, shrink = false, pointer = "cards", hover = true,
+				ui.row {
+					key = "examples", grow = true, width = 0, scroll = "x", scrollbar = false,
+					measure = { measured = true }, scroll_to = state.reveal,
+					style = { gap = GAP }, table.unpack(cards),
+				},
+				state.left and edge(true, state.over),
+				state.right and edge(false, state.over),
+			},
+			height >= 240 and props.suggestions and chips(props.suggestions),
 		}
 	end,
 }
