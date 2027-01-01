@@ -95,8 +95,7 @@ impl PluginsWindow {
     /// Shows the settings the mod `name` draws, once the plugins are read.
     #[cfg(feature = "connections")]
     pub(crate) fn ask_page(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.page.hidden = false;
-        self.close_page(cx);
+        self.enter_plugins(cx);
         self.page.asked = Some(name.to_owned());
         self.find_page(cx);
         self.focus.focus(window, cx);
@@ -165,10 +164,27 @@ impl PluginsWindow {
         self.page.heard.is_some()
     }
 
+    /// A retained Settings page should neither fetch nor redraw while hidden.
+    #[cfg(feature = "mcp-servers")]
+    pub(super) fn catalogs_imported(&mut self, cx: &mut Context<Self>) {
+        if self.page.hidden {
+            self.catalogs_pending = true;
+            return;
+        }
+        self.read_repositories(cx);
+    }
+
+    fn enter_plugins(&mut self, cx: &mut Context<Self>) {
+        self.page.hidden = false;
+        if std::mem::take(&mut self.catalogs_pending) {
+            self.read_repositories(cx);
+        }
+        self.close_page(cx);
+    }
+
     /// Back to the list.
     pub(crate) fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.page.hidden = false;
-        self.close_page(cx);
+        self.enter_plugins(cx);
         // What they keep may have grown since.
         self.measure(cx);
         self.focus_search(window, cx);

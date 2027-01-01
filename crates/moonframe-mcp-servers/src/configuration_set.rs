@@ -89,6 +89,7 @@ fn insert(settings: &mut Settings, server: &Server) -> Result<(), Error> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use {
         crate::{configuration_set::Servers, edit, own},

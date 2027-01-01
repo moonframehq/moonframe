@@ -9,7 +9,7 @@ use {
         state::{Known, Tools},
         view,
     },
-    herdr_mcp::gateway::{Auth, Config, PRESETS},
+    herdr_mcp::gateway::{Auth, Config, PRESETS, Record},
     moonframe_connections::{Act, Connection, Fact, Service, State},
     moonframe_providers::Handle,
     serde_json::Value,
@@ -39,9 +39,9 @@ impl Servers {
         }
     }
 
-    /// Opens the browser for `name`, and answers before the user is done.
-    pub(crate) fn sign_in(&self, name: &str) -> Result<(), String> {
-        let record = edit::find(&self.config, name)?;
+    /// Opens the browser for `record`, and answers before the user is done.
+    pub(crate) fn sign_in(&self, record: Record) -> Result<(), String> {
+        let name = &record.server.name;
         if record.server.auth != Auth::Oauth {
             return Err(format!("`{name}` takes a key, not a browser sign-in"));
         }
@@ -85,7 +85,7 @@ impl Service for Servers {
                 self.signs.cancel(id);
                 edit::remove(&self.config, id)
             },
-            Act::SignIn => self.sign_in(id),
+            Act::SignIn => self.sign_in(edit::find(&self.config, id)?),
             _ => Err("a server can't do that".to_owned()),
         };
         self.told()();

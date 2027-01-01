@@ -4,22 +4,28 @@
 use {
     super::*,
     crate::packages::repositories::{self, Repository},
-    std::path::Path,
+    std::{collections::HashSet, path::Path},
 };
 
 /// Where the row numbers of each repository's plugins start, apart from one
 /// another's and the reviewed ones': more than any lists.
 const APART: usize = 1_000;
 
+/// Automatic refreshes and explicit retries share the same Git process budget.
+const MAX_FETCHES: usize = 3;
+
 #[derive(Default)]
 pub(super) struct Repositories {
     found: Vec<Shown>,
+    // A removed row may still have an outstanding fetch.
+    running: HashSet<String>,
     /// How many times they were read: only the last shows.
     reads: usize,
 }
 
 struct Shown {
     repository: Repository,
+    /// Queued or already running.
     fetching: bool,
     /// Why it was not fetched again.
     problem: Option<String>,
@@ -35,6 +41,19 @@ fn cache(own: &Path) -> PathBuf {
 }
 
 impl Repositories {
+    fn next_fetch(&mut self) -> Option<String> {
+        if self.running.len() >= MAX_FETCHES {
+            return None;
+        }
+        let shown = self
+            .found
+            .iter()
+            .find(|shown| shown.fetching && !self.running.contains(&shown.repository.id))?;
+        let id = shown.repository.id.clone();
+        self.running.insert(id.clone());
+        Some(id)
+    }
+
     pub(super) fn has(&self, id: &str) -> bool {
         self.found.iter().any(|shown| shown.repository.id == id)
     }
@@ -92,16 +111,13 @@ impl PluginsWindow {
         cx: &mut Context<Self>,
     ) {
         let mut before = std::mem::take(&mut self.repositories.found);
-        let mut stale = Vec::new();
         for repository in found {
             let was = (before.iter()).position(|shown| shown.repository.id == repository.id);
             let was = was.map(|at| before.swap_remove(at));
             let fetching = was.as_ref().is_some_and(|was| was.fetching);
             // One that failed is asked again by hand, or with the window.
             let problem = was.and_then(|was| was.problem);
-            if repository.stale && !fetching && problem.is_none() {
-                stale.push(repository.id.clone());
-            }
+            let fetching = fetching || (repository.stale && problem.is_none());
             self.repositories.found.push(Shown {
                 repository,
                 fetching,
@@ -110,16 +126,13 @@ impl PluginsWindow {
         }
         self.pictures.repositories = pictures;
         self.draw_pictures(cx);
-        for id in stale {
-            self.fetch_repository(id, cx);
-        }
+        self.start_fetches(cx);
     }
 
-    /// Fetches the repository `id` again, on a thread of its own: it waits on
-    /// the network.
+    /// Queue an explicit retry alongside the automatic refreshes.
     fn fetch_repository(&mut self, id: String, cx: &mut Context<Self>) {
         let shown = (self.repositories.found.iter_mut()).find(|shown| shown.repository.id == id);
-        let (Some(shown), Some(own)) = (shown, self.own.clone()) else {
+        let Some(shown) = shown else {
             return;
         };
         if shown.fetching {
@@ -127,7 +140,20 @@ impl PluginsWindow {
         }
         shown.fetching = true;
         shown.problem = None;
+        self.start_fetches(cx);
         cx.notify();
+    }
+
+    fn start_fetches(&mut self, cx: &mut Context<Self>) {
+        let Some(own) = self.own.clone() else {
+            return;
+        };
+        while let Some(id) = self.repositories.next_fetch() {
+            self.start_fetch(own.clone(), id, cx);
+        }
+    }
+
+    fn start_fetch(&mut self, own: PathBuf, id: String, cx: &mut Context<Self>) {
         let app = self.folders.app_name();
         let (finish, finished) = oneshot::channel();
         let asked = id.clone();
@@ -147,9 +173,14 @@ impl PluginsWindow {
             let fetched = (finished.await)
                 .unwrap_or_else(|_| Err("it stopped before it was done".to_owned()));
             let _ = this.update(cx, |this, cx| {
-                let found = &mut this.repositories.found;
-                // It may have been removed meanwhile.
-                let Some(shown) = found.iter_mut().find(|shown| shown.repository.id == id) else {
+                this.repositories.running.remove(&id);
+                let Some(shown) = this
+                    .repositories
+                    .found
+                    .iter_mut()
+                    .find(|shown| shown.repository.id == id)
+                else {
+                    this.start_fetches(cx);
                     return;
                 };
                 shown.fetching = false;
@@ -169,6 +200,7 @@ impl PluginsWindow {
                         shown.problem = Some(in_short(&problem).to_owned());
                     },
                 }
+                this.start_fetches(cx);
                 cx.notify();
             });
         })
@@ -286,5 +318,36 @@ impl PluginsWindow {
             .children(shown.fetching.then(|| Spinner::new().small()))
             .child(menu)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::plugins_window::repositories::{MAX_FETCHES, Repositories, Repository, Shown};
+
+    #[test]
+    fn catalog_fetches_are_bounded_even_when_a_running_row_disappears() {
+        let mut repos = Repositories::default();
+        for index in 0..MAX_FETCHES + 2 {
+            repos.found.push(Shown {
+                repository: Repository {
+                    id: index.to_string(),
+                    name: index.to_string(),
+                    plugins: Vec::new(),
+                    stale: true,
+                },
+                fetching: true,
+                problem: None,
+            });
+        }
+        for index in 0..MAX_FETCHES {
+            assert_eq!(repos.next_fetch(), Some(index.to_string()));
+        }
+        repos.found.remove(0);
+        repos.found.remove(MAX_FETCHES - 1);
+        assert_eq!(repos.next_fetch(), None);
+        repos.running.remove("0");
+        assert_eq!(repos.next_fetch(), Some((MAX_FETCHES + 1).to_string()));
+        assert_eq!(repos.next_fetch(), None);
     }
 }

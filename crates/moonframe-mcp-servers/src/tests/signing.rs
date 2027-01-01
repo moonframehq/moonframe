@@ -342,6 +342,46 @@ fn a_typed_key_is_kept_and_never_published() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "would write to the user's Credential Manager")]
+fn a_stale_form_cannot_send_a_key_to_a_replacement_server() {
+    let mut harness = Harness::new();
+    let add = |url: &str| json!({"add":{"name":"issues","url":url,"auth":"bearer"}});
+    let first = harness.send("shell", add("https://ISSUES.example.org:8443/private"));
+    let row = server(&first, "issues");
+    assert_eq!(row["target"], "https://issues.example.org:8443");
+    let binding = row["binding"].as_str().unwrap();
+    let submit = json!({"account":"issues","binding":binding,"token":"typed-here"});
+    // Even changing just the path of the original record changes its binding.
+    harness
+        .provider
+        .config
+        .edit(|settings| {
+            let old = settings.find("issues")?.clone();
+            let mut next = old.clone();
+            next.server.url = Some("https://issues.example.org:8443/other".into());
+            settings.put(Some(&old), next)
+        })
+        .unwrap();
+    let view = harness.send("shell", submit.clone());
+    assert_eq!(harness.answer()["ok"], false);
+    assert_eq!(server(&view, "issues")["state"], "sign_in");
+    harness.send("shell", json!({"remove":"issues"}));
+    let new = harness.send("shell", add("http://127.0.0.1:9/mcp"));
+    let new_binding = &server(&new, "issues")["binding"];
+    assert_ne!(new_binding, binding);
+    let view = harness.send("shell", submit);
+    assert_eq!(harness.answer()["ok"], false);
+    assert_eq!(server(&view, "issues")["state"], "sign_in");
+    assert!(harness.provider.config.all_signed_in().unwrap().is_empty());
+    let view = harness.send(
+        "shell",
+        json!({"account":"issues","binding":new_binding,"token":"fresh"}),
+    );
+    assert_eq!(harness.answer()["ok"], true);
+    assert_eq!(server(&view, "issues")["state"], "ready");
+}
+
+#[test]
 fn a_keyring_that_cannot_be_used_is_said_without_sheprds_settings() {
     use herdr_credentials::Error as Kept;
     for error in [Kept::Policy, Kept::Unsupported, Kept::Permissions] {

@@ -253,10 +253,10 @@ pub(crate) fn keys(server: &Server) -> Vec<&str> {
         .collect()
 }
 
-/// Keeps what the user typed for `name`: a token, or a value for each of
+/// Keeps what the user typed for `record`: a token, or a value for each of
 /// [`keys`] by its name.
-pub(crate) fn keep(config: &Config, name: &str, typed: &Value) -> Result<(), String> {
-    let record = find(config, name)?;
+pub(crate) fn keep(config: &Config, record: &Record, typed: &Value) -> Result<(), String> {
+    let name = &record.server.name;
     let server = &record.server;
     let secret = |value: &Value| {
         let text = value.as_str().map(str::trim).unwrap_or_default();
@@ -265,7 +265,7 @@ pub(crate) fn keep(config: &Config, name: &str, typed: &Value) -> Result<(), Str
             .ok_or("Type the key first.".to_owned())
     };
     let saved = match server.auth {
-        Auth::Bearer => config.save_secret(&record, secret(typed)?),
+        Auth::Bearer => config.save_secret(record, secret(typed)?),
         Auth::Header => {
             // A server with one key may be given it as a token.
             let only = keys(server).len() == 1;
@@ -278,7 +278,7 @@ pub(crate) fn keep(config: &Config, name: &str, typed: &Value) -> Result<(), Str
                     .map(|name| Ok((name.to_owned(), value(name)?)))
                     .collect::<Result<_, String>>()
             };
-            config.save_keys(&record, Keys {
+            config.save_keys(record, Keys {
                 headers: read(&mut server.secret_headers())?,
                 params: read(&mut server.params.iter().map(String::as_str))?,
             })

@@ -570,11 +570,12 @@ fn a_service_with_an_app_of_the_users_own_is_added_then_signed_in_to() {
     healthy(&ws);
 }
 
-/// A server that needs a key is given it on this page, and by its name alone.
+/// A server that needs a key is given it on this page with its reviewed binding.
 #[test]
 fn a_server_that_was_added_is_given_its_key() {
     let (_user, mut ws) = simple("signed_out", &[]);
     let keyed = Data::map([
+        ("binding", "original".into()),
         ("name", "issues".into()),
         ("kind", "http".into()),
         ("target", "https://issues.test".into()),
@@ -589,7 +590,7 @@ fn a_server_that_was_added_is_given_its_key() {
     ws.set_host("mcp", mcp);
     assert!(listed(&ws).contains("Needs its key"), "{}", listed(&ws));
     assert!(listed(&ws).contains("https://issues.test"));
-    let form = format!("{PAGE}/sign-in#finish-issues");
+    let form = format!("{PAGE}/sign-in#finish-original");
     // Open by itself, it can be closed and opened again.
     let id = "finish:issues";
     for (press, open) in [("close", false), ("service", true)] {
@@ -608,7 +609,11 @@ fn a_server_that_was_added_is_given_its_key() {
     let sent: Vec<_> = ws.take_outbox();
     let (to, _, msg) = sent.last().unwrap();
     assert_eq!(to, "mcp");
-    let key = Data::map([("token", "typed-here".into()), ("account", "issues".into())]);
+    let key = Data::map([
+        ("token", "typed-here".into()),
+        ("account", "issues".into()),
+        ("binding", "original".into()),
+    ]);
     assert_eq!(*msg, key);
 }
 
@@ -617,6 +622,7 @@ fn configuration_set_offers_browser_sign_in_only_while_needed() {
     let (_user, mut ws) = simple("signed_out", &[]);
     for state in ["sign_in", "ready", "off"] {
         let server = Data::map([
+            ("binding", "browser".into()),
             ("name", "handbook".into()),
             ("target", "https://handbook.example.org".into()),
             ("kind", "http".into()),
@@ -642,4 +648,110 @@ fn configuration_set_offers_browser_sign_in_only_while_needed() {
         );
     }
     healthy(&ws);
+}
+
+#[test]
+fn replacing_an_mcp_destination_clears_the_typed_key() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    let host = |binding: &str| {
+        let server = Data::map([
+            ("name", "issues".into()),
+            ("kind", "http".into()),
+            ("binding", binding.into()),
+            (
+                "target",
+                "https://issues.example.org.a-long-hostname.external.example:8443".into(),
+            ),
+            ("state", "sign_in".into()),
+            ("auth", "bearer".into()),
+        ]);
+        Data::map([
+            ("available", true.into()),
+            ("servers", Data::List(vec![server])),
+        ])
+    };
+    ws.set_host("mcp", host("original"));
+    assert!(listed(&ws).contains("external.example:8443"));
+    let form = format!("{PAGE}/sign-in#finish-original");
+    let typed = Data::map([
+        ("field", "token".into()),
+        ("secret", true.into()),
+        ("value", "previous".into()),
+    ]);
+    ws.send(&form, &form, typed);
+    ws.set_host("mcp", host("replacement"));
+    ws.take_outbox();
+    let new = format!("{PAGE}/sign-in#finish-replacement");
+    ws.send(&new, &new, Data::map([("send", true.into())]));
+    assert!(ws.take_outbox().is_empty());
+    healthy(&ws);
+}
+
+/// Run the same binary with MOONFRAME_SIMPLE_REPO pointing at either checkout.
+/// Time the Luau view update only, with two pending sign-ins matching both queries.
+#[test]
+#[ignore = "manual Connections view timing"]
+fn connection_catalogue_search_bench() {
+    use std::time::Instant;
+
+    let root = std::env::var_os("MOONFRAME_SIMPLE_REPO")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    let roots = Roots::new([
+        root.join("app"),
+        root.join("examples/projects"),
+        root.join("apps/simple"),
+    ]);
+    let mut ws = Workspace::open(roots, false);
+    let server = |name: &str, auth: &str| {
+        Data::map([
+            ("binding", name.into()),
+            ("name", name.into()),
+            ("kind", "http".into()),
+            (
+                "target",
+                format!("https://{name}.example.org").as_str().into(),
+            ),
+            ("enabled", true.into()),
+            ("state", "sign_in".into()),
+            ("auth", auth.into()),
+        ])
+    };
+    ws.set_host(
+        "mcp",
+        Data::map([
+            ("available", true.into()),
+            (
+                "servers",
+                Data::List(vec![
+                    server("handbook", "oauth"),
+                    server("tickets", "bearer"),
+                ]),
+            ),
+        ]),
+    );
+    let mut samples = Vec::new();
+    for index in 0..1100 {
+        let query = if index % 2 == 0 {
+            "ex"
+        } else {
+            "exa"
+        };
+        let msg = Data::map([("msg", "query".into()), ("value", query.into())]);
+        let start = Instant::now();
+        ws.send(PAGE, PAGE, msg);
+        if index >= 100 {
+            samples.push(start.elapsed());
+        }
+    }
+    healthy(&ws);
+    let view = listed(&ws);
+    assert!(view.contains("tickets") && view.contains("exa"));
+    samples.sort_unstable();
+    eprintln!(
+        "Connections search, browser form shown={}, p50={:?}, p95={:?}",
+        view.contains("Browser sign-in"),
+        samples[samples.len() / 2],
+        samples[samples.len() * 95 / 100]
+    );
 }

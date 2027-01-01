@@ -43,6 +43,10 @@ end
 -- What a server the user added asks of them: to finish in their browser, or
 -- its key, by the names it has.
 local function finish_form(one: any): any
+	-- A new binding creates a fresh component, including its private fields.
+	if not one.binding or not one.target or one.target == "" then
+		return ui.text { "Reopen Connections to verify the destination.", wrap = true }
+	end
 	local methods: { any } = {}
 	if one.auth == "oauth" then
 		methods = { { kind = "browser" } }
@@ -56,7 +60,9 @@ local function finish_form(one: any): any
 		methods = { { kind = "token", placeholder = if one.keys then one.keys[1] else "Token" } }
 	end
 	return (use "sign-in") {
-		id = `finish-{one.name}`,
+		id = `finish-{one.binding}`,
+		binding = one.binding,
+		about = one.target,
 		name = one.name,
 		icon = "globe",
 		auth = { status = if one.state == "signing_in" then "pending" else "signed_out", error = one.problem },
@@ -196,7 +202,7 @@ return component {
 				table.insert(unfinished, account_row {
 					name = one.name,
 					icon = "globe",
-					about = (if one.auth == "oauth" then "Browser sign-in" else "Needs its key") .. " · " .. (one.target or ""),
+					about = if one.auth == "oauth" then "Browser sign-in" else "Needs its key",
 					auth = { status = if one.state == "signing_in" then "pending" else "signed_out" },
 					open = open,
 					msg = if open then { close = id } else { service = id },

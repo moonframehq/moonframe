@@ -26,6 +26,8 @@
 //! - `{ account = "<name>", token = "…" }`, or `fields = { [key] = "…" }` for
 //!   one with `keys`: what the user typed. With `account`, `sign_in`, `cancel`
 //!   and `sign_out` may be `true`, as the `sign-in` component sends them.
+//!   Pass the displayed row's `binding` with credentials and browser starts
+//!   to reject changes between viewing and submitting the form.
 //! - `{ look = true }`: everything again, with the tools of each server, and
 //!   the servers found in other apps' settings (`imports`). A view sends it
 //!   as it opens.
@@ -160,6 +162,20 @@ impl Provider {
                 .or_else(|| message.get("account").and_then(Value::as_str))
                 .ok_or(format!("`{action}` takes a server's name"))
         };
+        // Pass this same record through to the gateway, which rechecks it
+        // under its lock. A second name lookup here could target a replacement.
+        let reviewed = || {
+            let record = edit::find(config, name()?)?;
+            if let Some(expected) = message.get("binding") {
+                let key = record.key().map_err(|error| own::told(&error))?;
+                if !record.server.enabled || expected != &view::opaque(&key) {
+                    return Err(
+                        "This server changed. Check the destination and sign in again.".to_owned(),
+                    );
+                }
+            }
+            Ok(record)
+        };
         let mods =
             || (self.mods.as_deref()).ok_or("this app has no folder of the user's for chats");
         let done = match action {
@@ -197,10 +213,10 @@ impl Provider {
                 edit::remove(config, name)
             },
             "sign_in" => match message.get("fields") {
-                Some(typed) => edit::keep(config, name()?, typed),
-                None => self.servers(host).sign_in(name()?),
+                Some(typed) => edit::keep(config, &reviewed()?, typed),
+                None => self.servers(host).sign_in(reviewed()?),
             },
-            "fields" | "token" => edit::keep(config, name()?, &message[action]),
+            "fields" | "token" => edit::keep(config, &reviewed()?, &message[action]),
             "cancel" => {
                 self.signs.cancel(name()?);
                 Ok(())

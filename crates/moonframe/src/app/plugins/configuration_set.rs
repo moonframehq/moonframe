@@ -157,7 +157,12 @@ fn begin(app: &mut MoonframeApp, source: Source, cx: &mut Context<MoonframeApp>)
         }
         let catalogs = !plan.set.repositories.is_empty();
         let mcp = !plan.set.mcp.is_empty();
-        let pending = match cx.background_spawn(async move { plan.install() }).await {
+        let installed = cx.background_spawn(async move { plan.install() }).await;
+        // Catalogs are committed first. A later store can fail independently.
+        if catalogs {
+            cx.update(|cx| cx.set_global(crate::plugins_window::CatalogsImported));
+        }
+        let pending = match installed {
             Ok(names) => names,
             Err(error) => {
                 let detail = format!("{error}\n\nEarlier changes may have been saved. You can safely retry the same file.");
@@ -293,6 +298,9 @@ impl Set {
             address(repo, true)?;
             lines.push(format!("Plugin repository · {repo}"));
         }
+        if !self.repositories.is_empty() {
+            lines.push("Plugins automatically fetches these repositories using your local Git credentials.".into());
+        }
         let mut names = BTreeSet::new();
         for server in &self.mcp {
             address(&server.url, false)?;
@@ -329,9 +337,11 @@ impl Set {
                     .as_float()
                     .or_else(|| value.as_integer().map(|v| v as f64))
                     .is_some_and(|n| (0.8..=2.0).contains(&n)),
-                settings::LIGHT_THEME | settings::DARK_THEME => value
-                    .as_str()
-                    .is_some_and(|s| !s.is_empty() && !s.chars().any(char::is_control)),
+                settings::LIGHT_THEME | settings::DARK_THEME => {
+                    value.as_str().is_some_and(|name| {
+                        crate::themes::fits(name, key == settings::DARK_THEME).is_ok()
+                    })
+                },
                 "show_unread_count" => value.is_bool(),
                 _ => false,
             };
@@ -392,6 +402,7 @@ impl Set {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use {crate::app::plugins::configuration_set::Set, std::fs};
 
@@ -405,6 +416,7 @@ mod tests {
         set.mcp.clear();
         let path = dir.path().join("plugin-repositories.toml");
         let plan = set.prepare(dir.path().into()).unwrap();
+        assert!(plan.review.contains("local Git credentials"));
         assert!(!path.exists());
         plan.install().unwrap();
         let before = fs::read_to_string(&path).unwrap();
@@ -415,6 +427,27 @@ mod tests {
         .unwrap();
         assert!(conflict.prepare(dir.path().into()).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), before);
+    }
+
+    #[test]
+    fn configuration_set_checks_theme_availability_and_appearance_before_install() {
+        let dir = tempfile::tempdir().unwrap();
+        for (slot, name, fits) in [
+            ("light_theme", "Default", true),
+            ("dark_theme", "Nord", true),
+            ("light_theme", "Nord", false),
+            ("dark_theme", "Catppuccin Latte", false),
+            ("light_theme", "Not installed here", false),
+        ] {
+            let set: Set =
+                toml::from_str(&format!("version=1\n[preferences]\n{slot}='{name}'")).unwrap();
+            assert_eq!(
+                set.prepare(dir.path().into()).is_ok(),
+                fits,
+                "{slot} = {name}"
+            );
+        }
+        assert!(!dir.path().join("settings.toml").exists());
     }
 
     #[test]

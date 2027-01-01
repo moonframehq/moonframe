@@ -36,6 +36,17 @@ pub(super) struct Zoom {
     last_saved: Option<f32>,
 }
 
+impl Hub {
+    pub(super) fn flush_zoom(&mut self, bg: &BackgroundExecutor) {
+        let Some((path, saved)) = self.zoom.take_save() else {
+            return;
+        };
+        self.settings_writer.enqueue(bg, move || {
+            settings::save_number(&path, settings::ZOOM, saved)
+        });
+    }
+}
+
 impl Zoom {
     /// Admits a mod zoom change at `now`, unless [`BURST`] already happened in
     /// [`WINDOW`]. On refusal, the `bool` is true once per burst so callers
@@ -67,28 +78,22 @@ impl Zoom {
         self.saving = true;
         cx.spawn(async move |hub, cx| {
             cx.background_executor().timer(SAVE_SETTLE).await;
-            let _ = hub.update(cx, |hub, _| {
+            let _ = hub.update(cx, |hub, cx| {
                 hub.zoom.saving = false;
-                hub.zoom.flush();
+                hub.flush_zoom(cx.background_executor());
             });
         })
         .detach();
     }
 
-    /// Writes any pending zoom change to `settings.toml` now, if it differs
-    /// from what is already saved.
-    pub(super) fn flush(&mut self) {
-        let Some((path, saved)) = self.pending.take() else {
-            return;
-        };
-        let as_f32 = saved as f32;
-        if self.last_saved == Some(as_f32) {
-            return;
+    /// Skip changes which are already saved or queued.
+    fn take_save(&mut self) -> Option<(PathBuf, f64)> {
+        let (path, saved) = self.pending.take()?;
+        if self.last_saved == Some(saved as f32) {
+            return None;
         }
-        match settings::save_number(&path, settings::ZOOM, saved) {
-            Ok(()) => self.last_saved = Some(as_f32),
-            Err(problem) => tracing::warn!("cannot save the zoom: {problem}"),
-        }
+        self.last_saved = Some(saved as f32);
+        Some((path, saved))
     }
 
     /// Records what `settings.toml` had on startup.
@@ -255,8 +260,10 @@ pub(crate) fn zoom_every(scale: f32, cx: &mut App) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{BURST, WINDOW, Zoom},
-        crate::settings,
+        crate::{
+            app::zooming::{BURST, WINDOW, Zoom},
+            settings,
+        },
         std::time::Instant,
     };
 
@@ -284,7 +291,8 @@ mod tests {
 
         zoom.pending = Some((path.clone(), 1.25));
         zoom.pending = Some((path.clone(), 1.5));
-        zoom.flush();
+        let (file, value) = zoom.take_save().unwrap();
+        settings::save_number(&file, settings::ZOOM, value).unwrap();
         assert_eq!(settings::number(&path, settings::ZOOM), Some(1.5));
         assert_eq!(zoom.last_saved, Some(1.5));
 
@@ -302,7 +310,7 @@ mod tests {
         // Flushing a pending value that matches what is already saved skips disk.
         std::fs::remove_file(&path).unwrap();
         zoom.pending = Some((path.clone(), 1.1));
-        zoom.flush();
+        assert!(zoom.take_save().is_none());
         assert!(!path.exists(), "unchanged value was not rewritten");
     }
 }

@@ -100,6 +100,12 @@ enum Asked {
 /// What is installed, and the pictures it brings.
 type Read = (Vec<Plugin>, tile::Named);
 
+#[cfg(feature = "mcp-servers")]
+pub(crate) struct CatalogsImported;
+
+#[cfg(feature = "mcp-servers")]
+impl Global for CatalogsImported {}
+
 pub(crate) struct PluginsWindow {
     folders: Folders,
     /// A list to read instead of the published one.
@@ -110,6 +116,7 @@ pub(crate) struct PluginsWindow {
     bundled: Vec<Listing>,
     /// The repositories of plugins the user added.
     repositories: repositories::Repositories,
+    catalogs_pending: bool,
     listed: Listed,
     installed: Vec<Plugin>,
     /// Whether that was read once. Nothing changes before: a read started
@@ -255,6 +262,7 @@ impl PluginsWindow {
             list,
             bundled: Vec::new(),
             repositories: repositories::Repositories::default(),
+            catalogs_pending: false,
             listed: Listed::Loading,
             installed: Vec::new(),
             read: false,
@@ -287,6 +295,11 @@ impl PluginsWindow {
                 }
             }),
         );
+        #[cfg(feature = "mcp-servers")]
+        this._heard
+            .push(cx.observe_global::<CatalogsImported>(|this, cx| {
+                this.catalogs_imported(cx);
+            }));
         this.read_bundled(cx);
         this.read_repositories(cx);
         this.load(cx);
