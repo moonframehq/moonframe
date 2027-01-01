@@ -469,3 +469,68 @@ fn turned_off_a_broken_window_stays_as_it_is() {
     app.publish();
     assert!(app.breaks().is_empty());
 }
+
+fn change_editor(ws: &Workspace) -> Option<String> {
+    (0..=1)
+        .map(|room| format!("shell/window-frame#w1-{room}/change-this#edit-a"))
+        .find(|name| ws.slot(name).is_some())
+}
+
+#[test]
+fn change_this_flag_removes_the_picker_without_resetting_the_window() {
+    let mut app = App::new();
+    let ws = &mut app.ws;
+    ws.set_host("config", map([("show_unread_count", true.into())]));
+    let editor = change_editor(ws).expect("the picker is enabled by default");
+    ws.send(WINDOW, WINDOW, map([("tick", Data::Integer(4))]));
+    ws.send(&editor, &editor, "menu".into());
+    ws.set_host("config", map([("change_this", false.into())]));
+    assert!(change_editor(ws).is_none());
+    assert_eq!(
+        ws.slot(WINDOW).unwrap().state_field("ticked"),
+        Some(Data::Integer(4))
+    );
+    ws.send(WINDOW, WINDOW, map([("tick", Data::Integer(7))]));
+    ws.set_host("config", map([("change_this", true.into())]));
+    assert_eq!(change_editor(ws), Some(editor));
+    assert_eq!(
+        ws.slot(WINDOW).unwrap().state_field("ticked"),
+        Some(Data::Integer(7))
+    );
+}
+
+#[test]
+fn change_this_picks_only_in_its_window_and_does_not_attach_the_report() {
+    let mut app = App::new();
+    let editor =
+        change_editor(&app.ws).expect("the shell mounts a picker for its local chat window");
+    let pick = |ws: &mut Workspace, owner: &'static str| {
+        ws.app_topic(
+            "inspect",
+            &editor,
+            map([
+                ("picked", true.into()),
+                ("mod", owner.into()),
+                ("element", "Tick".into()),
+                ("at", "/local/main.luau:6".into()),
+                ("report", "private state".into()),
+            ]),
+        );
+    };
+    let field = |ws: &Workspace, name| ws.slot(&editor).unwrap().state_field(name);
+    pick(&mut app.ws, "window-1#shown-elsewhere");
+    assert_eq!(field(&app.ws, "target"), Some(Data::Nil));
+    app.ws.send(&editor, &editor, "menu".into());
+    assert_eq!(field(&app.ws, "menu"), Some(true.into()));
+    pick(&mut app.ws, "window-1#shown/counter#one");
+    assert_eq!(field(&app.ws, "target"), Some("Tick · main.luau:6".into()));
+    assert_eq!(field(&app.ws, "menu"), Some(Data::Nil));
+    assert_eq!(field(&app.ws, "phase"), Some("edit".into()));
+    let slot = app.ws.slot(&editor).unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    assert!(!format!("{:?}", slot.state()).contains("private state"));
+    assert!(app.settle().is_empty());
+    app.ws.send(&editor, &editor, "cancel".into());
+    assert_eq!(field(&app.ws, "target"), Some(Data::Nil));
+    assert!(app.ws.slot(WINDOW).is_some());
+}

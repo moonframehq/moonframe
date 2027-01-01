@@ -3,8 +3,9 @@
 
 -- `panes` are the other views its file draws that show here too, beside it
 -- (components/window-places); `main` is false while its own is elsewhere.
-type Props = { id: string?, mod: string, width: number, height: number, small: boolean?, main: boolean?, panes: { { key: string, title: string, min: number } }? }
+type Props = { id: string?, mod: string, change_chat: string?, width: number, height: number, small: boolean?, main: boolean?, panes: { { key: string, title: string, min: number } }? }
 
+local change_this = use "change-this"
 local icon_button = use "icon-button"
 
 return component {
@@ -15,6 +16,7 @@ return component {
 	when = "Simple's shell only.",
 	props = {
 		["mod"] = "the mod to show",
+		["change_chat"] = "the chat that owns an editable window",
 		["width"] = "how wide the app's window grows, at least",
 		["height"] = "how high it grows, at least",
 		["small"] = "leave the app's window the size it is",
@@ -40,9 +42,15 @@ return component {
 		return state
 	end,
 
-	build = function(props: Props)
+	build = function(props: Props, _: any, app: any)
 		-- An instance, so its `init` runs as it is shown, not at launch.
-		local main = props.main ~= false and ui.mount { props.mod, id = "shown", props = { shown = true } }
+		local main: any = nil
+		if props.main ~= false then
+			local config = app and app.config
+			main = if props.change_chat and (not config or config.change_this ~= false) and string.match(props.mod, "^window%-%d+$")
+				then change_this { id = `edit-{props.change_chat}`, mod = props.mod, chat = props.change_chat }
+				else ui.mount { props.mod, id = "shown", props = { shown = true } }
+		end
 		local parts: { any } = {}
 		if main then
 			table.insert(parts, ui.pane { class = "window-part", min = 200, gap = "none", main })

@@ -66,6 +66,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "mend_look",
     "mend_try",
     "mend_windows",
+    "preview_ui",
     "rename_ui",
     "save_ui",
     "send_ui",
@@ -103,6 +104,7 @@ pub(crate) struct Versions {
     /// already taken.
     work: Arc<Mutex<()>>,
     pub(crate) mends: mends::Mends,
+    previews: HashMap<String, Arc<mends::preview::Draft>>,
 }
 
 #[derive(Clone)]
@@ -411,6 +413,9 @@ pub(crate) fn closed(shared: &Shared, chats: &[(String, String)]) {
     let versions = &mut state.versions;
     for (id, _) in chats {
         versions.looked.remove(id);
+        if let Some(draft) = versions.previews.remove(id) {
+            thread::spawn(move || drop(draft));
+        }
     }
     let mut kept = Vec::new();
     for name in names {
@@ -532,6 +537,13 @@ pub(crate) fn handle(
     let version = text("version").unwrap_or_default().to_owned();
     let from_title = text("title").map(title).filter(|title| !title.is_empty());
     let work: Box<dyn FnOnce(&Shared) -> Result<Value, String> + Send> = match action {
+        "preview_ui" => {
+            let message = message.clone();
+            let owner = owner.to_owned();
+            Box::new(move |shared| {
+                mends::preview::run(shared, &owner, &message, moonframe_providers::entries())
+            })
+        },
         "list_ui" => Box::new(|shared| Ok(saved::list(&lock(shared).versions.saved))),
         "send_ui" => {
             let updated = text("updated").and_then(|value| value.parse().ok());

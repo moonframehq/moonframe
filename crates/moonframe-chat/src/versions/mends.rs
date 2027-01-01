@@ -45,6 +45,7 @@ use {
 };
 
 mod outside;
+pub(super) mod preview;
 
 pub(super) const ACTIONS: &[&str] = &["mend_look", "mend_try", "mend_windows"];
 
@@ -337,8 +338,12 @@ fn job(shared: &Shared, id: &str, owner: &str) -> Result<Job, String> {
 /// while, in which its agent may have begun, or the user turned this off. No
 /// turn starts until what is returned is dropped, which takes the state's lock.
 fn still<'a>(shared: &'a Shared, id: &str) -> Result<Writing<'a>, String> {
+    begin_write(shared, id, true)
+}
+
+fn begin_write<'a>(shared: &'a Shared, id: &str, automatic: bool) -> Result<Writing<'a>, String> {
     let mut state = lock(shared);
-    if state.versions.mends.off {
+    if automatic && state.versions.mends.off {
         return Err("windows are not repaired: it is off in Settings".to_owned());
     }
     // One sent is not under way until the chat's program says so.
@@ -543,6 +548,10 @@ fn prompt(files: &Files, error: &str, on_message: bool) -> Result<String, String
         ".\n\n"
     });
     let _ = write!(ask, "The error:\n{error}\n");
+    sources(ask, files)
+}
+
+fn sources(mut ask: String, files: &Files) -> Result<String, String> {
     let mut size = 0;
     for (name, bytes) in files.iter().filter(|(name, _)| is_luau(name)) {
         let source = std::str::from_utf8(bytes).map_err(|_| format!("{name} is not text"))?;
