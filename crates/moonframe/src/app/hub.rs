@@ -24,7 +24,7 @@ mod budget;
 mod closing;
 mod dispatch;
 mod files;
-mod panes;
+mod notifications;
 mod scheduler;
 mod settings_writer;
 // keep-sorted end
@@ -44,8 +44,6 @@ use {
 
 /// How far another window opens from the front one.
 const CASCADE: Pixels = px(28.);
-/// How often a notification click waiting for a main window looks for one.
-const CLICK_WAIT: Duration = Duration::from_millis(100);
 
 /// What opening another main window takes, from the first.
 #[derive(Clone)]
@@ -353,10 +351,10 @@ impl Hub {
         if hub.read(cx).launch.chrome.stay_open {
             staying::menu_actions(cx);
         }
-        hear_notification_clicks(cx);
+        notifications::hear_clicks(cx);
         menu_bar::listen(cx);
         links::deliver(&folders, cx);
-        panes::take(&folders, cx);
+        take_panes(&folders, cx);
         launchers::refresh(&folders, cx);
         #[cfg(feature = "updates")]
         {
@@ -924,39 +922,41 @@ fn menu_actions(cx: &mut App) {
     });
 }
 
-/// Hears the clicks on the notifications mods posted: each brings the
-/// app and its front window forward and tells the mod there that posted
-/// it, on `app/notification`: `{ id, clicked = true }`. One that comes
-/// before a main window is open (the click started the app) waits for it.
-/// Also shares whether the user lets the app post them, as
-/// `app.notifications`.
-fn hear_notification_clicks(cx: &mut App) {
-    let (sender, mut clicks) = futures::channel::mpsc::unbounded::<(String, Option<String>)>();
-    let (told, mut permissions) = futures::channel::mpsc::unbounded();
-    crate::alerts::listen(
-        move |from, id| {
-            let _ = sender.unbounded_send((from, id));
-        },
-        move |permission| {
-            let _ = told.unbounded_send(permission);
-        },
-    );
+/// Opens the tabs `moonframe pane new` asks for, also those left before
+/// the app opened, in the front main window. Runs without the user's
+/// folder (checks, screenshots) take none.
+fn take_panes(folders: &Folders, cx: &mut App) {
+    let Some(user) = &folders.user else {
+        return;
+    };
+    let inbox = crate::panes::inbox(user, folders.profile.as_deref());
+    let mut again = crate::launcher::Again::new(&inbox);
     cx.spawn(async move |cx| {
-        while let Some((from, id)) = clicks.next().await {
-            while cx.update(|cx| front(cx).is_none()) {
-                cx.background_executor().timer(CLICK_WAIT).await;
-            }
-            cx.update(|cx| on_front(cx, |app, cx| app.notification_clicked(&from, id, cx)));
-        }
-    })
-    .detach();
-    cx.spawn(async move |cx| {
-        let mut shared = None;
-        while let Some(permission) = permissions.next().await {
-            if shared.replace(permission) != Some(permission) {
-                let name = crate::alerts::Permission::name(permission);
-                cx.update(|cx| share_everywhere("notifications", Data::from(name), cx));
-            }
+        loop {
+            cx.update(|cx| {
+                // Left waiting while no window is open to take them.
+                let Some(app) = front(cx) else {
+                    return;
+                };
+                let requests = crate::panes::take(&inbox);
+                app.update(cx, |app, cx| {
+                    for request in requests {
+                        if request.forward && request.links.is_empty() && crate::launcher::on() {
+                            crate::launcher::toggle();
+                        } else if request.forward {
+                            // Another launch of this app, which runs once.
+                            // One that opens a window leaves the main one be.
+                            if !links::opens_window(&request.links) {
+                                app.come_forward(cx);
+                            }
+                            links::opened(request.links);
+                        } else {
+                            app.open_pane(request, cx);
+                        }
+                    }
+                });
+            });
+            again.wait(cx).await;
         }
     })
     .detach();
