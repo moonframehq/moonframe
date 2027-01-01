@@ -162,6 +162,50 @@ fn a_new_chat_offers_both_only_with_room_for_them() {
     assert!(ws.slot(IMPROVE).is_some());
 }
 
+/// A question of the app's own is what the chat is about, sent or waiting for
+/// an agent.
+#[test]
+fn a_chat_about_what_s_new_offers_neither() {
+    for waits in [false, true] {
+        let (_dir, mut ws) = opened();
+        if waits {
+            let Data::Map(mut service) = service() else {
+                panic!("a map")
+            };
+            let none = [
+                ("agents", Data::List(vec![])),
+                ("setup", map([("looked", true.into())])),
+            ];
+            service.extend(none.map(|(key, value)| (key.into(), value)));
+            ws.set_host("chat", Data::Map(service));
+        }
+        ws.send(SHELL, SHELL, "new".into());
+        let doors = |ws: &Workspace, seat: i64| {
+            ws.slot(&format!(
+                "shell/agent-chat#talk-{seat}/app-doors#doors-{seat}"
+            ))
+            .is_some()
+        };
+        let Some(Data::Integer(last)) = state(&ws, "last") else {
+            panic!("a new chat")
+        };
+        assert!(doors(&ws, last + 1));
+        let ask = [
+            ("start_from", "What's new?".into()),
+            ("aside", "Look".into()),
+        ];
+        ws.send(SHELL, SHELL, map(ask));
+        fine(&ws);
+        let expected = if waits {
+            "What's new?"
+        } else {
+            ""
+        };
+        assert_eq!(draft(&ws, last + 2), expected);
+        assert!(!doors(&ws, last + 2));
+    }
+}
+
 #[test]
 fn coming_back_to_the_apps_asks_for_their_names_again() {
     let (_dir, mut ws) = opened();

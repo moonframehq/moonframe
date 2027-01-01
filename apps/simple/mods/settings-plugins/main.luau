@@ -7,6 +7,7 @@ return mod {
 	title = "Plugins",
 	region = "settings",
 	guarded = true,
+	agents = { view = "ask" },
 	tab = { title = "Plugins", icon = "layout-dashboard" },
 	styles = {
 		[".plugins-skill"] = {

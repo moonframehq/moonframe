@@ -323,6 +323,7 @@ impl Render for ModWindow {
         } else {
             content
         };
+        let presence = (self.app).update(cx, |app, cx| app.presence_layer(window, cx));
         let theme = cx.theme();
         div()
             .key_context("ModWindow")
@@ -330,6 +331,9 @@ impl Render for ModWindow {
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
                 this.app
                     .update(cx, |app, cx| app.sync_modifiers(event.modifiers, cx));
+            }))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                (this.app).update(cx, |app, cx| app.agents_pressed(event, window, cx));
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 this.sync_modifiers_if_changed(event.modifiers, cx);
@@ -379,6 +383,7 @@ impl Render for ModWindow {
                     window.remove_window();
                 }
             }))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -388,6 +393,7 @@ impl Render for ModWindow {
             .text_size(theme.font_size)
             .children(bar.map(WindowBar::new))
             .child(div().flex_1().min_h_0().child(content))
+            .children(presence)
             // Its pages, and what covers its videos, as in the main window.
             .child(crate::browser::presenter(pages))
             .child(crate::video::sweep())

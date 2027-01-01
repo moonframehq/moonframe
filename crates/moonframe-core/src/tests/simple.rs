@@ -389,7 +389,11 @@ fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     );
     let told = |ws: &Workspace| {
         let shell = ws.agent_offers().remove(0);
-        assert_eq!((shell.name.as_str(), shell.view), (SHELL, false));
+        // Its view is there to point at, and to use as the user says yes.
+        assert_eq!(
+            (shell.name.as_str(), shell.view),
+            (SHELL, crate::AgentView::Ask)
+        );
         shell.tells.unwrap()
     };
     let listed = |ws: &Workspace| match told(ws).get("chats") {
@@ -433,7 +437,8 @@ fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     for command in ["answer", "mode", "set_mode", "auto_accept"] {
         assert!(run(&mut ws, command, Some("x"), true).is_err(), "{command}");
     }
-    assert!(ws.agent_view(SHELL).is_err());
+    // It may point at them all; a click asks the user, but on ways around.
+    assert!(ws.asks_first(SHELL) && !ws.agent_views().contains(SHELL));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 

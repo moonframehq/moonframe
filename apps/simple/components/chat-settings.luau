@@ -184,6 +184,7 @@ return component<<Props>> {
 				title = "Show in menu bar",
 				description = "Open a new chat window from any app.",
 				switch {
+					accessibility_label = "Show in menu bar",
 					on = quick.on,
 					disabled = not quick.available,
 					to = if quick.available then "parent" else nil,
@@ -194,6 +195,7 @@ return component<<Props>> {
 				title = "New chat shortcut",
 				description = "Opens a new chat window from any app, while Simple is open.",
 				(use "shortcut-field") {
+					accessibility_label = "New chat shortcut",
 					id = "new-chat-keys", event = "keys_field", to = "parent",
 					value = quick.keys, recording = quick.recording, clearable = true, width = 180,
 				},
@@ -203,28 +205,28 @@ return component<<Props>> {
 			settings_row {
 				title = "Delete old chats",
 				description = "Counted from the last message in each.",
-				dropdown { open = state.picking, toggle = "limits", dismiss = "limits-away", event = "limit", selected = tostring(keep.days), value = if keep.days ~= 0 and keep.days ~= 30 and keep.days ~= 90 and keep.days ~= 365 then `After {keep.days} days` else nil, options = LIMITS, width = 160, align = "end", disabled = off },
+				dropdown { accessibility_label = "Delete old chats", open = state.picking, toggle = "limits", dismiss = "limits-away", event = "limit", selected = tostring(keep.days), value = if keep.days ~= 0 and keep.days ~= 30 and keep.days ~= 90 and keep.days ~= 365 then `After {keep.days} days` else nil, options = LIMITS, width = 160, align = "end", disabled = off },
 			},
 			settings_row {
 				title = "Always keep favorites",
 				description = "However old they are.",
-				switch { on = keep.favorites, disabled = off or never, msg = { keep = "favorites", on = not keep.favorites } },
+				switch { accessibility_label = "Always keep favorites", on = keep.favorites, disabled = off or never, msg = { keep = "favorites", on = not keep.favorites } },
 			},
 			settings_row {
 				title = "Always keep chats in folders",
 				description = "Only chats you never filed are deleted.",
-				switch { on = keep.filed, disabled = off or never, msg = { keep = "filed", on = not keep.filed } },
+				switch { accessibility_label = "Always keep chats in folders", on = keep.filed, disabled = off or never, msg = { keep = "filed", on = not keep.filed } },
 			},
 			settings_row {
 				title = "Show examples",
 				description = "Chats to try, on the Apps page.",
-				switch { on = examples ~= nil and not examples.hidden, disabled = examples == nil, msg = { examples = examples ~= nil and examples.hidden == true } },
+				switch { accessibility_label = "Show examples", on = examples ~= nil and not examples.hidden, disabled = examples == nil, msg = { examples = examples ~= nil and examples.hidden == true } },
 			},
 			settings_row {
 				title = "Repair windows that break",
 				description = "An agent fixes the error in the background, and the fix is tried on a copy first. You can undo it.",
 				border = false,
-				switch { on = props.mends == true, disabled = props.mends == nil, msg = { mends = not props.mends } },
+				switch { accessibility_label = "Repair windows that break", on = props.mends == true, disabled = props.mends == nil, msg = { mends = not props.mends } },
 			},
 			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
 			warning,

@@ -366,3 +366,36 @@ return mod {
             *native == *built
         }));
 }
+
+/// An agent's glow asks for the place of one element: only a list that has it
+/// builds every row for that.
+#[cfg(any(feature = "acp", feature = "chat"))]
+#[gpui_kit::test]
+fn only_the_list_with_what_glows_builds_its_rows(cx: &mut TestAppContext) {
+    let source = FEED
+        .replace("return mod {", "return mod { agents = { view = true },")
+        .replace(
+            "ui.list {",
+            "ui.button { \"Outside\", msg = \"outside\" }, ui.list {",
+        );
+    let mut window = open(cx, &source);
+    let app = window.app.clone();
+    for (name, whole) in [("Outside", false), ("Row 2 Value", true)] {
+        let reference = window.reference("button", name);
+        let seen = window.cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.agent_points("glows", (SHELL, &reference), None, cx)
+            })
+        });
+        window.settle();
+        assert_eq!(seen.unwrap().unwrap().try_recv(), Ok(true), "{name}");
+        take();
+        window.cx.update(|window, cx| {
+            app.update(cx, |_, cx| cx.notify());
+            window.refresh();
+        });
+        window.settle();
+        let &(_, _, clipped) = take().last().expect("a frame");
+        assert_eq!(clipped, !whole, "{name}");
+    }
+}
