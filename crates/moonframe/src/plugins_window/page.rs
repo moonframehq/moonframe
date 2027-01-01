@@ -23,7 +23,7 @@ pub(super) struct Page {
     /// Whether the header's menu is open, which drops over the page.
     menu: bool,
     /// True while another Settings page shows instead of Plugins.
-    hidden: bool,
+    pub(super) hidden: bool,
     /// Hears the app draw, only while a page of its mods shows.
     heard: Option<Subscription>,
 }
@@ -150,7 +150,7 @@ impl PluginsWindow {
     /// its mods shows.
     pub(super) fn hear_app(&mut self, cx: &mut Context<Self>) {
         self.sync_heard(cx);
-        cx.notify();
+        self.notify_visible(cx);
     }
 
     #[cfg(all(
@@ -164,20 +164,22 @@ impl PluginsWindow {
         self.page.heard.is_some()
     }
 
-    /// A retained Settings page should neither fetch nor redraw while hidden.
-    #[cfg(feature = "mcp-servers")]
-    pub(super) fn catalogs_imported(&mut self, cx: &mut Context<Self>) {
-        if self.page.hidden {
-            self.catalogs_pending = true;
-            return;
+    /// Background reads may finish after Settings has switched pages.
+    /// Keep their results for the next entry without waking the window.
+    pub(super) fn notify_visible(&self, cx: &mut Context<Self>) {
+        if !self.page.hidden {
+            cx.notify();
         }
-        self.read_repositories(cx);
     }
 
     fn enter_plugins(&mut self, cx: &mut Context<Self>) {
-        self.page.hidden = false;
-        if std::mem::take(&mut self.catalogs_pending) {
-            self.read_repositories(cx);
+        if std::mem::take(&mut self.page.hidden) {
+            self.draw_pictures(cx);
+            if std::mem::take(&mut self.catalogs_pending) {
+                self.read_repositories(cx);
+            } else {
+                self.start_fetches(cx);
+            }
         }
         self.close_page(cx);
     }
@@ -195,6 +197,7 @@ impl PluginsWindow {
     #[cfg(feature = "connections")]
     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) {
         self.leave_page(cx);
+        self.waiting = None;
         self.page = Page {
             hidden: true,
             ..Page::default()

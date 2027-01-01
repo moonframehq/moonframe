@@ -238,7 +238,7 @@ impl PluginsWindow {
         // What a plugin draws may have changed behind this window.
         let raised = cx.observe_window_activation(window, |this, window, cx| {
             this.sync_page(window, cx);
-            if window.is_window_active() {
+            if window.is_window_active() && !this.page.hidden {
                 this.draw_pictures(cx);
                 // As may whether it has settings.
                 cx.notify();
@@ -298,7 +298,7 @@ impl PluginsWindow {
         #[cfg(feature = "mcp-servers")]
         this._heard
             .push(cx.observe_global::<CatalogsImported>(|this, cx| {
-                this.catalogs_imported(cx);
+                this.read_repositories(cx);
             }));
         this.read_bundled(cx);
         this.read_repositories(cx);
@@ -332,7 +332,7 @@ impl PluginsWindow {
                 this.spaces.shipped = made;
                 this.draw_pictures(cx);
                 this.read_versions(cx);
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();
@@ -360,7 +360,7 @@ impl PluginsWindow {
                 };
                 this.draw_pictures(cx);
                 this.read_versions(cx);
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();
@@ -390,7 +390,7 @@ impl PluginsWindow {
                     Ok(installed) => this.show_installed(installed, cx),
                     Err(problem) => this.problem = Some(problem),
                 }
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();
@@ -403,7 +403,6 @@ impl PluginsWindow {
         self.draw_pictures(cx);
         self.read_versions(cx);
         self.measure(cx);
-        cx.notify();
     }
 
     fn install(&mut self, listing: Listing, cx: &mut Context<Self>) {
@@ -548,7 +547,7 @@ impl PluginsWindow {
                             answer,
                         },
                     });
-                    cx.notify();
+                    this.notify_visible(cx);
                 });
             }
             let (done, installed) = finished.await.unwrap_or_else(|_| {
@@ -595,7 +594,7 @@ impl PluginsWindow {
                 if this.problem.is_some() {
                     this.read_bundled(cx);
                 }
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();

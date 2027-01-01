@@ -6,9 +6,18 @@
 //! quit), so a mod cannot freeze every window or hammer the disk.
 
 use {
-    super::*,
-    crate::zoom::{MAX_ZOOM, MIN_ZOOM},
-    std::{collections::VecDeque, time::Instant},
+    crate::{
+        app::{Hub, MoonframeApp, hub},
+        settings,
+        zoom::{MAX_ZOOM, MIN_ZOOM},
+    },
+    futures::channel::oneshot,
+    gpui_kit::{App, BackgroundExecutor, Context, Window},
+    std::{
+        collections::VecDeque,
+        path::PathBuf,
+        time::{Duration, Instant},
+    },
 };
 
 /// At most this many zoom changes from mods in [`WINDOW`].
@@ -31,14 +40,39 @@ pub(super) struct Zoom {
     /// Pending write to `settings.toml`, if a change has not been saved yet.
     pending: Option<(PathBuf, f64)>,
     /// Whether a [`SAVE_SETTLE`] timer is already waiting to flush `pending`.
-    saving: bool,
-    /// The zoom last read from or written to `settings.toml`.
+    settling: bool,
+    /// At most one write is outstanding. Further choices coalesce in pending.
+    in_flight: Option<f32>,
+    /// The zoom last read from or successfully written to `settings.toml`.
     last_saved: Option<f32>,
 }
 
 impl Hub {
+    fn save_settled_zoom(&mut self, cx: &mut Context<Self>) {
+        let Some((path, saved)) = self.zoom.begin_save() else {
+            return;
+        };
+        let (done, completed) = oneshot::channel();
+        self.settings_writer
+            .enqueue(cx.background_executor(), move || {
+                let result = settings::save_number(&path, settings::ZOOM, saved);
+                let _ = done.send(result.is_ok());
+                result
+            });
+        cx.spawn(async move |hub, cx| {
+            let saved = matches!(completed.await, Ok(true));
+            let _ = hub.update(cx, |hub, cx| {
+                hub.zoom.finish_save(saved);
+                hub.save_settled_zoom(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// At quit there may be no further UI callbacks. Queue the final choice
+    /// behind any outstanding save before the settings writer is drained.
     pub(super) fn flush_zoom(&mut self, bg: &BackgroundExecutor) {
-        let Some((path, saved)) = self.zoom.take_save() else {
+        let Some((path, saved)) = self.zoom.take_pending() else {
             return;
         };
         self.settings_writer.enqueue(bg, move || {
@@ -72,28 +106,39 @@ impl Zoom {
     /// coalescing repeated changes into one write.
     fn schedule(&mut self, path: PathBuf, saved: f64, cx: &mut Context<Hub>) {
         self.pending = Some((path, saved));
-        if self.saving {
+        if self.settling {
             return;
         }
-        self.saving = true;
+        self.settling = true;
         cx.spawn(async move |hub, cx| {
             cx.background_executor().timer(SAVE_SETTLE).await;
             let _ = hub.update(cx, |hub, cx| {
-                hub.zoom.saving = false;
-                hub.flush_zoom(cx.background_executor());
+                hub.zoom.settling = false;
+                hub.save_settled_zoom(cx);
             });
         })
         .detach();
     }
 
-    /// Skip changes which are already saved or queued.
-    fn take_save(&mut self) -> Option<(PathBuf, f64)> {
+    fn take_pending(&mut self) -> Option<(PathBuf, f64)> {
         let (path, saved) = self.pending.take()?;
-        if self.last_saved == Some(saved as f32) {
+        (self.in_flight.or(self.last_saved) != Some(saved as f32)).then_some((path, saved))
+    }
+
+    fn begin_save(&mut self) -> Option<(PathBuf, f64)> {
+        if self.settling || self.in_flight.is_some() {
             return None;
         }
-        self.last_saved = Some(saved as f32);
+        let (path, saved) = self.take_pending()?;
+        self.in_flight = Some(saved as f32);
         Some((path, saved))
+    }
+
+    fn finish_save(&mut self, succeeded: bool) {
+        let written = self.in_flight.take();
+        if succeeded {
+            self.last_saved = written;
+        }
     }
 
     /// Records what `settings.toml` had on startup.
@@ -105,7 +150,9 @@ impl Zoom {
     /// Takes up what `settings.toml` says on a live reload: returns `true`
     /// when the file holds a zoom different from what we last saw on disk.
     fn note_reloaded(&mut self, scale: Option<f32>) -> bool {
-        if scale == self.last_saved {
+        // The watcher can see the atomic rename before the UI receives the
+        // completion, or see the previous file while its successor waits.
+        if scale == self.last_saved || (scale.is_some() && scale == self.in_flight) {
             return false;
         }
         self.last_saved = scale;
@@ -283,6 +330,42 @@ mod tests {
     }
 
     #[test]
+    fn delayed_zoom_saves_cannot_undo_the_latest_choice() {
+        let mut zoom = Zoom::default();
+        zoom.note_loaded(Some(1.0));
+        let choice = |scale| Some(("settings.toml".into(), scale));
+        zoom.pending = choice(1.25);
+        assert_eq!(zoom.begin_save(), choice(1.25));
+        assert_eq!(zoom.last_saved, Some(1.0));
+
+        // A second timer fires while the writer is blocked. The watcher
+        // sees both the old file and the rename before completion arrives.
+        zoom.pending = choice(1.5);
+        assert!(zoom.begin_save().is_none());
+        assert!(!zoom.note_reloaded(Some(1.0)));
+        assert!(!zoom.note_reloaded(Some(1.25)));
+        zoom.finish_save(true);
+        assert_eq!(zoom.begin_save(), choice(1.5));
+
+        zoom.pending = choice(1.75);
+        assert!(!zoom.note_reloaded(Some(1.25)));
+        assert_eq!(zoom.pending, choice(1.75));
+        zoom.settling = true;
+        zoom.finish_save(true);
+        assert!(zoom.begin_save().is_none());
+        zoom.settling = false;
+        assert_eq!(zoom.begin_save(), choice(1.75));
+        zoom.finish_save(false);
+        assert_eq!(zoom.last_saved, Some(1.5));
+        zoom.pending = choice(1.75);
+        assert_eq!(zoom.begin_save(), choice(1.75));
+
+        // Quit before it completes, having gone back to the old disk value.
+        zoom.pending = choice(1.5);
+        assert_eq!(zoom.take_pending(), choice(1.5));
+    }
+
+    #[test]
     fn pending_zoom_writes_coalesce_and_skip_unchanged_saves() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.toml");
@@ -291,8 +374,9 @@ mod tests {
 
         zoom.pending = Some((path.clone(), 1.25));
         zoom.pending = Some((path.clone(), 1.5));
-        let (file, value) = zoom.take_save().unwrap();
+        let (file, value) = zoom.begin_save().unwrap();
         settings::save_number(&file, settings::ZOOM, value).unwrap();
+        zoom.finish_save(true);
         assert_eq!(settings::number(&path, settings::ZOOM), Some(1.5));
         assert_eq!(zoom.last_saved, Some(1.5));
 
@@ -310,7 +394,7 @@ mod tests {
         // Flushing a pending value that matches what is already saved skips disk.
         std::fs::remove_file(&path).unwrap();
         zoom.pending = Some((path.clone(), 1.1));
-        assert!(zoom.take_save().is_none());
+        assert!(zoom.begin_save().is_none());
         assert!(!path.exists(), "unchanged value was not rewritten");
     }
 }

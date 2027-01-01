@@ -41,8 +41,8 @@ fn cache(own: &Path) -> PathBuf {
 }
 
 impl Repositories {
-    fn next_fetch(&mut self) -> Option<String> {
-        if self.running.len() >= MAX_FETCHES {
+    fn next_fetch(&mut self, page: &page::Page) -> Option<String> {
+        if page.hidden || self.running.len() >= MAX_FETCHES {
             return None;
         }
         let shown = self
@@ -76,6 +76,10 @@ impl PluginsWindow {
     /// Reads them as last fetched, and fetches again those that were not for
     /// a while.
     pub(super) fn read_repositories(&mut self, cx: &mut Context<Self>) {
+        if self.page.hidden {
+            self.catalogs_pending = true;
+            return;
+        }
         let Some(own) = self.own.clone() else {
             return;
         };
@@ -95,21 +99,18 @@ impl PluginsWindow {
                     return;
                 }
                 match read {
-                    Ok((found, pictures)) => this.show_repositories(found, pictures, cx),
+                    Ok((found, pictures)) => this.show_repositories(found, pictures),
                     Err(problem) => this.problem = Some(problem),
                 }
-                cx.notify();
+                this.draw_pictures(cx);
+                this.start_fetches(cx);
+                this.notify_visible(cx);
             });
         })
         .detach();
     }
 
-    fn show_repositories(
-        &mut self,
-        found: Vec<Repository>,
-        pictures: tile::Named,
-        cx: &mut Context<Self>,
-    ) {
+    fn show_repositories(&mut self, found: Vec<Repository>, pictures: tile::Named) {
         let mut before = std::mem::take(&mut self.repositories.found);
         for repository in found {
             let was = (before.iter()).position(|shown| shown.repository.id == repository.id);
@@ -125,8 +126,6 @@ impl PluginsWindow {
             });
         }
         self.pictures.repositories = pictures;
-        self.draw_pictures(cx);
-        self.start_fetches(cx);
     }
 
     /// Queue an explicit retry alongside the automatic refreshes.
@@ -141,14 +140,14 @@ impl PluginsWindow {
         shown.fetching = true;
         shown.problem = None;
         self.start_fetches(cx);
-        cx.notify();
+        self.notify_visible(cx);
     }
 
-    fn start_fetches(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_fetches(&mut self, cx: &mut Context<Self>) {
         let Some(own) = self.own.clone() else {
             return;
         };
-        while let Some(id) = self.repositories.next_fetch() {
+        while let Some(id) = self.repositories.next_fetch(&self.page) {
             self.start_fetch(own.clone(), id, cx);
         }
     }
@@ -201,7 +200,7 @@ impl PluginsWindow {
                     },
                 }
                 this.start_fetches(cx);
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();
@@ -323,10 +322,14 @@ impl PluginsWindow {
 
 #[cfg(test)]
 mod tests {
-    use crate::plugins_window::repositories::{MAX_FETCHES, Repositories, Repository, Shown};
+    use crate::plugins_window::{
+        page::Page,
+        repositories::{MAX_FETCHES, Repositories, Repository, Shown},
+    };
 
     #[test]
     fn catalog_fetches_are_bounded_even_when_a_running_row_disappears() {
+        let mut page = Page::default();
         let mut repos = Repositories::default();
         for index in 0..MAX_FETCHES + 2 {
             repos.found.push(Shown {
@@ -341,13 +344,19 @@ mod tests {
             });
         }
         for index in 0..MAX_FETCHES {
-            assert_eq!(repos.next_fetch(), Some(index.to_string()));
+            assert_eq!(repos.next_fetch(&page), Some(index.to_string()));
         }
         repos.found.remove(0);
         repos.found.remove(MAX_FETCHES - 1);
-        assert_eq!(repos.next_fetch(), None);
+        assert_eq!(repos.next_fetch(&page), None);
+        // A completion frees a slot while another Settings page is visible.
+        // Do not consume the waiting row until Plugins is shown again.
+        page.hidden = true;
         repos.running.remove("0");
-        assert_eq!(repos.next_fetch(), Some((MAX_FETCHES + 1).to_string()));
-        assert_eq!(repos.next_fetch(), None);
+        assert_eq!(repos.next_fetch(&page), None);
+        assert_eq!(repos.running.len(), MAX_FETCHES - 1);
+        page.hidden = false;
+        assert_eq!(repos.next_fetch(&page), Some((MAX_FETCHES + 1).to_string()));
+        assert_eq!(repos.next_fetch(&page), None);
     }
 }
