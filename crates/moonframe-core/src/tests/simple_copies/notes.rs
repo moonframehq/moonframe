@@ -291,3 +291,214 @@ fn group_discussion_is_separate_from_agent_requests_and_controls_use_the_room_ge
     assert!(view(&ws).contains("Turn off Auto and automatic tool approval"));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+/// Measures `simple-bar` updates (panel closed), an 8-person shared note, and
+/// a full 8-person / 32-message (~8 KiB) group room as host. Run by hand:
+/// `cargo test --locked --release -p moonframe-core --lib shared_note_and_group_room_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "manual timing benchmark for shared-note and full group room views"]
+fn shared_note_and_group_room_cost() {
+    use std::time::{Duration, Instant};
+
+    const WARMUP: usize = 30;
+    const ROUNDS: usize = 300;
+
+    let report = |label: &str, mut samples: Vec<Duration>| {
+        samples.sort();
+        let p50 = samples[samples.len() / 2];
+        let p95 = samples[samples.len() * 95 / 100];
+        let p99 = samples[samples.len() * 99 / 100];
+        println!("{label}: p50 {p50:?}, p95 {p95:?}, p99 {p99:?}");
+    };
+
+    let make_service = |round: usize| {
+        let Data::Map(mut service) = crate::tests::simple_copies::service(&[]) else {
+            panic!()
+        };
+        if let Some(Data::List(chats)) = service.get_mut("chats")
+            && let Some(Data::Map(chat)) = chats.first_mut()
+        {
+            chat.insert(
+                "view".into(),
+                map([
+                    ("status", "idle".into()),
+                    ("auto_accept", false.into()),
+                    ("answered", true.into()),
+                    ("reply", format!("reply {round}").into()),
+                    ("mode", map([("free", false.into())])),
+                ]),
+            );
+        }
+        service.insert("shared_notes".into(), true.into());
+        service.insert("group_chat".into(), true.into());
+        service.insert("alternate_relay".into(), true.into());
+        service.insert("live_links".into(), map([("a", true.into())]));
+        Data::Map(service)
+    };
+
+    // 1. Panel closed: `simple-bar` rebuild on `app.chat` updates.
+    {
+        let (_dir, mut ws) = simple(&Entries::default());
+        let (to, msg) = ws
+            .agent_command(SHELL, "show_chat", Some("1:a"), false)
+            .unwrap();
+        ws.send(&to, &to, msg);
+        ws.set_host("chat", make_service(0));
+        let mut samples = Vec::with_capacity(ROUNDS);
+        for round in 0..WARMUP + ROUNDS {
+            let service = make_service(round + 1);
+            let started = Instant::now();
+            ws.set_host("chat", service);
+            if round >= WARMUP {
+                samples.push(started.elapsed());
+            }
+        }
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        report("simple-bar idle update (panel closed)", samples);
+    }
+
+    // 2. Shared note open with 8 participants and live text frames.
+    {
+        let (_dir, mut ws) = simple(&Entries::default());
+        let (to, msg) = ws
+            .agent_command(SHELL, "show_chat", Some("1:a"), false)
+            .unwrap();
+        ws.send(&to, &to, msg);
+        ws.set_host("chat", make_service(0));
+        ws.send(PANEL, PANEL, "toggle".into());
+        ws.send("provider:chat", PANEL, map([("suggested", "Anna".into())]));
+        ws.send(PANEL, PANEL, "start".into());
+        ws.send("provider:chat", PANEL, map([("opening", "n1".into())]));
+        let note_frame = |round: usize| {
+            let people = (0..8)
+                .map(|id| {
+                    map([
+                        ("id", Data::Integer(id)),
+                        ("name", format!("Person {id}").into()),
+                        ("caret", Data::Integer((id * 10 + round as i64) % 200)),
+                    ])
+                })
+                .collect();
+            map([
+                ("generation", "n1".into()),
+                (
+                    "frame",
+                    map([
+                        ("me", Data::Integer(0)),
+                        (
+                            "text",
+                            format!(
+                                "Shared itinerary note revision {round}: {}",
+                                "a".repeat(240)
+                            )
+                            .into(),
+                        ),
+                        ("revision", Data::Integer(round as i64 + 1)),
+                        ("people", Data::List(people)),
+                    ]),
+                ),
+            ])
+        };
+        let mut samples = Vec::with_capacity(ROUNDS);
+        for round in 0..WARMUP + ROUNDS {
+            let frame = note_frame(round);
+            let started = Instant::now();
+            ws.send("provider:chat", PANEL, frame);
+            if round >= WARMUP {
+                samples.push(started.elapsed());
+            }
+        }
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        report("shared-note frame (8 people)", samples);
+    }
+
+    // 3. Full group room: 8 participants, 32 retained messages (~8 KiB), host controls.
+    {
+        let (_dir, mut ws) = simple(&Entries::default());
+        let (to, msg) = ws
+            .agent_command(SHELL, "show_chat", Some("1:a"), false)
+            .unwrap();
+        ws.send(&to, &to, msg);
+        ws.set_host("chat", make_service(0));
+        ws.send(PANEL, PANEL, "toggle".into());
+        if !format!("{:?}", ws.slot(PANEL).unwrap().view().unwrap()).contains("Start group chat") {
+            return;
+        }
+        ws.send("provider:chat", PANEL, map([("suggested", "Anna".into())]));
+        ws.send(PANEL, PANEL, "group".into());
+        ws.send("provider:chat", PANEL, map([("opening", "g1".into())]));
+        let body = "Planning the train itinerary and hotel check-in details for Friday. ".repeat(3);
+        let group_frame = |round: usize| {
+            let people = (0..8)
+                .map(|id| {
+                    let role = if id == 0 {
+                        "ask"
+                    } else if id % 3 == 0 {
+                        "view"
+                    } else if id % 2 == 0 {
+                        "ask"
+                    } else {
+                        "chat"
+                    };
+                    map([
+                        ("id", Data::Integer(id)),
+                        ("name", format!("Person {id}").into()),
+                        ("role", role.into()),
+                    ])
+                })
+                .collect();
+            let messages = (0..32)
+                .map(|i| {
+                    let delivery = match i % 4 {
+                        0 => "pending",
+                        1 => "submitted",
+                        2 => "declined",
+                        _ => "discussion",
+                    };
+                    map([
+                        ("id", Data::Integer((round * 32 + i + 1) as i64)),
+                        ("author", Data::Integer((i % 8) as i64)),
+                        ("name", format!("Person {}", i % 8).into()),
+                        ("text", format!("#{round}-{i}: {body}").into()),
+                        ("delivery", delivery.into()),
+                    ])
+                })
+                .collect();
+            map([
+                ("generation", "g1".into()),
+                (
+                    "frame",
+                    map([
+                        ("me", Data::Integer(0)),
+                        ("people", Data::List(people)),
+                        ("messages", Data::List(messages)),
+                    ]),
+                ),
+            ])
+        };
+        let mut frame_samples = Vec::with_capacity(ROUNDS);
+        for round in 0..WARMUP + ROUNDS {
+            let frame = group_frame(round);
+            let started = Instant::now();
+            ws.send("provider:chat", PANEL, frame);
+            if round >= WARMUP {
+                frame_samples.push(started.elapsed());
+            }
+        }
+        let mut compose_samples = Vec::with_capacity(ROUNDS);
+        for round in 0..WARMUP + ROUNDS {
+            let msg = map([
+                ("msg", "compose".into()),
+                ("value", format!("Draft message {round}").into()),
+            ]);
+            let started = Instant::now();
+            ws.send(PANEL, PANEL, msg);
+            if round >= WARMUP {
+                compose_samples.push(started.elapsed());
+            }
+        }
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        report("group-room frame (8 people, 32 messages)", frame_samples);
+        report("group-room compose keystroke (full room)", compose_samples);
+    }
+}
