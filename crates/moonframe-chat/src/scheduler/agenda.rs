@@ -154,8 +154,17 @@ impl Worker {
             let run = &mut item["run"];
             run["due"] = local(&run["due_at"]);
         }
-        for item in data["inbox"].as_array_mut().into_iter().flatten() {
-            item["at"] = local(&item["time"]);
+        if let Some(items) = data["inbox"].as_array_mut() {
+            let state = items
+                .iter()
+                .any(|item| item["chat"].is_string())
+                .then(|| lock(&self.shared));
+            for item in items {
+                item["at"] = local(&item["time"]);
+                if let (Some(chat), Some(state)) = (item["chat"].as_str(), state.as_deref()) {
+                    item["cwd"] = json!(state.chat(chat).map(|c| &c.cwd));
+                }
+            }
         }
         Ok(())
     }

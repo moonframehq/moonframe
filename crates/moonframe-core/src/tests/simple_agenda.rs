@@ -663,6 +663,108 @@ fn editing_one_shot_recurring_wake_shows_it_stops_after_asking_once() {
     assert!(!drawn(&ws).contains("Stops after asking once."));
 }
 
+#[test]
+fn schedules_in_the_rail_matches_whether_it_is_active_or_hidden() {
+    const RAIL: &str = "shell/app-rail#rail";
+    let (_dir, mut ws) = simple(true);
+    let rail = |ws: &Workspace| format!("{:?}", ws.slot(RAIL).unwrap().view());
+    let shell_bar = |ws: &Workspace| format!("{:?}", ws.shell().view().unwrap());
+
+    // Off and idle: stays out of the rail until opened, when it shows as not kept.
+    ws.set_host(
+        "chat",
+        data("{ scheduler = { enabled = false, count = 0, pending = 0, unread = false, attention = false }, bar = { kept = {}, hidden = {} } }"),
+    );
+    assert!(!rail(&ws).contains("app-schedules"));
+    ws.send(SHELL, SHELL, data("{ activity = 'schedules' }"));
+    assert!(rail(&ws).contains("app-schedules"));
+    assert!(shell_bar(&ws).contains("Pin to the bar"));
+    ws.send(RAIL, RAIL, data("{ menu = 'schedules' }"));
+    assert!(rail(&ws).contains("Keep in Activity Bar"));
+
+    // Active (even via unread/attention before enabled) puts it in the rail before opening.
+    ws.send(SHELL, SHELL, data("{ activity = false }"));
+    ws.set_host(
+        "chat",
+        data("{ scheduler = { enabled = false, count = 0, pending = 0, unread = true, attention = false }, bar = { kept = {}, hidden = {} } }"),
+    );
+    assert!(rail(&ws).contains("app-schedules"));
+
+    // Hidden stays out until opened, then shows as temporary so it can be pinned back.
+    ws.set_host(
+        "chat",
+        data("{ scheduler = { enabled = true, count = 1, pending = 0, unread = true, attention = false }, bar = { kept = {}, hidden = { 'schedules' } } }"),
+    );
+    assert!(!rail(&ws).contains("app-schedules"));
+    ws.send(SHELL, SHELL, data("{ activity = 'schedules' }"));
+    assert!(rail(&ws).contains("app-schedules"));
+    assert!(shell_bar(&ws).contains("Pin to the bar"));
+    ws.send(RAIL, RAIL, data("{ menu = 'schedules' }"));
+    let menu = rail(&ws);
+    assert!(menu.contains("Keep in Activity Bar"), "{menu}");
+    ws.send(RAIL, RAIL, data("{ menu = '' }"));
+    let chats_menu = rail(&ws);
+    assert!(chats_menu.contains("Add Schedules Back"), "{chats_menu}");
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn clicking_a_result_explains_what_it_did_and_links_to_its_schedule_or_chat() {
+    let (_dir, mut ws) = open();
+    chats(&mut ws);
+    let at =
+        "{ day = '2026-12-27', date = 'Dec 27', weekday = 'Sun', time = '12:52', half = 'PM' }";
+    let inbox = format!(
+        r#"inbox = {{
+            {{ delivery_id = 'd1', job_id = 'a', title = 'Take a break', text = 'Stand up and stretch.', time = '2026-12-27T12:52:00Z', at = {at} }},
+            {{ title = 'Replies', text = 'Check mentions.', time = '2026-12-27T11:00:00Z', at = {at} }},
+            {{ delivery_id = 'd3', job_id = 'a', chat = '1-1', cwd = '/work/a', text = 'Posted update.', time = '2026-12-27T10:00:00Z', at = {at} }},
+            {{ delivery_id = 'd4', job_id = 'gone', title = 'Old task', text = 'No longer scheduled.', time = '2026-12-27T09:00:00Z', at = {at} }},
+        }},"#
+    );
+    tell(&mut ws, &JOBS.replacen("inbox = {},", &inbox, 1));
+    assert!(!drawn(&ws).contains("What it did"));
+
+    // Clicking a notify reminder explains it and lets you open its schedule without toggling it shut.
+    tell(&mut ws, "{ result = 'd1' }");
+    says(&ws, &[
+        "Reminder here — does not wake a chat",
+        "Show schedule",
+        "Edit",
+    ]);
+    tell(&mut ws, "{ show_job = 'a' }");
+    assert_eq!(asked(&mut ws), [data(
+        "{ scheduler = 'select', job_id = 'a' }"
+    )]);
+    assert_eq!(state(&ws).get("open"), Some(&data("'a'")));
+    tell(&mut ws, "{ show_job = 'a' }");
+    assert_eq!(state(&ws).get("open"), Some(&data("'a'")));
+
+    // A legacy result without job_id matches its schedule by unique title.
+    tell(&mut ws, "{ result = '2026-12-27T11_00_00Z-2' }");
+    says(&ws, &[
+        "Reminder here — does not wake a chat",
+        "Show schedule",
+    ]);
+    tell(&mut ws, "{ show_job = 'b' }");
+    assert_eq!(state(&ws).get("open"), Some(&data("'b'")));
+
+    // A chat result shows which chat it posted in and offers Open chat.
+    tell(&mut ws, "{ result = 'd3' }");
+    says(&ws, &[
+        "Posted in",
+        "Release notes",
+        "Open chat",
+        "Show schedule",
+    ]);
+
+    // A result from a deleted schedule says so instead of offering dead buttons.
+    tell(&mut ws, "{ result = 'd4' }");
+    let page = drawn(&ws);
+    assert!(page.contains("This schedule was deleted."), "{page}");
+    assert!(!page.contains("Show schedule"), "{page}");
+}
+
 /// What a letter typed in the form costs with the month open. Run by hand, as the one below.
 #[test]
 #[ignore = "a timing, run by hand"]

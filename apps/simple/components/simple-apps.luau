@@ -81,22 +81,29 @@ return component {
 		for _, name in bar.kept or {} do
 			add(kept, name, true)
 		end
+		local scheduler = app.chat and app.chat.scheduler
+		local schedules_active = scheduler ~= nil
+			and (scheduler.enabled == true or (scheduler.count or 0) > 0 or (scheduler.pending or 0) > 0 or scheduler.unread == true or scheduler.attention == true)
 		-- A plugin was installed to be used, so it starts above the line. One
 		-- taken off is offered again from the bar.
 		local removed: { any } = {}
 		for _, name in (app.regions and app.regions.activity) or {} do
-			if name == "schedules" and props.open ~= name and not (app.chat and app.chat.scheduler and app.chat.scheduler.enabled) then
-				continue
-			end
 			if OWN[name] then
 				if props.open == name then add(recent, name, false) end
 				continue
 			end
-			if not hidden[name] or (name == "schedules" and props.open == name) then
+			if name == "schedules" and not schedules_active then
+				if props.open == name then add(recent, name, false) end
+				continue
+			end
+			if not hidden[name] then
 				add(kept, name, true)
 			else
 				local kind = kinds[name]
 				table.insert(removed, { id = name, title = if kind then kind.title else name })
+				if name == "schedules" and props.open == name then
+					add(recent, name, false)
+				end
 			end
 		end
 		local made: { any } = table.clone(props.chats or {})

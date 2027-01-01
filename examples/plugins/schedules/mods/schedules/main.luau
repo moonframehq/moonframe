@@ -199,6 +199,66 @@ local function hold_card(state: any, hold: any): Element
 	}
 end
 
+local function result_job(jobs: { any }?, item: any): any
+	if not jobs then return nil end
+	if item.job_id then
+		for _, job in jobs do
+			if job.job_id == item.job_id then return job end
+		end
+		return nil
+	end
+	if not item.title then return nil end
+	local found: any = nil
+	for _, job in jobs do
+		if job.title == item.title then
+			if found then return nil end
+			found = job
+		end
+	end
+	return found
+end
+
+local function result_detail(parts: any, item: any, job: any, name: string?): Element
+	local rows: { any } = {}
+	if type(item.text) == "string" and item.text ~= "" then
+		table.insert(rows, (parts.quote(item.text)))
+	end
+	local facts: { any } = {}
+	if item.chat then
+		table.insert(facts, (parts.fact("message-circle", "Posted in", name or "A chat that is gone")))
+	else
+		local kind = job and job.plan and job.plan.action and job.plan.action.id
+		local how = if kind and kind ~= "reminder"
+			then "Delivered here — does not wake a chat"
+			else "Reminder here — does not wake a chat"
+		table.insert(facts, (parts.fact("bell", "What it did", how)))
+	end
+	table.insert(rows, ui.column { shrink = false, style = { gap = 9 }, table.unpack(facts) })
+	local buttons: { any } = {}
+	if item.chat and item.cwd then
+		table.insert(buttons, ui.button {
+			"Open chat", small = true, variant = "outline", icon = "message-circle", to = "shell",
+			msg = { open = { chat = item.chat, cwd = item.cwd, title = name or "Chat" } },
+		})
+	end
+	if job then
+		table.insert(buttons, ui.button { "Show schedule", small = true, variant = "outline", icon = "calendar-clock", msg = { show_job = job.job_id } })
+		table.insert(buttons, ui.button { "Edit", small = true, variant = "outline", icon = "pencil", msg = { edit = job.job_id } })
+	elseif not item.chat then
+		table.insert(rows, note "This schedule was deleted.")
+	end
+	if #buttons > 0 then
+		table.insert(rows, ui.row { shrink = false, align = "center", table.unpack(buttons) })
+	end
+	return ui.column { class = "schedule-result-detail", shrink = false, table.unpack(rows) }
+end
+
+local function result_id(item: any, index: number): string
+	local raw = item.delivery_id or `{item.time or ""}-{index}`
+	local clean = string.gsub(tostring(raw), "[^%w%-_]", "_")
+	return string.sub(clean, 1, 56)
+end
+
 local function results(state: any): Element?
 	local data = state.data
 	if not data.inbox or #data.inbox == 0 then return nil end
@@ -206,15 +266,24 @@ local function results(state: any): Element?
 	local rows: { any } = {}
 	for index, item in data.inbox do
 		if index > 1 then table.insert(rows, ui.divider()) end
+		local id = result_id(item, index)
+		local open = state.result == id
+		local job = result_job(data.jobs, item)
 		local name = item.chat and (state.shell.titles or {})[item.chat]
 		table.insert(rows, ui.column {
-			shrink = false, style = { gap = 3, padding = { 11, 14 } },
+			key = `result-{id}`, shrink = false, style = { gap = 0 },
 			ui.row {
-				shrink = false, align = "center",
-				ui.text { item.title or name or "A chat", weight = "medium", truncate = true }, ui.spacer(),
+				class = "schedule-result", shrink = false, align = "center",
+				msg = { result = id },
+				ui.column {
+					grow = true, style = { gap = 2 },
+					ui.text { item.title or (job and job.title) or name or "A chat", weight = "medium", truncate = true },
+					not open and ui.text { item.text, size = "small", tone = "muted", truncate = true },
+				},
 				item.at and ui.text { parts.stamp(item.at, data.days or {}), size = "small", tone = "muted" },
+				ui.icon { name = if open then "chevron-up" else "chevron-down", size = 14, tone = "muted" },
 			},
-			note(item.text),
+			open and result_detail(parts, item, job, name),
 		})
 	end
 	return ui.column {
@@ -252,6 +321,9 @@ return mod {
 		[".schedule-ideas"] = { width = 440, gap = 6 },
 		[".schedule-idea"] = { padding = { 10, 12 }, gap = 12, radius = 10, border = true, border_color = "border" },
 		[".schedule-idea:hover"] = { background = "list-hover" },
+		[".schedule-result"] = { padding = { 11, 14 }, gap = 12 },
+		[".schedule-result:hover"] = { background = "list-hover" },
+		[".schedule-result-detail"] = { padding = { 4, 14, 14, 14 }, gap = 12 },
 	},
 
 	init = function()
@@ -357,6 +429,12 @@ return mod {
 			state.open = if state.open == msg.open then nil else msg.open
 			state.asking, state.wanted = nil, state.open
 			return state, send { scheduler = "select", job_id = state.open or false }
+		elseif msg.result then
+			state.result = if state.result == msg.result then nil else msg.result
+		elseif msg.show_job then
+			state.open = msg.show_job
+			state.asking, state.wanted = nil, state.open
+			return state, send { scheduler = "select", job_id = state.open }
 		elseif msg.ask_delete ~= nil then
 			state.asking = msg.ask_delete or nil
 		elseif msg.details then
