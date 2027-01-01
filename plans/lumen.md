@@ -1,0 +1,365 @@
+# Lumen roadmap
+
+**Status** · Proposed implementation plan. The product name is **Lumen**.
+Ship `lumen` and `lm` as two names for the same executable. The paths,
+interfaces and release gates below are proposals for the implementation
+spaces. An unchecked box means the standalone experience still needs proof.
+
+Lumen is for people who want a coding agent in a terminal, in a pipeline,
+or in Sheprd and Simple. They can choose a provider, use a local model,
+review tool calls, interrupt work and come back after a restart. A standalone
+install works on a clean machine without either desktop app, an existing
+agent installation or a running daemon.
+
+## The first ten minutes
+
+```sh
+lm login
+lm models
+lm
+lm "Find the parser bug, show me the diff and run the focused tests"
+lm -c
+lm --resume
+git diff | lm -p "Review this patch for regressions"
+lm -p --json "Summarize this checkout" > events.jsonl
+lm mcp list
+lm doctor
+```
+
+A new user gets a local or hosted setup choice and sees the selected
+destination before sending code. A returning user goes straight to the
+composer. A script gets predictable output and an exit status. No command
+above should require installing Node, Python or another coding agent for
+the core hosted-model experience. Optional model runtimes, MCP servers
+and platform sandbox prerequisites must be reported by `doctor`.
+
+## What we can reuse
+
+Read the [built-in integration and parity checklist](moltis-harness.md)
+before porting anything. It tracks the integration branches and their test
+coverage. Check the actual pinned revisions before claiming a capability.
+
+| Existing component | Reuse | Work for standalone Lumen |
+| --- | --- | --- |
+| Moonkit `moonkit-llm`, `moonkit-harness` | Turn loop, streaming, retries, tool contracts, cancellation, compaction, child turns | Bind a headless host, approvals and event delivery |
+| Moonkit providers, setup and local crates | Transports, catalog, OAuth flows, discovery, GGUF and MLX support | Own profiles, key storage, downloads, lifecycle and CLI controls |
+| Sheprd `crates/sheprd-acp/src/moltis/` and `providers/` | Working host, tools, journals, consent, jobs, provider service and stdio MCP | Extract reusable behavior in small steps with parity tests |
+| Sheprd ACP and Moonframe chat | Interactive permissions, reconnect, desktop drafts, model selection | Keep native integrations and support explicit handoff |
+| Moltis gateway | Upstream behavior and opt-in Moonkit integration | Run compatibility fixtures and keep Moltis identity and policy intact |
+| Sheprd `scripts/eval_harness.py` | Isolated agents, synthetic provider, resource sampling and graded tasks | Add a direct standalone runner, PTY checks and reproducible release comparisons |
+
+### Proposed code boundaries
+
+- **Moonkit** owns reusable model and runner contracts. Follow its
+  [crate rules](https://github.com/moonframehq/moonkit#what-belongs-here).
+  Keep terminal rendering, process launch, storage and runtime ownership
+  outside the shared runner. Extract new rules here when two consumers adopt them.
+- **Sheprd** extracts the non-UI host from `sheprd-acp` into a small Rust
+  library, proposed `crates/sheprd-lumen`. Both the existing ACP worker and
+  the standalone CLI link it. Keep the daemon, desktop, private sockets,
+  profile selection and ACP framing outside the library. No dependency on
+  the `sheprd-acp` binary. Preserve existing package and feature defaults.
+- **Moonframe** hosts the proposed standalone Rust package at `apps/lumen/`.
+  It supplies terminal, print, JSON Lines and ACP entry points. Keep it
+  buildable independently of GPUI, Luau, Simple and the desktop bundle.
+  Ship a native executable that calls the host in process. Simple continues
+  using its bundled helper even on machines with no `lm` in PATH.
+- **Moltis** keeps its own authenticated clients, policy, telemetry and legacy
+  fallback path. Avoid routing gateway traffic through a CLI subprocess.
+
+The first architecture check is a dependency tree and a clean build of the
+standalone package. If extraction pulls a desktop, daemon or platform service
+into the executable, split that adapter before moving more code. Keep old
+and new hosts runnable against the same fixtures while migrating. Never
+send a second real provider request to compare implementations.
+
+## Parallel implementation board
+
+Use one space and reviewable PR per workstream. The ID is a handoff key.
+**Start** means work that can begin against fakes today. **Needs** names
+the contracts required before integration. Only A edits shared workspace
+lists, lockfiles, public event definitions, CLI registration and CI wiring
+during the first wave. Send additions to A. Each owner keeps implementation,
+fixtures and tests together. Update this plan through the integration owner
+so parallel branches do not append to the same checklist.
+
+| ID | Owner and write scope | Start | Needs |
+| --- | --- | --- | --- |
+| A | Integration, manifests and `apps/lumen/src/main.rs` | Scaffold both command names, freeze interfaces and provide fakes | Existing Moonkit pins |
+| B | Shared host, Sheprd `sheprd-lumen` and ACP adapter | Characterize existing turns and extract the session driver | A |
+| C | CLI, `apps/lumen/src/cli/` and `output/` | Arguments, pipes, JSON schema and golden transcripts | A, B |
+| D | Terminal, `apps/lumen/src/terminal/` | PTY simulator, composer, scrolling and rendering | A, B |
+| E | Profiles, shared host `config/` and `providers/` | Settings fixtures, login, discovery and keyring adapters | A, B |
+| F | Persistence, shared host `sessions/` | Storage migrations, crash and concurrency fixtures | A, B |
+| G | Tools and policy, shared host `tools/` and `policy/` | Workspace, approval and sandbox conformance cases | A, B |
+| H | MCP, shared host `mcp/` | Fake stdio and HTTP servers, config import and discovery | E, G |
+| I | Project context, shared host `context/` | Instructions, skills, prompts, hooks and imports | E, G |
+| J | Coordination, shared host `jobs/` and `memory/` | Child limits, cancellation, compaction and replay fixtures | F, G, I |
+| K | Local inference, shared host `local/` | Synthetic weights, cache and hardware matrix | E, F |
+| L | ACP, `apps/lumen/src/acp/` and app-specific integration PRs | Protocol fixtures, older helpers and handoff matrix | B, E, F, G |
+| M | Evaluation, Sheprd `scripts/harness_eval/` and CLI test drivers | Freeze workloads, baseline and result schema | C, D, L |
+| N | Release, packaging, documentation and `website/site/lumen/` | Install matrix, clean-machine tests and documentation outline | A, M |
+
+**First parallel batch** · A publishes the scaffold and fixture revision.
+B, E, F and G identify the exact Sheprd files they will move. B owns the
+old worker entry point. Other owners implement against recorded inputs
+until A lands the shared types. C and D use the fake host immediately.
+H through N can build test cases and adapters without waiting for a live key.
+
+**Handoff per space** · Report the branch and commit, owned files, public
+API changes, tests and commands, measured performance changes, known gaps
+and which consumers can start. Pin shared dependencies by immutable revision
+in dependency order. A integrates Moonkit first when changed, then Sheprd,
+then Moonframe. Moltis validates Moonkit independently. Keep local path
+patches and personal configuration out of published manifests.
+
+## A and B · Contracts to freeze first
+
+- [ ] Agree on one versioned session handle scoped to profile, canonical
+  workspace, session ID and active writer. Separate attach, resume, fork and
+  new session. A missing or incompatible checkpoint must leave the original
+  session untouched.
+- [ ] Define typed commands for prompt, steer, queue, cancel, answer approval,
+  choose model, compact, detach and close. Correlate commands, turns, tool
+  calls, child jobs and approval IDs. Reject stale answers after reconnect.
+- [ ] Deliver ordered events for start, visible text delta, tool request,
+  approval, progress, result, usage, checkpoint, interruption and completion.
+  Emit one terminal outcome per turn. Progress snapshots cannot duplicate
+  text. Private reasoning and provider continuation data stay out of public
+  events, exports, logs and cross-provider history.
+- [ ] Reuse Moonkit's host interfaces. Keep buffers bounded. Flush the first
+  visible fragment immediately, drain queued text before tools or completion,
+  and propagate cancellation through a stalled writer. Never wait for disk,
+  a model or a child process on the terminal input or paint path.
+- [ ] Supply golden traces for plain and tool turns, denial, cancellation,
+  disconnect after partial output, context overflow, ambiguous delivery,
+  missing credentials and resume. Test the original ACP worker and extracted
+  host against the same traces. Remove duplicate code as each path moves.
+
+**First vertical slice** · From an empty HOME, use the scripted provider,
+send via `lm`, see the first fragment before the tail is released, approve
+one file read, finish, exit and resume via `lumen -c`. Verify exactly one
+read, paired tool history, no repeated prompt and identical session identity.
+
+## C and D · Command and terminal experience
+
+| Interface | Behavior to test |
+| --- | --- |
+| `lm`, `lm "prompt"` | Interactive composer, with an optional initial message. Never silently choose an account on first use. |
+| `-p`, `--print` | One turn, stream visible answer to stdout, diagnostics to stderr, then exit. Treat piped bytes as input data, with a documented size limit. |
+| `--json` with print | Versioned JSON Lines, one event per line. Include session, turn, sequence, outcome and reported usage. No ANSI, spinner, secrets or duplicate final text. |
+| `-c`, `--continue`, `--resume [ID]` | Continue the most recent eligible session in this workspace, select from a picker, or resume an exact ID. Require an ID when a picker cannot be shown. |
+| `--profile`, `--provider`, `--model`, `--reasoning`, `--cwd` | Validate before sending. Disambiguate duplicate model names by destination and reject conflicting flags. |
+| `login`, `logout`, `models`, `config`, `doctor` | Setup, inspect effective settings and diagnose missing capabilities without leaking credentials. |
+| `sessions`, `mcp`, `skills`, `jobs`, `acp` | Manage stored work and integrations or run the ACP server on stdio. |
+| `--help`, `--version`, `completions` | Fast offline paths without initializing a provider, model, MCP server or database. |
+
+- [ ] Define exit statuses and document them in help and examples. Proposed
+  values are 0 for success, 1 for turn failure, 2 for invalid invocation,
+  3 for setup required, 4 for permission required or denied and 130 for
+  interruption. Make a closed pipe stop generation without retrying it.
+  Noninteractive input cannot approve a tool. Default to no grants and
+  support narrow explicit grants, timeouts, turn limits and spending limits.
+- [ ] Support multiline editing, paste, Unicode, history, file completion,
+  attachments, prompt recall, keyboard navigation, copy, search and resize.
+  Render incremental Markdown, code, tool progress, collapsed output and
+  reviewable diffs. Show provider, model, context, usage and jobs. Mark
+  missing usage unknown. Label estimated cost with its price source.
+- [ ] Add `/help`, `/model`, `/login`, `/resume`, `/fork`, `/compact`,
+  `/context`, `/permissions`, `/mcp`, `/skills`, `/jobs` and `/quit`.
+  Support queued follow-ups, mid-turn steering and individual job stops.
+  Escape or Ctrl-C stops a turn without erasing the draft. Verify terminal
+  restoration after errors, suspend, resume and interrupt.
+- [ ] Escape untrusted control sequences from models, paths and tools.
+  Test narrow terminals, SSH, tmux, no color, screen-reader-friendly plain
+  output, slow readers and redirected streams. Idle or hidden views do no
+  periodic painting. Capture real terminal sessions for review.
+
+## E and K · Providers, profiles and local models
+
+- [ ] Resolve platform config, data, cache and state directories once. On
+  Linux honor XDG overrides. Use a private `lumen` profile by default.
+  Document native macOS and Windows locations and a disposable test root.
+  Keep secrets in the OS keyring or explicitly selected environment
+  references. No plaintext fallback when credential storage is unavailable.
+- [ ] Define a versioned `config.toml` and JSON schema for MCP. For ordinary
+  settings, resolve defaults, user profile, trusted project, explicit
+  environment overrides and flags in that order. `config show --sources`
+  explains each effective value with secrets redacted. Project files cannot
+  change credentials, grant permissions or redirect a model on their own.
+- [ ] Support API keys, Codex PKCE and paste-back, Copilot and Kimi device
+  login, refresh races, cancellation, revocation and sign-out. Show the
+  destination before importing credentials. Keep profiles and hosts isolated.
+  Sharing an existing app profile requires explicit selection and authorization.
+- [ ] Generate the model matrix from Moonkit's registry. Cover compatible
+  endpoints, discovery, favorites, capability filters, reasoning, context and
+  tool overrides, SSE and WebSockets. Separate listing from billable probes.
+  Display the actual answering provider. Require consent for ordered fallback,
+  history transfer, auxiliary summaries, vision and titles. Reconfirm when an
+  endpoint or account changes. No silent cloud fallback from a local model.
+- [ ] Exercise approved retry and cooldown paths. A dropped response, partial
+  stream or completed action cannot cause automatic whole-turn replay.
+  Distinguish a prompt rejected for length from a reply cut off mid-stream.
+- [ ] Offer local endpoint configuration plus optional embedded inference.
+  Cover hardware recommendations, model search, explicit download consent,
+  size and integrity checks, cancellation, cache reuse, load, unload, idle
+  eviction and removal. Distinguish unregistering from deleting weights.
+  Keep native model libraries out of the default small build. Verify real
+  GGUF on CPU and MLX on Apple Silicon separately from synthetic fixtures.
+
+## F and J · Continuity, context and parallel agents
+
+- [ ] Give sessions stable IDs, single-writer protection, search, titles,
+  export with redaction, deletion, forks and explicit workspace moves.
+  Keep generated answers, drafts, queued prompts, partial text, tool results,
+  model selection and job state distinct. Never send a restored draft.
+- [ ] Keep SQLite writes asynchronous and batched. Use WAL with NORMAL
+  synchronization for ordinary state. Flush on orderly shutdown. Avoid a
+  timer or forced disk sync per token. Measure writes and idle wakeups.
+  Document the observed loss window for a power cut. Keep the existing
+  action journal and review uncertain effects before continuing.
+- [ ] Restore through process termination, terminal loss, daemon restart,
+  SSH drop, real VM reboot and abrupt VM power loss. Verify the original
+  thread, held prompts and paired tools. Never silently replace missing
+  state, reuse a stale approval or repeat a request on reconnect.
+- [ ] Implement context inspection, pruning, manual and automatic compaction,
+  summary previews, private memory controls, opt-in writes and deletion.
+  Exclude private reasoning and destination-bound data from summaries.
+- [ ] Add named agent presets, bounded foreground and background jobs,
+  per-job status and cancellation, quotas, deadlines and explicit result
+  collection. Children inherit a subset of parent grants. Start from
+  Sheprd's read-only foreground and tool-free background policy. Restart
+  interrupted jobs only on an explicit command. Verify one stopped child
+  leaves siblings running and its usage is counted once.
+
+## G, H and I · Tools and compatibility
+
+- [ ] Provide workspace-scoped read, list, glob, grep, create, edit and
+  atomic multi-edit. Show the exact target, arguments, diff and scope
+  before approval. Detect changed files, symlinks, traversal, binary content
+  and oversized results. Support dry-run previews, checkpoints and review
+  before reverting edits. Never overwrite intervening user changes.
+- [ ] Implement read-only and ask-before-write modes, per-call grants,
+  limited session rules and revocation. Bind grants to workspace, operation,
+  destination and normalized arguments. Recheck after hook rewrites.
+  Separate shell execution, persistent edits, network access and external
+  tools. Start with the existing disposable offline shell where supported.
+  Say when shell edits will be discarded. Fail closed on unsupported hosts.
+- [ ] Add `lm mcp add/list/show/test/enable/disable/remove`. Support stdio
+  and Streamable HTTP, scoped auth, reconnect, cancellation, bounded
+  responses, explicit timeouts, namespaced tools, schema change detection,
+  lazy discovery, prompts and resources. Do not spawn every configured
+  server on startup. Require fresh approval for changed commands or origins.
+- [ ] Add `lm config import --from … --dry-run` with a redacted diff,
+  conflict handling, backup and rollback. Parsing or previewing an import
+  must never launch a process, contact a server or copy a credential.
+  Import only recognized fields and report skipped entries with reasons.
+- [ ] Define instruction order, scope, size limits and provenance. Include
+  workspace trust, ignore rules, explicit file references and a context
+  preview. Treat repository content as untrusted input. Loading a skill
+  cannot authorize its scripts. External hooks and extensions need explicit
+  installation, bounded execution, revocation and a declared capability set.
+
+| Compatibility target | Fixture required before claiming support |
+| --- | --- |
+| `AGENTS.md` and optional `CLAUDE.md` | Nested instructions, conflicting directives, deduplication and workspace boundaries |
+| Claude `.mcp.json` and Codex MCP TOML | Import both transports, preserve argument boundaries, flag unsupported fields and leave secrets unresolved |
+| Agent Skills `SKILL.md`, Pi skills and prompts | Discover metadata lazily, preview expansion, handle name collisions and reject untrusted executable content |
+| Pi extensions and other agents' hooks | Publish supported equivalents and explicit gaps. No automatic execution of foreign plugin code. |
+| Sheprd and Simple | Old and new helper IDs, existing chats, access grants, approval denial and rollback |
+| Moltis | Carry forward the [tool inventory](moltis-harness.md#tool-coverage-in-the-built-in-worker). Classify each capability as built in, verified extension, host-only or missing. |
+
+Web search, browser automation, media, scheduling, remote nodes and account
+connectors each need a named owner and a tested adapter before being listed
+as supported. An MCP connection by itself proves none of those capabilities.
+
+## L · ACP and desktop handoff
+
+- [ ] Implement `lm acp` on stdio with capability negotiation, new and
+  load session, model and mode selection, streaming, tool permissions,
+  cancellation and clean EOF. Keep logs off the protocol stream. Test with
+  a minimal independent ACP client as well as the app integrations.
+- [ ] Keep standalone sessions private by default. Offer explicit transfer
+  or attach through the Sheprd backend. Confirm profile, host, workspace
+  and model before switching writers. Make concurrent viewers read-only.
+  Test terminal to desktop to terminal, including a disconnection halfway.
+- [ ] Keep `lumen` as the public agent name and accept legacy `moltis`
+  identifiers where required by old helpers and transcripts. Deduplicate
+  discovery with both executables installed. Verify SSH host-key changes,
+  revoked access, missing helpers, downgrade and restoration without
+  falling back to an unintended local provider.
+
+## M · Evidence for parity and performance
+
+Use three separate scorecards. Record failures and skips as well as wins.
+
+1. **Standalone** measures process launch to first usable prompt, first
+   visible text in a PTY, cancellation, sustained streaming, idle CPU,
+   wakeups, disk writes and full process-tree memory. Include cold, warm,
+   large-history and configured-but-unused MCP cases. Measure `lm` directly.
+2. **Harness comparison** runs Lumen, Pi, Codex, Claude, OpenCode and
+   Vercel Labs fx against the shared scripted provider in a clean Sheprd VM. Download tools inside
+   the guest, verify fingerprints, remove host mounts and account settings,
+   and disable external networking during measurement. Use the Sheprd
+   runner's `--openai-fixture` mode. Identify Claude's Messages adapter.
+   Compare the same invocation mode and report ACP overhead separately.
+3. **Real model evaluations** need explicit opt-in and a budget. Match
+   model revision, reasoning, context, permissions and tool availability.
+   Grade exact output, comprehension, correction, interval repair and
+   multi-file refactoring. Add a repository bug fix and a recovery task.
+   Report success, input, cache, output, reasoning where available, and
+   total cost per success including failed attempts. Unknown stays unknown.
+   Synthetic tokens check accounting only.
+
+**Proposed release targets** for a hosted-model release build on a documented
+Linux reference VM. Measure medians of at least five alternating runs. Show
+individual results, startup, turns alone and totals. Record variability and
+rerun noisy regressions on the same machine.
+
+| Measure | Target |
+| --- | --- |
+| Cold launch to usable composer, configured profile | Under 50 ms |
+| Settled idle memory, whole process tree | Under 40 MiB PSS |
+| Idle for one minute | Near-zero CPU, no periodic repaint or polling |
+| 100 scripted turns including startup | Under 300 ms and at least as fast as Pi in the matched comparison |
+| Streaming and cancellation | First fragment visible before tail release, no lost fragments under backpressure, no replay after cancellation |
+
+The six-agent VM run measured 315 ms for Lumen, 901 ms for Pi and 2,047 ms
+for fx on the ACP path. Rebaseline the new executable. For each published comparison
+include source commits for the runner, engine and binaries, build flags,
+tool versions and hashes, hardware, OS, task definitions, raw rows, failures
+and a tested replay command. Keep the harness benchmark and model-quality
+claims separate on the [Lumen page](../website/site/lumen/index.html).
+
+[Raw measurements](../website/site/lumen/runs.csv) · [Replay tool](../website/site/lumen/replay.py) · [VM chart](../docs/lumen/benchmark.png)
+
+## N · Release sequence
+
+| Milestone | Owners | Exit demonstration |
+| --- | --- | --- |
+| 0 · Contracts | A, B, M | Standalone build, two equivalent entry points, fake host, versioned trace and a baseline |
+| 1 · Private alpha | B–G | First vertical slice, actual approved edit, denial, cancellation, print and JSON pipelines and session restore |
+| 2 · Compatibility beta | E–L | Onboard a provider, import and approve MCP, load a skill, run concurrent children, compact, hand off and recover after reboot |
+| 3 · Release candidate | A, L, M, N | Reproduce the comparison in a second clean VM, run real-model smoke tests with consent, validate platform packages and rollback |
+| 4 · Stable | All owners | Publish tested platform and compatibility matrices, limitations, migration guide, signed artifacts and reproducible results |
+
+- [ ] Package Linux, macOS and Windows builds with checksums, signatures,
+  shell completions, manual pages, archives and package manager recipes.
+  Test Homebrew and a reviewed install script. Validate upgrades and removal
+  in clean environments. Ship `lm` as an alias or launcher that preserves
+  arguments, signals and exit status. Never overwrite an unrelated `lm`.
+- [ ] Test migration and downgrade with existing sessions, profiles and
+  an older helper. Preserve user data on uninstall unless removal is explicit.
+  Document sandbox, local inference and credential support per platform.
+- [ ] Publish a quickstart, permission guide, configuration reference,
+  troubleshooting steps and the parity matrix. A feature with a failing
+  or absent platform test stays marked experimental or unavailable.
+
+## Brief for a new implementation space
+
+> Take workstream **[ID]** from `plans/lumen.md` at **[revision]**. Read the
+> target repository's instructions and the relevant part of the built-in
+> integration plan. Work within the assigned scope. Start with a failing
+> fixture or measurable baseline. Coordinate shared interface changes with
+> A. Use isolated profiles and scripted services. Report the exact checks,
+> evidence, limitations and revision needed by the next consumer.
