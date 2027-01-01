@@ -201,6 +201,7 @@ enum Scene {
     ComputersOpen,
     Home,
     HomeCrew,
+    Schedules,
     Trail,
     Unread,
     // keep-sorted end
@@ -323,6 +324,18 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
                 Data::map([("unread", Data::Integer(2))]),
             );
         }
+        if matches!(scene, Scene::Schedules)
+            && let Data::Map(fields) = &mut value
+        {
+            fields.insert(
+                "scheduler".to_owned(),
+                Data::map([
+                    ("count", Data::Integer(3)),
+                    ("pending", Data::Integer(1)),
+                    ("unread", true.into()),
+                ]),
+            );
+        }
         if computers {
             add_computers(&mut value);
         }
@@ -339,6 +352,12 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
         }
         workspace.take_outbox();
         workspace.take_requests();
+    }
+    if matches!(scene, Scene::Schedules)
+        && !format!("{:?}", workspace.slot(SHELL).and_then(|slot| slot.view()))
+            .contains("Review schedules")
+    {
+        return Err("the schedules button does not show".into());
     }
     if crew
         && !format!("{:?}", workspace.slot("crew").and_then(|slot| slot.view())).contains("Crew 12")
@@ -469,6 +488,7 @@ fn main() -> BenchResult {
         )?;
     }
     bench("50 chats, two unread", 50, None, Scene::Unread)?;
+    bench("50 chats, unread schedules", 50, None, Scene::Schedules)?;
     bench("50 chats, a full trail", 50, None, Scene::Trail)?;
     for (label, scene) in [
         ("50 chats, 4 computers, one open", Scene::ComputersOpen),
