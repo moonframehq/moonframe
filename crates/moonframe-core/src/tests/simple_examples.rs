@@ -451,6 +451,20 @@ fn a_window_does_what_its_chat_says() {
             .contains("the beach itself is closed")
     );
     sound(&mut ws, "trip");
+
+    // Film review workshop: frame stepping, speed, A/B compare, beats, and comments.
+    let (_user, mut ws, film) = open("film");
+    assert!(tree(&ws, &film).lines().contains("0:44:07"));
+    press(&mut ws, &film, "Next frame");
+    assert!(tree(&ws, &film).lines().contains("0:44:08"));
+    press(&mut ws, &film, "Previous frame");
+    assert!(tree(&ws, &film).lines().contains("0:44:07"));
+    press(&mut ws, &film, "Compare");
+    assert!(tree(&ws, &film).lines().contains("Cut 04 · Reference"));
+    press(&mut ws, &film, "Comments (2 open)");
+    press(&mut ws, &film, "Resolve");
+    assert!(tree(&ws, &film).lines().contains("Comments (1 open)"));
+    sound(&mut ws, "film");
 }
 
 #[test]

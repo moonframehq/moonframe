@@ -1,0 +1,34 @@
+{
+ "order": 4,
+ "title": "Review a film cut",
+ "kind": "Film",
+ "icon": "clapperboard",
+ "reply": "Step frame by frame, toggle Compare for Cut 04 vs Cut 05, jump between beats, or leave a note pinned to the current frame.",
+ "next": {
+  "label": "Build my film workshop",
+  "prompt": "Build me a film review workshop with frame stepping, playback speed, beat markers, A/B cut comparison, and frame-pinned review notes. Ask me which video file to open first.",
+  "placeholder": "Or describe the cut you are reviewing"
+ },
+ "shown": 2,
+ "steps": [
+  {
+   "ask": "I'm reviewing Cut 05 of a short film. Build me a review workshop where I can step frame by frame, change speed, jump between story beats, and pin editorial notes to exact frames.",
+   "answer": "Here is your film workshop for **Cut 05** (24 fps, 3:04). Step one or ten frames at a time, cycle playback speed from **0.5× to 2×**, jump to any beat along the bottom bar, or press **Comment** to log a note at the exact frame.\n\nThe frames, beats, and notes are examples—tell me your video file to load your own cut."
+  },
+  {
+   "ask": "Add a side-by-side Compare view against Cut 04, plus In/Out loop marks around a beat.",
+   "answer": "Added **Compare** in the review bar to put **Cut 04** beside **Cut 05** at the same timecode, and **In / Out** loop buttons beside the beat picker. Pick **B02 · The embrace** or toggle **Compare** to try it."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;10,10,130,66,#111827;16,16,118,46,#1f2937;26,24,98,30,#7c2d12/70;48,30,54,18,#d97706/55;90,34,12,12,#ffffff/85;16,66,118,4,muted-foreground/30;16,66,44,4,accent;10,82,130,12,card;16,86,18,4,accent;40,86,28,4,muted-foreground/50;74,86,26,4,muted-foreground/50;106,86,24,4,warning;146,10,50,84,card;152,18,32,5,foreground/60;152,29,38,16,secondary;152,50,38,16,secondary;152,71,38,16,secondary;156,34,20,3,accent;156,55,24,3,warning;156,76,18,3,success",
+  "dots": [
+   { "x": 38, "y": 68, "color": "#f59e0b" },
+   { "x": 60, "y": 68, "color": "#60a5fa" },
+   { "x": 92, "y": 68, "color": "#34d399" }
+  ],
+  "words": []
+ }
+}
