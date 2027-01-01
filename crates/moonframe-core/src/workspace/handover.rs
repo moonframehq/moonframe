@@ -2,33 +2,60 @@
 
 use {
     super::*,
-    crate::persist::{Persist, state_key},
+    crate::persist::{Persist, PrefixReader, state_key},
+    std::sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+type States = BTreeMap<String, Data>;
+
 /// What each mod of a workspace has at one moment, for the mods of another
-/// window to start from ([`Workspace::handover`]). It keeps nothing given to
-/// it: the two go their own ways from there.
+/// window to start from ([`Workspace::handover`]). What those save from there
+/// stays in memory, so that one closed and opened again goes on from its own
+/// state, and ends with their window.
 struct Handover {
-    states: BTreeMap<String, Data>,
+    states: Arc<Mutex<States>>,
     topics: BTreeMap<String, Data>,
+}
+
+fn locked(states: &Mutex<States>) -> MutexGuard<'_, States> {
+    states.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn with_prefix(states: &Mutex<States>, prefix: &str) -> States {
+    (locked(states).iter())
+        .filter(|(key, _)| key.starts_with(prefix))
+        .map(|(key, state)| (key.clone(), state.clone()))
+        .collect()
 }
 
 impl Persist for Handover {
     fn state(&self, key: &str) -> Option<Data> {
-        self.states.get(key).cloned()
+        locked(&self.states).get(key).cloned()
     }
 
-    fn save_state(&self, _: &str, _: &Data) {}
+    fn states_with_prefix(&self, prefix: &str) -> BTreeMap<String, Data> {
+        with_prefix(&self.states, prefix)
+    }
+
+    fn prefix_reader(&self) -> Option<PrefixReader> {
+        let states = self.states.clone();
+        Some(Box::new(move |prefix| with_prefix(&states, prefix)))
+    }
+
+    fn save_state(&self, key: &str, value: &Data) {
+        locked(&self.states).insert(key.to_owned(), value.clone());
+    }
+
+    fn forget_states(&self, prefix: &str) {
+        locked(&self.states).retain(|key, _| !key.starts_with(prefix));
+    }
 
     fn topics(&self) -> BTreeMap<String, Data> {
         self.topics.clone()
     }
 
+    /// The workspace has each topic's last value, and reads none back.
     fn save_topic(&self, _: &str, _: &Data) {}
-
-    fn keeps(&self) -> bool {
-        false
-    }
 }
 
 impl Workspace {
@@ -48,7 +75,7 @@ impl Workspace {
             })
             .collect();
         Handover {
-            states,
+            states: Arc::new(Mutex::new(states)),
             topics: self.topics.clone(),
         }
     }
