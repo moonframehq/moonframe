@@ -6,8 +6,8 @@ use {
             Error, Server,
             link::{Offer, signing_key},
             note::{
-                Command, Connection, Event, Frame, Input, Invitation, OPEN_TIMEOUT, PREFIX, Reply,
-                RevocationError, Session, dial, guest,
+                Channel, Command, Connection, Event, Frame, Input, Invitation, OPEN_TIMEOUT,
+                PREFIX, Reply, RevocationError, Session, dial, guest,
                 model::{LIMIT, MAX_PEOPLE, Room},
                 owner, read, run_session, write,
             },
@@ -155,6 +155,7 @@ impl Drop for LocalRelay {
 }
 
 struct Panel {
+    channel: Channel,
     commands: mpsc::Sender<Command>,
     events: mpsc::Receiver<Event>,
     task: tokio::task::JoinHandle<Result<(), Error>>,
@@ -162,10 +163,14 @@ struct Panel {
 
 impl Panel {
     fn host(server: Server) -> Self {
+        Self::open(server, Channel::Note)
+    }
+
+    fn open(server: Server, channel: Channel) -> Self {
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
         let task = tokio::spawn(async move {
-            let result = owner(&server, "Anna".into(), rx, &|event| {
+            let result = owner(&server, channel, "Anna".into(), rx, &|event| {
                 tx.try_send(event).unwrap()
             })
             .await;
@@ -173,6 +178,7 @@ impl Panel {
             result
         });
         Self {
+            channel,
             commands,
             events,
             task,
@@ -198,7 +204,8 @@ impl Panel {
         let link = &invitation.link;
         let trusted = std::slice::from_ref(relay);
         assert!(Offer::decode(link.expose_secret(), trusted).is_err());
-        let (offer, _) = Offer::decode_for(link.expose_secret(), trusted, PREFIX).unwrap();
+        let (offer, _) =
+            Offer::decode_for(link.expose_secret(), trusted, self.channel.prefix()).unwrap();
         (invitation, offer)
     }
 
@@ -216,18 +223,20 @@ impl Panel {
         let offer = self.offer(&relay.config).await;
         let key = client::public(&offer.dial);
         let connection = client::connect(relay.addr, relay.config.pin).await.unwrap();
-        let tunnel = dial(offer, &connection).await.unwrap();
+        let channel = self.channel;
+        let tunnel = dial(offer, &connection, channel).await.unwrap();
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
         let task = tokio::spawn(async move {
             let mut tunnel = tunnel;
-            guest(&mut tunnel.io, name.into(), rx, &|event| {
+            guest(&mut tunnel.io, channel, name.into(), rx, &|event| {
                 tx.try_send(event).unwrap()
             })
             .await
         });
         (
             Self {
+                channel,
                 commands,
                 events,
                 task,
@@ -412,7 +421,9 @@ async fn leaving_and_ending_reach_peers_before_the_idle_timeout() {
                     if let Some(link) = link {
                         let trusted = [Relay { endpoint, pin }];
                         let (offer, _) = Offer::decode_for(link.expose_secret(), &trusted, PREFIX)?;
-                        dial(offer, &conn).await.map(Connection::Guest)
+                        dial(offer, &conn, Channel::Note)
+                            .await
+                            .map(|t| Connection::Guest(t, Channel::Note))
                     } else {
                         Server::start(endpoint, conn).await.map(Connection::Host)
                     }
@@ -548,7 +559,9 @@ async fn opening_has_an_overall_deadline() {
 async fn only_the_first_frame_has_a_deadline() {
     let (_commands, rx) = mpsc::channel(1);
     let (mut io, _silent) = tokio::io::duplex(4096);
-    let stalled = guest(&mut io, "Ben".into(), rx, &|_| panic!("unexpected frame"));
+    let stalled = guest(&mut io, Channel::Note, "Ben".into(), rx, &|_| {
+        panic!("unexpected frame")
+    });
     assert!(matches!(
         timeout(DEADLINE * 2, stalled).await,
         Ok(Err(Error::Timeout))
@@ -561,7 +574,7 @@ async fn only_the_first_frame_has_a_deadline() {
     let (send, mut frames) = mpsc::channel(1);
     let (_commands, rx) = mpsc::channel(1);
     let notify = |event| send.try_send(event).unwrap();
-    let client = guest(&mut io, "Ben".into(), rx, &notify);
+    let client = guest(&mut io, Channel::Note, "Ben".into(), rx, &notify);
     let exchange = async {
         assert_eq!(read::<String>(&mut host).await.unwrap(), "Ben");
         write(&mut host, &room.frame(1, true, None)).await.unwrap();
@@ -678,4 +691,193 @@ async fn unanswered_revocation_reports_timeout_before_session_ends() {
     ));
     assert!(matches!(events.recv_timeout(wait), Ok(Event::Ended)));
     assert!(relay.hub.names_dial_key(offer.route, &key));
+}
+
+#[tokio::test]
+async fn group_permissions_follow_the_connection_and_removed_keys_are_revoked() {
+    use crate::editing::note::group::{Delivery, Manage, Role, Target};
+    timeout(Duration::from_secs(10), async {
+        let relay = LocalRelay::new();
+        let server = relay.server().await;
+        let route = server.route;
+        let mut host = Panel::open(server, Channel::Group);
+        let first = host.frame().await;
+        assert!(!Channel::Note.accepts(&first));
+        let (mut guest, key) = host.invite(&relay, "Anna").await;
+        assert_eq!(host.frame().await.people[1].role, Some(Role::Chat));
+        assert_eq!(guest.frame().await.me, 1);
+        let post = |to| Input::Post {
+            to,
+            text: "Who is here?".into(),
+        };
+        let role = |role| Command::Manage(Manage::SetRole { person: 1, role });
+        guest.commands.send(role(Role::Ask)).await.unwrap();
+        guest.input(post(Target::Agent)).await;
+        assert_eq!(guest.frame().await.posted, Some(false));
+        guest.input(post(Target::Everyone)).await;
+        assert_eq!(guest.frame().await.posted, Some(true));
+        let history = host.frame().await.messages.unwrap();
+        assert_eq!(history.messages().next().unwrap().author, 1);
+        host.commands.send(role(Role::Ask)).await.unwrap();
+        host.frame().await;
+        assert_eq!(guest.frame().await.people[1].role, Some(Role::Ask));
+        guest.input(post(Target::Agent)).await;
+        assert_eq!(guest.frame().await.posted, Some(true));
+        let history = host.frame().await.messages.unwrap();
+        assert_eq!(
+            history.messages().next_back().unwrap().delivery,
+            Delivery::Pending
+        );
+        host.commands.send(role(Role::View)).await.unwrap();
+        host.frame().await;
+        let history = guest.frame().await.messages.unwrap();
+        assert_eq!(
+            history.messages().next_back().unwrap().delivery,
+            Delivery::Declined
+        );
+        host.commands
+            .send(Command::Forward(2, Box::new(|_| panic!("stale approval"))))
+            .await
+            .unwrap();
+        guest.input(post(Target::Everyone)).await;
+        assert_eq!(guest.frame().await.posted, Some(false));
+        host.commands
+            .send(Command::Manage(Manage::Remove { person: 1 }))
+            .await
+            .unwrap();
+        assert_eq!(host.frame().await.people.len(), 1);
+        assert!(guest.task.await.unwrap().is_err());
+        while relay.hub.names_dial_key(route, &key) {
+            tokio::task::yield_now().await;
+        }
+        let (mut next, _) = host.invite(&relay, "Anna").await;
+        assert_eq!(next.frame().await.me, 2);
+        assert_eq!(host.frame().await.people[1].role, Some(Role::Chat));
+        drop(host.commands);
+        assert!(host.task.await.unwrap().is_err());
+        assert!(next.task.await.unwrap().is_err());
+    })
+    .await
+    .unwrap();
+}
+
+#[test]
+fn group_history_is_bounded_and_decisions_are_single_use() {
+    use crate::editing::note::group::{Delivery, Role, Target};
+    let mut room = Room::group();
+    room.enter(0, "Anna".into()).unwrap();
+    room.enter(1, "Cam".into()).unwrap();
+    assert!(room.role(1, Role::Ask));
+    assert!(!room.role(0, Role::View));
+    assert!(room.apply(1, edit("", "secret")).is_err());
+    assert!(
+        serde_json::from_str::<Input>(r#"{"kind":"set_role","person":1,"role":"ask"}"#).is_err()
+    );
+    assert!(
+        serde_json::from_str::<Input>(r#"{"kind":"post","to":"agent","author":0,"text":"hi"}"#)
+            .is_err()
+    );
+    for invalid in [
+        "",
+        " ",
+        "simple://group/v1/share/#redacted",
+        &"a".repeat(2049),
+    ] {
+        assert!(!room.post(1, Target::Agent, invalid.into()));
+    }
+    assert!(room.post(1, Target::Agent, "hello".into()));
+    let history = room.messages.as_mut().unwrap();
+    assert!(history.decide(1, Some(Box::new(|m| m.text == "hello" && m.author == 1))));
+    assert_eq!(
+        history.messages().next().unwrap().delivery,
+        Delivery::Submitted
+    );
+    assert!(!history.decide(1, Some(Box::new(|_| panic!("sent twice")))));
+    for _ in 0..40 {
+        assert!(room.post(0, Target::Everyone, "Hi".into()));
+    }
+    assert_eq!(room.messages.as_ref().unwrap().messages().count(), 32);
+    for _ in 0..5 {
+        assert!(room.post(1, Target::Agent, "a".repeat(2048)));
+    }
+    assert!(room.leave(1));
+    let history = room.messages.unwrap();
+    assert_eq!(history.messages().count(), 4);
+    assert!(history.messages().all(|m| m.delivery == Delivery::Declined));
+}
+
+#[test]
+#[ignore = "exchanges synthetic group messages through a public Sheprd relay"]
+fn public_group_chat() {
+    use {
+        crate::editing::note::group::{Manage, Role, Target},
+        std::sync::mpsc,
+    };
+    let wait = Duration::from_secs(35);
+    let frame = |events: &mpsc::Receiver<Event>| {
+        let Event::Frame(frame) = events.recv_timeout(wait).unwrap() else {
+            panic!("room ended")
+        };
+        frame
+    };
+    let pool = || {
+        let mut trusted = Relay::public();
+        if let Ok(address) = std::env::var("MOONFRAME_TEST_RELAY") {
+            trusted.retain(|relay| relay.endpoint.to_string() == address);
+        }
+        trusted
+    };
+    let (tx, host) = mpsc::channel();
+    let owner = Session::group(pool(), "Host".into(), move |event| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
+    assert_eq!(frame(&host).me, 0);
+    owner.send(Command::Invite).unwrap();
+    let Event::Invitation(invite) = host.recv_timeout(wait).unwrap() else {
+        panic!("missing invite")
+    };
+    let link = invite.link.clone();
+    assert!(invite.finish(true));
+    let (tx, guest) = mpsc::channel();
+    let peer = Session::start(pool(), "Guest".into(), Some(link), move |event| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
+    let id = frame(&guest).me;
+    assert_eq!(frame(&host).people.len(), 2);
+    peer.send(Command::Input(Input::Post {
+        to: Target::Everyone,
+        text: "Group test".into(),
+    }))
+    .unwrap();
+    assert_eq!(frame(&guest).posted, Some(true));
+    assert_eq!(
+        frame(&host)
+            .messages
+            .unwrap()
+            .messages()
+            .next()
+            .unwrap()
+            .text,
+        "Group test"
+    );
+    owner
+        .send(Command::Manage(Manage::SetRole {
+            person: id,
+            role: Role::View,
+        }))
+        .unwrap();
+    assert_eq!(frame(&guest).people[1].role, Some(Role::View));
+    peer.send(Command::Input(Input::Post {
+        to: Target::Everyone,
+        text: "Refused".into(),
+    }))
+    .unwrap();
+    assert_eq!(frame(&guest).posted, Some(false));
+    owner
+        .send(Command::Manage(Manage::Remove { person: id }))
+        .unwrap();
+    assert!(matches!(guest.recv_timeout(wait), Ok(Event::Ended)));
+    owner.stop().recv_timeout(wait).unwrap();
 }

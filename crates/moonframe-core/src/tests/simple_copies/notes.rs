@@ -136,3 +136,112 @@ fn optimistic_typing_stays_visible_and_conflicts_keep_the_draft() {
     assert!(ws.take_outbox().is_empty());
     assert!(format!("{:?}", ws.problems()).contains("guarded"));
 }
+
+#[test]
+fn group_discussion_is_separate_from_agent_requests_and_controls_use_the_room_generation() {
+    let (_dir, mut ws) = simple(&Entries::default());
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    let Data::Map(mut service) = crate::tests::simple_copies::service(&[]) else {
+        panic!()
+    };
+    service.insert("shared_notes".into(), true.into());
+    service.insert("group_chat".into(), true.into());
+    service.insert("alternate_relay".into(), true.into());
+    service.insert("live_links".into(), map([("a", true.into())]));
+    ws.set_host("chat", Data::Map(service));
+    ws.send(PANEL, PANEL, "toggle".into());
+    let view = |ws: &crate::Workspace| format!("{:?}", ws.slot(PANEL).unwrap().view().unwrap());
+    assert!(view(&ws).contains("Start group chat"));
+    ws.send("provider:chat", PANEL, map([("suggested", "Anna".into())]));
+    ws.take_outbox();
+    ws.send(PANEL, PANEL, "relay".into());
+    assert!(view(&ws).contains("Amsterdam first"));
+    ws.send(PANEL, PANEL, "group".into());
+    assert_eq!(sent(&mut ws, "note").get("note"), Some(&"group".into()));
+    ws.send("provider:chat", PANEL, map([("opening", "g".into())]));
+    let frame = |messages: Vec<Data>| {
+        map([
+            ("generation", "g".into()),
+            (
+                "frame",
+                map([
+                    ("me", Data::Integer(0)),
+                    (
+                        "people",
+                        Data::List(vec![
+                            map([
+                                ("id", Data::Integer(0)),
+                                ("name", "Anna".into()),
+                                ("role", "ask".into()),
+                            ]),
+                            map([
+                                ("id", Data::Integer(1)),
+                                ("name", "Ben".into()),
+                                ("role", "chat".into()),
+                            ]),
+                        ]),
+                    ),
+                    ("messages", Data::List(messages)),
+                    ("posted", true.into()),
+                ]),
+            ),
+        ])
+    };
+    ws.send("provider:chat", PANEL, frame(vec![]));
+    assert!(view(&ws).contains("No messages yet"), "{:?}", ws.problems());
+    assert!(view(&ws).contains("Remove"));
+    for (raw, target) in [
+        ("Hello @agent", "everyone"),
+        ("@agent test", "agent"),
+        ("@claude test", "agent"),
+        ("@everyone test", "everyone"),
+    ] {
+        ws.send(
+            PANEL,
+            PANEL,
+            map([("msg", "post".into()), ("value", raw.into())]),
+        );
+        let msg = sent(&mut ws, "input");
+        assert_eq!(msg.get("input").unwrap().get("to"), Some(&target.into()));
+        ws.send("provider:chat", PANEL, frame(vec![]));
+    }
+    ws.send(
+        "provider:chat",
+        PANEL,
+        frame(vec![map([
+            ("id", Data::Integer(8)),
+            ("author", Data::Integer(1)),
+            ("name", "Ben".into()),
+            ("text", "Question".into()),
+            ("delivery", "pending".into()),
+        ])]),
+    );
+    assert!(view(&ws).contains("Forward to agent"));
+    let approve = |g: &str| {
+        map([
+            ("forward", g.to_owned().into()),
+            ("message", Data::Integer(8)),
+            ("chat", "a".into()),
+        ])
+    };
+    ws.send(PANEL, PANEL, approve("g"));
+    assert!(ws.take_outbox().is_empty(), "confirmation required");
+    ws.send(
+        PANEL,
+        PANEL,
+        map([
+            ("review", "g".into()),
+            ("message", Data::Integer(8)),
+            ("chat", "a".into()),
+        ]),
+    );
+    assert!(view(&ws).contains("Send as my prompt"));
+    ws.send(PANEL, PANEL, approve("old"));
+    assert!(ws.take_outbox().is_empty());
+    ws.send(PANEL, PANEL, approve("g"));
+    assert_eq!(sent(&mut ws, "note").get("note"), Some(&"forward".into()));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

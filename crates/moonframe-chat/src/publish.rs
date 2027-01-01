@@ -54,6 +54,9 @@ impl Chats {
             published["scheduler"] = state.scheduler.badge.clone();
         }
         if self.copy_link.is_some() {
+            published["alternate_relay"] =
+                Value::Bool(host.settings().get("share_relay").is_none());
+            published["group_chat"] = Value::Bool(self.starters.allows("shell"));
             published["shared_notes"] = Value::Bool(self.starters.allows("shell"));
             let eligible = state
                 .chats

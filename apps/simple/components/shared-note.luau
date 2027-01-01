@@ -3,10 +3,15 @@
 -- an older acknowledgement, or auto-submit a conflict as a full overwrite.
 local icon_button = use "icon-button"
 
+type Props = { alternate: boolean?, groups: boolean?, chat: string?, title: string? }
+type Role = "view" | "chat" | "ask"
+type Person = { id: number, name: string, role: Role?, caret: number? }
+type Message = { id: number, name: string, author: number, text: string, delivery: string }
 type State = {
+	review: { id: number, chat: string }?, messages: { Message }?, agent: boolean, alternate: boolean, full: boolean?,
 	open: boolean, name: string?, generation: string?, starting: boolean, owner: boolean,
 	draft: string, confirmed: string, sent: string?, deferred: string?, restore: number?, revision: number, caret: number?,
-	conflict: boolean, people: { any }, me: number?, notice: string?, copying: boolean,
+	conflict: boolean, people: { Person }, me: number?, notice: string?, copying: boolean,
 }
 
 local function ask(state: State, action: string, input: any?): { any }
@@ -34,7 +39,23 @@ local function flush(state: State, base: string): { any }?
 end
 
 local function receive(state: State, frame: any): { any }?
-	state.people, state.me = frame.people, frame.me
+	state.people, state.me, state.messages = frame.people, frame.me, frame.messages
+	if state.messages then
+		if frame.posted ~= nil then
+			if frame.posted and state.draft == state.sent then
+				state.draft = ""
+			elseif not frame.posted then
+				state.notice = "Message refused. Check your role and remove any invite links."
+			end
+			state.sent = nil
+		end
+		for _, person in state.people do
+			if person.id == state.me and person.role ~= "ask" then
+				state.agent = false
+			end
+		end
+		return nil
+	end
 	if frame.text == nil then
 		return nil
 	end
@@ -108,17 +129,132 @@ local function cursors(state: State): { number }?
 	return if #positions > 0 then positions else nil
 end
 
-local function panel(state: State): Element
+local function destination(raw: string, agent: boolean): (string, string)
+	local prefix, text = string.match(raw, "^%s*@(%a+)%s+(.+)$")
+	if prefix and text then
+		local key = string.lower(prefix)
+		if key == "agent" or key == "claude" then
+			return "agent", text
+		elseif key == "everyone" then
+			return "everyone", text
+		end
+	end
+	return if agent then "agent" else "everyone", raw
+end
+
+local function question(state: State, id: number): Message?
+	for _, message in state.messages or {} do
+		if message.id == id and message.delivery == "pending" then
+			return message
+		end
+	end
+	return nil
+end
+
+local function discussion(props: Props, state: State): Element
+	local review = state.review
+	if state.owner and review and review.chat == props.chat then
+		local m = question(state, review.id)
+		if m then
+			return ui.column {
+				gap = "normal",
+				ui.text { `Forward #{m.author}’s question to {props.title or review.chat}?`, weight = "semibold", wrap = true },
+				ui.column { max_height = 180, scroll = true, ui.text { m.text, wrap = true } },
+				ui.text { "This sends a quoted question as your prompt. Your normal tool permissions apply, including automatic approval. The answer stays in your local chat.", tone = "warning", wrap = true, size = "small" },
+				ui.row {
+					gap = "small",
+					ui.button { "Cancel", small = true, msg = "back" },
+					ui.button { "Send as my prompt", variant = "primary", small = true, msg = { forward = state.generation, chat = review.chat, message = review.id }, asks = "Forward this question using your local agent and tool permissions?" },
+				},
+			}
+		end
+	end
+	local participants: { Element } = {}
+	local canAsk, canChat = false, false
+	for _, person in state.people do
+		local id = person.id
+		if id == state.me then
+			canAsk, canChat = person.role == "ask", person.role ~= "view"
+		end
+		local controls: { Element } = {}
+		if state.owner and id ~= 0 then
+			for _, role in { "view", "chat", "ask" } do
+				table.insert(controls, ui.button {
+					if role == "view" then "View" elseif role == "chat" then "Chat" else "Ask",
+					small = true, variant = if role == person.role then "primary" else "ghost",
+					msg = { manage = state.generation, input = { kind = "set_role", person = id, role = role } },
+				})
+			end
+			table.insert(controls, ui.button { "Remove", small = true, variant = "ghost", asks = `Disconnect #{id} and cancel their requests?`, msg = { manage = state.generation, input = { kind = "remove", person = id } } })
+		end
+		table.insert(participants, ui.row {
+			key = tostring(id), align = "center", gap = "small",
+			ui.text { `#{id} {person.name}{if id == state.me then " (you)" else ""}`, size = "small", truncate = true },
+			ui.spacer(), if id == 0 then ui.text { "Host", size = "small", tone = "accent" } elseif not state.owner then ui.text { person.role or "", size = "small", tone = "muted" } else nil,
+			table.unpack(controls),
+		})
+	end
+	local rows: { Element } = {}
+	local messages = state.messages or {}
+	for i = #messages, 1, -1 do
+		local m = messages[i]
+		local pending = m.delivery == "pending"
+		local label = if pending then "Awaiting host" elseif m.delivery == "submitted" then "Sent to local chat" elseif m.delivery == "declined" then "Declined" elseif m.delivery == "unavailable" then "Could not send" else "Everyone"
+		table.insert(rows, ui.column {
+			key = tostring(m.id), gap = "small",
+			ui.row {
+				align = "center", gap = "small",
+				ui.text { `#{m.author} {m.name}`, size = "small", weight = "semibold", truncate = true },
+				ui.spacer(), ui.text { label, size = "small", tone = if pending then "accent" else "muted" },
+			},
+			ui.text { m.text, wrap = true },
+			state.owner and pending and ui.row {
+				gap = "small", align = "center",
+				ui.button { "Forward to agent", small = true, variant = "primary", disabled = not props.chat,
+					msg = { review = state.generation, chat = props.chat, message = m.id },
+					asks = `Send #{m.author}’s question as your prompt in {props.title or props.chat or "the selected chat"}? Your normal tool permissions apply. Replies stay private.\n\n{m.text}` },
+				ui.button { "Decline", small = true, msg = { manage = state.generation, input = { kind = "decline", message = m.id } } },
+			},
+			ui.divider(),
+		})
+	end
+	local to, text = destination(state.draft, state.agent)
+	local blocked = (to == "agent" and not canAsk) or #text > 2048 or not string.find(text, "%S") or state.sent ~= nil
+	return ui.column {
+		gap = "small",
+		ui.column { scroll = true, max_height = 115, gap = "small", table.unpack(participants) },
+		state.owner and ui.text { "View reads. Chat adds messages. Ask adds questions for your approval. Names are unverified.", size = "small", tone = "muted", wrap = true },
+		ui.divider(),
+		if #rows == 0 then ui.text { "No messages yet. Everyone here can read questions too.", size = "small", tone = "muted", wrap = true }
+		else ui.column { scroll = true, max_height = 208, gap = "small", table.unpack(rows) },
+		if canChat then ui.column {
+			gap = "small",
+			ui.input { id = `group-{state.generation}`, class = "shared-note-field", value = state.draft, placeholder = "Message the group…", change = "compose", submit = "post" },
+			ui.row {
+				align = "center", gap = "small",
+				canAsk and ui.button { "Everyone", small = true, variant = if to == "everyone" then "outline" else "ghost", msg = { target = "everyone" } },
+				canAsk and ui.button { "Agent", small = true, variant = if to == "agent" then "outline" else "ghost", msg = { target = "agent" } },
+				ui.spacer(), ui.button { if state.sent then "Sending…" elseif to == "agent" then "Request" else "Send", disabled = blocked, variant = "primary", small = true, msg = { msg = "post", generation = state.generation } },
+			},
+			ui.text { if #text > 2048 then "Shorten to 2 KiB." elseif not canAsk and to == "agent" then "Ask the host for Ask access." elseif state.owner and not props.chat then "Select a connected local chat without a Live Link to forward." elseif state.owner then "Forward only trusted questions. Paste replies here to share." else "Only the host can forward a question to their agent.", tone = "muted", size = "small", wrap = true },
+		} else ui.text { "You can read this room.", size = "small", tone = "muted" },
+		state.owner and ui.text { "Anyone with an unused invite can read recent messages and chat.", tone = "muted", size = "small", wrap = true },
+		state.owner and ui.button { if state.copying then "Making invitation…" else "Copy one-use invite", small = true, disabled = state.copying, msg = { invite = state.generation }, asks = "Allow the first person with this invite to read recent messages and chat?" },
+		ui.text { "Temporary · newest first · up to 32 messages or 8 KiB", tone = "muted", size = "small" },
+	}
+end
+
+local function panel(props: Props, state: State): Element
 	local ready = state.me ~= nil
 	return ui.column {
 		class = "shared-note-panel", gap = "normal",
 		ui.row {
 			align = "center", gap = "small", ui.icon { name = "notebook-pen", size = "small" },
-			ui.text { "Shared note", weight = "semibold" }, ui.spacer(),
+			ui.text { if state.messages then "Group chat" elseif ready then "Shared note" else "Collaborate", weight = "semibold" }, ui.spacer(),
 			ready and ui.text { if state.conflict then "Review changes" elseif #state.draft > 8192 then "Too long" elseif state.sent then "Sending…" else "Live", size = "small", tone = "muted" },
-			state.generation and ui.button { if not ready then "Cancel" elseif state.owner then "End for all" else "Leave", variant = "outline", small = true, msg = { stop = state.generation }, asks = "Leave this note? Copy any text you want to keep first." },
+			state.generation and ui.button { if not ready then "Cancel" elseif state.owner then "End for all" else "Leave", variant = "outline", small = true, msg = { stop = state.generation }, asks = "Leave this room? Copy any text you want to keep first." },
 		},
-		if ready then ui.column {
+		if state.messages then discussion(props, state) elseif ready then ui.column {
 			gap = "small",
 			roster(state),
 			ui.input { id = `note-{state.generation}`, class = "shared-note-field", value = state.draft, multiline = true, rows = 7, placeholder = "Write together…", change = "type", select = "point", blur = "blur", caret = state.restore, remote_carets = cursors(state) },
@@ -139,8 +275,10 @@ local function panel(state: State): Element
 		elseif state.starting then ui.text { "Connecting securely…", tone = "muted" }
 		else ui.column {
 			gap = "small",
-			ui.text { "Write together over an encrypted Sheprd relay. Only the note, display names and cursors are shared. Chats stay separate.", wrap = true, size = "small", tone = "muted" },
+			ui.text { "Choose a temporary room on an encrypted Sheprd relay. Your private transcript stays separate.", wrap = true, size = "small", tone = "muted" },
 			ui.input { id = "display", class = "shared-note-field", value = state.name or "", placeholder = "Display name", change = "name" },
+			props.alternate and ui.button { if state.alternate then "Relay · Amsterdam first" else "Relay · San Francisco first", small = true, variant = "ghost", msg = "relay", tooltip = "Switch the preferred public relay for a new room" },
+			props.groups and ui.button { "Start group chat", variant = "primary", small = true, msg = "group", asks = "Start a group chat with this display name? Everyone in the room can see recent messages." },
 			ui.button { "Start blank note", variant = "primary", small = true, msg = "start", asks = "Start a temporary shared note with this display name?" },
 			ui.divider(),
 			ui.text { "Or paste an invite and press Enter to join", size = "small" },
@@ -153,36 +291,41 @@ end
 
 return component {
 	title = "Shared Note", category = "Simple", icon = "notebook-pen", guarded = true,
-	description = "Edit temporary text together with named cursors.",
-	when = "Simple's shell only. No chat transcript or agent access.",
-	props = {}, example = {},
+	description = "Start an encrypted group chat or edit a temporary note with named cursors.",
+	when = "Only the host may forward a question to their selected chat.",
+	props = { alternate = "can prefer the other public relay", groups = "group support", chat = "eligible local chat id", title = "confirmation label" }, example = {},
 	styles = {
 		[".shared-note-panel"] = { padding = 10 },
 		[".shared-note-field"] = { background = "background", border = true, border_color = "border", radius = 8, padding = { 8, 10 } },
 	},
 	init = function(): State
-		return { open = false, starting = false, owner = false, draft = "", confirmed = "", revision = 0, conflict = false, people = {}, copying = false }
+		return { open = false, agent = false, alternate = false, starting = false, owner = false, draft = "", confirmed = "", revision = 0, conflict = false, people = {}, copying = false }
 	end,
-	update = function(state: State, msg: any): (State?, { any }?)
+	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		if msg == "toggle" or msg == "close" then
+			state.review = nil
 			state.open = msg == "toggle" and not state.open
 			if state.open and state.name == nil then
 				return state, ask(state, "name")
 			end
-			if not state.open and state.me ~= nil then
+			if not state.open and state.me ~= nil and not state.messages then
 				state.caret, state.restore = nil, nil
 				return state, ask(state, "input", { kind = "point", revision = state.revision })
 			end
+		elseif msg == "relay" and props.alternate and not state.generation then
+			state.alternate = not state.alternate
 		elseif type(msg) == "table" and msg.suggested and not state.name then
 			state.name = msg.suggested
 		elseif type(msg) == "table" and msg.msg == "name" then
 			state.name = msg.value
-		elseif state.open and not state.starting and not state.generation and (msg == "start" or (type(msg) == "table" and msg.msg == "join")) then
-			state.owner = msg == "start"
-			state.starting, state.notice = true, nil
-			return state, { { to = "provider:chat", msg = { note = if state.owner then "start" else "join", name = state.name, link = if state.owner then nil else msg.value } } }
+		elseif state.open and not state.starting and not state.generation and (msg == "start" or (msg == "group" and props.groups) or (type(msg) == "table" and msg.msg == "join")) then
+			state.owner = msg == "start" or msg == "group"
+			state.starting, state.notice, state.full = true, nil, nil
+			return state, { { to = "provider:chat", msg = { note = if state.owner then msg else "join", name = state.name, alternate = state.alternate, link = if state.owner then nil else msg.value } } }
 		elseif type(msg) ~= "table" then
-			if msg == "accept" and state.conflict then
+			if msg == "back" then
+				state.review = nil
+			elseif msg == "accept" and state.conflict then
 				state.conflict, state.draft, state.caret, state.restore = false, state.confirmed, nil, nil
 			end
 		elseif msg.opening and state.starting then
@@ -191,12 +334,17 @@ return component {
 			state.starting, state.notice, state.generation = false, msg.failed, nil
 		elseif not state.generation then
 			return nil, nil
+		elseif msg.generation == state.generation and msg.full then
+			state.full = true
 		elseif msg.stop == state.generation or (msg.generation == state.generation and msg.ended) then
 			local leave = if msg.stop then ask(state, "stop") else nil
 			state.generation, state.me, state.sent, state.caret = nil, nil, nil, nil
 			state.people, state.copying, state.starting, state.conflict = {}, false, false, false
 			state.deferred, state.restore, state.confirmed = nil, nil, ""
-			state.notice = if msg.stop then "Left the note." else "The connection ended. To rejoin, ask for a new invite."
+			if state.messages then
+				state.draft, state.messages, state.agent, state.review = "", nil, false, nil
+			end
+			state.notice = if msg.stop then "Left the room." elseif state.full and props.alternate then "Relay limit reached. Ask the host to switch relays and create a new room." elseif state.full then "Relay limit reached. Try again later." else "The connection ended. To rejoin, ask for a new invite."
 			return state, leave
 		elseif msg.invite == state.generation and state.owner and not state.copying then
 			state.copying, state.notice = true, nil
@@ -209,6 +357,33 @@ return component {
 				state.starting, state.draft = false, ""
 			end
 			return state, receive(state, msg.frame)
+		elseif state.messages and state.open then
+			if msg.msg == "compose" then
+				state.draft = msg.value
+			elseif msg.target then
+				state.agent = msg.target == "agent"
+			elseif msg.msg == "post" and not state.sent and (not msg.generation or msg.generation == state.generation) then
+				local raw = msg.value or state.draft
+				local to, text = destination(raw, state.agent)
+				for _, person in state.people do
+					if person.id == state.me and (person.role == "view" or (to == "agent" and person.role ~= "ask")) then
+						return nil, nil
+					end
+				end
+				if #text <= 2048 and string.find(text, "%S") then
+					state.sent, state.draft, state.notice = raw, raw, nil
+					return state, ask(state, "input", { kind = "post", to = to, text = text })
+				end
+			elseif state.owner and msg.manage == state.generation then
+				return state, ask(state, "manage", msg.input)
+			elseif state.owner and props.chat and props.chat == msg.chat and question(state, msg.message) then
+				if msg.review == state.generation then
+					state.review = { chat = props.chat, id = msg.message }
+				elseif msg.forward == state.generation and state.review and state.review.chat == msg.chat and state.review.id == msg.message then
+					state.review = nil
+					return state, ask(state, "forward", { chat = msg.chat, message = msg.message })
+				end
+			end
 		elseif state.me ~= nil and state.open and msg.msg == "type" then
 			state.draft, state.caret, state.restore = msg.value, msg.caret or #msg.value, nil
 			return state, flush(state, state.confirmed)
@@ -227,12 +402,12 @@ return component {
 		end
 		return state, nil
 	end,
-	build = function(_props: any, state: State)
+	build = function(props: Props, state: State)
 		return ui.popover {
 			open = state.open, dismiss = "close", side = "bottom", align = "end", width = 400, gap = 6,
-			keys = { escape = "close" }, content = panel(state),
-			if state.me ~= nil then ui.button { `{#state.people} here`, small = true, icon = "users", variant = "outline", msg = "toggle", tooltip = "Shared note" }
-			else icon_button { icon = "users", size = "small", tooltip = "Shared note", active = state.open, msg = "toggle" },
+			keys = { escape = "close" }, content = panel(props, state),
+			if state.me ~= nil then ui.button { `{#state.people} here`, small = true, icon = "users", variant = "outline", msg = "toggle", tooltip = if props.groups then "Group chat or shared note" else "Shared note" }
+			else icon_button { icon = "users", size = "small", tooltip = if props.groups then "Group chat or shared note" else "Shared note", active = state.open, msg = "toggle" },
 		}
 	end,
 }

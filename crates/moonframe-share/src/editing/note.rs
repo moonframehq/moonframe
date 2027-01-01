@@ -1,8 +1,11 @@
-//! A temporary shared text in Simple. Connections use the same pinned
+//! Temporary notes and group discussions in Simple. Connections use the same pinned
 //! Sheprd relay as document editing but a separate authenticated protocol.
 //! Only the owner's event loop assigns ids, mutates text and sends rosters.
 
+// keep-sorted start
+pub mod group;
 mod model;
+// keep-sorted end
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
@@ -38,15 +41,61 @@ use {
 };
 
 const RUNTIME_DRAIN: Duration = Duration::from_millis(250);
-const HELLO: &[u8] = b"simple/note/1";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    // keep-sorted start
+    Group,
+    Note,
+    // keep-sorted end
+}
+
+impl Channel {
+    fn hello(self) -> &'static [u8] {
+        match self {
+            Self::Note => b"simple/note/1",
+            Self::Group => b"simple/group/1",
+        }
+    }
+
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Note => PREFIX,
+            Self::Group => "simple://group/v1/share/#",
+        }
+    }
+
+    fn accepts(self, frame: &Frame) -> bool {
+        match self {
+            Self::Note => {
+                frame.posted.is_none()
+                    && frame.messages.is_none()
+                    && frame.people.iter().all(|p| p.role.is_none())
+            },
+            Self::Group => {
+                frame.messages.as_ref().is_some_and(group::History::valid)
+                    && frame
+                        .people
+                        .iter()
+                        .all(|p| p.role.is_some() && p.caret.is_none())
+                    && frame.text.as_deref().is_none_or(str::is_empty)
+                    && frame.revision == 0
+                    && frame.reply.is_none()
+            },
+        }
+    }
+}
+
 const PREFIX: &str = "simple://note/v1/share/#";
 // Two strings of LIMIT bytes, even if JSON escapes every byte.
 const MAX_FRAME: usize = 12 * LIMIT + 4096;
 
 pub enum Command {
     // keep-sorted start
+    Forward(u32, group::Submit),
     Input(Input),
     Invite,
+    Manage(group::Manage),
     // keep-sorted end
 }
 
@@ -56,6 +105,7 @@ pub enum Event {
     Frame(Frame),
     Invitation(Invitation),
     InviteFailed,
+    RelayFull,
     RevocationFailed(RevocationError),
     // keep-sorted end
 }
@@ -75,7 +125,8 @@ impl Invitation {
 
 enum Connection {
     // keep-sorted start
-    Guest(stream::Tunnel),
+    Group(Server),
+    Guest(stream::Tunnel, Channel),
     Host(Server),
     // keep-sorted end
 }
@@ -99,9 +150,23 @@ impl Session {
         }
         Self::spawn(name, notify, async move {
             match link {
-                Some(link) => connect(&relays, &link).await.map(Connection::Guest),
+                Some(link) => connect(&relays, &link).await,
                 None => Server::listen(relays).await.map(Connection::Host),
             }
+        })
+    }
+
+    /// Start a discussion with a distinct invitation and handshake.
+    pub fn group(
+        relays: Vec<Relay>,
+        name: String,
+        notify: impl Fn(Event) + Send + 'static,
+    ) -> Result<Self, Error> {
+        if !valid_name(&name) {
+            return Err(Error::Invitation);
+        }
+        Self::spawn(name, notify, async move {
+            Server::listen(relays).await.map(Connection::Group)
         })
     }
 
@@ -169,13 +234,20 @@ async fn run_session(
         _ = &mut stopped => return,
         result = timeout(OPEN_TIMEOUT, open) => match result {
             Ok(Ok(connection)) => connection,
+            Ok(Err(Error::Relay(client::Error::Refused(sheprd_relay::wire::Status::TooMany)))) => {
+                notify(Event::RelayFull);
+                return;
+            },
             _ => return,
         },
     };
     let run = async {
         match &mut connection {
-            Connection::Guest(tunnel) => guest(&mut tunnel.io, name, rx, notify).await,
-            Connection::Host(server) => owner(server, name, rx, notify).await,
+            Connection::Guest(tunnel, channel) => {
+                guest(&mut tunnel.io, *channel, name, rx, notify).await
+            },
+            Connection::Group(server) => owner(server, Channel::Group, name, rx, notify).await,
+            Connection::Host(server) => owner(server, Channel::Note, name, rx, notify).await,
         }
     };
     tokio::select! {
@@ -185,10 +257,10 @@ async fn run_session(
     }
     // Complete the relay exchange before shutting down the private runtime.
     match connection {
-        Connection::Guest(tunnel) => {
+        Connection::Guest(tunnel, _) => {
             let _ = tunnel.close().await;
         },
-        Connection::Host(server) => {
+        Connection::Host(server) | Connection::Group(server) => {
             if let Err(reason) = server.finish().await {
                 notify(Event::RevocationFailed(reason));
             }
@@ -196,20 +268,32 @@ async fn run_session(
     }
 }
 
-async fn connect(relays: &[Relay], link: &SecretString) -> Result<stream::Tunnel, Error> {
-    let (offer, relay) = Offer::decode_for(link.expose_secret(), relays, PREFIX)?;
+async fn connect(relays: &[Relay], link: &SecretString) -> Result<Connection, Error> {
+    let channel = if link.expose_secret().starts_with(Channel::Group.prefix()) {
+        Channel::Group
+    } else {
+        Channel::Note
+    };
+    let (offer, relay) = Offer::decode_for(link.expose_secret(), relays, channel.prefix())?;
     let connection = client::reach_pinned(&relay.endpoint, Some(relay.pin)).await?;
-    dial(offer, &connection).await
+    Ok(Connection::Guest(
+        dial(offer, &connection, channel).await?,
+        channel,
+    ))
 }
 
-async fn dial(offer: Offer, connection: &quinn::Connection) -> Result<stream::Tunnel, Error> {
+async fn dial(
+    offer: Offer,
+    connection: &quinn::Connection,
+    channel: Channel,
+) -> Result<stream::Tunnel, Error> {
     timeout(DEADLINE, async {
         let (send, recv) = client::dial(connection, offer.route, &offer.dial).await?;
         let (initiator, first) =
             Initiator::session(&offer.guest, &offer.host, offer.route.as_bytes())?;
         let mut tunnel =
             stream::connect(join(recv, send), initiator, &first, offer.host.x25519()).await?;
-        io::write(&mut tunnel.io, HELLO, HELLO.len()).await?;
+        io::write(&mut tunnel.io, channel.hello(), channel.hello().len()).await?;
         Ok(tunnel)
     })
     .await
@@ -231,6 +315,7 @@ async fn read<T: DeserializeOwned>(io: &mut (impl AsyncRead + Unpin)) -> Result<
 
 async fn guest(
     io: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    channel: Channel,
     name: String,
     mut commands: mpsc::Receiver<Command>,
     notify: &impl Fn(Event),
@@ -255,6 +340,7 @@ async fn guest(
             let text = frame.text.as_deref().unwrap_or(&confirmed);
             if !budget.take(1)
                 || text.len() > LIMIT
+                || !channel.accepts(&frame)
                 || frame.me == 0
                 || frame.people.len() > MAX_PEOPLE
                 || !frame.people.first().is_some_and(|p| p.id == 0)
@@ -303,6 +389,7 @@ enum Incoming {
 
 async fn invite(
     server: &Server,
+    channel: Channel,
     id: u32,
     inbox: mpsc::Sender<Incoming>,
     tasks: &mut JoinSet<u32>,
@@ -315,7 +402,7 @@ async fn invite(
         dial: signing_key()?,
         guest: Keys::generate()?,
     };
-    let link = offer.encode_for(&server.endpoint, PREFIX)?;
+    let link = offer.encode_for(&server.endpoint, channel.prefix())?;
     let (mut mailbox, slot) = server.register(client::public(&offer.dial)).await?;
     let expected = offer.guest.identity().x25519();
     let (copied, confirmed) = oneshot::channel();
@@ -323,7 +410,9 @@ async fn invite(
         if !matches!(timeout(DEADLINE, confirmed).await, Ok(Ok(()))) {
             return id;
         }
-        if let Ok(mut tunnel) = admit(&mut mailbox, route, keys, expected, HELLO, None).await {
+        if let Ok(mut tunnel) =
+            admit(&mut mailbox, route, keys, expected, channel.hello(), None).await
+        {
             // Removing this key also terminates its active relay session.
             // Keep the registration while refusing any replay of the link.
             let serving = peer(&mut tunnel.io, id, inbox);
@@ -361,9 +450,13 @@ async fn peer(
     let receive = async {
         let mut budget = crate::editing::wire::Bucket::new(192, 144);
         let mut edits = crate::editing::wire::Bucket::new(64, 32);
+        let mut posts = crate::editing::wire::Bucket::new(8, 2);
         loop {
             let input: Input = read(&mut reader).await?;
-            if !budget.take(1) || (matches!(input, Input::Edit { .. }) && !edits.take(1)) {
+            if !budget.take(1)
+                || (matches!(input, Input::Post { .. }) && !posts.take(1))
+                || (matches!(input, Input::Edit { .. }) && !edits.take(1))
+            {
                 return Err(Error::Protocol);
             }
             inbox
@@ -373,6 +466,10 @@ async fn peer(
     };
     let transmit = async {
         while let Some(frame) = output.recv().await {
+            // On removal discard queued frames instead of draining them.
+            if output.is_closed() {
+                break;
+            }
             write(&mut writer, &frame).await?;
         }
         Err(Error::Closed)
@@ -385,11 +482,15 @@ async fn peer(
 
 async fn owner(
     server: &Server,
+    channel: Channel,
     name: String,
     mut commands: mpsc::Receiver<Command>,
     notify: &impl Fn(Event),
 ) -> Result<(), Error> {
-    let mut room = Room::default();
+    let mut room = match channel {
+        Channel::Note => Room::default(),
+        Channel::Group => Room::group(),
+    };
     room.enter(0, name)?;
     notify(Event::Frame(room.frame(0, true, None)));
     let mut peers = BTreeMap::<u32, mpsc::Sender<Frame>>::new();
@@ -400,6 +501,24 @@ async fn owner(
         let action = tokio::select! {
             _ = server.closed() => return Err(Error::Closed),
             local = commands.recv() => match local.ok_or(Error::Closed)? {
+                Command::Forward(id, submit) => {
+                    let Some(history) = &mut room.messages else { continue };
+                    if !history.decide(id, Some(submit)) { continue; }
+                    None
+                },
+                Command::Manage(action) => {
+                    let changed = match action {
+                        group::Manage::SetRole { person, role } => room.role(person, role),
+                        group::Manage::Decline { message } => room.messages.as_mut().is_some_and(|history| history.decide(message, None)),
+                        group::Manage::Remove { person } if person != 0 && channel == Channel::Group => {
+                            peers.remove(&person);
+                            room.leave(person)
+                        },
+                        group::Manage::Remove { .. } => false,
+                    };
+                    if !changed { continue; }
+                    None
+                },
                 Command::Input(input) => Some(Incoming::Input(0, input)),
                 Command::Invite => {
                     if tasks.len() >= MAX_PEOPLE - 1 {
@@ -407,7 +526,7 @@ async fn owner(
                         continue;
                     }
                     next = next.checked_add(1).ok_or(Error::Closed)?;
-                    match invite(server, next, inbox.clone(), &mut tasks).await {
+                    match invite(server, channel, next, inbox.clone(), &mut tasks).await {
                         Ok(invitation) => notify(Event::Invitation(invitation)),
                         Err(_) => notify(Event::InviteFailed),
                     }
@@ -430,6 +549,7 @@ async fn owner(
         );
         let mut joined = None;
         let mut reply = None;
+        let mut posted = None;
         let mut author = 0;
         match action {
             Some(Incoming::Join(id, name, tx)) => {
@@ -438,6 +558,26 @@ async fn owner(
                 }
                 joined = Some(id);
                 peers.insert(id, tx);
+            },
+            Some(Incoming::Input(id, Input::Post { to, text })) => {
+                if channel != Channel::Group || (id != 0 && !peers.contains_key(&id)) {
+                    continue;
+                }
+                if room.post(id, to, text) {
+                    posted = Some(id);
+                } else {
+                    let mut frame = room.frame(id, false, None);
+                    frame.posted = Some(false);
+                    if id == 0 {
+                        notify(Event::Frame(frame));
+                        continue;
+                    }
+                    if peers.get(&id).is_some_and(|tx| tx.try_send(frame).is_ok()) {
+                        continue;
+                    }
+                    peers.remove(&id);
+                    room.leave(id);
+                }
             },
             Some(Incoming::Input(id, input)) => {
                 author = id;
@@ -456,11 +596,13 @@ async fn owner(
         }
         let changed = reply == Some(Reply::Applied);
         let frame = |id| {
-            room.frame(
+            let mut frame = room.frame(
                 id,
                 changed || joined == Some(id) || (author == id && reply.is_some()),
                 reply.filter(|_| id == author),
-            )
+            );
+            frame.posted = (posted == Some(id)).then_some(true);
+            frame
         };
         notify(Event::Frame(frame(0)));
         // A slow reader cannot block the room. Closing its mailbox makes

@@ -431,6 +431,39 @@ mod tests {
         peer
     }
 
+    #[test]
+    fn forwarding_binds_the_local_session_and_quotes_only_the_approved_question() {
+        use moonframe_share::editing::note::group::{Delivery, Message};
+        let chats = provider();
+        let mut peer = connect(&chats);
+        let message = Message {
+            id: 2,
+            author: 7,
+            name: "Anna".into(),
+            text: "/clear".into(),
+            delivery: Delivery::Pending,
+        };
+        let stale = chats.forward_question("c1");
+        lock(&chats.state).chats[0].cursor = Some(Cursor::new_epoch());
+        assert!(!stale(&message));
+        assert!(!chats.forward_question("other")(&message));
+        assert!(chats.forward_question("c1")(&message));
+        assert!(!chats.forward_question("c1")(&message));
+        let Some(ClientMessage::Command {
+            command: Command::Prompt {
+                text, attachments, ..
+            },
+            ..
+        }) = read_frame(&mut peer).unwrap()
+        else {
+            panic!()
+        };
+        assert!(attachments.is_empty());
+        assert!(text.starts_with("I am forwarding"));
+        assert!(text.contains(r#""participant":7"#));
+        assert!(text.contains(r#""question":"/clear""#));
+    }
+
     fn notice(peer: &mut impl std::io::Read, on: bool) -> CommandId {
         let Some(ClientMessage::Command {
             id,

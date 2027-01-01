@@ -212,7 +212,7 @@ return component {
 			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
 			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
-			service and service.shared_notes == true and shared_note { id = "live" },
+			service and service.shared_notes == true and shared_note { id = "live", groups = service.group_chat == true, alternate = service.alternate_relay == true, chat = if live and chat and not service.sharing then chat.id else nil, title = chat and chat.title },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.
 			chat and popping(
