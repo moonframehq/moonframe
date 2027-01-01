@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import secrets
 import signal
 import statistics
 import struct
@@ -47,12 +48,13 @@ class Bench:
         self.x("key", "--clearmodifiers", key)
 
     def submit(self, text="Read fixture.txt"):
-        self.x("type", "--delay", 28, text)
+        self.prompt_id = "trial" + secrets.token_hex(6)
+        self.x("type", "--delay", 28, f"{text} {self.prompt_id}")
         time.sleep(.2)
         self.key("Return")
 
     def take(self, callid=None, timeout=15):
-        self.turn = self.s.server.take(callid, timeout)
+        self.turn = self.s.server.take(self.prompt_id, callid, timeout)
         self.callid = callid
         for directory in self.s.home.rglob("window-*"):
             if directory.is_dir() and directory.parent.name == "mods" and directory.resolve().is_relative_to(self.s.home):
@@ -108,12 +110,14 @@ class Bench:
         if not log.exists(): return []
         return [stamp for stamp, in struct.iter_unpack("=Q", log.read_bytes())]
 
-    def watch(self, phase, seconds=3, stream=False):
+    def watch(self, phase, seconds=3, marker=None):
         time.sleep(1)
         baseline = self.s.frames.grab()[2]
         initial = self.drawn()
-        start = now()
-        if stream:
+        # Capture the baseline *before* the first hidden delta. The provider
+        # timestamps it immediately before writing to the socket.
+        start = self.turn.text(marker) if marker else now()
+        if marker:
             for n in range(12):
                 self.turn.text(" word")
                 time.sleep(seconds / 12)
@@ -141,6 +145,7 @@ class Bench:
         self.metrics.append(metric)
         self.flush()
         print(metric, flush=True)
+        return start, baseline
 
     def hidden(self):
         self.submit("Wait for the next message")
@@ -149,9 +154,7 @@ class Bench:
         self.x("windowunmap", self.window)
         time.sleep(.4)
         self.snap("hidden")
-        before = self.s.frames.grab()[2]
-        sent = self.turn.text(" Blueberry")
-        self.watch("unmapped_stream", 2, stream=True)
+        sent, before = self.watch("unmapped_stream", 2, marker=" Blueberry")
         self.x("windowmap", self.window)
         self.x("windowfocus", self.window)
         self.s.frames.confirm("Blueberry", sent, before, self.s.out / "remapped.png")

@@ -33,7 +33,7 @@ window.addEventListener("load", () => {
   }
   document.querySelector("#replay").open = true;
   const overflow = document.documentElement.scrollWidth > innerWidth;
-  document.body.textContent = "LUMEN_PROBE=" + JSON.stringify({overflow, results});
+  parent.postMessage({width: innerWidth, overflow, results}, "*");
 });
 </script>
 """
@@ -62,8 +62,8 @@ window.addEventListener("load", () => {
     row.querySelector("small").textContent.trim()
   ]);
   const overflow = document.documentElement.scrollWidth > innerWidth;
-  document.body.textContent = "LUMEN_PROBE=" + JSON.stringify({views, overflow, last, zoomed,
-    checkpoints, idle:series.lumen.series.idle_mib});
+  parent.postMessage({width: innerWidth, views, overflow, last, zoomed,
+    checkpoints, idle:series.lumen.series.idle_mib}, "*");
 });
 </script>
 """
@@ -91,6 +91,27 @@ class LumenChart(unittest.TestCase):
             [sys.executable, "replay.py", "--summary", "runs.csv"], cwd=LUMEN, text=True
         )
         self.assertIn("total_ms", result)
+
+    def test_invalid_startup(self):
+        with (LUMEN / "runs.csv").open(newline="") as f:
+            rows = list(csv.DictReader(f))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "invalid.csv"
+            for startup in ("nan", "-1"):
+                with self.subTest(startup=startup):
+                    rows[0]["startup_ms"] = startup
+                    # A negative startup must fail even when the sum agrees.
+                    rows[0]["total_ms"] = str(float(rows[0]["turns_ms"]) - 1)
+                    with path.open("w", newline="") as out:
+                        writer = csv.DictWriter(out, fieldnames=rows[0].keys())
+                        writer.writeheader()
+                        writer.writerows(rows)
+                    result = subprocess.run(
+                        [sys.executable, "replay.py", "--summary", path], cwd=LUMEN,
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("invalid measurement for startup_ms", result.stderr)
 
     def test_homepage(self):
         expected = []
@@ -129,9 +150,17 @@ class LumenChart(unittest.TestCase):
     def probe(self, html, probe):
         with tempfile.TemporaryDirectory() as tmp:
             page = Path(tmp) / "index.html"
-            page.write_text(html.replace("</body>", probe + "</body>"))
-            for width in (390, 1280):
+            (Path(tmp) / "probe.html").write_text(html.replace("</body>", probe + "</body>"))
+            # Chrome can clamp the outer window to 500px. A child frame
+            # has its own layout viewport even when the window is wider.
+            for width in (320, 390, 1280):
                 with self.subTest(width=width):
+                    page.write_text(f"""<!doctype html><body><script>
+                        addEventListener("message", event => {{
+                          if (event.source !== frames[0]) return;
+                          document.body.textContent = "LUMEN_PROBE=" + JSON.stringify(event.data);
+                        }});
+                    </script><iframe src="probe.html" width="{width}" height="900"></iframe>""")
                     result = subprocess.run(
                         [CHROME, "--headless", "--disable-gpu", "--no-first-run",
                          f"--user-data-dir={tmp}/profile", f"--window-size={width},900",
@@ -141,6 +170,7 @@ class LumenChart(unittest.TestCase):
                     _, marker, data = result.stdout.partition("LUMEN_PROBE=")
                     self.assertTrue(marker, result.stderr[-500:])
                     values, _ = json.JSONDecoder().raw_decode(data)
+                    self.assertEqual(values["width"], width)
                     self.assertFalse(values["overflow"])
                     yield values
 

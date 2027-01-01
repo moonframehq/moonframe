@@ -96,14 +96,16 @@ def summarize(path):
     for r in rows:
         if r["status"] != "pass" or r["turns"] != "100":
             raise ValueError("All runs must pass all 100 turns.")
-        if not all(math.isfinite(float(r[m])) and float(r[m]) >= 0 for m in METRICS):
-            raise ValueError("Missing or invalid measurement.")
-        if abs(float(r["total_ms"]) - float(r["startup_ms"]) - float(r["turns_ms"])) > .001:
+        for key in (*METRICS, "startup_ms"):
+            r[key] = float(r[key])
+            if not math.isfinite(r[key]) or r[key] < 0:
+                raise ValueError(f"Missing or invalid measurement for {key}.")
+        if abs(r["total_ms"] - r["startup_ms"] - r["turns_ms"]) > .001:
             raise ValueError("Total must include startup and turns.")
     print("agent", *METRICS, sep="\t")
     for agent in AGENTS:
         group = [r for r in rows if r["agent"] == agent]
-        total, turns, cpu, ram = [median(float(r[m]) for r in group) for m in METRICS]
+        total, turns, cpu, ram = [median(r[m] for r in group) for m in METRICS]
         print(agent, round(total), round(turns), round(cpu), f"{ram:.1f}", sep="\t")
 
 

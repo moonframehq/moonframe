@@ -10,6 +10,7 @@ import signal
 import struct
 import select
 import subprocess as sp
+import sys
 import tempfile
 import time
 
@@ -26,9 +27,6 @@ def authority(target):
 
 class Session:
     def __init__(self, app, out, root, helper, binaries, transport, *, bundle=False):
-        # PR_SET_CHILD_SUBREAPER lets cleanup find only this run's own workers.
-        if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:
-            raise RuntimeError('subreaper')
         self.app = app
         self.out = out
         self.mf = root.resolve()
@@ -47,6 +45,18 @@ class Session:
             raise RuntimeError("Setup and GUI must use the same helper")
         if not bundle and not (self.mf / "apps/simple/moonframe.toml").is_file():
             raise RuntimeError("MF must point to the Moonframe checkout")
+        if app == "simple":
+            simple = resources / "bundle/app" if bundle else self.mf / "apps/simple"
+            if not (simple / "mods/settings-models/main.luau").is_file():
+                raise RuntimeError("Simple needs the Lumen integration from Moonframe #974 (Models page missing)")
+            if not bundle:
+                check = self.mf / "scripts/release/check_moltis.py"
+                if not check.is_file():
+                    raise RuntimeError("Set MF to a checkout with Moonframe #974 (Lumen pin check missing)")
+                sp.run([sys.executable, "-B", check, "--pins"], check=True)
+        # PR_SET_CHILD_SUBREAPER lets cleanup find only this run's own workers.
+        if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:
+            raise RuntimeError('subreaper')
         self.out.mkdir(parents=True, exist_ok=False)
         parent = Path(os.environ.get("PAINT_DIR", HERE)).resolve()
         if len(os.fsencode(parent)) > 38:
@@ -181,17 +191,18 @@ class Session:
         return snapshot["snapshot"]
 
     def setup(self):
+        agents = json.loads(self.command([self.acp, "agents", "--json"]))
+        if not any(a["agent"] in ("lumen", "moltis") for a in agents["agents"]):
+            raise RuntimeError("Expected a matching sheprd-acp with Lumen enabled (Sheprd #2981)")
         snapshot = self.manage(op="save", revision=0,
                                draft=dict(kind="custom", alias="Paint fixture", endpoint=self.server.url))
         if self.server.transport == "websocket":
             self.manage(op="tune", revision=snapshot["revision"], choice=snapshot["default_choice"],
                         tuning=dict(wire_api="responses", stream_transport="websocket"))
-        agents = json.loads(self.command([self.acp, "agents", "--json"]))
-        assert any(a["agent"] in ("lumen", "moltis") for a in agents["agents"])
 
     def start(self):
-        self.desktop()
         self.setup()
+        self.desktop()
         if self.bundle:
             args = [self.bin / "moonframe-simple"]
         elif self.app == "simple":
@@ -229,10 +240,29 @@ class Session:
         self.frames.grab()[2].save(self.out / f"{name}.png")
 
     def close(self):
-        if self.frames:
-            if self.frames.ring:
-                self.save("last")
-            self.frames.close()
+        primary = sys.exc_info()[1]
+        try:
+            with contextlib.ExitStack() as cleanup:
+                cleanup.callback(shutil.rmtree, self.home)
+                cleanup.callback(self.log.close)
+                cleanup.callback(self.server.close)
+                for name in ("presents", "frames.jsonl"):
+                    cleanup.callback(self.copy_evidence, name)
+                cleanup.callback(self.stop_processes)
+                if self.frames:
+                    cleanup.callback(self.frames.close)
+                    if self.frames.ring:
+                        self.save("last")
+        except Exception as error:
+            if primary is None:
+                raise
+            print(f"Cleanup also failed: {error}", file=sys.stderr)
+
+    def copy_evidence(self, name):
+        if (self.home / name).exists():
+            shutil.copy(self.home / name, self.out / name)
+
+    def stop_processes(self):
         # A Linux child subreaper adopts detached workers on parent exit.
         # Only consider this driver's own descendants, never other apps.
         for p in reversed(self.processes):
@@ -248,10 +278,3 @@ class Session:
                     if os.waitpid(pid, os.WNOHANG)[0] == 0:
                         os.kill(pid, signal.SIGKILL)
             time.sleep(.05)
-        if (self.home / "presents").exists():
-            shutil.copy(self.home / "presents", self.out / "presents")
-        if (self.home / "frames.jsonl").exists():
-            shutil.copy(self.home / "frames.jsonl", self.out / "frames.jsonl")
-        self.server.close()
-        self.log.close()
-        shutil.rmtree(self.home)

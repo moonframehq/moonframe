@@ -6,6 +6,27 @@ import select
 import socket
 import threading
 import time
+from typing import Protocol
+
+
+class StreamTurn(Protocol):
+    def text(self, text: str) -> int: ...
+    def tool(self, callid: str) -> None: ...
+    def finish(self) -> None: ...
+    def still_open(self) -> bool: ...
+    def cancelled(self, timeout: float = 5) -> bool: ...
+
+
+def matches_prompt(message, prompt_id):
+    if message.get("role") != "user":
+        return False
+    content = message.get("content")
+    if isinstance(content, str):
+        return prompt_id in content.split()
+    return isinstance(content, list) and any(
+        part.get("type") in ("text", "input_text") and prompt_id in part["text"].split()
+        for part in content
+    )
 
 
 class Turn:
@@ -105,7 +126,7 @@ class Provider:
         if self.transport == "sse":
             self.backend.server_close()
 
-    def take(self, callid=None, timeout=15):
+    def take(self, prompt_id: str, callid=None, timeout=15) -> StreamTurn:
         turn = self.turns.get(timeout=timeout)
         body = turn.body
         responses = self.transport == "websocket"
@@ -116,15 +137,20 @@ class Provider:
         tools = body.get("tools", [])
         if not any((t if responses else t.get("function", {})).get("name") == "read_file" for t in tools):
             raise RuntimeError("read_file was not offered by real helper")
-        if callid:
-            if responses:
-                last = body["input"][-1]
-                valid = last.get("type") == "function_call_output" and last.get("call_id") == callid
-                content = last.get("output")
-            else:
-                last = body["messages"][-1]
-                valid = last.get("role") == "tool" and last.get("tool_call_id") == callid
-                content = last.get("content")
-            if not valid or "synthetic read result" not in str(content):
-                raise RuntimeError(f"Did not receive approved fixture read for {callid}")
+        messages = body["input" if responses else "messages"]
+        if not callid:
+            if not messages or not matches_prompt(messages[-1], prompt_id):
+                raise RuntimeError("stale or unexpected user prompt")
+            return turn
+
+        # A continuation can carry only the tool result, identified by call ID.
+        last = messages[-1]
+        if responses:
+            valid = last.get("type") == "function_call_output" and last.get("call_id") == callid
+            content = last.get("output")
+        else:
+            valid = last.get("role") == "tool" and last.get("tool_call_id") == callid
+            content = last.get("content")
+        if not valid or "synthetic read result" not in str(content):
+            raise RuntimeError(f"Did not receive approved fixture read for {callid}")
         return turn

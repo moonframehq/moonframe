@@ -8,24 +8,35 @@ types into the desktop display.
 
 Use a Linux machine with Landlock ABI 4, libseccomp development headers,
 Vulkan headers, Mesa lavapipe, Xlib and XDamage development files, Xvfb,
-xkbcomp, xdotool, a C compiler, Python 3 with Pillow, dbus-daemon, Tesseract
+xkbcomp, xdotool, a C compiler, Python 3.11+ with Pillow, dbus-daemon, Tesseract
 with English data and a compatible herdr-core in /usr/bin. WebSocket tests
 also require the Python websockets package (tested with 15.0.1). For Xvfb and
 xdotool outside /usr, set XTOOLS to their common prefix containing bin/ and
 lib/x86_64-linux-gnu/. Use trusted checkout and binary paths.
 
-Build the applications from their own workspaces with compatible Sheprd
-client and chat protocol revisions. Development builds give diagnostic
-numbers. Example builds on a machine with the dependencies cached follow.
+## Matching builds
+
+Simple requires the Lumen integration in [Moonframe #974](https://github.com/moonframehq/moonframe/pull/974).
+The benchmark checkout alone lacks the Models page, compatible chat protocol
+and release checks. Use a separate checkout containing #974 for `MF` until
+both changes land. Build the helper from [Sheprd #2981](https://github.com/sheprd-labs/sheprd/pull/2981)
+at the revision pinned by that checkout. The reference pair is Moonframe
+`e2b2de84b7752f3ef5495b6352ddd8731ef759c3` and Sheprd
+`a8bed7188e08e8df20232374c8edc20204060f48`.
+
+Start in the benchmark repository root. The driver checks the Simple source
+pins or bundle layout and probes the private helper for Lumen before it starts
+Xvfb. Development builds give diagnostic numbers.
 
 ```sh
-export MF=/path/to/moonframe S=/path/to/sheprd CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0
+test_dir="$PWD/crates/moonframe-app/tests/first_paint"
+export MF=/path/to/moonframe-with-974 S=/path/to/sheprd CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0
+python3 -B "$MF/scripts/release/check_moltis.py" --pins || exit 1
 (cd "$MF" && cargo build --locked --offline --bin moonframe -p moonframe-app \
    --no-default-features --features gpui,studio,chat,boards,mcp-servers,markdown,prose,fs,storage,projects,profiler,accounts,msgvault,shared)
 (cd "$S" && cargo build --locked --offline --bin sheprd -p sheprd-gpui --no-default-features)
 (cd "$S" && cargo build --locked --offline --bin sheprd-acp -p sheprd-acp --features lumen-local)
 export PAINT_DIR=$(mktemp -d /tmp/paint.XXXXXX)
-test_dir="$MF/crates/moonframe-app/tests/first_paint"
 for transport in sse websocket; do
     for app in simple sheprd; do
         bash "$test_dir/run.sh" "$app" --transport "$transport" || exit 1
@@ -60,10 +71,13 @@ the driver checks that a descendant running `moltis-worker` has the same
 executable as `share/moonframe-simple/sheprd-acp`. The sandbox grants read
 access to the bundle instead of the source checkout.
 
-For a development bundle, use the builds above. From the Moonframe root
-with the wasm32-wasip2 target installed, run
+For a development bundle, keep `test_dir`, `MF` and `S` from the matching
+builds above. Package from the **#974 checkout** with the wasm32-wasip2 target
+installed. Older packaging scripts ignore `MOONFRAME_REQUIRE_LUMEN`.
 
 ```sh
+cd "$MF" || exit 1
+python3 -B scripts/release/check_moltis.py --pins || exit 1
 export PAINT_DIR=$(mktemp -d /tmp/paint.XXXXXX)
 export MOONFRAME_USER="$PAINT_DIR/user"
 export MOONFRAME_BINARY="$MF/target/debug/moonframe"
@@ -113,10 +127,12 @@ test on the actual candidate archive. The result covers the tested build only.
   is one observation. Repeat fresh runs before interpreting percentiles.
 - Cancel after reading the next marker and require the connection to close
   at the server without a completion event. The cancellation measurement includes
-  synthesizing the keypress. The following prompt checks recovery.
+  synthesizing the keypress. Each new prompt carries a unique identifier.
+  A retry of the cancelled request fails the recovery check.
 - Count Vulkan queue present attempts using a test-only loader layer in the
   disposable profile. Observe the focused window, move input focus away, and
-  unmap it while the server continues sending. Remap and require the hidden
+  unmap it and let it settle. Count from the first hidden marker through
+  the rest of the hidden stream. Remap and require the hidden
   marker to be visible. This measures an unmapped top-level X11 window.
   A tab behind another tab in a mapped window requires a separate test.
   The optional Simple frame log reports cumulative draws at approximately
@@ -132,3 +148,7 @@ check the order and timing of the gates, permission evidence, cancellation,
 recovery and zero presents during unmapped streaming. Each run keeps exact source
 copies beside its evidence. Do not compare samples from different build
 profiles, drivers, window sizes or levels of host contention.
+
+Run the driver regression tests without opening a window with
+`python3 -B -m unittest discover -s "$test_dir"`. These include malformed
+evidence checks with both normal and optimized Python.
