@@ -24,7 +24,7 @@ mod budget;
 mod closing;
 mod dispatch;
 mod files;
-mod menu_actions;
+mod notifications;
 mod scheduler;
 mod settings_writer;
 // keep-sorted end
@@ -44,8 +44,6 @@ use {
 
 /// How far another window opens from the front one.
 const CASCADE: Pixels = px(28.);
-/// How often a notification click waiting for a main window looks for one.
-const CLICK_WAIT: Duration = Duration::from_millis(100);
 
 /// What opening another main window takes, from the first.
 #[derive(Clone)]
@@ -349,11 +347,11 @@ impl Hub {
                 .map(|_| crate::project::kept_file(folders.profile.as_deref()))
                 .as_deref(),
         );
-        menu_actions::register(cx);
+        menu_actions(cx);
         if hub.read(cx).launch.chrome.stay_open {
             staying::menu_actions(cx);
         }
-        hear_notification_clicks(cx);
+        notifications::hear_clicks(cx);
         menu_bar::listen(cx);
         links::deliver(&folders, cx);
         take_panes(&folders, cx);
@@ -861,42 +859,67 @@ fn last_crash() -> Option<(String, Data)> {
     Some(("crash".to_owned(), crash))
 }
 
-/// Hears the clicks on the notifications mods posted: each brings the
-/// app and its front window forward and tells the mod there that posted
-/// it, on `app/notification`: `{ id, clicked = true }`. One that comes
-/// before a main window is open (the click started the app) waits for it.
-/// Also shares whether the user lets the app post them, as
-/// `app.notifications`.
-fn hear_notification_clicks(cx: &mut App) {
-    let (sender, mut clicks) = futures::channel::mpsc::unbounded::<(String, Option<String>)>();
-    let (told, mut permissions) = futures::channel::mpsc::unbounded();
-    crate::alerts::listen(
-        move |from, id| {
-            let _ = sender.unbounded_send((from, id));
-        },
-        move |permission| {
-            let _ = told.unbounded_send(permission);
-        },
-    );
-    cx.spawn(async move |cx| {
-        while let Some((from, id)) = clicks.next().await {
-            while cx.update(|cx| front(cx).is_none()) {
-                cx.background_executor().timer(CLICK_WAIT).await;
+/// The menu actions that need no particular window, handled app-wide, so
+/// they work from the menu bar or their shortcut whichever window has
+/// focus, or none (the app in the background, or every window minimized):
+/// in the front main window, or in every one for what changes them all.
+fn menu_actions(cx: &mut App) {
+    cx.on_action(|_: &NewWindow, cx| open_main_window(cx));
+    cx.on_action(|_: &Reload, cx| on_every(cx, MoonframeApp::reload));
+    cx.on_action(|_: &BrowseComponents, cx| {
+        on_front(cx, |app, cx| app.show_component("", cx));
+    });
+    cx.on_action(|action: &ShowComponent, cx| {
+        on_front(cx, |app, cx| app.show_component(&action.name, cx));
+    });
+    cx.on_action(|_: &ShowThemes, cx| on_front(cx, MoonframeApp::show_themes));
+    plugins::on_actions(cx);
+    cx.on_action(|action: &SetAppearance, cx| {
+        on_front(cx, |app, cx| app.set_appearance(action.appearance, cx));
+    });
+    cx.on_action(|_: &AboutApp, cx| on_front(cx, MoonframeApp::show_about));
+    cx.on_action(|_: &BuildApp, cx| on_front(cx, MoonframeApp::build_app));
+    cx.on_action(|_: &CheckForUpdates, cx| {
+        on_front(cx, |app, cx| app.check_for_updates(true, cx));
+    });
+    cx.on_action(|_: &ToggleBetaReleases, cx| {
+        on_front(cx, MoonframeApp::toggle_beta_releases);
+    });
+    cx.on_action(|_: &UndoChange, cx| on_front(cx, |app, cx| app.step_history(true, cx)));
+    cx.on_action(|_: &RedoChange, cx| on_front(cx, |app, cx| app.step_history(false, cx)));
+    cx.on_action(|_: &ToggleDevtools, cx| on_front(cx, MoonframeApp::toggle_devtools));
+    cx.on_action(|_: &ToggleDeveloperMode, cx| {
+        let developer = crate::release();
+        crate::set_developer(developer);
+        on_every(cx, |app, cx| {
+            if !developer && app.inspector.picking {
+                app.toggle_inspect(cx);
             }
-            cx.update(|cx| on_front(cx, |app, cx| app.notification_clicked(&from, id, cx)));
-        }
-    })
-    .detach();
-    cx.spawn(async move |cx| {
-        let mut shared = None;
-        while let Some(permission) = permissions.next().await {
-            if shared.replace(permission) != Some(permission) {
-                let name = crate::alerts::Permission::name(permission);
-                cx.update(|cx| share_everywhere("notifications", Data::from(name), cx));
+            if !developer {
+                app.close_devtools(cx);
             }
-        }
-    })
-    .detach();
+            app.rewatch(cx);
+            crate::host_menus::install_for(&app.workspace, cx);
+            cx.notify();
+        });
+        on_front(cx, |app, cx| {
+            app.show_toast(
+                if developer {
+                    "Developer Mode: Components… (⇧⌘K), Inspect Element (⌥⌘I), Developer Tools (⌥⌘J) and Reload Modules (⌘R)"
+                } else {
+                    "Developer Mode is off"
+                },
+                cx,
+            );
+        });
+        cx.refresh_windows();
+    });
+    cx.on_action(|_: &ToggleSlowAnimations, cx| {
+        crate::motion::set_slow(!crate::motion::is_slow());
+        // The menu shows the switch checked while it is on.
+        crate::host_menus::refresh_menus(cx);
+        cx.refresh_windows();
+    });
 }
 
 /// Opens the tabs `moonframe pane new` asks for, also those left before
