@@ -585,17 +585,19 @@ fn live_sync_sleeps_reuses_transcripts_and_rearms_after_edits() {
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .map(|v| v["at"].clone())
     };
-    let wait = |previous: &Value| {
+    // The new about.json is visible before cleanup releases the copy lock.
+    // Wait for the same completion state that enables Stop Sync in the UI.
+    let mut wait = |previous: &Value| {
         let start = Instant::now();
         loop {
-            if let Some(at) = version()
-                && at != *previous
-            {
-                return at;
+            let hosts = app.ask(json!({ "hosts": true }));
+            let host = &hosts["hosts"][0];
+            if host["state"] == "copied" && host["at"] != *previous {
+                return host["at"].clone();
             }
             assert!(
                 start.elapsed() < Duration::from_secs(10),
-                "watch did not refresh the snapshot"
+                "watch did not finish refreshing the snapshot: {hosts}"
             );
             thread::sleep(Duration::from_millis(20));
         }
@@ -625,7 +627,8 @@ fn live_sync_sleeps_reuses_transcripts_and_rearms_after_edits() {
     fs::remove_file(there.path().join(source)).unwrap();
     let removed = wait(&edited);
     assert!(!output.exists());
-    assert_eq!(app.ask(json!({"sync":"Box","on":false}))["ok"], true);
+    let stopped = app.ask(json!({"sync":"Box","on":false}));
+    assert_eq!(stopped["ok"], true, "{stopped}");
     change("after stop");
     thread::sleep(Duration::from_millis(950));
     assert_eq!(version(), Some(removed));
