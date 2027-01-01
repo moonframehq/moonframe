@@ -17,6 +17,8 @@ tokens! {
         Later = "later",
         /// Stops the download; the offer stands.
         Cancel = "cancel",
+        /// The user saw what is new in the version running, or put it away.
+        Seen = "seen",
     }
 }
 

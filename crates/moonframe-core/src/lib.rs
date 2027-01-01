@@ -77,7 +77,7 @@ pub use {
     module::{
         Meta,
         agent_tools::{AgentTool, AgentToolField, AgentToolKind},
-        agents::AgentCommand,
+        agents::{AgentCommand, AgentView},
     },
     node::*,
     persist::{Persist, PrefixReader},
@@ -107,7 +107,7 @@ pub use {
         Transition, TransitionKind,
     },
     view_access::{
-        Acting, MAX_VIEW_NODES, ViewAct, ViewList, ViewNode, ViewTarget, ViewTree,
+        Acting, MAX_VIEW_NODES, NamedSpot, ViewAct, ViewList, ViewNode, ViewTarget, ViewTree,
         actions::{ActionCatalog, ActionError, ActionPermission, ActionScope, ViewAction},
         query::{ActionSnapshot, ActionSubscription},
     },

@@ -307,8 +307,8 @@ impl Definition {
         }
         let guarded = Guard::of_mod(fields.raw("guarded").unwrap_or(&Value::Nil))?;
         let agents: Option<agents::Agents> = fields.get("agents")?;
-        if guarded != Guard::Open && agents.as_ref().is_some_and(|agents| agents.view) {
-            return Err(cx.fail("agents: a guarded mod offers commands, not its view"));
+        if guarded != Guard::Open && agents.as_ref().is_some_and(agents::Agents::opens) {
+            return Err(cx.fail(agents::GUARDED));
         }
         Ok(Self {
             init: fields.get("init")?,

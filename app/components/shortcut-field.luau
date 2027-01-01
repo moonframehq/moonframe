@@ -14,6 +14,7 @@ type Props = {
 	placeholder: string?,
 	width: number?,
 	to: string?,
+	accessibility_label: string?,
 }
 
 return component {
@@ -31,6 +32,7 @@ return component {
 		["placeholder"] = "text while unset (default \"Not set\")",
 		["width"] = "pixels (default 160)",
 		["to"] = "mod to send them to, if not the drawing one",
+		["accessibility_label"] = "what it sets, for a screen reader and for agents, where its name is beside it, as in a `settings-row`",
 	},
 	styles = {
 		[".shortcut-field"] = { border = "all", border_color = "border", radius = 8, padding = { 3, 4, 3, 8 }, gap = 4 },
@@ -75,6 +77,7 @@ shortcut_field { value = state.keys, recording = state.recording, clearable = tr
 			width = width,
 			align = "center",
 			msg = { [event] = "record" },
+			accessibility_label = props.accessibility_label and `{props.accessibility_label}: {props.value or "not set"}`,
 			to = props.to,
 			if props.value
 				then kbd { keys = props.value, small = true }

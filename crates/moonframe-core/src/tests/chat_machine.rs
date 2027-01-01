@@ -20,7 +20,7 @@ fn screens_of(id: Option<&str>, text: &str) -> usize {
 fn drawn(id: Option<&str>, text: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let components = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/components");
-    for name in ["chat-markdown", "machine-screen"] {
+    for name in ["chat-colors", "chat-markdown", "machine-screen"] {
         write(
             dir.path(),
             &format!("components/{name}.luau"),
