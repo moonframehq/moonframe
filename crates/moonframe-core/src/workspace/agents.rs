@@ -32,9 +32,10 @@ pub struct AgentQuestion {
 /// The longest a button that agrees says.
 const MAX_YES: usize = 24;
 
-/// What a button that refuses starts with.
+/// What a button that refuses says, wherever in it: "Do Not Delete".
 const REFUSES: &[&str] = &[
-    "cancel", "decline", "deny", "dismiss", "don't", "never", "no", "not", "refuse", "reject",
+    "cancel", "decline", "deny", "dismiss", "don't", "never", "no", "not", "nothing", "refuse",
+    "reject",
 ];
 /// What refuses when it is all a button says: "Stop Sharing" does something.
 const REFUSES_ALONE: &[&str] = &["back", "close", "keep", "stop"];
@@ -59,13 +60,16 @@ pub(crate) fn yes_says(owner: &str, label: &str) -> Option<String> {
         return None;
     }
     let words = label.to_lowercase().replace('\u{2019}', "'");
-    let mut words = words
+    let words: Vec<&str> = words
         .split(|one: char| !one.is_alphanumeric() && one != '\'')
         .map(|word| word.trim_matches('\''))
-        .filter(|word| !word.is_empty());
-    let first = words.next()?;
-    let alone = words.next().is_none();
-    let refuses = REFUSES.contains(&first) || (alone && REFUSES_ALONE.contains(&first));
+        .filter(|word| !word.is_empty())
+        .collect();
+    let refuses = match words.as_slice() {
+        [] => return None,
+        [alone] => REFUSES.contains(alone) || REFUSES_ALONE.contains(alone),
+        words => words.iter().any(|word| REFUSES.contains(word)),
+    };
     (!refuses).then(|| label.to_owned())
 }
 
