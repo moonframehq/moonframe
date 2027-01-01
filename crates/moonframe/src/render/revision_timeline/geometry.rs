@@ -59,23 +59,35 @@ pub(super) fn ticks(
     ticks
 }
 
+#[cfg(test)]
 pub(super) fn nearest(ticks: &[Tick], y: f32) -> Option<usize> {
-    ticks
+    nearest_by(ticks, |&tick| tick, y)
+}
+
+pub(super) fn nearest_by<T>(items: &[T], tick: impl Fn(&T) -> Tick, y: f32) -> Option<usize> {
+    items
         .iter()
+        .map(tick)
         .min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs()))
         .map(|tick| tick.index)
 }
 
 /// Continuous position under the pointer; no snapping as it crosses a tick.
+#[cfg(test)]
 pub(super) fn position(ticks: &[Tick], y: f32) -> Option<f32> {
-    let first = ticks.first()?;
-    for pair in ticks.windows(2) {
-        if y <= pair[1].y {
-            let fraction = ((y - pair[0].y) / (pair[1].y - pair[0].y).max(0.001)).clamp(0.0, 1.0);
-            return Some(pair[0].index as f32 + fraction);
+    position_by(ticks, |&tick| tick, y)
+}
+
+pub(super) fn position_by<T>(items: &[T], tick: impl Fn(&T) -> Tick, y: f32) -> Option<f32> {
+    let first = tick(items.first()?);
+    for pair in items.windows(2) {
+        let (a, b) = (tick(&pair[0]), tick(&pair[1]));
+        if y <= b.y {
+            let fraction = ((y - a.y) / (b.y - a.y).max(0.001)).clamp(0.0, 1.0);
+            return Some(a.index as f32 + fraction);
         }
     }
-    Some(ticks.last().unwrap_or(first).index as f32)
+    Some(items.last().map_or(first, tick).index as f32)
 }
 
 #[cfg(test)]

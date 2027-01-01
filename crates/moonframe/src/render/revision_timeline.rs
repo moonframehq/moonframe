@@ -66,16 +66,17 @@ struct TimelineElement {
 
 impl RenderOnce for TimelineElement {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let model = Rc::new(self.model);
         let view = window.use_keyed_state(self.key.clone(), cx, |_, cx| {
-            let model = Rc::new(self.model.clone());
+            let selected = model.selected.clone();
             TimelineView {
                 priority: self.priority,
-                painted: Rc::new(RefCell::new(Painted::nothing(model.clone()))),
-                model,
+                painted: Rc::new(RefCell::new(None)),
+                model: model.clone(),
                 sender: self.sender.clone(),
                 focus: cx.focus_handle(),
                 bounds: Rc::new(Cell::new(Bounds::default())),
-                selected: self.model.selected.clone(),
+                selected,
                 start: 0,
                 reveal: true,
                 target: None,
@@ -95,17 +96,17 @@ impl RenderOnce for TimelineElement {
             .color
             .map_or(theme.primary, |color| color.hsla(theme));
         view.update(cx, |view, cx| {
-            if view.model.as_ref() != &self.model {
-                let changed = view.model.entries != self.model.entries;
-                if changed || view.model.selected != self.model.selected {
-                    view.selected = self.model.selected.clone();
+            if !Rc::ptr_eq(&view.model, &model) && view.model.as_ref() != model.as_ref() {
+                let changed = view.model.entries != model.entries;
+                if changed || view.model.selected != model.selected {
+                    view.selected = model.selected.clone();
                     view.reveal = true;
                 }
-                if changed || self.model.disabled {
+                if changed || model.disabled {
                     view.target = None;
                     view.pointer_y = None;
                 }
-                view.model = Rc::new(self.model.clone());
+                view.model = model.clone();
                 cx.notify();
             }
             if view.priority != self.priority {
@@ -124,20 +125,12 @@ impl RenderOnce for TimelineElement {
             .overflow_hidden()
             .look(&self.look, theme)
             .edges(self.look.base.border, &self.look.base, theme)
-            .w(px(self
-                .model
-                .width
-                .or(self.look.base.width)
-                .unwrap_or(240.0)));
-        if self.model.grow {
+            .w(px(model.width.or(self.look.base.width).unwrap_or(240.0)));
+        if model.grow {
             frame = frame.flex_1().h_full();
         } else {
             frame = frame
-                .h(px(self
-                    .model
-                    .height
-                    .or(self.look.base.height)
-                    .unwrap_or(420.0)))
+                .h(px(model.height.or(self.look.base.height).unwrap_or(420.0)))
                 .flex_shrink_0();
         }
         frame.child(view)
@@ -151,7 +144,7 @@ struct TimelineView {
     focus: FocusHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The last frame's ticks, which the pointer is checked against.
-    painted: Rc<RefCell<Painted>>,
+    painted: Rc<RefCell<Option<Painted>>>,
     selected: Option<String>,
     start: usize,
     reveal: bool,
@@ -206,23 +199,20 @@ impl TimelineView {
         if !self.model.preview {
             return true;
         }
-        if self.in_inset(point) {
+        let bounds = self.bounds.get();
+        if !bounds.contains(&point) || self.in_inset(point) {
             return false;
         }
-        let bounds = self.bounds.get();
-        let distance = if self.model.side == TimelineSide::Left {
-            point.x - bounds.left()
-        } else {
-            bounds.right() - point.x
+        let distance = match self.model.side {
+            TimelineSide::Left => point.x - bounds.left(),
+            TimelineSide::Right => bounds.right() - point.x,
         };
         // The card begins 12px past the longest painted tick, itself inset 8px.
         // Use its actual anchor so the preview never becomes a selection target.
-        f32::from(distance)
-            < 20.0
-                + self
-                    .painted
-                    .borrow()
-                    .rail_width(f32::from(bounds.size.width))
+        let rail = self.painted.borrow().as_ref().map_or(0.0, |painted| {
+            painted.rail_width(f32::from(bounds.size.width))
+        });
+        f32::from(distance) < 20.0 + rail
     }
 
     fn point(&mut self, point: Point<Pixels>, cx: &mut Context<Self>) {
@@ -239,7 +229,11 @@ impl TimelineView {
         }
         let y = f32::from(point.y - self.bounds.get().origin.y);
         self.pointer_y = Some(y);
-        let target = self.painted.borrow().position(y);
+        let target = self
+            .painted
+            .borrow()
+            .as_ref()
+            .and_then(|painted| painted.position(y));
         if self.target != target {
             if self.target.is_none() {
                 self.last = Instant::now();
@@ -379,7 +373,7 @@ impl Render for TimelineView {
                 } else if let Some(preview) = preview {
                     paint::card(&model, preview, area, window, cx);
                 }
-                *painted.borrow_mut() = ruler;
+                *painted.borrow_mut() = Some(ruler);
                 let mouse = window.mouse_position();
                 let stale_cursor = weak_paint
                     .update(cx, |view, _| {
@@ -423,7 +417,11 @@ impl Render for TimelineView {
                     }
                     view.focus.focus(window, cx);
                     let y = f32::from(event.position.y - view.bounds.get().origin.y);
-                    let index = view.painted.borrow().nearest(y);
+                    let index = view
+                        .painted
+                        .borrow()
+                        .as_ref()
+                        .and_then(|painted| painted.nearest_in(&view.model, y));
                     if let Some(index) = index {
                         view.select(index, window, cx);
                     }
