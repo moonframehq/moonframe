@@ -9,6 +9,8 @@ use {
 #[cfg(feature = "updates")]
 pub(super) mod updates;
 
+#[cfg(feature = "mcp-servers")]
+pub(super) mod configuration_set;
 mod welcome;
 
 pub(crate) use welcome::welcome;
@@ -21,6 +23,22 @@ pub(super) type Opened = crate::settings_window::Opened;
 
 /// The menu's Plugins… and, where something can be connected, Settings….
 pub(super) fn on_actions(cx: &mut App) {
+    #[cfg(feature = "mcp-servers")]
+    cx.on_action(|_: &InstallConfigurationSet, cx| {
+        if let Some(app) = hub::front(cx) {
+            app.update(cx, configuration_set::choose);
+        }
+    });
+    #[cfg(feature = "mcp-servers")]
+    cx.on_action(|_: &InstallConfigurationUrl, cx| {
+        if let Some(app) = hub::front(cx) {
+            let url = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default();
+            app.update(cx, |app, cx| configuration_set::from_url(app, url, cx));
+        }
+    });
     cx.on_action(|_: &ShowPlugins, cx| {
         if let Some(app) = hub::front(cx) {
             app.update(cx, MoonframeApp::show_plugins);

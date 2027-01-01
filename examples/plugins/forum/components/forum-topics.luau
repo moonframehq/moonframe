@@ -51,6 +51,8 @@ local function gather(posts: { any }, found: { any }, in_threads: { any }?): { a
 			end
 		end
 		of[post.n] = topic
+		-- Who began it, also when a search leaves that post out.
+		topic.first = topic.first or post
 		if kept[post.n] then
 			table.insert(topic.posts, post)
 		end

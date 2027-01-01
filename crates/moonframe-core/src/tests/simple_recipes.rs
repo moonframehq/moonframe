@@ -248,3 +248,24 @@ fn recipe_search_cost() {
         eprintln!("{query:?} per search {:?}", start.elapsed() / 1000);
     }
 }
+
+#[test]
+fn every_recipe_has_a_dedicated_interface_preview() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let preview =
+        fs::read_to_string(root.join("apps/simple/components/recipe-preview.luau")).unwrap();
+    let lua = catalogue();
+    let all = lua
+        .load("return recipes { query = '' }")
+        .eval::<Vec<Table>>()
+        .unwrap();
+    for recipe in all {
+        let id = recipe.get::<String>("id").unwrap();
+        let plain = format!("\t{id} = {{");
+        let bracketed = format!("\t[\"{id}\"] = {{");
+        assert!(
+            preview.contains(&plain) || preview.contains(&bracketed),
+            "missing preview in recipe-preview.luau for recipe {id}"
+        );
+    }
+}

@@ -89,7 +89,8 @@ pub(crate) struct Agents {
     /// `tells(state, app)`: what an agent should know, as data.
     tells: Option<Function>,
     /// `question(state, app, command, value)`: what to ask the user before
-    /// a command that asks, in words that name what it is about.
+    /// a command that asks, in words that name what it is about, and what the
+    /// button that agrees says.
     question: Option<Function>,
 }
 
@@ -197,15 +198,16 @@ impl Module {
         Data::read(&told).map_err(|error| error.context("agents.tells"))
     }
 
-    /// The mod's own words for what `command` with `value` asks the user.
+    /// The mod's own words for what `command` with `value` asks the user, and
+    /// for the button that agrees.
     pub(crate) fn question(
         &self,
         app: &Rc<AppData>,
         command: &str,
         value: Option<&str>,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<(Option<String>, Option<String>), Error> {
         let Some(question) = self.agents().and_then(|agents| agents.question.as_ref()) else {
-            return Ok(None);
+            return Ok((None, None));
         };
         self.meter.reset();
         let app = Lens::new(&self.lua, None, self.origin)?.open(&self.lua, app)?;

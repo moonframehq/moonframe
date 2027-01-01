@@ -300,7 +300,7 @@ fn a_recipe_is_an_editable_suggestion_not_an_automatic_send() {
 }
 
 #[test]
-fn searching_after_paging_resets_the_page_and_preserves_an_existing_draft() {
+fn scrolling_loads_more_ideas_and_searching_resets_while_preserving_draft() {
     let (_user, mut ws) = simple();
     let draft = "Leave my unfinished question here";
     ws.send(
@@ -310,20 +310,28 @@ fn searching_after_paging_resets_the_page_and_preserves_an_existing_draft() {
     );
     ws.send(SHELL, SHELL, "apps".into());
     press(&mut ws, APPS, "Start a new app");
-    ws.send(IDEAS, IDEAS, Data::map([("page", Data::Integer(2))]));
-    let on_page = |ws: &Workspace| {
+    let shown = |ws: &Workspace| {
         ws.view_tree(IDEAS, &|_| true, &|_, _| None)
             .unwrap()
             .lines()
     };
-    assert!(!on_page(&ws).contains("Use Project board prompt"));
+    let initial = shown(&ws);
+    assert!(initial.contains("Use Project board prompt"));
+    assert!(!initial.contains("Use Support desk prompt"));
+    ws.send(IDEAS, IDEAS, "more".into());
+    let after_scroll = shown(&ws);
+    assert!(after_scroll.contains("Use Project board prompt"));
+    assert!(after_scroll.contains("Use Support desk prompt"));
     ws.send(
         IDEAS,
         IDEAS,
         Data::map([("msg", "query".into()), ("value", "xyzzyxyzzy".into())]),
     );
-    assert!(on_page(&ws).contains("No matching ideas"));
+    assert!(shown(&ws).contains("No matching ideas"));
     ws.send(IDEAS, IDEAS, "clear".into());
+    let reset = shown(&ws);
+    assert!(reset.contains("Use Project board prompt"));
+    assert!(!reset.contains("Use Support desk prompt"));
     press(&mut ws, IDEAS, "Use Project board prompt");
     let state = ws.slot(TALK).unwrap().state().unwrap().unwrap();
     assert_eq!(state.get("draft"), Some(&draft.into()));

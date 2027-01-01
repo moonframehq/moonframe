@@ -91,7 +91,7 @@ Features: `acp`, `alacritty`, `browser`, `chat`, `docs`, `forge`, `git`,
 source with Zig; see `mise.toml`) is opt-in: `features = ["ghostty"]`, and
 so are `chat-ui` (chat UI components and call/chat icons), `map` (`ui.map` street maps), `speech` (dictation), `voice` (talking with a chat), `video` (`ui.video`) and what long runs
 and live machines ask for (`awake`, `crash`, `displays`, `dock`, `guard`,
-`hotkey`, `restart`, `share`, `socket`, `status-item`), which few apps
+`hotkey`, `launchers`, `restart`, `share`, `socket`, `status-item`), which few apps
 need. The starter has them all.
 
 **Keep every default.** They are what lets the people using the app change
@@ -157,6 +157,7 @@ ship only their selected components.
 | `hotkey` | `app:hotkey` and `app.hotkeys`: system-wide shortcuts for mods (macOS, Windows and X11, with no permission to ask for; a Wayland desktop lets no app hold keys). Off by default. |
 | `http` | The `http` capability: wasm providers reach the hosts their provider.toml names, or a mod grants them with `app:allow-http`, over https with addresses checked after every redirect. Off by default; without it each request is refused. |
 | `launcher` | `Moonframe::launcher`: the main window as a launcher's, shown over any app by one system-wide shortcut (macOS, Windows, Linux). Turns on `hotkey` and `status-item`. Off by default, and not in the starter, which is no launcher. |
+| `launchers` | `app:launcher`: the shell installs one of its mods as an app of its own, in the system's list of apps (macOS and Linux). Off by default. |
 | `status-item` | `app:status-item`: a mod's item in the menu bar, with its menu (macOS). Off by default. |
 | `restart` | `app:restart`, and `restart = "on-failure"` for process providers. Off by default; without it a process that goes stays gone. |
 | `share` | `app:share`: the system's share menu for a web address, text or the app's files (macOS). Off by default. |
