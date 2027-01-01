@@ -563,10 +563,15 @@ fn a_service_with_an_app_of_the_users_own_is_added_then_signed_in_to() {
         ("reply", "connect".into()),
         ("ok", true.into()),
         ("name", "x-2".into()),
+        ("binding", "created".into()),
     ]);
     ws.send("provider:mcp", PAGE, added);
     let out = ws.take_outbox();
     assert_eq!(out.first().unwrap().2.get("sign_in"), Some(&"x-2".into()));
+    assert_eq!(
+        out.first().unwrap().2.get("binding"),
+        Some(&"created".into())
+    );
     healthy(&ws);
 }
 

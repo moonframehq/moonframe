@@ -2,7 +2,7 @@
 //! which git fetches as they are read.
 
 use {
-    super::super::git::{git, git_fed, git_with, git_within},
+    crate::packages::git::{git, runner::Job},
     std::{
         ffi::OsStr,
         fs,
@@ -23,18 +23,21 @@ pub(super) fn path(kept: &Path) -> PathBuf {
 /// Fetches the commit `reference` names at `url`, else its default branch's,
 /// into `clone`, made if it is not there. A host that can't leave the files
 /// out sends those of that commit too.
-pub(super) fn fetch(clone: &Path, url: &str, reference: Option<&str>) -> Result<String, String> {
+pub(super) fn fetch(
+    job: &Job<'_>,
+    clone: &Path,
+    url: &str,
+    reference: Option<&str>,
+) -> Result<String, String> {
     if !clone.join("HEAD").is_file() {
         fs::create_dir_all(clone).map_err(|error| format!("{}: {error}", clone.display()))?;
-        git(clone, &["init", "--quiet", "--bare", "--template="])?;
+        job.run(clone, &["init", "--quiet", "--bare", "--template="])?;
     }
-    git(clone, &["config", "remote.origin.url", url])?;
+    job.run(clone, &["config", "remote.origin.url", url])?;
     let from = format!("+{}:{AT}", reference.unwrap_or("HEAD"));
-    git_with(
+    job.with(
         clone,
-        // It may run unasked: no window for a passphrase.
         &[
-            ("SSH_ASKPASS_REQUIRE", OsStr::new("never")),
             // Nor is a host that stopped answering waited for.
             ("GIT_HTTP_LOW_SPEED_LIMIT", OsStr::new("1000")),
             ("GIT_HTTP_LOW_SPEED_TIME", OsStr::new("30")),
@@ -50,7 +53,7 @@ pub(super) fn fetch(clone: &Path, url: &str, reference: Option<&str>) -> Result<
             &from,
         ],
     )?;
-    git(clone, &[
+    job.run(clone, &[
         "rev-parse",
         "--verify",
         &format!("{AT}^{{commit}}"),
@@ -60,17 +63,22 @@ pub(super) fn fetch(clone: &Path, url: &str, reference: Option<&str>) -> Result<
 /// The text of `file`, at the root of `commit`, if it is there; an error if
 /// it is over `most` bytes.
 pub(super) fn read(
+    job: &Job<'_>,
     clone: &Path,
     commit: &str,
     file: &str,
     most: u64,
 ) -> Result<Option<String>, String> {
     // Asked of what is here first, as looking for a missing one is not free.
-    if git(clone, &["ls-tree", "--name-only", commit, "--", file])?.is_empty() {
+    if job
+        .run(clone, &["ls-tree", "--name-only", commit, "--", file])?
+        .is_empty()
+    {
         return Ok(None);
     }
     let file = format!("{commit}:{file}");
-    git_within(clone, &["cat-file", "blob", &file], most).map(Some)
+    job.within(clone, &["cat-file", "blob", &file], most)
+        .map(Some)
 }
 
 /// Git's name for what `folder` holds at `commit`.
@@ -85,9 +93,13 @@ pub(super) fn tree(clone: &Path, commit: &str, folder: &str) -> Result<String, S
 
 /// The files of `commit` by path, each with git's name for what it holds.
 /// Links and submodules are none.
-pub(super) fn files(clone: &Path, commit: &str) -> Result<Vec<(String, String)>, String> {
+pub(super) fn files(
+    job: &Job<'_>,
+    clone: &Path,
+    commit: &str,
+) -> Result<Vec<(String, String)>, String> {
     let args = ["ls-tree", "-r", "-z", "--full-tree", commit];
-    let listed = git_within(clone, &args, NAMES)?;
+    let listed = job.within(clone, &args, NAMES)?;
     Ok((listed.split('\0'))
         .filter_map(|line| {
             let (what, path) = line.split_once('\t')?;
@@ -102,17 +114,23 @@ pub(super) fn files(clone: &Path, commit: &str) -> Result<Vec<(String, String)>,
 /// Git's name for a folder of `files`, by name, made in `clone`: they need
 /// not be fetched yet.
 pub(super) fn tree_of<'a>(
+    job: &Job<'_>,
     clone: &Path,
     files: impl Iterator<Item = (String, &'a str)>,
 ) -> Result<String, String> {
     let listed: String = files
         .map(|(name, blob)| format!("100644 blob {blob}\t{name}\n"))
         .collect();
-    git_fed(clone, &["mktree", "--missing"], &listed)
+    job.fed(clone, &["mktree", "--missing"], &listed)
 }
 
 /// Writes the files of `tree` in `folder`, fetching them all at once.
-pub(super) fn checkout(clone: &Path, tree: &str, folder: &Path) -> Result<(), String> {
+pub(super) fn checkout(
+    job: &Job<'_>,
+    clone: &Path,
+    tree: &str,
+    folder: &Path,
+) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
     fs::create_dir_all(folder).map_err(failed)?;
     // Whole, as git runs elsewhere; not `canonicalize`, whose `\\?\` paths on
@@ -122,7 +140,7 @@ pub(super) fn checkout(clone: &Path, tree: &str, folder: &Path) -> Result<(), St
     // Of its own, so two installs from one clone don't meet.
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
     let index = scratch.path().join("index");
-    git_with(
+    job.with(
         clone,
         &[
             ("GIT_DIR", dir.as_os_str()),

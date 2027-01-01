@@ -11,6 +11,15 @@ local function named(value: string?): (string?, string?)
 	return string.match(value or "", "^(%S+) (%S+)$")
 end
 
+type Server = { name: string, enabled: boolean, state: string, auth: string, binding: string? }
+
+local function sign_in_id(server: Server): string?
+	if not server.enabled or server.state ~= "sign_in" or server.auth ~= "oauth" or not server.binding then
+		return nil
+	end
+	return `{server.name} {server.binding}`
+end
+
 local function service_name(app: any, id: string?): string?
 	for _, service in (app.accounts and app.accounts.services) or {} do
 		if service.id == id then
@@ -37,7 +46,7 @@ local CHANGES: { [string]: { does: string, asks: string } } = {
 	turn_off_mcp_server = { does = "disable", asks = "Turn off the MCP server “%s” for every chat?" },
 	remove_mcp_server = { does = "remove", asks = "Remove the MCP server “%s” from every chat?" },
 	import_mcp_server = { does = "import", asks = "Add the MCP server “%s” (%s), set up in %s, for every chat?" },
-	sign_in_to_mcp_server = { does = "sign_in", asks = "Sign in to the MCP server “%s”?" },
+	sign_in_to_mcp_server = { does = "sign_in", asks = "Sign in to the MCP server “%s” at %s?" },
 }
 
 return mod {
@@ -64,7 +73,7 @@ return mod {
 			{ name = "turn_off_mcp_server", about = "Turn an MCP server off. It stays in the list.", msg = "disable", value = "its `name` in `servers`", asks = true },
 			{ name = "remove_mcp_server", about = "Take an MCP server off the list.", msg = "remove", value = "its `name` in `servers`", asks = true },
 			{ name = "import_mcp_server", about = "Add an MCP server found in another app's settings.", msg = "import", value = "its `id` in `imports`", asks = true },
-			{ name = "sign_in_to_mcp_server", about = "Start signing in to an MCP server; the user finishes in their browser.", msg = "sign_in", value = "its `name` in `servers`", asks = true },
+			{ name = "sign_in_to_mcp_server", about = "Start signing in to an MCP server; the user finishes in their browser.", msg = "sign_in", value = "its `sign_in_id` in `servers`", asks = true },
 		},
 		tells = function(_, app)
 			local accounts: any = app.accounts or {}
@@ -75,7 +84,7 @@ return mod {
 			local servers: { any } = {}
 			local imports: { any } = {}
 			for _, server in (app.mcp and app.mcp.servers) or {} do
-				table.insert(servers, { name = server.name, target = server.target, on = server.enabled, state = server.state })
+				table.insert(servers, { name = server.name, target = server.target, on = server.enabled, state = server.state, sign_in_id = sign_in_id(server) })
 			end
 			for _, found in (app.mcp and app.mcp.imports) or {} do
 				table.insert(imports, { id = found.id, name = found.name, target = found.target, source = found.source })
@@ -95,7 +104,11 @@ return mod {
 					return nil
 				end
 				for _, server in (app.mcp and app.mcp.servers) or {} do
-					if server.name == value then
+					if change.does == "sign_in" then
+						if value and sign_in_id(server) == value then
+							return string.format(change.asks, server.name, server.target)
+						end
+					elseif server.name == value then
 						return string.format(change.asks, server.name)
 					end
 				end
@@ -122,6 +135,11 @@ return mod {
 			-- The agent heard `Done.` as it asked: the page says what went wrong.
 			if not msg.ok then
 				return state, { { to = CATALOGUE, msg = { agent_problem = msg.error or "That did not work." } }, { to = "app:window", msg = { open = "settings-connections" } } }
+			end
+		elseif msg.msg == "sign_in" then
+			local name, binding = named(msg.value)
+			if name and binding then
+				return state, { { to = "provider:mcp", msg = { sign_in = name, binding = binding, id = "agent" } } }
 			end
 		elseif msg.msg == "sign-out" then
 			return state, { { to = "provider:accounts", msg = { account = msg.value, sign_out = true } } }

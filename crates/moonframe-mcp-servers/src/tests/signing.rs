@@ -1,7 +1,7 @@
 //! Signing in and typing keys, against a server on this computer.
 
 use {
-    super::*,
+    crate::tests::{Harness, Native as _, Value, json, own, server},
     std::{
         collections::HashMap,
         io::{BufRead as _, BufReader, Read as _, Write as _},
@@ -189,8 +189,11 @@ fn the_user_signs_in_in_their_browser_and_out_without_sheprd() {
     let (tell, told) = std::sync::mpsc::channel();
     let base = serve_until_revoked(move |body| tell.send(body).unwrap());
     let add = json!({ "add": { "name": "issues", "url": format!("{base}/mcp") } });
-    harness.send("shell", add);
-    let view = harness.send("shell", json!({ "sign_in": "issues", "id": 1 }));
+    let added = harness.send("shell", add);
+    let view = harness.send(
+        "shell",
+        json!({ "sign_in": "issues", "binding":server(&added,"issues")["binding"], "id": 1 }),
+    );
     // Answered before the user is done.
     assert_eq!(harness.answer()["ok"], true);
     assert_eq!(server(&view, "issues")["state"], "signing_in");
@@ -213,7 +216,10 @@ fn the_user_signs_in_in_their_browser_and_out_without_sheprd() {
     assert!(ended.contains("token=granted"), "{ended}");
 
     // Removing it does the same.
-    harness.send("shell", json!({ "sign_in": "issues" }));
+    harness.send(
+        "shell",
+        json!({ "sign_in": "issues", "binding":server(&added,"issues")["binding"] }),
+    );
     agree(&page(&harness, 1));
     until(&mut harness, "signed in again", |view| {
         server(view, "issues")["state"] == "ready"
@@ -230,14 +236,22 @@ fn a_sign_in_is_cancelled_and_another_takes_its_place() {
     let mut harness = Harness::new();
     let base = serve();
     let add = json!({ "add": { "name": "issues", "url": format!("{base}/mcp") } });
-    harness.send("shell", add);
-    harness.send("shell", json!({ "sign_in": "issues" }));
+    let added = harness.send("shell", add);
+    harness.send(
+        "shell",
+        json!({ "sign_in": "issues", "binding":server(&added,"issues")["binding"] }),
+    );
     page(&harness, 0);
-    let view = harness.send("shell", json!({ "cancel": true, "account": "issues" }));
+    let pending = harness.send("shell", json!({}));
+    let cancel = json!({ "cancel": true, "account": "issues", "binding":server(&pending,"issues")["binding"] });
+    let view = harness.send("shell", cancel.clone());
     assert_eq!(harness.answer()["reply"], "issues");
     assert_eq!(server(&view, "issues")["state"], "sign_in");
     assert_eq!(server(&view, "issues")["problem"], Value::Null);
-    harness.send("shell", json!({ "sign_in": true, "account": "issues" }));
+    harness.send("shell", json!({ "sign_in": true, "account": "issues", "binding":server(&added,"issues")["binding"] }));
+    let view = harness.send("shell", cancel);
+    assert_eq!(harness.answer()["ok"], false);
+    assert_eq!(server(&view, "issues")["state"], "signing_in");
     agree(&page(&harness, 1));
     until(&mut harness, "signed in", |view| {
         server(view, "issues")["state"] == "ready"
@@ -249,8 +263,11 @@ fn a_sign_in_ends_with_its_provider() {
     let mut harness = Harness::new();
     let base = serve();
     let add = json!({ "add": { "name": "issues", "url": format!("{base}/mcp") } });
-    harness.send("shell", add);
-    harness.send("shell", json!({ "sign_in": "issues" }));
+    let added = harness.send("shell", add);
+    harness.send(
+        "shell",
+        json!({ "sign_in": "issues", "binding":server(&added,"issues")["binding"] }),
+    );
     let (host, _) = back(&page(&harness, 0));
     drop(harness.provider);
     let started = Instant::now();
@@ -274,8 +291,8 @@ fn a_server_ready_while_others_are_asked_is_asked_too() {
     harness.send("shell", json!({ "look": true }));
     let (asked, _) = slow.accept().unwrap();
     let add = json!({ "name": "late", "url": format!("{}/mcp", serve()), "auth": "bearer" });
-    harness.send("shell", json!({ "add": add }));
-    harness.send("shell", json!({ "account": "late", "token": "granted" }));
+    let added = harness.send("shell", json!({ "add": add }));
+    harness.send("shell", json!({ "account": "late", "binding":server(&added,"late")["binding"], "token": "granted" }));
     harness.send("shell", json!({ "look": true }));
     drop((asked, slow));
     until(&mut harness, "its tools counted", |view| {
@@ -290,19 +307,21 @@ fn the_tools_are_counted_once_a_key_is_typed_or_the_server_turned_on() {
     let mut harness = Harness::new();
     let url = format!("{}/mcp", serve());
     let add = json!({ "name": "typed", "url": url, "auth": "bearer" });
-    harness.send("shell", json!({ "add": add }));
+    let added = harness.send("shell", json!({ "add": add }));
     let view = harness.send("shell", json!({ "disable": "typed" }));
     assert_eq!(server(&view, "typed")["tools"], Value::Null);
-    harness.send("shell", json!({ "account": "typed", "token": "granted" }));
+    harness.send("shell", json!({ "account": "typed", "binding":server(&added,"typed")["binding"], "token": "granted" }));
+    assert_eq!(harness.answer()["ok"], false);
     harness.send("shell", json!({ "enable": "typed" }));
+    harness.send("shell", json!({ "account": "typed", "binding":server(&added,"typed")["binding"], "token": "granted" }));
     until(&mut harness, "counted once on", |view| {
         server(view, "typed")["tools"] == 1
     });
 
     let url = format!("{}/mcp", serve());
     let add = json!({ "name": "other", "url": url, "auth": "bearer" });
-    harness.send("shell", json!({ "add": add }));
-    harness.send("shell", json!({ "account": "other", "token": "granted" }));
+    let added = harness.send("shell", json!({ "add": add }));
+    harness.send("shell", json!({ "account": "other", "binding":server(&added,"other")["binding"], "token": "granted" }));
     until(&mut harness, "counted once typed", |view| {
         server(view, "other")["tools"] == 1
     });
@@ -313,8 +332,11 @@ fn why_a_sign_in_did_not_work_is_said() {
     let mut harness = Harness::new();
     // Nothing listens there.
     let add = json!({ "add": { "name": "gone", "url": "http://127.0.0.1:9/mcp" } });
-    harness.send("shell", add);
-    harness.send("shell", json!({ "sign_in": "gone" }));
+    let added = harness.send("shell", add);
+    harness.send(
+        "shell",
+        json!({ "sign_in": "gone", "binding":server(&added,"gone")["binding"] }),
+    );
     let view = until(&mut harness, "a reason", |view| {
         server(view, "gone")["problem"].is_string()
     });
@@ -328,11 +350,14 @@ fn a_typed_key_is_kept_and_never_published() {
     let mut harness = Harness::new();
     for (name, auth) in [("token", "bearer"), ("key", "header")] {
         let add = json!({ "name": name, "url": "http://127.0.0.1:9/mcp", "auth": auth, "header": "X-Key" });
-        harness.send("shell", json!({ "add": add }));
-        let view = harness.send("shell", json!({ "account": name, "token": " " }));
+        let added = harness.send("shell", json!({ "add": add }));
+        let view = harness.send(
+            "shell",
+            json!({ "account": name, "binding":server(&added,name)["binding"], "token": " " }),
+        );
         assert_eq!(harness.answer()["ok"], false);
         assert_eq!(server(&view, name)["state"], "sign_in");
-        let view = harness.send("shell", json!({ "account": name, "token": "typed-here" }));
+        let view = harness.send("shell", json!({ "account": name, "binding":server(&added,name)["binding"], "token": "typed-here" }));
         assert_eq!(harness.answer()["ok"], true, "{}", harness.answer());
         assert_eq!(server(&view, name)["state"], "ready");
         assert!(!view.to_string().contains("typed-here"));
@@ -421,4 +446,24 @@ fn only_a_web_page_is_opened() {
     ] {
         assert!(crate::sign_in::browser(url).is_err(), "{url}");
     }
+}
+
+#[test]
+fn browser_start_requires_the_reviewed_enabled_record() {
+    let mut harness = Harness::new();
+    let add = json!({"add": {"name":"issues","url":"http://127.0.0.1:9/mcp"},"id":1});
+    let view = harness.send("shell", add.clone());
+    let binding = &server(&view, "issues")["binding"];
+    assert_eq!(harness.answer()["binding"], *binding);
+    let start = json!({"account":"issues","sign_in":true,"binding":binding});
+    harness.send("shell", json!({"account":"issues","sign_in":true}));
+    assert_eq!(harness.answer()["ok"], false);
+    harness.send("shell", json!({"disable":"issues"}));
+    harness.send("shell", start.clone());
+    assert_eq!(harness.answer()["ok"], false);
+    harness.send("shell", json!({"remove":"issues"}));
+    harness.send("shell", add);
+    harness.send("shell", start);
+    assert_eq!(harness.answer()["ok"], false);
+    assert!(harness.provider.signs.stages().is_empty());
 }

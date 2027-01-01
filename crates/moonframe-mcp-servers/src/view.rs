@@ -4,7 +4,7 @@
 //! - `active`: how many servers a chat gets now.
 //! - `servers`: `{ name, kind = "http" | "command", target, enabled, state,
 //!   auth, binding?, keys?, problem?, tools?, preset? }`, where `state` is `ready`,
-//!   `off`, `sign_in` (it needs a sign-in or a key) or `signing_in` (the
+//!   `off`, `unknown` (keyring unavailable), `sign_in` (it needs a sign-in or a key) or `signing_in` (the
 //!   user's browser has it). `problem` says why the last sign-in did not work,
 //!   and `keys` names what the user has to type, when that is no one token.
 //! - `presets`: `{ id, name, kind, target, added, needs?, icon?, about?,
@@ -46,13 +46,23 @@ pub(crate) fn view(
         .iter()
         .map(|record| {
             let server = &record.server;
-            let stage = known.stages.get(&server.name);
+            let key = record.key().ok();
+            let stage = key.as_ref().and_then(|key| known.stages.get(key));
             let state = if !server.enabled {
                 "off"
-            } else if server.auth == Auth::None || known.signed_in.contains(&server.name) {
+            } else if server.auth == Auth::None
+                || key.as_ref().is_some_and(|key| {
+                    known
+                        .signed_in
+                        .as_ref()
+                        .is_ok_and(|signed| signed.contains(key))
+                })
+            {
                 "ready"
-            } else if stage == Some(&Stage::Waiting) {
+            } else if matches!(stage, Some(Stage::Waiting(_))) {
                 "signing_in"
+            } else if known.signed_in.is_err() {
+                "unknown"
             } else {
                 "sign_in"
             };
@@ -73,8 +83,13 @@ pub(crate) fn view(
             if server.auth == Auth::Header {
                 row["keys"] = edit::keys(server).into();
             }
-            let key = record.key().ok();
-            if let Some(key) = &key {
+            if state == "unknown" {
+                if let Err(error) = &known.signed_in {
+                    row["problem"] = error.as_str().into();
+                }
+            } else if let Some(Stage::Waiting(attempt)) = stage {
+                row["binding"] = attempt.as_str().into();
+            } else if let Some(key) = &key {
                 row["binding"] = opaque(key).into();
             }
             let tools = key.as_ref().and_then(|key| known.tools.get(key));

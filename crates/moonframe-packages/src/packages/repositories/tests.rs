@@ -1,11 +1,9 @@
 use {
-    super::{
-        super::{
-            link,
-            plugins::{DECLINED, install_with, installed as plugins_in},
-            tests::{repo, run_git, write},
-        },
-        *,
+    crate::packages::{
+        link,
+        plugins::{DECLINED, install_with, installed as plugins_in},
+        repositories::*,
+        tests::{repo, run_git, write},
     },
     serde_json::json,
     std::cell::Cell,
@@ -90,7 +88,7 @@ impl Place {
 
 /// How many of `clone`'s files are there, without fetching the others.
 fn files_in(clone: &Path) -> usize {
-    let listed = super::super::git::git(clone, &[
+    let listed = crate::packages::git::git(clone, &[
         "cat-file",
         "--batch-all-objects",
         "--batch-check=%(objecttype)",
@@ -211,7 +209,7 @@ fn an_update_replaces_only_the_plugins_that_changed() {
     let asked = Cell::new(0);
     let no = |contents: &Contents| {
         // The one that did not change is only checked again.
-        if contents.asking == super::super::contents::Asking::Recheck {
+        if contents.asking == crate::packages::contents::Asking::Recheck {
             return Ok(());
         }
         asked.set(asked.get() + 1);
@@ -326,7 +324,15 @@ fn what_a_repository_answers_is_read_up_to_a_limit() {
         .unwrap()
         .clone
         .clone();
-    let read = |most| clone::read(&clone, "refs/moonframe/at", INDEX, most);
+    let read = |most| {
+        clone::read(
+            &Job::new(&|| false),
+            &clone,
+            "refs/moonframe/at",
+            INDEX,
+            most,
+        )
+    };
     assert!(read(LIST.len() as u64).unwrap().is_some());
     assert!(read(LIST.len() as u64 - 1).unwrap_err().contains("over"));
     // A manifest as large is left out, with what else is wrong with it.
@@ -345,7 +351,7 @@ fn a_plugin_that_did_not_change_is_still_asked_about() {
     let clock = place.add().plugins.remove(1);
     place.install(&clock, true).unwrap();
     let no = |contents: &Contents| {
-        assert_eq!(contents.asking, super::super::contents::Asking::Recheck);
+        assert_eq!(contents.asking, crate::packages::contents::Asking::Recheck);
         Err("declined".to_owned())
     };
     let done = update(&place.own, &place.cache, None, &no).unwrap();
@@ -357,7 +363,7 @@ fn a_name_only_a_clone_can_tell_is_left_to_the_install() {
     let dir = tempfile::tempdir().unwrap();
     let (own, cache) = (dir.path().join("own"), dir.path().join("cache"));
     let one = repo(dir.path(), "one", &[("main.luau", MOD)]);
-    let commit = super::super::git::head(&one).unwrap();
+    let commit = crate::packages::git::head(&one).unwrap();
     let address = format!("{}@{}", one.display(), short(&commit));
     let done = cli::install_from(&own, &cache, &address, &|_| Ok(()));
     assert_eq!(done, Ok(Some("local/one".to_owned())));
@@ -435,7 +441,10 @@ fn a_plugin_can_not_bring_the_repository_git_uses_in_its_folder() {
     place.install(&clock, true).unwrap();
     let folder = plugins_in(&place.own).unwrap().remove(0).folder;
     for args in [&["status"][..], &["ls-files", "--others"], &["log"]] {
-        assert!(super::super::git::git(&folder, args).is_err(), "{args:?}");
+        assert!(
+            crate::packages::git::git(&folder, args).is_err(),
+            "{args:?}"
+        );
     }
     assert!(!ran.exists());
 }
@@ -589,7 +598,7 @@ fn a_plugin_of_a_repository_is_not_fetched_again_as_one_of_its_own() {
     assert!(found.by_address.is_empty() && found.newer.is_empty());
     let ask = |_| panic!("asked");
     assert!(plugins::update_address(&place.own, &[], &id, &ask).is_err());
-    let folder = place.own.join(super::super::DIR).join(&id);
+    let folder = place.own.join(crate::packages::DIR).join(&id);
     assert!(!folder.join("tally").exists());
 }
 
@@ -644,4 +653,70 @@ fn configuration_set_registers_catalogs_as_one_offline_change() {
     assert!(register(own, &conflict, false).is_err());
     assert_eq!(added(own, &cache, Some("simple")).unwrap(), found);
     assert!(!cache.exists());
+}
+
+#[test]
+fn removed_catalog_cannot_redirect_an_installed_plugin() {
+    let place = Place::new();
+    let catalog = place.add();
+    place.install(&catalog.plugins[0], true).unwrap();
+    remove(&place.own, &catalog.id).unwrap();
+    let replacement = place.repo.with_file_name("other").join("plugins");
+    let sources = [replacement.display().to_string()];
+    for preview in [true, false] {
+        assert!(register(&place.own, &sources, preview).is_err());
+        assert!(
+            register(
+                &place.own,
+                &[format!("{}@other", place.repo.display())],
+                preview
+            )
+            .is_err()
+        );
+    }
+    register(&place.own, &[place.repo.display().to_string()], false).unwrap();
+    let mut list = List::read(&place.own).unwrap();
+    list.package
+        .get_mut(&catalog.plugins[0].id())
+        .unwrap()
+        .reference = Some("pinned".into());
+    list.write(&place.own).unwrap();
+    assert!(
+        place.update()[0]
+            .as_ref()
+            .is_err_and(|error| error.contains("source or ref"))
+    );
+}
+
+#[test]
+fn concurrent_catalog_registrations_keep_both_sources() {
+    const CHILD: &str = "MOONFRAME_CATALOG_TEST_PARENT";
+    if let Some(own) = std::env::var_os(CHILD) {
+        register(
+            Path::new(&own),
+            &["https://example.org/team/child".into()],
+            false,
+        )
+        .unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "packages::repositories::tests::concurrent_catalog_registrations_keep_both_sources",
+        ])
+        .env(CHILD, dir.path())
+        .spawn()
+        .unwrap();
+    register(
+        dir.path(),
+        &["https://example.org/team/parent".into()],
+        false,
+    )
+    .unwrap();
+    assert!(child.wait().unwrap().success());
+    let added = Added::read(dir.path()).unwrap();
+    assert!(added.repository.contains_key("example.org/team/parent"));
+    assert!(added.repository.contains_key("example.org/team/child"));
 }

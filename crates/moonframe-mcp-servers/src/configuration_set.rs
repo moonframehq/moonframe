@@ -2,10 +2,47 @@
 //! lock at install time so a concurrent edit cannot redirect credentials.
 
 use {
-    crate::{edit, own, own_app},
-    herdr_mcp::gateway::{Config, Error, Record, Server, Settings},
-    serde_json::Value,
+    crate::{own, own_app},
+    herdr_mcp::gateway::{Auth, Config, Error, Record, Server, Settings},
 };
+
+/// Configuration sets can only add remote servers, never local commands.
+pub struct Remote {
+    pub name: String,
+    pub url: String,
+    pub auth: Authentication,
+}
+
+pub enum Authentication {
+    OAuth { client_id: Option<String> },
+    None,
+    Bearer,
+    Header(String),
+}
+
+impl From<Remote> for Server {
+    fn from(remote: Remote) -> Self {
+        let mut server = Self {
+            name: remote.name,
+            url: Some(remote.url),
+            enabled: true,
+            ..Self::default()
+        };
+        server.auth = match remote.auth {
+            Authentication::OAuth { client_id } => {
+                server.client_id = client_id;
+                Auth::Oauth
+            },
+            Authentication::None => Auth::None,
+            Authentication::Bearer => Auth::Bearer,
+            Authentication::Header(header) => {
+                server.header = Some(header);
+                Auth::Header
+            },
+        };
+        server
+    }
+}
 
 pub struct Servers {
     config: Config,
@@ -13,27 +50,21 @@ pub struct Servers {
 }
 
 impl Servers {
-    pub fn prepare(entries: &[Value]) -> Result<Self, String> {
+    pub fn prepare(entries: Vec<Remote>) -> Result<Self, String> {
         Self::at(own::config(), entries)
     }
 
-    fn at(config: Config, entries: &[Value]) -> Result<Self, String> {
+    fn at(config: Config, entries: Vec<Remote>) -> Result<Self, String> {
         let mut servers = Self {
             config,
-            entries: Vec::new(),
+            entries: Vec::with_capacity(entries.len()),
         };
         if entries.is_empty() {
             return Ok(servers);
         }
         let mut settings = servers.config.read().map_err(|e| own::told(&e))?;
         for entry in entries {
-            if entry.get("url").and_then(Value::as_str).is_none()
-                || entry.get("name").and_then(Value::as_str).is_none()
-                || entry.get("command").is_some()
-            {
-                return Err("Expected a named remote server.".into());
-            }
-            let server = edit::by_hand(entry.as_object().ok_or("Expected an MCP server.")?)?;
+            let server = Server::from(entry);
             if let Some(service) = own_app::lacks_client(&server) {
                 return Err(service.needs_client());
             }
@@ -47,7 +78,7 @@ impl Servers {
 
     /// Only after confirmation, consult the local keyring for the servers
     /// in this set. A disabled server stays off and needs no prompt.
-    pub fn install(self) -> Result<Vec<String>, String> {
+    pub fn install(self, committed: impl FnOnce()) -> Result<Vec<String>, String> {
         if self.entries.is_empty() {
             return Ok(Vec::new());
         }
@@ -59,18 +90,25 @@ impl Servers {
                 Ok(())
             })
             .map_err(|e| own::told(&e))?;
+        committed();
         let settings = self.config.read().map_err(|e| own::told(&e))?;
-        let signed = self.config.all_signed_in().unwrap_or_default();
-        Ok(self
-            .entries
-            .iter()
-            .filter_map(|server| {
-                let record = settings.find(&server.name).ok()?;
-                (record.server == *server
-                    && server.requires_secret()
-                    && !signed.contains(&record.id))
-                .then(|| server.name.clone())
-            })
+        let candidates = self.entries.iter().filter_map(|server| {
+            let record = settings.find(&server.name).ok()?;
+            (record.server == *server && server.requires_secret()).then_some(record)
+        });
+        let mut candidates = candidates.peekable();
+        if candidates.peek().is_none() {
+            return Ok(Vec::new());
+        }
+        let signed = self.config.all_signed_in().map_err(|error| {
+            format!(
+                "Servers saved, but sign-ins could not be checked. {}",
+                own::told(&error)
+            )
+        })?;
+        Ok(candidates
+            .filter(|record| !signed.contains(&record.id))
+            .map(|record| record.server.name.clone())
             .collect())
     }
 }
@@ -92,36 +130,67 @@ fn insert(settings: &mut Settings, server: &Server) -> Result<(), Error> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        crate::{configuration_set::Servers, edit, own},
+        crate::{
+            configuration_set::{Authentication, Remote, Servers},
+            edit, own,
+        },
         serde_json::json,
     };
+
+    fn remote(name: &str) -> Remote {
+        Remote {
+            name: name.into(),
+            url: format!("https://{name}.example.org/mcp"),
+            auth: Authentication::OAuth { client_id: None },
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_credentials_report_a_committed_import_and_disabled_servers_skip_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = own::at("test", "Test", dir.path().into());
+        config
+            .edit(|settings| {
+                settings.allow_plaintext = true;
+                Ok(())
+            })
+            .unwrap();
+        std::fs::create_dir(dir.path().join("mcp-credentials")).unwrap();
+        let prepare = || Servers::at(config.clone(), vec![remote("docs")]).unwrap();
+        let mut committed = false;
+        let error = prepare().install(|| committed = true).unwrap_err();
+        assert!(committed && error.contains("Servers saved"));
+        edit::enable(&config, "docs", false).unwrap();
+        assert!(prepare().install(|| {}).unwrap().is_empty());
+    }
 
     #[test]
     fn configuration_set_keeps_identity_and_disabled_state_and_rechecks_conflicts() {
         let dir = tempfile::tempdir().unwrap();
         let config = own::at("simple", "Simple", dir.path().into());
-        let one = json!({"name":"docs","url":"https://docs.example.org/mcp"});
-        let prepare = || Servers::at(config.clone(), std::slice::from_ref(&one)).unwrap();
-        assert_eq!(prepare().install().unwrap(), ["docs"]);
+        config
+            .edit(|settings| {
+                settings.allow_plaintext = true;
+                Ok(())
+            })
+            .unwrap();
+        let prepare = || Servers::at(config.clone(), vec![remote("docs")]).unwrap();
+        assert_eq!(prepare().install(|| {}).unwrap(), ["docs"]);
         edit::enable(&config, "docs", false).unwrap();
         let before = config.read().unwrap().find("docs").unwrap().clone();
-        assert!(prepare().install().unwrap().is_empty());
+        assert!(prepare().install(|| {}).unwrap().is_empty());
         let read = config.read().unwrap();
         assert_eq!(read.active().count(), 1);
         assert_eq!(read.find("docs").unwrap(), &before);
-        let two = json!({"name":"search","url":"https://search.example.org/mcp"});
-        let pending = Servers::at(config.clone(), &[
-            json!({"name":"wiki","url":"https://wiki.example.org/mcp"}),
-            two.clone(),
-        ])
-        .unwrap();
+        let pending = Servers::at(config.clone(), vec![remote("wiki"), remote("search")]).unwrap();
         edit::add(
             &config,
             &json!({"name":"search","url":"https://other.example.org/mcp"}),
         )
         .unwrap();
-        assert!(pending.install().is_err());
-        assert!(Servers::at(config.clone(), &[two]).is_err());
+        assert!(pending.install(|| {}).is_err());
+        assert!(Servers::at(config.clone(), vec![remote("search")]).is_err());
         assert!(config.read().unwrap().find("wiki").is_err());
     }
 }

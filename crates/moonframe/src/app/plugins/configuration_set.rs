@@ -3,10 +3,11 @@
 
 use {
     crate::{app::MoonframeApp, packages::repositories, settings},
+    futures::{StreamExt as _, channel::mpsc},
     gpui_kit::{AnyWindowHandle, AppContext, AsyncApp, Context, PathPromptOptions, PromptLevel},
     moonframe_core::Data,
-    moonframe_mcp_servers::configuration_set::Servers,
-    serde::{Deserialize, Serialize},
+    moonframe_mcp_servers::configuration_set::{Authentication, Remote, Servers},
+    serde::Deserialize,
     std::{
         collections::BTreeSet,
         fs::File,
@@ -133,7 +134,8 @@ fn begin(app: &mut MoonframeApp, source: Source, cx: &mut Context<MoonframeApp>)
         return;
     };
     let folders = app.folders.clone();
-    cx.spawn(async move |this, cx| {
+    let hub = app.hub.clone();
+    cx.spawn(async move |_this, cx| {
         if let Source::Web(url) = &source {
             if address(url, false).is_err() || url.len() > 2048 {
                 tell(window, "Invalid configuration link",
@@ -156,32 +158,56 @@ fn begin(app: &mut MoonframeApp, source: Source, cx: &mut Context<MoonframeApp>)
             return;
         }
         let catalogs = !plan.set.repositories.is_empty();
-        let mcp = !plan.set.mcp.is_empty();
-        let installed = cx.background_spawn(async move { plan.install() }).await;
-        // Catalogs are committed first. A later store can fail independently.
-        if catalogs {
-            cx.update(|cx| cx.set_global(crate::plugins_window::CatalogsImported));
+        let imports_zoom = plan.set.preferences.contains_key(settings::ZOOM);
+        let (send, mut events) = mpsc::unbounded();
+        // Reserve our place at confirmation, before any store or keyring can block.
+        hub.update(cx, |hub, cx| {
+            if imports_zoom {
+                hub.flush_zoom(cx.background_executor());
+                hub.zoom.import_boundary();
+            }
+            hub.settings_writer.enqueue(cx.background_executor(), move || {
+                let installed = plan.install(|event| { let _ = send.unbounded_send(event); });
+                let _ = send.unbounded_send(Event::Finished(installed));
+                Ok(())
+            });
+        });
+        let result = loop {
+            match events.next().await {
+                Some(Event::Catalogs) => cx.update(|cx| cx.set_global(crate::plugins_window::CatalogsImported)),
+                Some(Event::Servers) => hub.update(cx, |hub, _| {
+                    if let Err(error) = hub.send_provider("mcp", "shell", Data::map([("look", true.into())])) {
+                        tracing::warn!("cannot refresh imported servers: {error}");
+                    }
+                }),
+                Some(Event::Preferences) => {
+                    if !imports_zoom {
+                        cx.update(|cx| cx.set_global(crate::app::live_settings::Imported));
+                    }
+                },
+                Some(Event::Finished(result)) => break result,
+                None => break Err("Installation interrupted. Check your settings before retrying.".to_owned()),
+            }
+        };
+        if imports_zoom {
+            // Even on failure, replay any settings reads deferred during the import.
+            hub.update(cx, |hub, cx| {
+                hub.zoom.import_finished();
+                cx.set_global(crate::app::live_settings::Imported);
+            });
         }
-        let pending = match installed {
+        let pending = match result {
             Ok(names) => names,
             Err(error) => {
                 let detail = format!("{error}\n\nEarlier changes may have been saved. You can safely retry the same file.");
                 return tell(window, "Installation incomplete", &detail, cx);
-            }
+            },
         };
-        if mcp {
-            let _ = this.update(cx, |app, cx| {
-                app.hub.update(cx, |hub, _| {
-                    let _ = hub.send_provider("mcp", "shell", Data::map([("look", true.into())]));
-                });
-                moonframe_providers::mcp::changed();
-                #[cfg(feature = "connections")]
-                if !pending.is_empty() {
-                    app.show_settings(crate::settings_window::Page::Add, cx);
-                }
-            });
-        }
-        if cfg!(feature = "connections") && !pending.is_empty() {
+        #[cfg(feature = "connections")]
+        if !pending.is_empty() {
+            cx.update(|cx| crate::app::hub::on_front(cx, |app, cx| {
+                app.show_settings(crate::settings_window::Page::Add, cx);
+            }));
             return;
         }
         let mut next = vec!["Your configuration has been saved.".to_owned()];
@@ -202,14 +228,14 @@ struct Set {
     #[serde(default)]
     repositories: Vec<String>,
     #[serde(default)]
-    mcp: Vec<Remote>,
+    mcp: Vec<RemoteInput>,
     #[serde(default)]
     preferences: toml::Table,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Remote {
+struct RemoteInput {
     name: String,
     url: String,
     auth: Option<String>,
@@ -224,14 +250,30 @@ struct Plan {
     review: String,
 }
 
+enum Event {
+    Catalogs,
+    Servers,
+    Preferences,
+    Finished(Result<Vec<String>, String>),
+}
+
 impl Plan {
-    fn install(self) -> Result<Vec<String>, String> {
+    fn install(self, committed: impl Fn(Event)) -> Result<Vec<String>, String> {
         repositories::register(&self.own, &self.set.repositories, false)?;
-        let pending = self.servers.install()?;
+        if !self.set.repositories.is_empty() {
+            committed(Event::Catalogs);
+        }
+        let pending = self.servers.install(|| {
+            moonframe_providers::mcp::changed();
+            #[cfg(feature = "connections")]
+            moonframe_connections::shared().changed();
+            committed(Event::Servers);
+        })?;
         if !self.set.preferences.is_empty() {
             settings::update(&self.own.join("settings.toml"), |table| {
                 self.set.merge(table)
             })?;
+            committed(Event::Preferences);
         }
         Ok(pending)
     }
@@ -286,7 +328,7 @@ impl Set {
         })
     }
 
-    fn prepare(self, own: PathBuf) -> Result<Plan, String> {
+    fn prepare(mut self, own: PathBuf) -> Result<Plan, String> {
         if self.version != 1 {
             return Err("This build supports configuration set version 1.".into());
         }
@@ -302,33 +344,34 @@ impl Set {
             lines.push("Plugins automatically fetches these repositories using your local Git credentials.".into());
         }
         let mut names = BTreeSet::new();
-        for server in &self.mcp {
+        let mut remotes = Vec::with_capacity(self.mcp.len());
+        for server in std::mem::take(&mut self.mcp) {
             address(&server.url, false)?;
             let auth = server.auth.as_deref().unwrap_or("oauth");
-            if !names.insert(&server.name) || !printable(&server.name) {
+            if !names.insert(server.name.clone()) || !printable(&server.name) {
                 return Err("Give every MCP server a distinct name.".into());
             }
-            if !matches!(auth, "oauth" | "none" | "bearer" | "header")
-                || (auth == "header") != server.header.is_some()
-                || (auth != "oauth" && server.client_id.is_some())
-                || server
-                    .client_id
-                    .iter()
-                    .chain(&server.header)
-                    .any(|s| !printable(s))
-            {
+            let extra = server.client_id.as_ref().or(server.header.as_ref());
+            if extra.is_some_and(|s| !printable(s)) {
                 return Err(format!("Check authentication for {}.", server.name));
             }
-            let extra = server
-                .client_id
-                .as_ref()
-                .or(server.header.as_ref())
-                .map(|s| format!(" · {s}"))
-                .unwrap_or_default();
+            let extra = extra.map(|s| format!(" · {s}")).unwrap_or_default();
             lines.push(format!(
                 "MCP · {} · {auth}{extra}\n{}",
                 server.name, server.url
             ));
+            let auth = match (auth, server.client_id, server.header) {
+                ("oauth", client_id, None) => Authentication::OAuth { client_id },
+                ("none", None, None) => Authentication::None,
+                ("bearer", None, None) => Authentication::Bearer,
+                ("header", None, Some(header)) => Authentication::Header(header),
+                _ => return Err(format!("Check authentication for {}.", server.name)),
+            };
+            remotes.push(Remote {
+                name: server.name,
+                url: server.url,
+                auth,
+            });
         }
         for (key, value) in &self.preferences {
             let valid = match key.as_str() {
@@ -355,7 +398,7 @@ impl Set {
         if lines.is_empty() {
             return Err("This configuration set is empty.".into());
         }
-        if !self.mcp.is_empty() {
+        if !remotes.is_empty() {
             lines.push(
                 "\nNew servers provide tools to all local chats. Only install sets you trust."
                     .into(),
@@ -369,13 +412,7 @@ impl Set {
             self.merge(&mut settings::read_table(&own.join("settings.toml"))?)?;
         }
         repositories::register(&own, &self.repositories, true)?;
-        let values = self
-            .mcp
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        let servers = Servers::prepare(&values)?;
+        let servers = Servers::prepare(remotes)?;
         Ok(Plan {
             own,
             set: self,
@@ -418,7 +455,7 @@ mod tests {
         let plan = set.prepare(dir.path().into()).unwrap();
         assert!(plan.review.contains("local Git credentials"));
         assert!(!path.exists());
-        plan.install().unwrap();
+        plan.install(|_| {}).unwrap();
         let before = fs::read_to_string(&path).unwrap();
         assert!(before.contains("ssh://git@github.com/example/team-plugins.git"));
         let conflict: Set = toml::from_str(
@@ -473,6 +510,66 @@ mod tests {
         assert!(Set::parse(&vec![b' '; 65537][..]).is_err());
     }
 
+    #[cfg(not(feature = "sealed"))]
+    #[test]
+    fn configuration_set_announces_only_committed_stores_on_failure() {
+        use {crate::app::plugins::configuration_set::Event, std::cell::Cell};
+        let dir = tempfile::tempdir().unwrap();
+        let set: Set = toml::from_str(
+            "version=1\nrepositories=['https://example.org/team/tools']\n[preferences]\nzoom=1.5",
+        )
+        .unwrap();
+        let plan = set.prepare(dir.path().into()).unwrap();
+        fs::create_dir(dir.path().join("settings.toml")).unwrap();
+        let catalogs = Cell::new(false);
+        assert!(
+            plan.install(|event| {
+                assert!(matches!(event, Event::Catalogs));
+                catalogs.set(true);
+            })
+            .is_err()
+        );
+        assert!(catalogs.get());
+    }
+
+    #[test]
+    fn configuration_set_invalidates_chats_before_a_settings_failure() {
+        use {
+            crate::app::plugins::configuration_set::Event,
+            moonframe_providers::mcp,
+            std::{cell::Cell, env, path::PathBuf, process::Command},
+        };
+
+        // Isolate the real gateway's state and chat generation from the host
+        // and parallel tests. An unauthenticated server needs no keyring.
+        const CHILD: &str = "MOONFRAME_IMPORT_TEST_STATE";
+        let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
+            let dir = tempfile::tempdir().unwrap();
+            let status = Command::new(env::current_exe().unwrap())
+                .args(["--exact", "app::plugins::configuration_set::tests::configuration_set_invalidates_chats_before_a_settings_failure"])
+                .env(CHILD, dir.path())
+                .env("XDG_STATE_HOME", dir.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        };
+        assert!(crate::paths::state_dir().starts_with(&root));
+        let set: Set = toml::from_str(
+            "version=1\n[[mcp]]\nname='docs'\nurl='https://docs.example.org/mcp'\nauth='none'\n[preferences]\nzoom=1.5",
+        ).unwrap();
+        let plan = set.prepare(root.clone()).unwrap();
+        fs::create_dir(root.join("settings.toml")).unwrap();
+        let before = mcp::generation();
+        let notified = Cell::new(false);
+        let result = plan.install(|event| {
+            assert!(matches!(event, Event::Servers));
+            assert_ne!(before, mcp::generation());
+            notified.set(true);
+        });
+        assert!(result.is_err() && notified.get());
+    }
+
     #[test]
     fn configuration_set_previews_then_merges_the_reviewed_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -492,7 +589,7 @@ mod tests {
         assert!(plan.review.contains("dark"));
         assert_eq!(fs::read_to_string(&settings).unwrap(), old);
         fs::write(path, "version=2").unwrap();
-        plan.install().unwrap();
+        plan.install(|_| {}).unwrap();
         let saved: toml::Table = toml::from_str(&fs::read_to_string(settings).unwrap()).unwrap();
         assert_eq!(saved["other"].as_integer(), Some(42));
         assert_eq!(saved["appearance"].as_str(), Some("dark"));

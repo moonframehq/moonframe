@@ -166,9 +166,9 @@ return component {
 			state.problem = nil
 			state.agent_problem = nil
 			return state, { { to = "provider:mcp", msg = { add = { service = msg.connect, client_id = msg.client_id, read_only = msg.read_only == true or nil }, id = "connect" } } }
-		elseif msg.reply == "connect" and msg.ok and msg.name then
+		elseif msg.reply == "connect" and msg.ok and msg.name and msg.binding then
 			state.service = nil
-			return state, { { to = "provider:mcp", msg = { sign_in = msg.name, id = "change" } } }
+			return state, { { to = "provider:mcp", msg = { sign_in = msg.name, binding = msg.binding, id = "change" } } }
 		elseif msg.reply == "connect" then
 			state.busy = false
 			state.problem = msg.error or "That did not work."
@@ -196,7 +196,13 @@ return component {
 		local unfinished: { any } = {}
 		for _, one in mcp.servers or {} do
 			local waits = one.state == "signing_in" or one.state == "sign_in"
-			if waits and matches(state, one.name, one.target) then
+			if one.state == "unknown" and matches(state, one.name, one.target) then
+				table.insert(unfinished, ui.column {
+					key = `check-{one.name}`,
+					ui.text { `{one.name}: {one.problem}`, wrap = true, tone = "danger" },
+					ui.button { "Retry", small = true, msg = "look" },
+				})
+			elseif waits and matches(state, one.name, one.target) then
 				local id = `finish:{one.name}`
 				local open = state.service == id or (state.service == nil and not state.closed[id])
 				table.insert(unfinished, account_row {

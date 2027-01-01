@@ -45,6 +45,10 @@ pub(super) struct Zoom {
     in_flight: Option<f32>,
     /// The zoom last read from or successfully written to `settings.toml`.
     last_saved: Option<f32>,
+    /// An import preceding the next user choice can change the file in between.
+    after_import: bool,
+    /// A watcher can see unrelated writes before an import reaches the file.
+    imports: usize,
 }
 
 impl Hub {
@@ -120,9 +124,21 @@ impl Zoom {
         .detach();
     }
 
+    #[cfg(feature = "mcp-servers")]
+    pub(in crate::app) fn import_boundary(&mut self) {
+        self.after_import = true;
+        self.imports += 1;
+    }
+
+    #[cfg(feature = "mcp-servers")]
+    pub(in crate::app) fn import_finished(&mut self) {
+        self.imports = self.imports.saturating_sub(1);
+    }
+
     fn take_pending(&mut self) -> Option<(PathBuf, f64)> {
         let (path, saved) = self.pending.take()?;
-        (self.in_flight.or(self.last_saved) != Some(saved as f32)).then_some((path, saved))
+        (self.after_import || self.in_flight.or(self.last_saved) != Some(saved as f32))
+            .then_some((path, saved))
     }
 
     fn begin_save(&mut self) -> Option<(PathBuf, f64)> {
@@ -152,6 +168,14 @@ impl Zoom {
     fn note_reloaded(&mut self, scale: Option<f32>) -> bool {
         // The watcher can see the atomic rename before the UI receives the
         // completion, or see the previous file while its successor waits.
+        if self.after_import {
+            if self.imports != 0 || self.pending.is_some() || self.in_flight.is_some() {
+                return false;
+            }
+            self.after_import = false;
+            self.last_saved = scale;
+            return scale.is_some();
+        }
         if scale == self.last_saved || (scale.is_some() && scale == self.in_flight) {
             return false;
         }
@@ -191,11 +215,11 @@ impl MoonframeApp {
 
     /// Takes up a zoom `settings.toml` now says, ignoring our own writes and
     /// edits to other keys.
-    pub(super) fn reload_zoom(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload_zoom(&mut self, saved: Option<f32>, cx: &mut Context<Self>) {
         if crate::variants::running() {
             return;
         }
-        let saved = self.saved_zoom();
+        let saved = saved.filter(|scale| (MIN_ZOOM..=MAX_ZOOM).contains(scale));
         let changed = self.hub.update(cx, |hub, _| hub.zoom.note_reloaded(saved));
         if changed && let Some(scale) = saved {
             self.apply_zoom(scale, cx);
@@ -327,6 +351,23 @@ mod tests {
         // Once the window passes, changes are admitted again.
         assert_eq!(zoom.admit(start + WINDOW), Ok(()));
         assert_eq!(zoom.recent.len(), 1, "the old ones were forgotten");
+    }
+
+    #[cfg(feature = "mcp-servers")]
+    #[test]
+    fn later_zoom_overrides_an_import_even_when_returning_to_the_previous_value() {
+        let mut zoom = Zoom::default();
+        zoom.note_loaded(Some(1.0));
+        zoom.import_boundary();
+        assert!(!zoom.note_reloaded(Some(1.0)));
+        zoom.pending = Some(("settings.toml".into(), 1.0));
+        zoom.import_finished();
+        assert!(!zoom.note_reloaded(Some(1.5)));
+        assert_eq!(zoom.begin_save().unwrap().1, 1.0);
+        assert!(!zoom.note_reloaded(Some(1.5)));
+        zoom.finish_save(true);
+        assert!(zoom.note_reloaded(Some(1.0)));
+        assert!(!zoom.note_reloaded(Some(1.0)));
     }
 
     #[test]

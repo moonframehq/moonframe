@@ -12,10 +12,15 @@ use {
     std::thread,
 };
 
+pub(crate) struct Created {
+    pub(crate) name: String,
+    pub(crate) binding: String,
+}
+
 /// `add`: a preset's id, `{ service, client_id, read_only? }` for one that
 /// needs an app of the user's own, or `{ name?, url }` / `{ name?, command, args? }`. Answers
 /// with the name it got.
-pub(crate) fn add(config: &Config, add: &Value) -> Result<String, String> {
+pub(crate) fn add(config: &Config, add: &Value) -> Result<Created, String> {
     let mut server = match add {
         Value::String(id) => match own_app::find(id) {
             Some(service) => return Err(service.needs_client()),
@@ -41,11 +46,11 @@ pub(crate) fn add(config: &Config, add: &Value) -> Result<String, String> {
 
 /// Adds one another app has, on or off as it is there. One that app keeps to
 /// some folders goes to no chat here until the user gives it to one.
-pub(crate) fn import(config: &Config, found: &Found) -> Result<String, String> {
+pub(crate) fn import(config: &Config, found: &Found) -> Result<Created, String> {
     put_new(config, found.server.clone(), found.limited)
 }
 
-pub(crate) fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
+fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
     let text = |key: &str| {
         fields
             .get(key)
@@ -154,7 +159,7 @@ pub(crate) fn suggested_name(server: &Server) -> String {
 
 /// Adds `server`, its name made unique (`linear-2`) when one has it, and
 /// answers with that name. A `limited` one is off in every chat at first.
-fn put_new(config: &Config, mut server: Server, limited: bool) -> Result<String, String> {
+fn put_new(config: &Config, mut server: Server, limited: bool) -> Result<Created, String> {
     if let Some(service) = own_app::lacks_client(&server) {
         return Err(service.needs_client());
     }
@@ -171,12 +176,13 @@ fn put_new(config: &Config, mut server: Server, limited: bool) -> Result<String,
             }
             let name = server.name.clone();
             let record = Record::new(server);
+            let binding = crate::view::opaque(&record.key()?);
             let id = record.id;
             settings.put(None, record)?;
             if limited {
                 settings.policies.entry(id).or_default().future = false;
             }
-            Ok(name)
+            Ok(Created { name, binding })
         })
         .map_err(|error| told(&error))
 }
