@@ -2,7 +2,7 @@
 //! preview resources so a newly dispatched frame can replace the last one.
 use {
     super::{
-        catalogue::{Catalogue, Notes},
+        catalogue::{Catalogue, Edit, Notes, Variant},
         files,
         film::{Recipe, Space, Stock},
         library, process,
@@ -13,25 +13,32 @@ use {
         path::Path,
         sync::{Arc, atomic::AtomicBool},
     },
-    tempfile::NamedTempFile,
 };
+
+#[derive(Clone, Copy)]
+pub(super) enum Development {
+    Preview { zoomed: bool },
+    Commit,
+    History(usize),
+}
 
 pub(super) struct Project {
     pub id: String,
+    variant: Variant,
     pub source: Arc<Rgb32FImage>,
     pub recipe: Recipe,
     pub notes: Notes,
-    pub draft: bool,
+    draft: bool,
     name: String,
     preview: Rgb32FImage,
     reduced: Rgb32FImage,
     history: Vec<Recipe>,
     cursor: usize,
-    original: NamedTempFile,
+    original: files::Preview,
     rendered: Frame,
     previous: Option<Frame>,
-    swatches: Vec<NamedTempFile>,
-    loupe: Option<NamedTempFile>,
+    swatches: Vec<files::Preview>,
+    loupe: Option<files::Preview>,
     pub readonly: bool,
     proposal: Option<(Recipe, Frame)>,
 }
@@ -39,7 +46,7 @@ pub(super) struct Project {
 struct Frame {
     recipe: Recipe,
     size: (u32, u32),
-    file: NamedTempFile,
+    file: files::Preview,
     histogram: Vec<u32>,
     #[cfg(target_os = "macos")]
     still: Option<super::apple::Still>,
@@ -107,9 +114,11 @@ impl Project {
         let id = files::identity(&bytes);
         let source = Arc::new(files::decode(&bytes, path)?);
         db.record(&id, path, &stamp)?;
-        let stored = db.recipe(&id);
-        let readonly = stored.is_err();
-        let recipe = stored.unwrap_or_default().unwrap_or_default();
+        let variant = db.active(&id)?;
+        let (recipe, readonly) = match variant.edit()? {
+            Edit::Editable(recipe) => (recipe, false),
+            Edit::Future => (Recipe::default(), true),
+        };
         let preview = fit(&source, 1100);
         let small = fit(&preview, 200);
         let swatches = [Stock::Portra, Stock::Velvia, Stock::TriX]
@@ -127,6 +136,7 @@ impl Project {
             })
             .collect::<Result<_, String>>()?;
         Ok(Self {
+            variant,
             notes: db.notes(&id)?,
             id,
             source,
@@ -151,18 +161,26 @@ impl Project {
         })
     }
 
+    /// Remounting before pointer-up abandons the interrupted gesture.
+    pub fn restore(&mut self, root: &Path, db: &mut Catalogue) -> Result<(), String> {
+        if !self.draft {
+            return Ok(());
+        }
+        self.develop(root, db, self.history[self.cursor], Development::Commit)
+    }
+
     pub fn develop(
         &mut self,
         root: &Path,
         db: &mut Catalogue,
         recipe: Recipe,
-        draft: bool,
-        step: Option<usize>,
+        mode: Development,
     ) -> Result<(), String> {
         if self.readonly {
             return Err("This edit needs a newer Film Lab.".into());
         }
-        let input = if draft {
+        let draft = matches!(mode, Development::Preview { .. });
+        let input = if matches!(mode, Development::Preview { zoomed: false }) {
             &self.reduced
         } else {
             &self.preview
@@ -173,19 +191,15 @@ impl Project {
         let matches = |frame: &Frame| frame.recipe == recipe && frame.size == input.dimensions();
         let rendered = if self.previous.as_ref().is_some_and(matches) {
             self.previous.take().ok_or("Missing cached preview.")?
-        } else if self
-            .proposal
-            .as_ref()
-            .is_some_and(|(_, frame)| matches(frame))
-        {
-            self.proposal.take().ok_or("Missing reviewed preview.")?.1
         } else {
             Frame::make(root, input, recipe)?
         };
-        if !draft && (step.is_some() || self.history[self.cursor] != recipe) {
-            db.save(&self.id, recipe, false)?;
-            self.notes = db.notes(&self.id)?;
-            if let Some(i) = step {
+        if !draft
+            && (matches!(mode, Development::History(_)) || self.history[self.cursor] != recipe)
+        {
+            self.variant = db.save(&self.id, &self.variant, recipe, false)?;
+            self.notes.variants = self.notes.variants.max(1);
+            if let Development::History(i) = mode {
                 self.cursor = i;
             } else {
                 self.history.truncate(self.cursor + 1);
@@ -210,23 +224,31 @@ impl Project {
         } else {
             self.cursor.saturating_sub(1)
         };
-        self.develop(root, db, self.history[i], false, Some(i))
+        self.develop(root, db, self.history[i], Development::History(i))
     }
 
     pub fn variant(&mut self, root: &Path, db: &mut Catalogue, new: bool) -> Result<(), String> {
         if new {
-            db.save(&self.id, self.recipe, false)?;
-            db.save(&self.id, self.recipe, true)?;
+            self.variant = db.save(&self.id, &self.variant, self.recipe, true)?;
+            self.notes.variants = self.notes.variants.max(1) + 1;
         } else {
-            db.next_variant(&self.id)?;
-        }
-        let recipe = db.recipe(&self.id)?.unwrap_or_default();
-        if recipe != self.recipe {
+            let next = db.next(&self.id, &self.variant)?;
+            let (recipe, readonly) = match next.edit()? {
+                Edit::Editable(recipe) => (recipe, false),
+                Edit::Future => (Recipe::default(), true),
+            };
             let frame = Frame::make(root, &self.preview, recipe)?;
+            let notes = db.notes(&self.id)?;
+            db.activate(&self.id, &next)?;
             self.previous = Some(std::mem::replace(&mut self.rendered, frame));
+            self.variant = next;
+            self.recipe = recipe;
+            self.readonly = readonly;
+            self.notes = notes;
         }
-        self.recipe = recipe;
-        self.notes = db.notes(&self.id)?;
+        self.proposal = None;
+        self.draft = false;
+        let recipe = self.recipe;
         self.history = vec![recipe];
         self.cursor = 0;
         self.loupe = None;
@@ -281,9 +303,9 @@ impl Project {
     }
 
     pub fn decide(&mut self, root: &Path, db: &mut Catalogue, accept: bool) -> Result<(), String> {
-        let recipe = self.proposal.as_ref().ok_or("Review a recipe first.")?.0;
         if accept {
-            self.develop(root, db, recipe, false, None)?;
+            let recipe = self.proposal.as_ref().ok_or("Review a recipe first.")?.0;
+            self.develop(root, db, recipe, Development::Commit)?;
         } else {
             self.proposal = None;
         }

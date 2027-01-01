@@ -6,6 +6,7 @@ use {
     half::f16,
     image::{Rgb, Rgb32FImage},
     moonframe_frames::{Format, Pattern, Writer},
+    std::sync::atomic::{AtomicBool, Ordering},
 };
 
 unsafe extern "C" {
@@ -98,15 +99,29 @@ impl Still {
     }
 }
 
-pub(super) fn pick(camera: bool, root: &std::path::Path) -> Result<tempfile::TempDir, String> {
+extern "C" fn cancelled(context: *const AtomicBool) -> bool {
+    // SAFETY: photo_pick calls this synchronously on its calling thread.
+    unsafe { (*context).load(Ordering::Acquire) }
+}
+
+pub(super) fn pick(
+    camera: bool,
+    root: &std::path::Path,
+    stop: &AtomicBool,
+) -> Result<tempfile::TempDir, String> {
     unsafe extern "C" {
-        fn photo_pick(directory: *const std::ffi::c_char, camera: bool) -> i32;
+        fn photo_pick(
+            directory: *const std::ffi::c_char,
+            camera: bool,
+            context: *const AtomicBool,
+            cancelled: extern "C" fn(*const AtomicBool) -> bool,
+        ) -> i32;
     }
     let stage = tempfile::tempdir_in(root).map_err(|_| "Cannot stage the import.")?;
     let path = std::ffi::CString::new(stage.path().as_os_str().as_encoded_bytes())
         .map_err(|_| "Invalid staging path.")?;
     // SAFETY: the import worker owns the directory and string through picker completion.
-    match unsafe { photo_pick(path.as_ptr(), camera) } {
+    match unsafe { photo_pick(path.as_ptr(), camera, stop, cancelled) } {
         1 => Ok(stage),
         0 => Err("No photos selected.".into()),
         _ => Err("Could not import the selection. Check access and free space.".into()),

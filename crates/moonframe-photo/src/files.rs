@@ -82,6 +82,10 @@ pub(super) fn decode(data: &[u8], _path: &Path) -> Result<Rgb32FImage, String> {
             return Ok(image);
         }
     }
+    portable(data)
+}
+
+pub(super) fn portable(data: &[u8]) -> Result<Rgb32FImage, String> {
     let mut reader = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .map_err(|_| "Could not identify the file.")?;
@@ -109,16 +113,16 @@ pub(super) fn decode(data: &[u8], _path: &Path) -> Result<Rgb32FImage, String> {
     let mut image =
         DynamicImage::from_decoder(decoder).map_err(|_| "Could not decode the photo.")?;
     image.apply_orientation(orientation);
-    let (w, h) = (image.width(), image.height());
-    let mut rgb = if image.color().has_alpha() {
-        let rgba = image.into_rgba32f();
-        Rgb32FImage::from_fn(w, h, |x, y| {
-            let [r, g, b, a] = rgba.get_pixel(x, y).0;
-            image::Rgb([r, g, b].map(|v| 1. - (1. - v) * a))
-        })
-    } else {
-        image.into_rgb32f()
-    };
+    // ICC transforms take straight RGB. Blend over paper white only once
+    // samples are in the linear working space.
+    let alpha = image.color().has_alpha().then(|| {
+        image
+            .to_rgba32f()
+            .pixels()
+            .map(|p| p[3])
+            .collect::<Vec<_>>()
+    });
+    let mut rgb = image.into_rgb32f();
     if let Some(icc) = icc {
         let profile = ColorProfile::new_from_slice(&icc).map_err(|_| "Invalid ICC profile.")?;
         let transform = profile
@@ -140,6 +144,11 @@ pub(super) fn decode(data: &[u8], _path: &Path) -> Result<Rgb32FImage, String> {
     for v in rgb.as_mut() {
         *v = process::linear(*v);
     }
+    if let Some(alpha) = alpha {
+        for (pixel, a) in rgb.pixels_mut().zip(alpha) {
+            pixel.0 = pixel.0.map(|v| 1. - (1. - v) * a);
+        }
+    }
     Ok(rgb)
 }
 
@@ -148,11 +157,37 @@ pub(super) fn open(path: &Path) -> Result<RgbImage, String> {
     Ok(process::encode(&decode(&read(path)?, path)?, Space::Srgb))
 }
 
-pub(super) fn preview(root: &Path, image: &RgbImage) -> Result<NamedTempFile, String> {
+type Sizes = std::collections::HashMap<std::path::PathBuf, (f32, f32)>;
+static LIVE: std::sync::LazyLock<std::sync::Mutex<Sizes>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The worker owns the file and the authorization for exactly its lifetime.
+pub(super) struct Preview(NamedTempFile);
+impl Preview {
+    pub fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+impl Drop for Preview {
+    fn drop(&mut self) {
+        LIVE.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(self.path());
+    }
+}
+pub fn preview_size(path: &Path) -> Option<(f32, f32)> {
+    LIVE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(path)
+        .copied()
+}
+
+pub(super) fn preview(root: &Path, image: &RgbImage) -> Result<Preview, String> {
     let error = "Could not cache the preview.";
     fs::create_dir_all(root).map_err(|_| error)?;
     let mut file = Builder::new()
-        .prefix("photo-")
+        .prefix("mf-preview-")
+        .rand_bytes(22)
         .suffix(".jpg")
         .tempfile_in(root)
         .map_err(|_| error)?;
@@ -162,7 +197,11 @@ pub(super) fn preview(root: &Path, image: &RgbImage) -> Result<NamedTempFile, St
         .map_err(|_| error)?;
     writer.flush().map_err(|_| error)?;
     drop(writer);
-    Ok(file)
+    LIVE.lock().unwrap_or_else(|e| e.into_inner()).insert(
+        file.path().to_owned(),
+        (image.width() as f32, image.height() as f32),
+    );
+    Ok(Preview(file))
 }
 
 pub(super) fn export(

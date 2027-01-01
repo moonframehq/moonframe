@@ -9,15 +9,33 @@ local types = { "jpg", "jpeg", "png", "heic", "tif", "tiff", "dng", "raf", "cr2"
 type State = { [string]: any }
 
 local function send(state: State, message: any): (State, { any })
+	if message.action == "select" then
+		state.generation = (state.generation or 0) + 1
+		state.target = message.index
+		message = { action = "select", index = message.index, generation = state.generation }
+	end
 	state.busy = message.action
 	return state, { { to = "provider:photo", msg = message } }
 end
 
-local function indices(state: State): { number }
-	local selected = {}
-	for i in state.marks or {} do table.insert(selected, tonumber(i) :: number) end
-	table.sort(selected)
+type Mark = { index: number, id: string }
+
+local function indices(state: State): { Mark }
+	local selected: { Mark } = {}
+	if not state.library then return selected end
+	for _, entry in state.library.entries do
+		if entry.id and state.marks[tostring(entry.index)] == entry.id then
+			table.insert(selected, { index = entry.index, id = entry.id })
+		end
+	end
 	return selected
+end
+
+local function updateLibrary(state: State, library: any)
+	state.library = library
+	local kept = {}
+	for _, item in indices(state) do kept[tostring(item.index)] = item.id end
+	state.marks = kept
 end
 
 local function develop(state: State): ...any
@@ -26,7 +44,7 @@ local function develop(state: State): ...any
 		state.queued = true
 		return
 	end
-	return send(state, { action = "develop", recipe = state.recipe, draft = state.draft or nil })
+	return send(state, { action = "develop", recipe = state.recipe, draft = state.draft or nil, zoomed = (state.draft and state.zoom ~= nil) or nil })
 end
 
 local function picked(state: State, e: any): ...any
@@ -50,9 +68,10 @@ local function navigate(state: State, step: number): ...any
 	local lib = state.library
 	if not lib or #lib.entries == 0 then return end
 	for i, entry in lib.entries do
-		if entry.index == lib.selected then
+		if entry.index == (state.target or lib.selected) then
 			local nextItem = lib.entries[i + step]
 			if nextItem then return send(state, { action = "select", index = nextItem.index }) end
+			if state.busy then return end
 			local page = lib.page + step
 			if page < 1 or page > lib.pages then return end
 			state.advance = step
@@ -65,6 +84,14 @@ end
 local function update(state: State, msg: any, props: any): ...any
 	if not (props and props.shown) then return end
 	local e = if type(msg) == "table" then msg else {}
+	if e.generation then
+		if state.busy ~= "select" or e.generation ~= state.generation then return end
+		state.target = nil
+	end
+	if e.tile_problem then
+		state.notice = e.tile_problem
+		return
+	end
 	if e.credits then
 		state.credits, state.busy = e.credits, nil
 		return
@@ -92,7 +119,7 @@ local function update(state: State, msg: any, props: any): ...any
 		state.probe = `{e.x}, {e.y}    {table.concat(e.display or {}, "  ")}`
 		return
 	elseif e.tiles then
-		state.library = e.tiles
+		updateLibrary(state, e.tiles)
 		return
 	elseif e.job and not e.photo and not e.empty then
 		state.job = e.job
@@ -106,7 +133,8 @@ local function update(state: State, msg: any, props: any): ...any
 	elseif e.empty or e.photo then
 		state.apple = e.apple
 		local action = state.busy
-		state.photo, state.library, state.busy, state.job = e.photo, e.library, nil, e.job
+		updateLibrary(state, e.library)
+		state.photo, state.busy, state.job = e.photo, nil, e.job
 		if not e.library or action == "page" or action == "search" or action == "apply" or action == "roll" or action == "indexing" or (action and panels[action]) then
 			state.marks = {}
 		end
@@ -157,6 +185,10 @@ local function update(state: State, msg: any, props: any): ...any
 	if msg == "stop-import" and state.busy == "indexing" then
 		return send(state, { action = "stopimport" })
 	end
+	if state.busy == "select" then
+		if e.action == "select" then return send(state, e) end
+		if msg == "previous" or msg == "next" then return navigate(state, if msg == "next" then 1 else -1) end
+	end
 	if state.busy and state.busy ~= "develop" then return end
 	state.error, state.notice = nil, nil
 	if e.field == "changes" or e.field == "album" or e.field == "tags" or e.field == "query" then
@@ -186,14 +218,20 @@ local function update(state: State, msg: any, props: any): ...any
 		elseif msg == "search" or e.stars then
 			return send(state, { action = "search", query = state.query or "", stars = e.stars or state.library.stars })
 		elseif e.mark then
-			state.marks[tostring(e.mark)] = if state.marks[tostring(e.mark)] then nil else true
+			for _, entry in state.library.entries do
+				if entry.index == e.mark and entry.thumb then
+					local key = tostring(e.mark)
+					state.marks[key] = if state.marks[key] then nil else entry.id
+					break
+				end
+			end
 			return
 		elseif msg == "marks" then
 			if next(state.marks) then
 				state.marks = {}
 				return
 			end
-			for _, entry in state.library.entries do if entry.thumb then state.marks[tostring(entry.index)] = true end end
+			for _, entry in state.library.entries do if entry.thumb then state.marks[tostring(entry.index)] = entry.id end end
 			return
 		elseif e.rating and state.photo then
 			return send(state, { action = "organize", rating = e.rating, tags = state.tags or "", album = state.album or "" })
@@ -225,7 +263,7 @@ local function update(state: State, msg: any, props: any): ...any
 			local w, h = math.min(1, aspect), math.min(1, 1 / aspect)
 			key, value = "crop", { (1 - w) / 2, (1 - h) / 2, w, h }
 		end
-		local draft = not state.zoom and e.phase == "move"
+		local draft = e.phase == "down" or e.phase == "move"
 		if state.recipe[key] == value and not (state.draft and not draft) then return end
 		state.draft = draft
 		local recipe = table.clone(state.recipe)

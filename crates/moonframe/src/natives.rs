@@ -210,6 +210,10 @@ pub(crate) fn kept_files(name: &str) -> Vec<std::path::PathBuf> {
     if name == "memories" {
         return moonframe_packages::space::database(&moonframe_memories::file()).into();
     }
+    #[cfg(feature = "photo")]
+    if name == "photo" {
+        return vec![photo_root(&crate::paths::state_dir())];
+    }
     let _ = name;
     Vec::new()
 }
@@ -334,10 +338,36 @@ fn notes() -> Box<dyn Native> {
 }
 
 #[cfg(feature = "photo")]
+fn photo_root(state: &std::path::Path) -> std::path::PathBuf {
+    state.join("photo")
+}
+
+#[cfg(all(test, feature = "photo"))]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn photo_storage_includes_imports_and_excludes_references() {
+    use moonframe_packages::space::used;
+    let temp = tempfile::tempdir().unwrap();
+    let root = photo_root(temp.path());
+    let imports = root.join("originals");
+    std::fs::create_dir_all(&imports).unwrap();
+    let before = used(&root);
+    std::fs::write(imports.join("a.png"), [1; 16384]).unwrap();
+    std::fs::write(root.join("backup.sqlite"), [2; 8192]).unwrap();
+    let after = used(&root);
+    assert!(after >= before + 24576);
+    std::fs::write(temp.path().join("outside.png"), [1; 16384]).unwrap();
+    assert_eq!(used(&root), after);
+    assert_eq!(kept_files("photo"), vec![photo_root(
+        &crate::paths::state_dir()
+    )]);
+}
+
+#[cfg(feature = "photo")]
 fn photo() -> Box<dyn Native> {
     moonframe_photo::native(
         crate::paths::images(),
-        crate::paths::state_dir().join("photo"),
+        photo_root(&crate::paths::state_dir()),
     )
 }
 

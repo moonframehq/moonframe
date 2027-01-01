@@ -3,6 +3,9 @@
 //! drawing or Luau. Frames it was too slow for are skipped, which costs
 //! the engine nothing.
 
+mod presentation;
+use presentation::Presentation;
+
 use {
     super::{geometry, render::Renderer},
     futures::channel::mpsc::UnboundedSender,
@@ -128,7 +131,7 @@ pub(super) fn run(
     let mut reader: Option<Reader> = None;
     let mut source = String::new();
     let mut last_number = 0;
-    let mut drawn_generation = 0;
+    let mut presentation = Presentation::default();
     let mut frame: Option<FrameInfo> = None;
     let mut counts = Counts::default();
     let (mut reported, mut looked, mut new_at) = (Instant::now(), None::<Instant>, None::<Instant>);
@@ -198,11 +201,14 @@ pub(super) fn run(
             }
         }
         if let Some(info) = &frame
-            && (fresh || generation != drawn_generation)
+            && (fresh || (generation != presentation.drawn && !presentation.exhausted(generation)))
         {
-            renderer.draw(info, &view);
-            drawn_generation = generation;
-            if fresh {
+            let submitted = renderer.draw(info, &view);
+            if presentation.retry(generation, submitted) && still {
+                thread::park_timeout(Duration::from_millis(16));
+                continue;
+            }
+            if submitted && fresh {
                 counts.shown += 1;
                 counts.age += age(info.time);
             }

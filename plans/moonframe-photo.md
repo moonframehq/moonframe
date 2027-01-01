@@ -142,8 +142,11 @@ The starter build includes the photo feature and Simple offers Film Lab
 as an optional plugin. The native provider is lazy, guarded and private to
 the originating window. The activity sends one development request at a time
 and retains the latest drag value. A release always requests a settled render.
-Remounting resolves an interrupted drag. The picker binds one-use tokens to
-a window and action. The native worker independently checks host file grants.
+A remount abandons an interrupted drag. The system picker registers the
+canonical selection against a single-use ticket bound to the window and
+action. Cancellation, closure and remount invalidate outstanding tickets.
+Each window owns a sleeping worker with a bounded queue. New selections
+supersede queued navigation and the activity ignores stale generations.
 The [user guide](../examples/plugins/film-lab/README.md) covers activation,
 the edit workflow, import, export, recovery and reproducible checks.
 
@@ -167,6 +170,9 @@ the edit workflow, import, export, recovery and reproducible checks.
   viewport dimensions and complete recipe match. The 100-state undo history
   contains recipes. Two JPEG generations, swatches, a loupe and a pending
   review are retained at most. A crash can leave orphaned cache files.
+  The worker registers dimensions while each JPEG lives. The renderer
+  bypasses path and header lookups, sweeps retired decodes on the next
+  preview draw and caps its private GPUI cache at 40 images per window.
 - Portable decoding handles JPEG and PNG with orientation and RGB ICC
   conversion. macOS adds Core Image, CIRAWFilter and a Metal compute path
   with worker-local scratch buffers. Metal falls back to CPU if unavailable.
@@ -182,11 +188,15 @@ the edit workflow, import, export, recovery and reproducible checks.
   hints, ratings, tags, album membership and numbered variants. Recognized
   photos regain their edits when reopened at a new path. Reopen a folder to
   refresh locations. A disconnected file fails locally. Unknown recipes
-  remain read-only. Backup uses a staged SQLite snapshot.
+  remain read-only. Each editor saves against its own variant number and
+  exact stored recipe bytes inside an immediate transaction. Concurrent edits
+  to that revision fail explicitly. Switching prepares the full preview before
+  changing the active number. Backup uses a staged SQLite snapshot.
 - Folder indexing, thumbnails and export have separate workers. The activity
   virtualizes in pages of 16, with no speculative page reads. Thumbnail
   channels are replaced per page. Late results cannot update a new page.
-  The filmstrip and contact sheet share selection and marks. A batch applies
+  The filmstrip and contact sheet share marks bound to the displayed content
+  ID. A batch verifies those IDs against the files on disk and applies
   variants in one transaction. Exports freeze the selected recipes, verify
   file contents again, and check cancellation between strips and before
   publication. A completed output survives cancellation of the rest.
@@ -222,6 +232,29 @@ corrupt entries, so it measures directory and scheduling costs on warm storage.
 Linux window checks used Xvfb at 1440 × 900, software rendering and both
 themes. They covered ratings and recipes after relaunch, two full-size PNGs,
 a cancelled nine-item batch, a loupe and a proposed edit.
+
+### Preview lifetime regression check
+
+Run two fresh Simple profiles back to back under Xvfb at 1440 × 900 with
+software rendering, a development build and the photo crate at opt-level 3.
+Open the same 11-photo folder and select the 3840 × 2160 bluebells JPEG.
+Click across Exposure 200 times at about six clicks per second. Pause for
+one second every 20 clicks and sample the main process's proportional set
+size from `/proc/PID/smaps_rollup`.
+
+| Main process PSS | Before review fixes | With window-scoped previews |
+| --- | ---: | ---: |
+| On opening | 464 MiB | 461 MiB |
+| After 100 clicks | 977 MiB | 653 MiB |
+| After 200 clicks | 1,271 MiB | 712 MiB |
+
+These are individual runs on a shared Linux host. They include allocator and
+software GPU memory and exclude helper processes. The lower final footprint
+does not establish a steady state. The cache tests separately exercise 500
+unique resources and 300 edits. In a separate 40-click run, main-thread
+`strace -e trace=%file` showed zero calls naming a preview JPEG.
+
+### Release gates
 
 The preview p95 varied with host load and crossed 16 ms in the serial run.
 Keep the activity optional. Mac build and device checks, Metal parity

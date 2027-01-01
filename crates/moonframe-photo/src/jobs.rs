@@ -127,7 +127,7 @@ impl Output {
 
 #[derive(Default)]
 pub(super) struct Exports {
-    stop: Arc<AtomicBool>,
+    pub(super) stop: Arc<AtomicBool>,
     rx: Option<mpsc::Receiver<Value>>,
     pub status: Option<Value>,
 }
@@ -207,7 +207,7 @@ pub(super) enum Input {
 
 #[derive(Default)]
 pub(super) struct Indexer {
-    stop: Arc<AtomicBool>,
+    pub(super) stop: Arc<AtomicBool>,
     rx: Option<mpsc::Receiver<Result<Library, String>>>,
 }
 
@@ -235,31 +235,33 @@ impl Indexer {
         std::thread::spawn(move || {
             let result = (|| {
                 let paths = match input {
-                    Input::Browse(path) => library::folder(&path)?,
-                    Input::Card(path) => library::ingest(library::folder(&path)?, &state, &stop)?,
+                    Input::Browse(path) => library::folder(&path, &stop)?,
+                    Input::Card(path) => {
+                        library::ingest(library::folder(&path, &stop)?, &state, &stop)?
+                    },
                     Input::Picked(paths) => library::ingest(paths, &state, &stop)?,
                     Input::Roll => {
                         let dir = state
                             .join("originals")
                             .canonicalize()
                             .map_err(|_| "Import photos first.")?;
-                        library::folder(&dir)?
+                        library::folder(&dir, &stop)?
                     },
                     #[cfg(target_os = "macos")]
                     Input::Apple { camera } => {
-                        let stage = super::apple::pick(camera, &state)?;
+                        let stage = super::apple::pick(camera, &state, &stop)?;
                         let ready = stage
                             .path()
                             .join("ready")
                             .canonicalize()
                             .map_err(|_| "No staged downloads.")?;
-                        library::ingest(library::folder(&ready)?, &state, &stop)?
+                        library::ingest(library::folder(&ready, &stop)?, &state, &stop)?
                     },
                 };
                 if stop.load(Ordering::Relaxed) {
                     return Err("Cancelled".into());
                 }
-                Library::new(paths, &Catalogue::open(&state)?)
+                Library::new(paths, &Catalogue::open(&state)?, &stop)
             })();
             if tx.send(result).is_ok() {
                 host.wake();

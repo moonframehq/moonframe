@@ -133,7 +133,7 @@ return component {
 			end
 		end
 		local function picture(before: boolean)
-			if not before and p.video and photo.ring and not p.split then
+			if not before and p.video and photo.ring and not p.split and not p.loupe then
 				return video { id = "lab-video", source = photo.ring, still = true, guides = guides, color = "linear-p3", controls = true,
 					zoom = p.zoom, center = p.center, change = "view", stats = false, probed = "probe" }
 			end

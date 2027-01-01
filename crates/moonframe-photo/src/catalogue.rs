@@ -9,7 +9,69 @@ use {
 
 pub(super) struct Catalogue(Connection);
 
-#[derive(Clone, Default, Serialize)]
+/// The stored bytes are an optimistic revision token, including absence for
+/// the implicit first variant. This also works with existing schema 1 files.
+#[derive(Clone, PartialEq)]
+pub(super) struct Variant {
+    number: i64,
+    raw: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Edit {
+    Editable(Recipe),
+    Future,
+}
+
+#[derive(Debug)]
+pub(super) enum ReadError {
+    Database(rusqlite::Error),
+    Malformed,
+    MissingVariant,
+}
+
+impl From<ReadError> for String {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::Database(error) => problem(error),
+            ReadError::Malformed => "Invalid stored recipe.".into(),
+            ReadError::MissingVariant => "The current variant is missing.".into(),
+        }
+    }
+}
+
+impl Variant {
+    pub fn edit(&self) -> Result<Edit, ReadError> {
+        let Some(raw) = &self.raw else {
+            if self.number != 0 {
+                return Err(ReadError::MissingVariant);
+            }
+            return Ok(Edit::Editable(Recipe::default()));
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(raw).map_err(|_| ReadError::Malformed)?;
+        if ["version", "profile"]
+            .iter()
+            .any(|k| value[*k].as_u64().is_some_and(|v| v > 1))
+        {
+            return Ok(Edit::Future);
+        }
+        let recipe = serde_json::from_value::<Recipe>(value)
+            .map_err(|_| ReadError::Malformed)?
+            .validate()
+            .map_err(|_| ReadError::Malformed)?;
+        Ok(Edit::Editable(recipe))
+    }
+
+    fn require_editable(&self) -> Result<(), String> {
+        match self.edit()? {
+            Edit::Editable(_) => Ok(()),
+            Edit::Future => Err("This edit needs a newer Film Lab.".into()),
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Serialize)]
 pub(super) struct Notes {
     pub rating: u8,
     pub tags: String,
@@ -71,7 +133,7 @@ impl Catalogue {
         Ok(())
     }
 
-    pub fn lookup(&self, path: &Path, stamp: &str) -> Option<String> {
+    pub fn lookup(&self, path: &Path, stamp: &str) -> Result<Option<String>, ReadError> {
         self.0
             .query_row(
                 "SELECT id FROM locations WHERE path=?1 AND stamp=?2",
@@ -79,8 +141,7 @@ impl Catalogue {
                 |r| r.get(0),
             )
             .optional()
-            .ok()
-            .flatten()
+            .map_err(ReadError::Database)
     }
 
     pub fn notes(&self, id: &str) -> Result<Notes, String> {
@@ -133,69 +194,153 @@ impl Catalogue {
         tx.commit().map_err(problem)
     }
 
-    pub fn recipe(&self, id: &str) -> Result<Option<Recipe>, String> {
-        Self::read_recipe(&self.0, id)
-    }
-
-    fn read_recipe(db: &Connection, id: &str) -> Result<Option<Recipe>, String> {
-        let raw: Option<String> = db
+    fn at(db: &Connection, id: &str, number: i64) -> Result<Variant, String> {
+        let raw = db
             .query_row(
-                "SELECT v.recipe FROM variants v JOIN originals o
-             ON o.id=v.id AND o.current=v.number WHERE o.id=?1",
-                [id],
+                "SELECT recipe FROM variants WHERE id=?1 AND number=?2",
+                params![id, number],
                 |r| r.get(0),
             )
             .optional()
             .map_err(problem)?;
-        raw.map(|text| {
-            serde_json::from_str::<Recipe>(&text)
-                .map_err(|_| "Unrecognized edit preserved read-only.".to_owned())?
-                .validate()
-        })
-        .transpose()
+        Ok(Variant { number, raw })
     }
 
-    pub fn save(&mut self, id: &str, recipe: Recipe, new_variant: bool) -> Result<(), String> {
-        self.save_many(&[id], recipe, new_variant)
+    fn current(db: &Connection, id: &str) -> Result<Variant, ReadError> {
+        db.query_row(
+            "SELECT current,recipe FROM originals o LEFT JOIN variants v
+            ON o.id=v.id AND v.number=o.current WHERE o.id=?1",
+            [id],
+            |row| {
+                Ok(Variant {
+                    number: row.get(0)?,
+                    raw: row.get(1)?,
+                })
+            },
+        )
+        .map_err(ReadError::Database)
     }
 
-    pub fn save_many(
-        &mut self,
-        ids: &[&str],
-        recipe: Recipe,
-        new_variant: bool,
-    ) -> Result<(), String> {
+    pub fn active(&self, id: &str) -> Result<Variant, ReadError> {
+        Self::current(&self.0, id)
+    }
+
+    pub fn recipe(&self, id: &str) -> Result<Option<Recipe>, String> {
+        let variant = self.active(id)?;
+        match variant.edit()? {
+            Edit::Editable(recipe) => Ok(variant.raw.map(|_| recipe)),
+            Edit::Future => Err("This edit needs a newer Film Lab.".into()),
+        }
+    }
+
+    fn check(db: &Connection, id: &str, expected: &Variant) -> Result<(), String> {
+        if Self::at(db, id, expected.number)? != *expected {
+            return Err(
+                "This variant changed in another editor. Reopen the photo before saving.".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn write(db: &Connection, id: &str, number: i64, recipe: Recipe) -> Result<Variant, String> {
         let text = serde_json::to_string(&recipe.validate()?).map_err(|_| "Cannot encode edit.")?;
+        db.execute(
+            "INSERT INTO variants(id,number,recipe) VALUES(?1,?2,?3)
+            ON CONFLICT(id,number) DO UPDATE SET recipe=excluded.recipe",
+            params![id, number, text],
+        )
+        .map_err(problem)?;
+        Ok(Variant {
+            number,
+            raw: Some(text),
+        })
+    }
+
+    pub fn save(
+        &mut self,
+        id: &str,
+        expected: &Variant,
+        recipe: Recipe,
+        duplicate: bool,
+    ) -> Result<Variant, String> {
+        expected.require_editable()?;
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(problem)?;
+        Self::check(&tx, id, expected)?;
+        let saved = if duplicate {
+            if expected.raw.is_none() {
+                Self::write(&tx, id, expected.number, recipe)?;
+            }
+            Self::append(&tx, id, recipe)?
+        } else {
+            Self::write(&tx, id, expected.number, recipe)?
+        };
+        tx.commit().map_err(problem)?;
+        Ok(saved)
+    }
+
+    fn append(db: &Connection, id: &str, recipe: Recipe) -> Result<Variant, String> {
+        let number = db
+            .query_row(
+                "SELECT coalesce(max(number),-1)+1 FROM variants WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(problem)?;
+        let saved = Self::write(db, id, number, recipe)?;
+        db.execute("UPDATE originals SET current=?2 WHERE id=?1", params![
+            id, number
+        ])
+        .map_err(problem)?;
+        Ok(saved)
+    }
+
+    pub fn apply(&mut self, ids: &[&str], recipe: Recipe) -> Result<(), String> {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(problem)?;
         for id in ids {
-            // Validate inside the write transaction. A newer edit anywhere in
-            // a batch leaves the whole selection unchanged.
-            Self::read_recipe(&tx, id)?;
-            if new_variant {
-                tx.execute(
-                    "UPDATE originals SET current=(
-                    SELECT coalesce(max(number),-1)+1 FROM variants WHERE id=?1)
-                    WHERE id=?1",
-                    [id],
-                )
-                .map_err(problem)?;
+            let old = Self::current(&tx, id)?;
+            old.require_editable()?;
+            if old.raw.is_none() {
+                Self::write(&tx, id, old.number, Recipe::default())?;
             }
-            tx.execute(
-                "INSERT OR REPLACE INTO variants(id,number,recipe)
-                SELECT id,current,?2 FROM originals WHERE id=?1",
-                params![id, text],
-            )
-            .map_err(problem)?;
+            Self::append(&tx, id, recipe)?;
         }
         tx.commit().map_err(problem)
     }
 
-    pub fn next_variant(&mut self, id: &str) -> Result<(), String> {
-        self.0.execute("UPDATE originals SET current=(current+1) % max(1,(SELECT count(*) FROM variants WHERE id=?1)) WHERE id=?1",[id]).map_err(problem)?;
-        Ok(())
+    pub fn next(&self, id: &str, old: &Variant) -> Result<Variant, ReadError> {
+        self.0
+            .query_row(
+                "SELECT number,recipe FROM variants WHERE id=?1
+            ORDER BY number<=?2,number LIMIT 1",
+                params![id, old.number],
+                |r| {
+                    Ok(Variant {
+                        number: r.get(0)?,
+                        raw: r.get(1)?,
+                    })
+                },
+            )
+            .map_err(ReadError::Database)
+    }
+
+    pub fn activate(&mut self, id: &str, candidate: &Variant) -> Result<(), String> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(problem)?;
+        Self::check(&tx, id, candidate)?;
+        tx.execute("UPDATE originals SET current=?2 WHERE id=?1", params![
+            id,
+            candidate.number
+        ])
+        .map_err(problem)?;
+        tx.commit().map_err(problem)
     }
 
     pub fn backup(&self, root: &Path) -> Result<(), String> {

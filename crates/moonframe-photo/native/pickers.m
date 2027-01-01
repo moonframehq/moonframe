@@ -14,6 +14,10 @@
 @property(strong) dispatch_semaphore_t done;
 @property(strong) NSMutableArray<NSURL *> *downloads;
 @property BOOL copying;
+@property BOOL finished;
+@property(strong) NSProgress *load;
+- (void)finish;
+- (void)loadNext:(NSEnumerator<PHPickerResult *> *)items API_AVAILABLE(macos(13.0));
 @property BOOL failed;
 @end
 
@@ -43,6 +47,7 @@
 
 - (void)cameraDeviceView:(IKCameraDeviceView *)view didDownloadFile:(ICCameraFile *)file
                 location:(NSURL *)url fileData:(NSData *)data error:(NSError *)error {
+    if (self.finished) return;
     if (error || !url) { self.failed = YES; return; }
     [self.downloads addObject:url];
     self.window.title = [NSString stringWithFormat:@"Camera — close to import %lu completed downloads",
@@ -62,29 +67,50 @@
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results
     API_AVAILABLE(macos(13.0)) {
-    if (self.copying) return;
+    if (self.copying || self.finished) return;
     self.copying = YES;
     [self.window orderOut:nil];
-    // Load one file at a time. The temporary URL expires when its callback returns.
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-        for (PHPickerResult *item in results) {
-            dispatch_semaphore_t ready = dispatch_semaphore_create(0);
-            [item.itemProvider loadFileRepresentationForTypeIdentifier:@"public.image"
-                completionHandler:^(NSURL *url, NSError *error) {
-                    NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:url.pathExtension ?: @"jpg"];
-                    NSURL *target = [self.folder URLByAppendingPathComponent:name];
-                    if (error || !url || ![NSFileManager.defaultManager copyItemAtURL:url toURL:target error:nil])
-                        self.failed = YES;
-                    else [self.downloads addObject:target];
-                    dispatch_semaphore_signal(ready);
-                }];
-            dispatch_semaphore_wait(ready, DISPATCH_TIME_FOREVER);
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{ [self.window close]; });
-    });
+    [self loadNext:results.objectEnumerator];
+}
+
+// Keep chooser state on the main queue. Copy on the provider callback
+// queue, before the temporary URL expires. Late callbacks cannot publish.
+- (void)loadNext:(NSEnumerator<PHPickerResult *> *)items API_AVAILABLE(macos(13.0)) {
+    if (self.finished) return;
+    PHPickerResult *item = items.nextObject;
+    if (!item) { [self finish]; return; }
+    __weak MFPhotoChooser *weakChooser = self;
+    NSURL *folder = self.folder;
+    self.load = [item.itemProvider loadFileRepresentationForTypeIdentifier:@"public.image"
+        completionHandler:^(NSURL *url, NSError *error) {
+            if (!weakChooser || weakChooser.finished) return;
+            NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:url.pathExtension ?: @"jpg"];
+            NSURL *target = [folder URLByAppendingPathComponent:name];
+            BOOL ok = !error && url && [NSFileManager.defaultManager copyItemAtURL:url toURL:target error:nil];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                MFPhotoChooser *chooser = weakChooser;
+                if (!chooser || chooser.finished) return;
+                chooser.load = nil;
+                if (!ok) { chooser.failed = YES; [chooser finish]; return; }
+                [chooser.downloads addObject:target];
+                [chooser loadNext:items];
+            });
+        }];
 }
 
 - (void)windowWillClose:(NSNotification *)notification {
+    self.window.delegate = nil;
+    self.window = nil;
+    [self finish];
+}
+
+- (void)finish {
+    if (self.finished) return;
+    self.finished = YES;
+    [self.load cancel];
+    self.load = nil;
+    self.window.delegate = nil;
+    [self.window close];
     self.camera.delegate = nil;
     self.browser.delegate = nil;
     self.camera.cameraDevice = nil;
@@ -98,7 +124,7 @@
 
 // Called only from a dedicated import worker. Only completed, selected URLs
 // in the private staging directory are promoted to the ready subdirectory.
-int photo_pick(const char *directory, bool camera) {
+int photo_pick(const char *directory, bool camera, const void *context, bool (*cancelled)(const void *)) {
     @autoreleasepool {
         if (NSThread.isMainThread) return -1;
         if (@available(macOS 13.0,*)) {
@@ -118,15 +144,21 @@ int photo_pick(const char *directory, bool camera) {
                     [chooser.window makeKeyAndOrderFront:nil];
                 } @catch (NSException *exception) {
                     chooser.failed = YES;
-                    dispatch_semaphore_signal(chooser.done);
+                    [chooser finish];
                 }
             });
-            dispatch_semaphore_wait(chooser.done, DISPATCH_TIME_FOREVER);
+            while (dispatch_semaphore_wait(chooser.done, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC))) {
+                if (!cancelled(context)) continue;
+                dispatch_async(dispatch_get_main_queue(), ^{ [chooser finish]; });
+                return 0;
+            }
+            if (cancelled(context)) return 0;
             if (chooser.failed) return -1;
             NSURL *ready = [chooser.folder URLByAppendingPathComponent:@"ready" isDirectory:YES];
             NSFileManager *fs = NSFileManager.defaultManager;
             if (![fs createDirectoryAtURL:ready withIntermediateDirectories:NO attributes:nil error:nil]) return -1;
             for (NSURL *url in chooser.downloads) {
+                if (cancelled(context)) return 0;
                 if (![url.URLByResolvingSymlinksInPath.URLByDeletingLastPathComponent.path
                     isEqualToString:chooser.folder.URLByResolvingSymlinksInPath.path]) return -1;
                 NSURL *target = [ready URLByAppendingPathComponent:url.lastPathComponent];

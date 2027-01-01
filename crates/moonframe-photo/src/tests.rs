@@ -2,7 +2,7 @@ use {
     super::*,
     film::Stock,
     image::{Rgb, RgbImage, Rgba, RgbaImage},
-    moonframe_providers::{Event, Natives, Providers, grant_save},
+    moonframe_providers::{Event, Natives, Providers},
     std::{
         fs,
         sync::{Arc, mpsc},
@@ -169,9 +169,14 @@ fn private_worker_requires_window_tokens_and_grants_and_never_overwrites() {
     let token = send(1, open.clone())["token"].clone();
     let request = json!({"action":"open","path":source,"token":token});
     assert!(send(1, request.clone())["problem"].is_string());
-    given::give(OWNER, &source.canonicalize().unwrap());
+
     assert!(send(1, request)["problem"].is_string());
     let token = send(1, open)["token"].clone();
+    assert!(authorize_picker(
+        1,
+        moonframe_core::PickKind::Open,
+        &from_json(&json!({"token":token,"paths":[source]})).unwrap()
+    ));
     let request = json!({"action":"open","path":source,"token":token});
     assert!(send(2, request.clone())["problem"].is_string());
     let opened = send(1, request);
@@ -201,10 +206,14 @@ fn private_worker_requires_window_tokens_and_grants_and_never_overwrites() {
         (&out, true, true),
         (&out, false, false),
     ] {
-        if grant {
-            grant_save(OWNER, target);
-        }
         let token = send(1, json!({"action":"panel","kind":"save"}))["token"].clone();
+        if grant {
+            assert!(authorize_picker(
+                1,
+                moonframe_core::PickKind::Save,
+                &from_json(&json!({"token":token,"path":target})).unwrap()
+            ));
+        }
         let answer = send(1, json!({"action":"save","path":target,"token":token}));
         assert_eq!(answer["started"] == true, success);
         if success {
@@ -232,7 +241,46 @@ fn private_worker_requires_window_tokens_and_grants_and_never_overwrites() {
             film::Space::Srgb
         )
     );
-    send(1, json!({"action":"close"}));
+    let token = send(2, json!({"action":"panel","kind":"open"}))["token"].clone();
+    assert!(authorize_picker(
+        2,
+        moonframe_core::PickKind::Open,
+        &from_json(&json!({"token":token,"paths":[source]})).unwrap()
+    ));
+    let other = send(2, json!({"action":"open","path":source,"token":token}));
+    let second = Path::new(other["photo"]["preview"].as_str().unwrap());
+    let latest = send(1, json!({"action":"watch"}));
+    let first = Path::new(latest["photo"]["preview"].as_str().unwrap());
+    assert!(first.exists() && second.exists());
+    workers
+        .send_for("photo", "", 1, Data::map([("closed", Data::Bool(true))]))
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while first.exists() && Instant::now() < until {
+        std::thread::yield_now();
+    }
+    assert!(!first.exists());
+    assert!(second.exists());
+    workers
+        .send_for(
+            "photo",
+            OWNER,
+            2,
+            from_json(&json!({"action":"watch"})).unwrap(),
+        )
+        .unwrap();
+    let Event::Sent { origin, msg, .. } = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("missing watch")
+    };
+    assert_eq!(origin, Some(2));
+    assert_eq!(to_json(&msg)["photo"]["preview"], other["photo"]["preview"]);
+    workers
+        .send_for("photo", "", 2, Data::map([("closed", Data::Bool(true))]))
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while fs::read_dir(&cache).unwrap().count() != 0 && Instant::now() < until {
+        std::thread::yield_now();
+    }
     assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
 }
 

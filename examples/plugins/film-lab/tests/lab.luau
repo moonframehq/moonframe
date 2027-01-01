@@ -18,18 +18,58 @@ local photo = {
 
 local library = {
 	entries = {
-		{ index = 18, name = "Sunset.jpg", thumb = "one.jpg", notes = { rating = 2 } },
-		{ index = 24, name = "Morning.jpg", thumb = "two.jpg", notes = { rating = 0 } },
+		{ index = 18, id = "one", name = "Sunset.jpg", thumb = "one.jpg", notes = { rating = 2 } },
+		{ index = 24, id = "two", name = "Morning.jpg", thumb = "two.jpg", notes = { rating = 0 } },
 	},
 	page = 2, pages = 3, total = 45, selected = 18, query = "", stars = 0, location = false,
 }
 
 return {
+	["navigation ignores superseded replies and drops replaced marks"] = function(test: PluginTest)
+		local app = open(test)
+		app.answer("photo", { photo = photo, library = library }, id)
+		app.send(id, { mark = 24 })
+		app.send(id, "next")
+		app.send(id, "previous")
+		test.equal(app.sent("photo")[2], { action = "select", index = 18, generation = 2 })
+		app.answer("photo", { generation = 1, problem = "Stale" }, id)
+		app.send(id, "save")
+		test.equal(#app.sent("photo"), 0)
+		local changed: any = table.clone(library)
+		changed.entries = { library.entries[1], { index = 24, id = "new", name = "Replaced", notes = { rating = 0 } } }
+		app.answer("photo", { generation = 2, photo = photo, library = changed }, id)
+		test.has(app.text(id), "Mark page")
+	end,
+	["a loupe tracks panning while a still is available"] = function(test: PluginTest)
+		local app = open(test)
+		local still: any = table.clone(photo)
+		still.ring = "test-frame"
+		app.answer("photo", { photo = still }, id)
+		app.send(id, "loupe")
+		test.equal(app.sent("photo"), { { action = "inspect", center = { 0.5, 0.5 } } })
+		app.send(id, { msg = "view", zoom = 2, center = { 0.2, 0.6 } })
+		still.loupe = "detail.jpg"
+		app.answer("photo", { photo = still }, id)
+		test.equal(app.sent("photo"), { { action = "inspect", center = { 0.2, 0.6 } } })
+	end,
+	["zoomed drags settle exactly once"] = function(test: PluginTest)
+		local app = open(test)
+		app.answer("photo", { photo = photo }, id)
+		app.send(id, { msg = "view", zoom = 2 })
+		for i, phase in { "down", "move", "move", "up" } do
+			app.send(id, { adjust = "grain", value = 30 + i, phase = phase })
+			local sent = app.sent("photo")[1]
+			test.equal(sent.draft, if phase == "up" then nil else true)
+			test.equal(sent.zoomed, sent.draft)
+			app.answer("photo", { photo = photo }, id)
+		end
+	end,
 	["browsing is grant bound and page changes clear the batch"] = function(test: PluginTest)
 		local app = open(test)
 		app.send(id, "folder")
 		test.equal(app.sent("photo"), { { action = "panel", kind = "folder" } })
 		app.answer("photo", { panel = "folder", token = "a" }, id)
+		app.answer("photo", { tile_problem = "Busy" }, id)
 		app.send(id, { picked = "folder", token = "a", paths = { "/tmp/roll" } })
 		test.equal(app.sent("photo"), { { action = "folder", token = "a", path = "/tmp/roll" } })
 		app.answer("photo", { indexing = true }, id)
@@ -48,6 +88,7 @@ return {
 		app.send(id, { adjust = "halo", value = 15, phase = "move" })
 		test.equal(app.sent("photo")[1].draft, true)
 		app.answer("photo", { tiles = library }, id)
+		app.answer("photo", { tile_problem = "Busy" }, id)
 		app.send(id, { adjust = "halo", value = 22, phase = "up" })
 		test.equal(#app.sent("photo"), 0)
 		app.answer("photo", { photo = photo, library = library }, id)
@@ -72,7 +113,7 @@ return {
 		test.equal(app.sent("photo"), { { action = "organize", tags = "", album = "", rating = 4 } })
 		app.answer("photo", { photo = photo, library = library }, id)
 		app.send(id, "next")
-		test.equal(app.sent("photo"), { { action = "select", index = 24 } })
+		test.equal(app.sent("photo"), { { action = "select", index = 24, generation = 1 } })
 	end,
 	["a batch freezes the marked indices and cancellation targets the job"] = function(test: PluginTest)
 		local app = open(test)
@@ -82,7 +123,7 @@ return {
 		test.equal(app.sent("photo"), { { action = "panel", kind = "batch" } })
 		app.answer("photo", { panel = "batch", token = "b" }, id)
 		app.send(id, { picked = "batch", token = "b", path = "/tmp/prints" })
-		test.equal(app.sent("photo"), { { action = "batch", path = "/tmp/prints", token = "b", indices = { 24 } } })
+		test.equal(app.sent("photo"), { { action = "batch", path = "/tmp/prints", token = "b", indices = { { index = 24, id = "two" } } } })
 		app.answer("photo", { started = true, job = { done = false, total = 1, items = {} } }, id)
 		app.send(id, "cancel")
 		test.equal(app.sent("photo"), { { action = "cancel" } })
@@ -92,7 +133,10 @@ return {
 		app.answer("photo", { photo = photo }, id)
 		app.send(id, { adjust = "grain", value = 42, phase = "down" })
 		local sent = app.sent("photo")[1]
-		test.equal(sent.draft, nil)
+		test.equal(sent.draft, true)
+		app.send(id, { adjust = "grain", value = 42, phase = "up" })
+		app.answer("photo", { photo = photo }, id)
+		test.equal(app.sent("photo")[1].draft, nil)
 		test.equal(sent.recipe.grain, 42)
 	end,
 	["release refines an unchanged drag value"] = function(test: PluginTest)

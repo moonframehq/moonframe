@@ -24,7 +24,7 @@ pub(super) struct Entry {
     pub path: PathBuf,
     pub id: Option<String>,
     pub notes: Notes,
-    pub thumb: Option<NamedTempFile>,
+    pub thumb: Option<files::Preview>,
     pub gps: Option<[f64; 2]>,
     pub broken: bool,
 }
@@ -47,6 +47,13 @@ impl Drop for Library {
     }
 }
 
+fn check(stop: &AtomicBool) -> Result<(), String> {
+    if stop.load(Ordering::Acquire) {
+        return Err("Cancelled".into());
+    }
+    Ok(())
+}
+
 pub(super) fn stamp(path: &Path) -> String {
     let Ok(meta) = path.metadata() else {
         return String::new();
@@ -54,11 +61,12 @@ pub(super) fn stamp(path: &Path) -> String {
     format!("{}:{:?}", meta.len(), meta.modified().ok())
 }
 
-pub(super) fn folder(root: &Path) -> Result<Vec<PathBuf>, String> {
+pub(super) fn folder(root: &Path, stop: &AtomicBool) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
     let mut folders = vec![root.to_owned()];
     let mut seen = 0;
     while let Some(dir) = folders.pop() {
+        check(stop)?;
         if !dir
             .canonicalize()
             .is_ok_and(|p| p == dir && p.starts_with(root))
@@ -67,6 +75,7 @@ pub(super) fn folder(root: &Path) -> Result<Vec<PathBuf>, String> {
         }
         let items = fs::read_dir(&dir).map_err(|_| "Cannot read a selected folder.")?;
         for entry in items.flatten() {
+            check(stop)?;
             seen += 1;
             if seen > 100_000 {
                 return Err("Choose a smaller folder (up to 100,000 entries).".into());
@@ -89,16 +98,18 @@ pub(super) fn folder(root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 impl Library {
-    pub fn new(paths: Vec<PathBuf>, db: &Catalogue) -> Result<Self, String> {
+    pub fn new(paths: Vec<PathBuf>, db: &Catalogue, stop: &AtomicBool) -> Result<Self, String> {
         if paths.is_empty() {
             return Err("No supported photos found.".into());
         }
         let mut library = Self::default();
         for path in paths {
-            let id = db.lookup(&path, &stamp(&path));
+            check(stop)?;
+            let id = db.lookup(&path, &stamp(&path))?;
             let notes = id
                 .as_ref()
-                .and_then(|id| db.notes(id).ok())
+                .map(|id| db.notes(id))
+                .transpose()?
                 .unwrap_or_default();
             library.entries.push(Entry {
                 path,
@@ -111,6 +122,39 @@ impl Library {
         }
         library.search(String::new(), 0);
         Ok(library)
+    }
+
+    pub fn select(&mut self, index: usize, id: &str) {
+        self.selected = Some(index);
+        let entry = &mut self.entries[index];
+        if entry.id.as_deref() != Some(id) {
+            entry.id = Some(id.to_owned());
+            entry.thumb = None;
+            entry.gps = None;
+            entry.broken = false;
+        }
+    }
+
+    pub fn refresh(&mut self, id: &str, notes: &Notes) {
+        for entry in &mut self.entries {
+            if entry.id.as_deref() == Some(id) {
+                entry.notes = notes.clone();
+            }
+        }
+        if self.stars == 0 && self.query.is_empty() {
+            return;
+        }
+        let page = self.page;
+        let query = std::mem::take(&mut self.query);
+        self.search(query, self.stars);
+        self.selected = self
+            .selected
+            .filter(|i| self.filter.binary_search(i).is_ok());
+        let page = self
+            .selected
+            .and_then(|i| self.filter.binary_search(&i).ok())
+            .map_or(page, |i| i / PAGE);
+        self.page(page);
     }
 
     pub fn search(&mut self, query: String, stars: u8) {
@@ -159,7 +203,7 @@ impl Library {
             .into_iter()
             .map(|index| {
                 let e = &self.entries[index];
-                json!({"index":index+1,"name":e.name(),"notes":e.notes,"broken":e.broken,
+                json!({"index":index+1,"id":e.id,"name":e.name(),"notes":e.notes,"broken":e.broken,
                 "thumb":e.thumb.as_ref().map(|x|x.path()),"gps":e.gps})
             })
             .collect::<Vec<_>>();
@@ -185,7 +229,7 @@ impl Entry {
 }
 
 pub(super) struct Thumb {
-    pub file: NamedTempFile,
+    pub file: files::Preview,
     pub id: String,
     pub stamp: String,
     pub gps: Option<[f64; 2]>,
@@ -253,11 +297,32 @@ pub(super) fn ingest(
             if files::identity(&files::read(stage.path())?) != id {
                 return Err("Copy verification failed.".into());
             }
-            stage.persist_noclobber(&target).map_err(|_| error)?;
+            publish(stage, &target, stop)?;
         } else if files::identity(&files::read(&target)?) != id {
             return Err("Existing copy is damaged.".into());
         }
         imported.insert(id, target);
     }
     Ok(imported.into_values().collect())
+}
+
+fn publish(stage: NamedTempFile, target: &Path, stop: &AtomicBool) -> Result<(), String> {
+    check(stop)?;
+    stage
+        .persist_noclobber(target)
+        .map_err(|_| "Could not publish the import.")?;
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn cancelled_after_copy_never_publishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = NamedTempFile::new_in(dir.path()).unwrap();
+    let path = stage.path().to_owned();
+    let target = dir.path().join("final");
+    fs::write(&path, b"complete").unwrap();
+    let stop = AtomicBool::new(true);
+    assert!(publish(stage, &target, &stop).is_err());
+    assert!(!path.exists() && !target.exists());
 }

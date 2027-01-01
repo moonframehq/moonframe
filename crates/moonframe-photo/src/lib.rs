@@ -13,11 +13,16 @@ mod integration;
 mod jobs;
 mod library;
 mod metadata;
+mod picker;
 mod process;
 mod project;
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod regressions;
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
+mod worker;
 // keep-sorted end
 
 use {
@@ -26,8 +31,8 @@ use {
     jobs::{Exports, Indexer, Input, Output, Source, Tiles},
     library::Library,
     moonframe_core::Data,
-    moonframe_providers::{Handle, Native, from_json, given, take_save, to_json},
-    project::Project,
+    moonframe_providers::{Handle, Native, from_json, to_json},
+    project::{Development, Project},
     serde::Deserialize,
     serde_json::{Value, json},
     std::{
@@ -35,6 +40,14 @@ use {
         path::{Path, PathBuf},
     },
 };
+
+pub use {
+    files::preview_size,
+    picker::{owns_picker, picker_answer},
+};
+
+#[cfg(test)]
+use picker::authorize_picker;
 
 const OWNER: &str = "film-lab#shown";
 const PICK: &str = "Choose a file in Film Lab’s system picker.";
@@ -50,7 +63,7 @@ pub fn native(images: PathBuf, state: PathBuf) -> Box<dyn Native> {
 struct Photo {
     images: PathBuf,
     state: PathBuf,
-    windows: BTreeMap<u64, Session>,
+    windows: BTreeMap<u64, worker::Worker>,
 }
 
 fn reply(result: Result<Value, String>) -> Data {
@@ -68,25 +81,9 @@ impl Native for Photo {
         false
     }
 
-    fn tick(&mut self, host: &Handle) {
-        for (&window, s) in &mut self.windows {
-            let send = |v| host.send_to_origin(Some(window).into(), OWNER, reply(v));
-            if let Some(indexed) = s.indexer.drain() {
-                send(indexed.map(|lib| {
-                    s.library = lib;
-                    s.project = None;
-                    s.tiles.start(&mut s.library, &self.images, host);
-                    s.snapshot()
-                }));
-            }
-            if let Some(job) = s.exports.drain() {
-                send(Ok(job));
-            }
-            match s.tiles.drain(&mut s.library, &s.db) {
-                Ok(true) => send(Ok(json!({"tiles":s.library.snapshot()}))),
-                Ok(false) => {},
-                Err(e) => send(Err(e)),
-            }
+    fn tick(&mut self, _: &Handle) {
+        for worker in self.windows.values() {
+            worker.tick();
         }
     }
 
@@ -102,17 +99,22 @@ impl Native for Photo {
             return;
         }
         let result = (|| {
-            let session = match self.windows.entry(window) {
+            let worker = match self.windows.entry(window) {
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::btree_map::Entry::Vacant(e) => {
-                    e.insert(Session::new(&self.state)?)
-                },
+                std::collections::btree_map::Entry::Vacant(e) => e.insert(worker::Worker::start(
+                    window,
+                    self.images.clone(),
+                    self.state.clone(),
+                    host.clone(),
+                )?),
             };
             let request = serde_json::from_value(to_json(&message))
                 .map_err(|_| "Invalid Film Lab request.")?;
-            session.request(request, &self.images, &self.state, host)
+            worker.push(request)
         })();
-        host.send(from, reply(result));
+        if let Err(e) = result {
+            host.send(from, reply(Err(e)));
+        }
     }
 }
 
@@ -173,7 +175,7 @@ enum Request {
     Batch {
         path: PathBuf,
         token: String,
-        indices: Vec<usize>,
+        indices: Vec<Mark>,
         #[serde(default)]
         metadata: bool,
     },
@@ -183,6 +185,8 @@ enum Request {
         recipe: Recipe,
         #[serde(default)]
         draft: bool,
+        #[serde(default)]
+        zoomed: bool,
     },
     History {
         redo: bool,
@@ -195,6 +199,7 @@ enum Request {
     },
     Select {
         index: usize,
+        generation: u64,
     },
     Page {
         page: usize,
@@ -212,14 +217,22 @@ enum Request {
         album: String,
     },
     Apply {
-        indices: Vec<usize>,
+        indices: Vec<Mark>,
     },
     Grid,
     Close,
 }
 
+#[derive(Deserialize, PartialEq, Eq, Ord, PartialOrd)]
+#[serde(deny_unknown_fields)]
+struct Mark {
+    index: usize,
+    id: String,
+}
+
 struct Session {
-    panel: Option<(Panel, String)>,
+    window: u64,
+    panel: Option<picker::Ticket>,
     project: Option<Project>,
     db: Catalogue,
     library: Library,
@@ -228,20 +241,10 @@ struct Session {
     indexer: Indexer,
 }
 
-fn granted(path: PathBuf) -> Result<PathBuf, String> {
-    if !path.is_absolute() {
-        return Err(PICK.into());
-    }
-    let real = path.canonicalize().map_err(|_| PICK)?;
-    if !given::given(&real, |who| who == OWNER) {
-        return Err(PICK.into());
-    }
-    Ok(real)
-}
-
 impl Session {
-    fn new(state: &Path) -> Result<Self, String> {
+    fn new(window: u64, state: &Path) -> Result<Self, String> {
         Ok(Self {
+            window,
             panel: None,
             project: None,
             db: Catalogue::open(state)?,
@@ -252,14 +255,11 @@ impl Session {
         })
     }
 
-    fn redeem(&mut self, kind: Panel, token: String) -> Result<(), String> {
-        if self.panel.take() != Some((kind, token)) {
-            return Err(PICK.into());
-        }
-        Ok(())
+    fn redeem(&mut self, kind: Panel, token: &str, paths: &[PathBuf]) -> Result<(), String> {
+        self.panel.take().ok_or(PICK)?.redeem(kind, token, paths)
     }
 
-    fn selection(&self, indices: Vec<usize>) -> Result<Vec<(PathBuf, String)>, String> {
+    fn selection(&self, indices: Vec<Mark>) -> Result<Vec<(PathBuf, String)>, String> {
         let selected: BTreeSet<_> = indices.into_iter().collect();
         if selected.is_empty() || selected.len() > library::PAGE {
             return Err("Mark photos on the current page first.".into());
@@ -267,15 +267,19 @@ impl Session {
         let visible = self.library.visible();
         selected
             .into_iter()
-            .map(|index| {
+            .map(|Mark { index, id }| {
                 let e = self.library.entry(index)?;
-                if !visible.contains(&(index - 1)) || e.broken {
+                if !visible.contains(&(index - 1))
+                    || e.broken
+                    || e.thumb.is_none()
+                    || e.id.as_ref() != Some(&id)
+                {
                     return Err("Selection is unavailable.".into());
                 }
-                Ok((
-                    e.path.clone(),
-                    e.id.clone().ok_or("Wait for the thumbnails to load.")?,
-                ))
+                if files::identity(&files::read(&e.path)?) != id {
+                    return Err("Source changed. Reopen its folder.".into());
+                }
+                Ok((e.path.clone(), id))
             })
             .collect()
     }
@@ -286,6 +290,7 @@ impl Session {
         root: &Path,
         state: &Path,
         host: &Handle,
+        superseded: impl Fn() -> bool,
     ) -> Result<Value, String> {
         let missing = "Open a photo first.";
         if self.indexer.busy()
@@ -308,41 +313,32 @@ impl Session {
             },
             Request::Watch => {
                 self.panel = None;
-                if let Some(p) = &mut self.project
-                    && p.draft
-                {
-                    p.develop(root, &mut self.db, p.recipe, false, None)?;
+                if let Some(p) = &mut self.project {
+                    p.restore(root, &mut self.db)?;
                 }
             },
             Request::Panel { kind } => {
-                let mut bytes = [0; 16];
-                getrandom::fill(&mut bytes).map_err(|_| "Could not start the picker.")?;
-                let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-                self.panel = Some((kind, token.clone()));
-                return Ok(json!({"panel":kind,"token":token}));
+                let ticket = picker::Ticket::issue(self.window, kind)?;
+                let answer = json!({"panel":kind,"token":ticket.0});
+                self.panel = Some(ticket);
+                return Ok(answer);
             },
             Request::Open { path, token } => {
-                self.redeem(Panel::Open, token)?;
-                self.project = Some(Project::open(&granted(path)?, root, &self.db)?);
+                self.redeem(Panel::Open, &token, std::slice::from_ref(&path))?;
+                self.project = Some(Project::open(&path, root, &self.db)?);
                 self.library = Library::default();
                 self.tiles = Tiles::default();
             },
             Request::Folder { path, token } => {
-                self.redeem(Panel::Folder, token)?;
-                self.indexer
-                    .start(host, state, Input::Browse(granted(path)?))?;
+                self.redeem(Panel::Folder, &token, std::slice::from_ref(&path))?;
+                self.indexer.start(host, state, Input::Browse(path))?;
             },
             Request::Card { path, token } => {
-                self.redeem(Panel::Card, token)?;
-                self.indexer
-                    .start(host, state, Input::Card(granted(path)?))?;
+                self.redeem(Panel::Card, &token, std::slice::from_ref(&path))?;
+                self.indexer.start(host, state, Input::Card(path))?;
             },
             Request::Import { paths, token } => {
-                self.redeem(Panel::Import, token)?;
-                let paths = paths
-                    .into_iter()
-                    .map(granted)
-                    .collect::<Result<Vec<_>, _>>()?;
+                self.redeem(Panel::Import, &token, &paths)?;
                 self.indexer.start(host, state, Input::Picked(paths))?;
             },
             Request::Roll => self.indexer.start(host, state, Input::Roll)?,
@@ -364,13 +360,20 @@ impl Session {
                     .ok_or(missing)?
                     .decide(root, &mut self.db, accept)?
             },
-            Request::Develop { recipe, draft } => {
+            Request::Develop {
+                recipe,
+                draft,
+                zoomed,
+            } => {
                 self.project.as_mut().ok_or(missing)?.develop(
                     root,
                     &mut self.db,
                     recipe,
-                    draft,
-                    None,
+                    if draft {
+                        Development::Preview { zoomed }
+                    } else {
+                        Development::Commit
+                    },
                 )?;
             },
             Request::History { redo } => {
@@ -390,11 +393,19 @@ impl Session {
                 .as_mut()
                 .ok_or(missing)?
                 .inspect(root, center)?,
-            Request::Select { index } => {
-                let path = &self.library.entry(index)?.path;
-                let project = Project::open(path, root, &self.db)?;
-                self.library.selected = Some(index - 1);
-                self.library.entries[index - 1].id = Some(project.id.clone());
+            Request::Select { index, .. } => {
+                let entry = self.library.entry(index)?;
+                let project = Project::open(&entry.path, root, &self.db)?;
+                if superseded() {
+                    return Err("Selection superseded.".into());
+                }
+                let refresh =
+                    entry.id.as_ref() != Some(&project.id) || entry.notes != project.notes;
+                self.library.select(index - 1, &project.id);
+                if refresh {
+                    self.library.refresh(&project.id, &project.notes);
+                    self.tiles.start(&mut self.library, root, host);
+                }
                 self.project = Some(project);
             },
             Request::Page { page } => {
@@ -424,6 +435,8 @@ impl Session {
                 let p = self.project.as_mut().ok_or(missing)?;
                 self.db.organize(&p.id, rating, &tags, &album)?;
                 p.notes = self.db.notes(&p.id)?;
+                self.library.refresh(&p.id, &p.notes);
+                self.tiles.start(&mut self.library, root, host);
             },
             Request::Apply { indices } => {
                 let p = self.project.as_ref().ok_or(missing)?;
@@ -437,19 +450,17 @@ impl Session {
                     .map(|(_, id)| id.as_str())
                     .collect::<BTreeSet<_>>();
                 self.db
-                    .save_many(&ids.into_iter().collect::<Vec<_>>(), recipe, true)?;
+                    .apply(&ids.into_iter().collect::<Vec<_>>(), recipe)?;
                 if let Some(project) = self.project.as_mut() {
                     project.notes = self.db.notes(&project.id)?;
                 }
-                for (_, id) in selection {
-                    let notes = self.db.notes(&id)?;
-                    for e in self
-                        .library
-                        .entries
-                        .iter_mut()
-                        .filter(|e| e.id.as_ref() == Some(&id))
-                    {
-                        e.notes = notes.clone();
+                let notes = selection
+                    .iter()
+                    .map(|(_, id)| Ok((id, self.db.notes(id)?)))
+                    .collect::<Result<BTreeMap<_, _>, String>>()?;
+                for entry in &mut self.library.entries {
+                    if let Some(notes) = entry.id.as_ref().and_then(|id| notes.get(id)) {
+                        entry.notes = notes.clone();
                     }
                 }
             },
@@ -458,7 +469,7 @@ impl Session {
                 token,
                 metadata,
             } => {
-                self.redeem(Panel::Save, token)?;
+                self.redeem(Panel::Save, &token, std::slice::from_ref(&path))?;
                 self.authorize_write(&path)?;
                 let p = self.project.as_ref().ok_or(missing)?;
                 if p.readonly {
@@ -486,7 +497,7 @@ impl Session {
                 indices,
                 metadata,
             } => {
-                self.redeem(Panel::Batch, token)?;
+                self.redeem(Panel::Batch, &token, std::slice::from_ref(&path))?;
                 self.authorize_write(&path)?;
                 let mut outputs = vec![];
                 for (i, (source, id)) in self.selection(indices)?.into_iter().enumerate() {
@@ -532,7 +543,7 @@ impl Session {
     }
 
     fn authorize_write(&self, path: &Path) -> Result<(), String> {
-        if !path.is_absolute() || !take_save(OWNER, path) {
+        if !path.is_absolute() {
             return Err(PICK.into());
         }
         if path.exists() {
