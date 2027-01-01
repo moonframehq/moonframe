@@ -86,6 +86,17 @@ impl Workspace {
         Ok(())
     }
 
+    /// Keeps the shell's copy `instance` of a mod for a window the host opens
+    /// for it by itself (an installed launcher's), and loads it; the window's
+    /// name. Err says why there is none.
+    pub fn keep_shell_window(&mut self, instance: &Instance) -> Result<String, Error> {
+        self.keep_window_pane(SHELL, instance)?;
+        let name = instance.key(SHELL);
+        self.prepare_mod_window(&name);
+        self.settle();
+        Ok(name)
+    }
+
     /// The copies of mods in windows of their own (`app:window` with `id`),
     /// by the names of those windows.
     pub fn window_panes(&self) -> impl Iterator<Item = &str> {

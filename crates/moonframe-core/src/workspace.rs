@@ -11,7 +11,7 @@
 
 // keep-sorted start
 mod agent_tools;
-mod agents;
+pub(crate) mod agents;
 mod ahead;
 mod breaks;
 mod capture;
@@ -49,7 +49,7 @@ mod windows;
 
 pub use {
     agent_tools::{AgentTools, PageAccess},
-    agents::{AgentOffer, agent_mod},
+    agents::{AgentOffer, AgentQuestion, agent_mod},
     ahead::ReadAhead,
     capture::{
         CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay, EditPreview,

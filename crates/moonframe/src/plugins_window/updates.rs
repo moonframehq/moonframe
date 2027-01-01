@@ -43,7 +43,7 @@ impl PluginsWindow {
                 match read {
                     Ok(versions) if versions != this.updates.versions => {
                         this.updates.versions = versions;
-                        cx.notify();
+                        this.notify_visible(cx);
                     },
                     Ok(_) => {},
                     Err(problem) => tracing::warn!("the plugins' versions: {problem}"),
@@ -243,7 +243,7 @@ impl PluginsWindow {
             let _ = this.update(cx, |this, cx| {
                 this.problem = set.err();
                 this.read_versions(cx);
-                cx.notify();
+                this.notify_visible(cx);
             });
         })
         .detach();

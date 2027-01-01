@@ -10,6 +10,8 @@
 //!
 //! `MOONFRAME_CHAT_APP=DIR` loads another copy of `app`, so two versions of
 //! the components can be measured back to back with one build.
+//!
+//! A short request also offers to stop the asking, with a note beside the mode.
 
 use {
     moonframe_core::{Data, Roots, Workspace},
@@ -34,10 +36,42 @@ fn row(kind: &str, key: String, text: String) -> Data {
     ])
 }
 
-fn request() -> Data {
+/// How many times the command that waits repeats itself.
+const LONG: usize = 12;
+const SHORT: usize = 1;
+
+/// The mode the agent asks in, and one in which it never does.
+fn mode() -> Data {
+    let choice = |id: &str, name: &str, free: bool| {
+        Data::map([
+            ("id", id.into()),
+            ("name", name.into()),
+            ("free", free.into()),
+        ])
+    };
+    Data::map([
+        ("id", "mode".into()),
+        ("name", "Mode".into()),
+        ("send", "mode".into()),
+        ("kind", "select".into()),
+        ("current", "default".into()),
+        ("current_name", "Ask First".into()),
+        (
+            "choices",
+            Data::List(vec![
+                choice("default", "Ask First", false),
+                choice("acceptEdits", "Accept Edits", false),
+                choice("plan", "Plan", false),
+                choice("bypassPermissions", "Bypass Permissions", true),
+            ]),
+        ),
+    ])
+}
+
+fn request(repeats: usize) -> Data {
     let command = format!(
         "`{} && cargo test`",
-        "cd some/folder && make a-target; ".repeat(12)
+        "cd some/folder && make a-target; ".repeat(repeats)
     );
     let option = |id: &str, name: &str, kind: &str, allows: bool| {
         Data::map([
@@ -112,9 +146,9 @@ fn memories() -> Data {
 }
 
 /// The chat as `app.chat` has it, its last answer grown to `length` words;
-/// with `asks`, a long command waits on the user under it, and with `works`,
+/// with `asks`, a command so long waits on the user under it, and with `works`,
 /// each turn has its tool calls.
-fn service(length: usize, asks: bool, works: bool) -> Data {
+fn service(length: usize, asks: Option<usize>, works: bool) -> Data {
     let mut rows = Vec::new();
     for turn in 0..TURNS {
         rows.push(row(
@@ -139,10 +173,11 @@ fn service(length: usize, asks: bool, works: bool) -> Data {
     let view = Data::map([
         ("status", "working".into()),
         ("accepts", true.into()),
+        ("mode", mode()),
         ("rows", Data::List(rows)),
         (
             "permissions",
-            Data::List(asks.then(request).into_iter().collect()),
+            Data::List(asks.map(request).into_iter().collect()),
         ),
     ]);
     let chat = Data::map([
@@ -158,7 +193,7 @@ fn service(length: usize, asks: bool, works: bool) -> Data {
     ])
 }
 
-fn bench(label: &str, compact: bool, asks: bool, works: bool) -> BenchResult {
+fn bench(label: &str, compact: bool, asks: Option<usize>, works: bool) -> BenchResult {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = std::env::var_os("MOONFRAME_CHAT_APP").map_or(repo.join("app"), PathBuf::from);
     let shell = tempfile::tempdir()?;
@@ -223,7 +258,7 @@ fn bench_typing(label: &str, files: usize) -> BenchResult {
 return mod { view = function() return chat { id = "bench", chat = "c" } end }"#,
     )?;
     let mut workspace = Workspace::open(Roots::new([app, shell.path().to_owned()]), false);
-    workspace.set_host("chat", service(60, false, false));
+    workspace.set_host("chat", service(60, None, false));
     let chat = "shell/agent-chat#bench";
     let paths = (0..files)
         .map(|file| format!("/tmp/shot-{file}.png").as_str().into())
@@ -258,14 +293,15 @@ return mod { view = function() return chat { id = "bench", chat = "c" } end }"#,
 
 fn main() -> BenchResult {
     println!("=== Agent chat, {TURNS} turns, a word more each time ===");
-    bench("plain", false, false, false)?;
-    bench("tool calls in each turn", false, false, true)?;
+    bench("plain", false, None, false)?;
+    bench("tool calls in each turn", false, None, true)?;
     bench_typing("a key in a long draft, no files", 0)?;
     bench_typing("a key in a long draft, ten files named", 10)?;
     // A copy from before `compact` has only the plain one.
     if std::env::var_os("MOONFRAME_CHAT_PLAIN").is_none() {
-        bench("compact", true, false, false)?;
-        bench("compact, a long request waiting", true, true, false)?;
+        bench("compact", true, None, false)?;
+        bench("compact, a long request waiting", true, Some(LONG), false)?;
+        bench("compact, a short request waiting", true, Some(SHORT), false)?;
     }
     Ok(())
 }

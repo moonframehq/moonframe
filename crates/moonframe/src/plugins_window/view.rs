@@ -816,6 +816,11 @@ impl Render for PluginsWindow {
             }
         }
         let barred = window_bar::shown(self.barred, window);
+        // Settings draws its own over its pages.
+        let presence = (self.app.as_ref())
+            .filter(|_| !self.within)
+            .and_then(WeakEntity::upgrade)
+            .and_then(|app| app.update(cx, |app, cx| app.presence_layer(window, cx)));
         let theme = cx.theme();
         let list = (!paged).then(|| {
             let body = div()
@@ -844,6 +849,12 @@ impl Render for PluginsWindow {
             .key_context("Plugins")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                let app = (this.app.as_ref()).filter(|_| !this.within);
+                if let Some(app) = app.and_then(WeakEntity::upgrade) {
+                    app.update(cx, |app, cx| app.agents_pressed(event, window, cx));
+                }
+            }))
             .relative()
             .size_full()
             .flex()
@@ -871,5 +882,6 @@ impl Render for PluginsWindow {
             .children(list)
             .child(crate::browser::presenter(extra_pages))
             .children(self.question(cx))
+            .children(presence)
     }
 }

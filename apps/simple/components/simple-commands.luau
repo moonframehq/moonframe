@@ -31,6 +31,8 @@ local MENUS: { { title: string, items: { any } } } = {
 	} },
 }
 
+-- Only what cannot be taken back asks the user (`asks`): what deletes for good,
+-- lets something new into every chat, or may cost more with each message. The rest is done as the agent runs it.
 local COMMANDS: { AgentCommand } = {
 	{ name = "new_chat", about = "Show a new, empty chat. This one goes on in the list.", msg = "new" },
 	{ name = "show_chat", about = "Show another chat.", msg = "show-chat", value = "a chat's `id` in `chats`" },
@@ -45,7 +47,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "show_accounts", about = "Open the panel where the user signs in to services, such as their mail.", msg = "show-accounts" },
 	{ name = "show_saved_uis", about = "Show the UIs the user saved from their chats.", msg = "show-saved" },
 	{ name = "save_ui", about = "Save the window of the chat shown, as it is now, as a UI to start other chats from.", msg = "save-ui", value = "a short name for it" },
-	{ name = "use_version", about = "Put the window of the chat shown back to an earlier version. What it is now stays as a version.", msg = "use-version", value = "an `id` in `versions`", asks = true },
+	{ name = "use_version", about = "Put the window of the chat shown back to an earlier version. What it is now stays as a version.", msg = "use-version", value = "an `id` in `versions`" },
 	{ name = "open_saved_ui", about = "Show a new chat with a saved UI beside it.", msg = "open-saved", value = "an `id` in `saved_uis`" },
 	{ name = "open_simple_with", about = "Pick what Simple shows when it opens.", msg = { start_with = true }, value = "last (where they left off), new (a new chat), home (the dashboard), or an `id` in `saved_uis` (custom home)" },
 	{ name = "export_debug", about = "Open the panel where the user exports the chat shown for debugging: a zip with all in it, to find what went wrong. Simple cannot open it again.", msg = "export-debug" },
@@ -54,12 +56,12 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "remove_favorite", about = "Make a chat no longer a favorite.", msg = "remove-favorite", value = "a chat's `id` in `chats`" },
 	{ name = "move_chat", about = "Put a chat in one of the user's folders, or in none.", msg = "move-chat", value = "a chat's `id` in `chats`, a space, and a folder's `id` in `folders`, or `none`" },
 	{ name = "new_folder", about = "Make a folder for chats, in Earlier Chats.", msg = "new-folder", value = "its name, one or two words" },
-	{ name = "set_model", about = "Change the model a chat runs on.", msg = "set-model", value = "a chat's `id`, a space, and a choice's `id` in `model.choices`", asks = true },
-	{ name = "set_effort", about = "Change how hard a chat's model thinks.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
-	{ name = "keep_app", about = "Keep a window as an app in the activity bar, on the left of the app's window.", msg = "keep-app", value = "a chat's `window` in `chats`, such as window-3, or an app's `id` in `apps`", asks = true },
-	{ name = "remove_app", about = "Take an app off the activity bar. Its files stay.", msg = "remove-app", value = "an app's `id` in `apps`", asks = true },
-	{ name = "set_navigation", about = "Make a navigation the user's own everywhere: what shows on the left in every chat. For this chat alone, set `navigation` in its window's `props` instead.", msg = "set-navigation", value = "an `id` in `navigation.styles`, or a chat's `window` that draws its own, such as window-3", asks = true },
-	{ name = "set_layout", about = "Make a layout the user's own everywhere: how the chats they have open show together. For this chat alone, set `layout` in its window's `props` instead.", msg = "set-layout", value = "an `id` in `layout.styles`", asks = true },
+	{ name = "set_model", about = "Change the model a chat runs on. Only when the user asks for it.", msg = "set-model", value = "a chat's `id`, a space, and a choice's `id` in `model.choices`", asks = true },
+	{ name = "set_effort", about = "Change how hard a chat's model thinks. Only when the user asks for it.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
+	{ name = "keep_app", about = "Keep a window as an app in the activity bar, on the left of the app's window. Only when the user asks for it.", msg = "keep-app", value = "a chat's `window` in `chats`, such as window-3, or an app's `id` in `apps`" },
+	{ name = "remove_app", about = "Take an app off the activity bar. Its files stay. Only when the user asks for it.", msg = "remove-app", value = "an app's `id` in `apps`" },
+	{ name = "set_navigation", about = "Make a navigation the user's own everywhere: what shows on the left in every chat. For this chat alone, set `navigation` in its window's `props` instead. Only when the user asks for it.", msg = "set-navigation", value = "an `id` in `navigation.styles`, or a chat's `window` that draws its own, such as window-3" },
+	{ name = "set_layout", about = "Make a layout the user's own everywhere: how the chats they have open show together. For this chat alone, set `layout` in its window's `props` instead. Only when the user asks for it.", msg = "set-layout", value = "an `id` in `layout.styles`" },
 	{ name = "show_tools", about = "Open the panel of the user's MCP servers under the message box, to sign in or turn one on or off for the chat shown, or, on Home, the page of Settings that lists them. Not for a chat on another computer, which has its own.", msg = "show-tools" },
 	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL. Not one with `user_adds_in_settings`: tell them to add it in Settings, Connections", asks = true },
 }

@@ -115,7 +115,7 @@ fn a_preset_is_added_ready_and_marked_added() {
     let view = harness.send("shell", json!({ "add": "playwright", "id": 1 }));
     assert_eq!(
         harness.answer(),
-        json!({ "reply": 1, "action": "add", "ok": true, "name": "playwright" })
+        json!({ "reply": 1, "action": "add", "ok": true, "name": "playwright", "binding": server(&view, "playwright")["binding"] })
     );
     let row = server(&view, "playwright");
     assert_eq!(
@@ -403,7 +403,7 @@ fn settings_lists_turns_off_and_removes_a_server() {
     assert_eq!(server(&view, &one.id)["enabled"], false);
     settings.act(&one.id, Act::Disconnect).unwrap();
     assert!(settings.connections().unwrap().is_empty());
-    // A browser signs in to one, the app's own form to another.
+    // Both require the bound form.
     harness.send("shell", json!({ "add": "linear" }));
     let key = json!({ "url": "https://mcp.example.com", "auth": "bearer" });
     harness.send("shell", json!({ "add": key }));
@@ -414,10 +414,11 @@ fn settings_lists_turns_off_and_removes_a_server() {
         .map(|one| (one.id, one.state, one.form))
         .collect();
     assert_eq!(forms, [
-        ("linear".to_owned(), State::SignIn, false),
+        ("linear".to_owned(), State::SignIn, true),
         ("example".to_owned(), State::SignIn, true),
     ]);
     assert!(settings.act("example", Act::SignIn).is_err());
+    assert!(settings.act("linear", Act::SignIn).is_err());
 }
 
 /// Named by the user, it keeps that name and still looks like Linear.
@@ -650,6 +651,8 @@ fn x_is_added_with_the_users_own_app_and_asks_for_every_scope() {
         (&answer["ok"], &answer["name"]),
         (&json!(true), &json!("x"))
     );
+    assert!(answer["binding"].is_string());
+    assert_eq!(answer["binding"], server(&view, "x")["binding"]);
     assert_eq!(x(&view)["added"], true);
     assert_eq!(server(&view, "x")["preset"], "x");
     let settings = harness.provider.config.read().unwrap();
@@ -658,4 +661,20 @@ fn x_is_added_with_the_users_own_app_and_asks_for_every_scope() {
     // No scope and no `read_only`: the sign-in asks for all the server advertises.
     assert_eq!(saved.url.as_deref(), Some("https://api.x.com/mcp"));
     assert_eq!(saved.app.scope, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_credentials_suppress_sign_in_until_the_store_recovers() {
+    let mut harness = Harness::new();
+    let store = harness._dir.path().join("mcp/mcp-credentials");
+    std::fs::create_dir(&store).unwrap();
+    let view = harness.send("shell", json!({ "add": "linear" }));
+    let row = server(&view, "linear");
+    assert_eq!(row["state"], "unknown");
+    assert!(row.get("binding").is_none());
+    assert!(!row["problem"].as_str().unwrap().contains("mcp-credentials"));
+    std::fs::remove_dir(store).unwrap();
+    let view = harness.send("shell", json!({ "look": true }));
+    assert_eq!(server(&view, "linear")["state"], "sign_in");
 }

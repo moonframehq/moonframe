@@ -23,6 +23,7 @@ mod grow;
 mod guard;
 mod hotkey;
 mod icon;
+mod launcher;
 mod mailto;
 mod now_playing;
 mod page;
@@ -65,6 +66,9 @@ pub use {
     guard::Guard,
     hotkey::Hotkey,
     icon::{AppIcon, ICON_TYPES},
+    launcher::{
+        Launcher, LauncherAsk, LauncherIcon, LauncherRequest, MAX_LAUNCHER_NAME, launcher_color,
+    },
     now_playing::NowPlaying,
     page::{PageAct, PageKey, PageRequest},
     pdf::{Paper, Pdf, PdfSource, public_address},
@@ -152,6 +156,9 @@ pub enum Request {
     /// the app switcher, until the app quits or a mod asks again; or the
     /// app's own icon back.
     Icon(AppIcon),
+    /// `app:launcher`: a mod installed as an app of its own, in the system's
+    /// list of apps, for the shell that asked.
+    Launcher(LauncherRequest),
     /// `app:desktop`: request local selection or cancellation.
     Desktop(DesktopRequest),
     /// `app:devtools`: where the Developer tools show, and a mod's source
@@ -349,6 +356,7 @@ requests! {
     "selection" => |msg| selection::selection(msg).map(Request::Selection),
     "accessibility" => |msg| selection::accessibility(msg).map(Request::Accessibility),
     "icon" => |msg| icon::icon(msg).map(Request::Icon),
+    "launcher" => |msg| launcher::launcher(msg).map(Request::Launcher),
     "devtools" => |msg| devtools::devtools(msg).map(Request::Devtools),
     "share" => |msg| share::share(msg).map(Request::Share),
     "status-item" => |msg| status_item::status_item(msg).map(Request::StatusItem),

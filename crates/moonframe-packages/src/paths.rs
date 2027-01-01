@@ -654,6 +654,11 @@ impl Folders {
         })
     }
 
+    /// Whether the app runs once, as its manifest's `single_instance` says.
+    pub fn single_instance(&self) -> bool {
+        self.manifest().is_some_and(|app| app.single_instance)
+    }
+
     /// The URL schemes the app opens: its manifest's `schemes`, and outside
     /// a profile also those the app was launched with.
     pub fn schemes(&self) -> Vec<String> {

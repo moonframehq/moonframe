@@ -58,6 +58,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "html",
         "http",
         "launcher",
+        "launchers",
         "location",
         "machine",
         "map",

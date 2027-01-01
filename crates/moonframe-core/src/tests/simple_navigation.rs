@@ -206,17 +206,14 @@ fn a_chat_may_ask_for_none_but_not_for_another_chat_s() {
 }
 
 #[test]
-fn an_agent_makes_one_the_user_s_only_by_asking() {
+fn an_agent_makes_one_the_user_s() {
     let (dir, mut ws) = simple(&["activity"]);
     window(&dir, &mut ws, "navigation = 'own'");
     chats(&mut ws, None);
     let question = ws.agent_question(SHELL, "set_navigation", Some("window-7"));
-    assert_eq!(
-        question.unwrap().0,
-        "Show the navigation “Desk” on the left in every chat?"
-    );
+    assert_eq!(question, None, "the user can pick another again");
     let (to, msg) = ws
-        .agent_command(SHELL, "set_navigation", Some("window-7"), true)
+        .agent_command(SHELL, "set_navigation", Some("window-7"), false)
         .unwrap();
     ws.take_outbox();
     ws.send(&to, &to, msg);

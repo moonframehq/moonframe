@@ -207,6 +207,16 @@ fn near(
     Ok(None)
 }
 
+/// Sub-agents' chats are not among those found.
+pub(super) fn cwd(one: &Found) -> Option<String> {
+    let database = open(&one.path).ok()?;
+    let kept = Kept::of(&database, &one.key)?;
+    let directory = format!("SELECT directory FROM {} WHERE id = ?1", kept.sessions());
+    database
+        .query_row(&directory, [&one.key], |row| row.get(0))
+        .ok()
+}
+
 pub(super) fn read(one: &Found) -> Option<Chat> {
     let database = open(&one.path).ok()?;
     let kept = Kept::of(&database, &one.key)?;

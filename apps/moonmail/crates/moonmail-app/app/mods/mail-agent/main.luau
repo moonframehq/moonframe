@@ -8,6 +8,7 @@
 -- agent does. Every tool call is in the activity log (the list button).
 
 local agent_chat = use "agent-chat"
+local chat_colors: any = use "chat-colors"
 local layout_button = use "layout-button"
 
 local MIN_TEXT_SIZE, DEFAULT_TEXT_SIZE, MAX_TEXT_SIZE = 10, 16, 32
@@ -383,6 +384,7 @@ return mod {
 				chat = state.chat,
 				cwd = mail.agent.dir,
 				context = context(state, mail, cal, transcript),
+				brief = chat_colors {},
 				suggested = suggested,
 				title = if on_calendar then "Ask about your calendar" else "Ask about your mail",
 				placeholder = if on_calendar then "Ask about your calendar…" else "Ask about your mail…",
