@@ -103,6 +103,39 @@ return mod {
 }
 
 #[gpui_kit::test]
+fn revision_timeline_empty_chat_rail_waits_for_a_prompt(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = "", full = false } end,
+    update = function(state, msg)
+        if msg == "toggle" then state.full = not state.full
+        else logged(state, msg.revision) end
+    end,
+    view = function(state)
+        return shell(state, ui.column {
+            ui.row { class = "toggle", msg = "toggle", ui.text "Toggle" },
+            ui.revision_timeline {
+                entries = if state.full then { { id = "a", label = "Prompt" } } else {},
+                side = "left", labels = "hover", preview = true, select = "pick",
+                width = 200, height = 120,
+            },
+        })
+    end,
+}
+"#,
+    );
+    assert!(!window.shows("revision-timeline"));
+    window.click("toggle");
+    let bounds = window.bounds("revision-timeline");
+    window.click_at(point(bounds.left() + px(10.0), bounds.center().y));
+    assert_eq!(window.log(), "|a");
+    window.click("toggle");
+    assert!(!window.shows("revision-timeline"));
+}
+
+#[gpui_kit::test]
 fn revision_timeline_reveals_unchanged_endpoints(cx: &mut TestAppContext) {
     let mut window = open(cx, TIMELINE);
     let bounds = window.bounds("revision-timeline");
