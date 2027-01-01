@@ -183,16 +183,16 @@ class PlanTests(unittest.TestCase):
         catalogue = (repo / "app/components/app-recipes.luau").read_text()
         self.assertLessEqual(set(re.findall(r'plugin\s*=\s*"([\w-]+)"', catalogue)), plugins.keys())
         tools = {
-            "agent-desk", "audio-studio", "commonplace", "data-sources", "documents", "downloads",
+            "agent-desk", "audio-studio", "commonplace", "data-sources", "documents", "downloads", "film-lab",
             "launcher", "live-instruments", "planner", "video-studio", "window-manager",
         }
         self.assertTrue(tools.isdisjoint(base.entries["mods"]))
         enabled = Plan(repo / "app", app, [*packages, *(plugins[name] for name in sorted(tools))])
         self.assertLessEqual(tools, enabled.entries["mods"].keys())
-        providers = {"audio", "data_sources", "edit", "launcher_apps", "library", "notes", "planner", "signalbench", "torrent"}
+        providers = {"audio", "data_sources", "edit", "launcher_apps", "library", "notes", "photo", "planner", "signalbench", "torrent"}
         self.assertTrue(providers.isdisjoint(base.chosen["providers"]))
         self.assertLessEqual(providers, enabled.chosen["providers"])
-        self.assertLessEqual({"audio", "documents", "hotkey", "notes", "planner", "torrent", "tracks"}, enabled.chosen["features"])
+        self.assertLessEqual({"audio", "documents", "hotkey", "notes", "photo", "planner", "torrent", "tracks"}, enabled.chosen["features"])
 
     def simple_without(self, plugin):
         repo = Path(__file__).resolve().parent.parent

@@ -171,6 +171,8 @@ parakeet = ["dep:moonframe-speech", "moonframe-speech/parakeet"]
 # The `past` native provider: the chats the user had with coding agents in
 # other apps, for an app that offers to carry one on (apps/simple).
 past = ["dep:moonframe-past"]
+# Film Lab’s optional JPEG and PNG development worker.
+photo = ["dep:moonframe-photo"]
 # The `mcp` native provider: the user's own MCP servers, which Sheprd's gateway
 # gives every chat, listed and changed by an app (apps/simple).
 mcp-servers = ["dep:moonframe-mcp-servers", "dep:ureq"]
@@ -463,6 +465,7 @@ moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
 moonframe-packages            = { default-features = false, path = "../moonframe-packages" }
 moonframe-past                = { optional = true, workspace = true }
+moonframe-photo               = { optional = true, workspace = true }
 moonframe-pi                  = { optional = true, workspace = true }
 moonframe-planner             = { optional = true, workspace = true }
 moonframe-procs               = { optional = true, workspace = true }

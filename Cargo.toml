@@ -58,6 +58,7 @@ members = [
   "crates/moonframe-notes",
   "crates/moonframe-packages",
   "crates/moonframe-past",
+  "crates/moonframe-photo",
   "crates/moonframe-pi",
   "crates/moonframe-planner",
   "crates/moonframe-procs",
@@ -253,6 +254,7 @@ moonframe-mux         = { default-features = false, path = "crates/moonframe-mux
 moonframe-notes       = { path = "crates/moonframe-notes" }
 moonframe-packages    = { path = "crates/moonframe-packages" }
 moonframe-past        = { path = "crates/moonframe-past" }
+moonframe-photo       = { path = "crates/moonframe-photo" }
 moonframe-pi          = { path = "crates/moonframe-pi" }
 moonframe-planner     = { path = "crates/moonframe-planner" }
 moonframe-procs       = { path = "crates/moonframe-procs" }

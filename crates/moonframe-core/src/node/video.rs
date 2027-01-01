@@ -96,6 +96,8 @@ pub struct Video {
     pub id: String,
     /// The ring's name.
     pub source: String,
+    /// An immutable ring. Wake for a new source or view instead of polling.
+    pub still: bool,
     pub view: VideoView,
     pub width: Option<f32>,
     pub height: Option<f32>,

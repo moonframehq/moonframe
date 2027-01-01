@@ -60,6 +60,7 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
         ("msgvault", msgvault),
         ("notes", notes),
         ("past", past),
+        ("photo", photo),
         ("pi", pi),
         ("planner", planner),
         ("procs", procs),
@@ -330,6 +331,19 @@ fn media() -> Box<dyn Native> {
 #[cfg(feature = "notes")]
 fn notes() -> Box<dyn Native> {
     moonframe_notes::native()
+}
+
+#[cfg(feature = "photo")]
+fn photo() -> Box<dyn Native> {
+    moonframe_photo::native(
+        crate::paths::images(),
+        crate::paths::state_dir().join("photo"),
+    )
+}
+
+#[cfg(not(feature = "photo"))]
+fn photo() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "past")]
@@ -617,6 +631,7 @@ fn words() -> Box<dyn Native> {
         feature = "msgvault",
         feature = "notes",
         feature = "past",
+        feature = "photo",
         feature = "pi",
         feature = "planner",
         feature = "procs",
@@ -792,6 +807,7 @@ mod tests {
             "msgvault",
             "notes",
             "past",
+            "photo",
             "pi",
             "procs",
             "projects",

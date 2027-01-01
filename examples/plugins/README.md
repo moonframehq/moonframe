@@ -24,6 +24,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Disk Map](disk-map) | Simple | A live map of what takes up space on your disk, ready for any chat's window. On from the start. |
 | [Draw It](draw-it) | Simple | Draw a window, and the chat's agent builds it, as an app in the activity bar. |
 | [Feeds](feeds) | Simple | Follow RSS, Atom and JSON feeds in a chat's window, checked every half hour. On from the start. |
+| [Film Lab](film-lab) | Simple | Browse and rate a photo library, develop film variants and export tagged PNGs. |
 | [Folder Browser](folder-browser) | Simple | Browse any folder on your computer in columns, ready for any chat's window. On from the start. |
 | [Linear](linear) | Simple | Your Linear issues as a list or a board, with a chat beside them, as an app in the activity bar. |
 | [Location](location) | Simple | Share your Mac's current location with agents and trip maps when asked. On from the start. |

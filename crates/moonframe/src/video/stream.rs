@@ -11,7 +11,7 @@ use {
     std::{
         collections::BTreeMap,
         sync::{
-            Arc, Mutex, PoisonError,
+            Arc, Mutex, OnceLock, PoisonError,
             atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         },
         thread,
@@ -21,7 +21,7 @@ use {
 
 /// How often it looks for a new frame: under 1/4 of a frame at 50 i/s.
 const POLL: Duration = Duration::from_millis(2);
-const PAUSED_POLL: Duration = Duration::from_millis(50);
+
 /// How often stats go out, and how long without a frame means not live.
 const STATS: Duration = Duration::from_secs(1);
 /// How often it looks for the ring, when there is none or it has gone
@@ -33,6 +33,7 @@ const PROBE: Duration = Duration::from_millis(100);
 /// What the window tells the thread.
 pub(super) struct Shared {
     wanted: Mutex<Wanted>,
+    worker: OnceLock<thread::Thread>,
     /// Bumped when `wanted` or the drawable changes, to draw again.
     generation: AtomicU64,
     paused: AtomicBool,
@@ -42,6 +43,7 @@ pub(super) struct Shared {
 }
 
 struct Wanted {
+    still: bool,
     source: String,
     view: VideoView,
     stats: Option<Data>,
@@ -51,7 +53,9 @@ struct Wanted {
 impl Shared {
     pub(super) fn new(video: &Video) -> Arc<Self> {
         Arc::new(Self {
+            worker: OnceLock::new(),
             wanted: Mutex::new(Wanted {
+                still: video.still,
                 source: video.source.clone(),
                 view: video.view.clone(),
                 stats: video.stats.clone(),
@@ -67,7 +71,10 @@ impl Shared {
     /// Takes what the mod's view says now.
     pub(super) fn update(&self, video: &Video) {
         let mut wanted = self.wanted.lock().unwrap_or_else(PoisonError::into_inner);
-        let changed = wanted.view != video.view || wanted.source != video.source;
+        let changed = wanted.still != video.still
+            || wanted.view != video.view
+            || wanted.source != video.source;
+        wanted.still = video.still;
         wanted.source.clone_from(&video.source);
         wanted.view.clone_from(&video.view);
         wanted.stats.clone_from(&video.stats);
@@ -84,6 +91,9 @@ impl Shared {
     /// Asks for the frame to be drawn again.
     pub(super) fn touch(&self) {
         self.generation.fetch_add(1, Ordering::Release);
+        if let Some(worker) = self.worker.get() {
+            worker.unpark();
+        }
     }
 
     pub(super) fn pause(&self, paused: bool) {
@@ -93,7 +103,8 @@ impl Shared {
     }
 
     pub(super) fn stop(&self) {
-        self.stopped.store(true, Ordering::Relaxed);
+        self.stopped.store(true, Ordering::Release);
+        self.touch();
     }
 }
 
@@ -124,15 +135,17 @@ pub(super) fn run(
     let mut probed_at = None::<Instant>;
     let mut told_size = None;
     let mut told_probe = None;
-    while !shared.stopped.load(Ordering::Relaxed) {
+    let _ = shared.worker.set(thread::current());
+    while !shared.stopped.load(Ordering::Acquire) {
         if shared.paused.load(Ordering::Relaxed) {
-            thread::sleep(PAUSED_POLL);
+            thread::park();
             continue;
         }
         let generation = shared.generation.load(Ordering::Acquire);
-        let (view, wanted_source, stats, probed) = {
+        let (still, view, wanted_source, stats, probed) = {
             let wanted = shared.wanted.lock().unwrap_or_else(PoisonError::into_inner);
             (
+                wanted.still,
                 wanted.view.clone(),
                 wanted.source.clone(),
                 wanted.stats.clone(),
@@ -141,10 +154,16 @@ pub(super) fn run(
         };
         if wanted_source != source {
             source = wanted_source;
+            looked = None;
+            new_at = None;
+            told_probe = None;
             (reader, last_number, frame) = (None, 0, None);
         }
         let quiet = new_at.is_none_or(|at| at.elapsed() > REOPEN);
-        if quiet && looked.is_none_or(|at: Instant| at.elapsed() > REOPEN) {
+        if (!still || reader.is_none())
+            && quiet
+            && looked.is_none_or(|at: Instant| at.elapsed() > REOPEN)
+        {
             looked = Some(Instant::now());
             match Reader::open(&source) {
                 Ok(ring) => {
@@ -187,12 +206,12 @@ pub(super) fn run(
                 counts.shown += 1;
                 counts.age += age(info.time);
             }
-        } else {
+        } else if !still {
             thread::sleep(POLL);
         }
         if let (Some(ring), Some(info), Some(point), Some(msg)) =
             (&reader, &frame, view.probe, &probed)
-            && probed_at.is_none_or(|at: Instant| at.elapsed() > PROBE)
+            && (still || probed_at.is_none_or(|at: Instant| at.elapsed() > PROBE))
         {
             probed_at = Some(Instant::now());
             let size = renderer.size();
@@ -216,7 +235,7 @@ pub(super) fn run(
             }
         }
         let size = frame.as_ref().map(|info| (info.width, info.height));
-        if reported.elapsed() >= STATS || size != told_size {
+        if (still && frame.is_some()) || reported.elapsed() >= STATS || size != told_size {
             tracing::debug!(
                 source,
                 shown = counts.shown,
@@ -248,6 +267,10 @@ pub(super) fn run(
             told_size = size;
             reported = Instant::now();
             counts = Counts::default();
+        }
+        // unpark stores a permit even if a change races with this check.
+        if still && generation == shared.generation.load(Ordering::Acquire) {
+            thread::park();
         }
     }
 }
