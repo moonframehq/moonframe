@@ -74,15 +74,15 @@ end
 -- Nothing until there is a schedule, or one to review or read.
 local function schedules_button(schedules: any): Element
 	local pending = schedules.pending > 0
-	local shown = (schedules.count or 0) > 0 or pending or schedules.unread or schedules.attention
+	local notify = pending or schedules.unread or schedules.attention
+	local shown = (schedules.count or 0) > 0 or notify
 	return popping("schedules", shown, shown and icon_button {
 		icon = "calendar-clock",
 		asks = false,
 		size = "small",
 		tooltip = if pending then "Review schedules" elseif schedules.unread then "New scheduled results" else "Schedules",
-		active = pending or schedules.unread or schedules.attention,
 		msg = { activity = "schedules" },
-	})
+	}, notify and ui.row { class = "schedules-dot", width = 8, height = 8, float = { top = 2, right = 2 } })
 end
 
 -- A live link can start before the first answer. A favorite needs a reply,
@@ -154,6 +154,7 @@ return component {
 		["layout"] = "which layout shows, those to pick from, and as `tabs` the open chats it shows together",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
+	styles = { [".schedules-dot"] = { background = "accent", radius = 4 } },
 	example = { app = { window = {} }, title = "Three days in Lisbon" },
 
 	build = function(props: Props)

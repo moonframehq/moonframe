@@ -124,7 +124,7 @@ local function draw(props: Props)
 		local open = submenu ~= nil and props.expanded ~= nil and props.expanded == id
 		local default = if submenu then { [expand] = id } else { [event] = id }
 		local label = item.label or id or ""
-		local said: { string } = { label }
+		local said = { label }
 		if item.subtitle then
 			table.insert(said, item.subtitle)
 		end

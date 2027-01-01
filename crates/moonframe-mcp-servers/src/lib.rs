@@ -19,13 +19,15 @@
 //! - `{ switch = "<name>", chat = "window-3", on = false }`: for that chat
 //!   alone, by the folder it works in; `{ forget = "window-3" }` drops what
 //!   was switched for it.
-//! - `{ sign_in = "<name>" }` opens the user's browser, and is answered at
-//!   once: `app.mcp` says how it goes. `{ cancel = "<name>" }` ends it, and
+//! - `{ sign_in = "<name>", binding }` opens the user's browser, and is answered at
+//!   once: `app.mcp` says how it goes. `{ cancel = "<name>", binding }` ends it, and
 //!   `{ sign_out = "<name>" }` drops the sign-in or key, and has the service end
 //!   the sign-in.
 //! - `{ account = "<name>", token = "…" }`, or `fields = { [key] = "…" }` for
 //!   one with `keys`: what the user typed. With `account`, `sign_in`, `cancel`
 //!   and `sign_out` may be `true`, as the `sign-in` component sends them.
+//!   Require the displayed row's `binding` with credentials, cancellation and browser starts
+//!   to reject changes between viewing and submitting the form.
 //! - `{ look = true }`: everything again, with the tools of each server, and
 //!   the servers found in other apps' settings (`imports`). A view sends it
 //!   as it opens.
@@ -35,6 +37,7 @@
 //! chats }`; see [`view`].
 
 mod chats;
+pub mod configuration_set;
 mod connected;
 mod edit;
 mod look;
@@ -150,7 +153,7 @@ impl Provider {
         host: &Handle,
         action: &str,
         message: &Value,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<edit::Created>, String> {
         let config = &self.config;
         // A `sign-in` says whose it is in `account`.
         let name = || {
@@ -158,6 +161,18 @@ impl Provider {
                 .filter(|_| !matches!(action, "fields" | "token"))
                 .or_else(|| message.get("account").and_then(Value::as_str))
                 .ok_or(format!("`{action}` takes a server's name"))
+        };
+        // Pass this same record through to the gateway, which rechecks it
+        // under its lock. A second name lookup here could target a replacement.
+        let reviewed = || {
+            let record = edit::find(config, name()?)?;
+            let key = record.key().map_err(|error| own::told(&error))?;
+            if !record.server.enabled || message["binding"] != view::opaque(&key) {
+                return Err(
+                    "This server changed. Check the destination and sign in again.".to_owned(),
+                );
+            }
+            Ok(record)
         };
         let mods =
             || (self.mods.as_deref()).ok_or("this app has no folder of the user's for chats");
@@ -196,14 +211,13 @@ impl Provider {
                 edit::remove(config, name)
             },
             "sign_in" => match message.get("fields") {
-                Some(typed) => edit::keep(config, name()?, typed),
-                None => self.servers(host).sign_in(name()?),
+                Some(typed) => edit::keep(config, &reviewed()?, typed),
+                None => self.servers(host).sign_in(reviewed()?),
             },
-            "fields" | "token" => edit::keep(config, name()?, &message[action]),
-            "cancel" => {
-                self.signs.cancel(name()?);
-                Ok(())
-            },
+            "fields" | "token" => edit::keep(config, &reviewed()?, &message[action]),
+            "cancel" => self
+                .signs
+                .cancel_attempt(name()?, message["binding"].as_str()),
             "sign_out" => {
                 let name = name()?;
                 self.signs.cancel(name);
@@ -310,7 +324,10 @@ impl Native for Provider {
         if let Some(id) = id.or_else(|| message.get("account")) {
             let mut answer = json!({ "reply": id, "action": action, "ok": result.is_ok() });
             match result {
-                Ok(Some(name)) => answer["name"] = name.into(),
+                Ok(Some(edit::Created { name, binding })) => {
+                    answer["name"] = name.into();
+                    answer["binding"] = binding.into();
+                },
                 Ok(None) => {},
                 Err(error) => answer["error"] = error.into(),
             }

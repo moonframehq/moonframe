@@ -30,6 +30,7 @@ type Props = {
 	trigger_width: number?,
 	max_height: number?,
 	plain: boolean?,
+	strong: boolean?,
 }
 
 -- The preview's options, typed loosely: they mix kinds of entries.
@@ -73,6 +74,7 @@ return component {
 		["chevron"] = "icon at the button's end (default \"chevron-down\"; \"chevrons-up-down\" for a select)",
 		["max_height"] = "cap the menu's height in pixels and scroll it, for a long list",
 		["plain"] = "only small text that opens the menu, with no box, icon or chevron, for a line of settings under a field",
+		["strong"] = "with `plain`, darker than the text around it",
 		["trigger_width"] = "the button's width in pixels, the chevron pushed to its end (default: as wide as its text)",
 	},
 	styles = {
@@ -89,6 +91,7 @@ return component {
 		[".dropdown-plain"] = { padding = { 2, 5 }, radius = 6, color = "muted-foreground" },
 		[".dropdown-plain:hover"] = { background = "list-hover", color = "foreground" },
 		[".dropdown-plain:selected"] = { background = "list-hover", color = "foreground" },
+		[".dropdown-strong"] = { color = "foreground", weight = "medium" },
 		[".dropdown-disabled"] = { opacity = 0.5 },
 		[".dropdown-label"] = { color = "muted-foreground" },
 		[".dropdown-icon"] = { color = "muted-foreground" },
@@ -144,6 +147,9 @@ dropdown {
 
 		local plain = props.plain == true
 		local class = { if plain then "dropdown-plain" else "dropdown-trigger" }
+		if plain and props.strong then
+			table.insert(class, "dropdown-strong")
+		end
 		if props.disabled then
 			table.insert(class, "dropdown-disabled")
 		end

@@ -178,7 +178,7 @@ parakeet = ["dep:moonframe-speech", "moonframe-speech/parakeet"]
 past = ["dep:moonframe-past"]
 # The `mcp` native provider: the user's own MCP servers, which Sheprd's gateway
 # gives every chat, listed and changed by an app (apps/simple).
-mcp-servers = ["dep:moonframe-mcp-servers"]
+mcp-servers = ["dep:moonframe-mcp-servers", "dep:ureq"]
 # `app.displays`, and a mod's window placed with `display` and `fullscreen`.
 # Off by default; the starter turns it on.
 displays = []

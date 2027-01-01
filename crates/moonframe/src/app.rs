@@ -612,11 +612,7 @@ impl MoonframeApp {
         self.share_look(cx);
         show_appearance(appearance);
         crate::host_menus::install_for(&self.workspace, cx);
-        if let Some(path) = &self.settings
-            && let Err(problem) = settings::save(path, &[(settings::APPEARANCE, appearance.name())])
-        {
-            tracing::warn!("cannot save the appearance: {problem}");
-        }
+        self.save_settings(vec![(settings::APPEARANCE, appearance.name())], cx);
         cx.notify();
     }
 

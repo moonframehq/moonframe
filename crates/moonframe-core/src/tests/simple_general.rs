@@ -236,7 +236,9 @@ fn an_agent_changes_servers_and_accounts_only_after_a_yes() {
             ("target", format!("https://{name}.example.com").into()),
             ("source", "Claude Code".into()),
             ("enabled", true.into()),
-            ("state", "ready".into()),
+            ("state", "sign_in".into()),
+            ("auth", "oauth".into()),
+            ("binding", "reviewed".into()),
         ])
     };
     ws.set_host(
@@ -252,18 +254,26 @@ fn an_agent_changes_servers_and_accounts_only_after_a_yes() {
         ("remove_mcp_server", "remove"),
         ("sign_in_to_mcp_server", "sign_in"),
     ] {
+        let value = if does == "sign_in" {
+            "linear reviewed"
+        } else {
+            "linear"
+        };
         assert!(
-            ws.agent_command("settings-connections", command, Some("linear"), false)
+            ws.agent_command("settings-connections", command, Some(value), false)
                 .is_err()
         );
         let (question, _) = ws
-            .agent_question("settings-connections", command, Some("linear"))
+            .agent_question("settings-connections", command, Some(value))
             .unwrap();
         assert!(
             question.contains("“linear”") && !question.contains(command),
             "{question}"
         );
-        let sent = agent(&mut ws, "settings-connections", command, "linear");
+        let sent = agent(&mut ws, "settings-connections", command, value);
+        if does == "sign_in" {
+            assert_eq!(heard(&sent, "mcp", "binding"), Some("reviewed".into()));
+        }
         assert_eq!(heard(&sent, "mcp", does), Some("linear".into()));
     }
     let page = "settings-connections";
