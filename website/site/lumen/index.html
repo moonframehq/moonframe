@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lumen · The built-in coding agent for Sheprd and Simple</title>
+  <meta name="description" content="Choose your model, review edits and resume work in Sheprd and Simple. Compare Lumen with Pi, Claude Code, Codex, OpenCode and fx over 100 turns.">
+  <link rel="canonical" href="https://moonframe.dev/lumen/">
+  <meta name="theme-color" content="#f6eedc">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Moonframe">
+  <meta property="og:title" content="Lumen · The built-in coding agent for Sheprd and Simple">
+  <meta property="og:url" content="https://moonframe.dev/lumen/">
+  <meta property="og:description" content="Who Lumen suits, where it falls short and how six coding agents compare over 100 scripted turns.">
+  <link rel="icon" href="/img/icon.png">
+  <link rel="stylesheet" href="/apps/collection.css">
+  <link rel="stylesheet" href="/header.css">
+  <link rel="stylesheet" href="lumen.css">
+  <script defer src="chart.js"></script>
+</head>
+<body>
+<div class="site-head">
+  <header class="site-mast">
+    <span>Open source · MIT</span>
+    <a class="site-brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+    <a class="site-repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
+  </header>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="/vision/">Vision</a>
+    <a href="/#tour">Tour</a>
+    <a class="site-wide" href="/#components">Components</a>
+    <a href="/docs/">Docs</a>
+    <span class="div" aria-hidden="true"></span>
+    <a href="/apps/">Apps</a>
+    <a href="/moonmail/">Moonmail</a>
+    <a href="/moondata/">Moondata</a>
+  </nav>
+</div>
+<main>
+  <section class="hero">
+    <div>
+      <p class="label">Coding agent · Developer preview</p>
+      <h1>Lumen</h1>
+      <p class="deck">A coding agent built into Sheprd and <a href="/simple/">Simple</a>. Choose a model, see replies as they arrive and approve edits before they land.</p>
+      <div class="actions">
+        <a class="button" href="#benchmarks">Compare agents ↓</a>
+        <a href="#fit">Is it for me? ↓</a>
+      </div>
+    </div>
+    <img src="prism.svg" width="620" height="390" alt="">
+  </section>
+
+  <section id="benchmarks" aria-labelledby="benchmark-title">
+    <div class="intro">
+      <p class="label">Offline benchmark · Linux VM</p>
+      <h2 id="benchmark-title">Six agents. <br><i>100 turns.</i></h2>
+      <p>Each agent started a fresh chat and received the same 100 scripted replies. All six completed every run.</p>
+      <p>Lumen took <strong>315 ms</strong> and Pi took <strong>901 ms</strong>. Lumen used the least idle RAM at <strong>30.6 MiB</strong>, followed by fx at <strong>48.9 MiB</strong>.</p>
+    </div>
+    <div class="comparison">
+      <fieldset hidden>
+        <legend>Choose a measurement</legend>
+        <label><input type="radio" name="metric" checked>Total time</label>
+        <label><input type="radio" name="metric">Turns only</label>
+        <label><input type="radio" name="metric">CPU</label>
+        <label><input type="radio" name="metric">RAM</label>
+      </fieldset>
+      <table>
+        <caption>Median of five runs per agent · Lower is better</caption>
+        <thead>
+          <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Lumen</th><td>315</td><td>303</td><td>250</td><td>30.6</td></tr>
+          <tr><th scope="row">Pi</th><td>901</td><td>469</td><td>1330</td><td>158.3</td></tr>
+          <tr><th scope="row">Claude Code</th><td>1170</td><td>1090</td><td>1280</td><td>174.7</td></tr>
+          <tr><th scope="row">fx</th><td>2047</td><td>2033</td><td>470</td><td>48.9</td></tr>
+          <tr><th scope="row">Codex</th><td>3510</td><td>3396</td><td>4470</td><td>214.1</td></tr>
+          <tr><th scope="row">OpenCode</th><td>4998</td><td>4025</td><td>9290</td><td>518.7</td></tr>
+        </tbody>
+      </table>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+    </div>
+    <div class="method">
+      <p>This test measures agent overhead. Scripted replies tell us nothing about live model speed, answer quality or token costs.</p>
+      <p class="checks"><strong>24 of 24 checks passed.</strong> In separate tests, every agent streamed a reply, stopped on request, read a file and resumed a chat.</p>
+      <div class="sources">
+        <a href="runs.csv" download="runs.csv">All 30 runs (CSV) ↓</a>
+        <a href="replay.py" download="replay.py">Replay tool (Python) ↓</a>
+        <a href="benchmark.md" download>Benchmark report ↓</a>
+        <a href="evals.md" download>Evaluation report ↓</a>
+      </div>
+      <details id="replay">
+        <summary>Replay the benchmark and evaluations</summary>
+        <p>Save <code>replay.py</code> and <code>runs.csv</code> in one folder. To check the medians without running any agents, open a terminal there and use Python 3.10 or later.</p>
+        <pre><code>python3 replay.py --summary runs.csv</code></pre>
+        <p>To run the comparison yourself, use Linux with Git, tar, a C/C++ build toolchain, Rust 1.100.1, system Python and Bubblewrap with user namespaces enabled. Put the five native Linux x86-64 binaries on your PATH. We used Pi 1.12.0, Codex 0.180.0, Claude Code 2.1.358, OpenCode 2.7.0 and <a href="https://github.com/vercel-labs/fx/releases/tag/v0.0.21">Vercel Labs fx 0.0.21</a>.</p>
+        <pre><code>export TMPDIR="$HOME/.cache"
+mkdir -p "$TMPDIR"
+python3 replay.py --evals</code></pre>
+        <p>The tool downloads the pinned source and dependencies, then builds the release helper. It runs the 30 timed chats offline, followed by separate checks for streaming, cancellation, file reads and resume. Omit <code>--evals</code> to run just the benchmark. Each benchmark creates a fresh results folder with CSV, JSON and Markdown reports.</p>
+        <dl>
+          <dt>Sheprd replay source</dt>
+          <dd><a href="https://github.com/sheprd-labs/sheprd/commit/87e4f1afc6d7d87516c94ed686f46f7f4291a80b"><code>87e4f1afc6d7d87516c94ed686f46f7f4291a80b</code></a></dd>
+          <dt>Moonkit agent loop</dt>
+          <dd><a href="https://github.com/moonframehq/moonkit/commit/b7705d5480a6738939e63494b5bb6f7bb53daf81"><code>b7705d5480a6738939e63494b5bb6f7bb53daf81</code></a></dd>
+        </dl>
+        <p>The VM used the helper from <a href="https://github.com/sheprd-labs/sheprd/commit/a8bed7188e08e8df20232374c8edc20204060f48"><code>a8bed718</code></a> and the fx adapter later committed in <code>87e4f1af</code>. The replay revision contains the same helper and evaluator code. The tool checks the fx executable by SHA-256.</p>
+        <a href="https://github.com/sheprd-labs/sheprd/blob/87e4f1afc6d7d87516c94ed686f46f7f4291a80b/scripts/eval_harness.py">Evaluator source ↗</a>
+        <a href="https://github.com/sheprd-labs/sheprd/tree/87e4f1afc6d7d87516c94ed686f46f7f4291a80b/scripts/harness_eval">Evaluation guide and task definitions ↗</a>
+      </details>
+      <details>
+        <summary>How we measured</summary>
+        <p>We built the release helper and installed all five external agents in an Ubuntu 24.04.5 LTS Sheprd VM with 10 virtual CPUs and 12 GiB RAM. The Ryzen 9 9950X3D host was shared, so timings can vary. The VM had no shared host directories. During measurement, networking was restricted to loopback. Each chat used a fresh home directory and temporary storage in RAM. We reversed the order on alternate rounds. The CSV records the first 16 characters of each binary’s SHA-256 digest.</p>
+        <p>A local server streamed identical replies. Lumen, Pi, Codex, OpenCode and fx used OpenAI Responses. Claude Code received the same events through an in-process Anthropic Messages adapter. Request sizes differed. During timing, no tools ran, no model generated text and the server supplied synthetic token counts.</p>
+        <p>Total time adds startup to 100 prompt-to-idle intervals in each run. Turns only excludes startup. Both exclude sampling pauses and window rendering. CPU time includes startup across the process tree. Idle RAM is proportional set size (PSS) after a 150 ms settling period, with shared memory divided among processes. It excludes the desktop app and model weights.</p>
+      </details>
+    </div>
+  </section>
+
+  <section id="fit" aria-labelledby="fit-title">
+    <p class="label">Working with Lumen</p>
+    <h2 id="fit-title">Is Lumen <i>for you?</i></h2>
+    <div class="columns">
+      <div>
+        <h3>Bring your own model</h3>
+        <p>If you already use Sheprd or Simple, you can connect a provider or your own endpoint in Settings → Models. Lumen lists available models. You can get started without installing another agent CLI.</p>
+      </div>
+      <div>
+        <h3>Pick up where you left off</h3>
+        <p>If you switch between projects, you can reopen saved chats and drafts after a restart. Interrupted requests wait for your review. A power cut can still cost you recent messages or draft changes.</p>
+      </div>
+      <div>
+        <h3>When to keep your CLI</h3>
+        <p>Stick with your current agent if you rely on its extensions or need shell commands to install packages. Shell commands require Linux and run offline in a temporary copy. Use the file tools to save edits.</p>
+      </div>
+    </div>
+    <p class="availability">Lumen is an optional feature in development builds of <a href="https://github.com/sheprd-labs/sheprd/pull/2981">Sheprd</a> and <a href="https://github.com/moonframehq/moonframe/pull/974">Moonframe’s Simple</a>. Local models require a helper built with local inference support.</p>
+  </section>
+</main>
+<footer>
+  <span>Built on <a href="https://github.com/moonframehq/moonkit/tree/b7705d5480a6738939e63494b5bb6f7bb53daf81/crates/moonkit-harness">Moonkit</a> with the agent loop adapted from <a href="https://github.com/moltis-org/moltis">Moltis</a>.</span>
+  <a href="#">Back to top ↑</a>
+</footer>
+</body>
+</html>

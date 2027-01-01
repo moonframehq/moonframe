@@ -9,6 +9,7 @@ site/                 what Netlify publishes (netlify.toml at the repo root)
   home.css, home.js   its styles and script (the plates, viewer, install pickers, hero demo)
   vision/             Moonframe v2 vision & five pillars (Monograph layout + interactive plates)
   moondata/             Moondata overview, Studio screenshots and interactive plan comparison
+  lumen/              Lumen preview, offline chat benchmarks and their replay tool
   app-links.js        the #app-<id> links that open an app in the viewer
   film.js             the tour film's player
   docs/index.html     docs.moonframe.dev (served by a host rewrite in site/_redirects)
@@ -32,6 +33,17 @@ Preview locally with any static server, from `site/`:
 ```sh
 cd website/site && python3 -m http.server 8000
 ```
+
+The [Lumen benchmarks](site/lumen/) use the same pinned Sheprd revision for
+the release helper and the evaluator. From `website/site/lumen/`, run
+`python3 replay.py --summary runs.csv` to recalculate the chart locally.
+Run `python3 website/tools/test-lumen.py` from the repo root to compare all
+chart views with the CSV at phone and desktop widths. Set `CHROME` to a Chrome
+or Chromium executable if neither is on your PATH.
+To refresh it, follow the Linux setup in the page’s replay section and run
+`python3 replay.py --evals` in a scratch directory with a copy of the script.
+Keep the results from one complete run. Update the CSV, both Markdown scorecards,
+table, comparison text, build pins and versions together.
 
 After adding or changing components, refresh the browser's data from the
 repo root:
