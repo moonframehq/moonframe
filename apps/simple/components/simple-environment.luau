@@ -5,6 +5,7 @@
 -- as the user types it. The agents' SSH and GPG keys are variables too, so
 -- they show here, but Security (components/simple-security) changes them.
 
+local chat_picks: any = use "chat-picks" {}
 local given_to_pill = use "given-to-pill"
 local icon_button = use "icon-button"
 local pill = use "pill"
@@ -176,7 +177,7 @@ local function given(var: any): string
 	elseif var.scope.kind == "folder" then
 		return "Given in one folder"
 	elseif var.scope.kind == "agents" then
-		return `Given only to {table.concat(var.scope.agents or {}, ", ")}`
+		return `Given only to {chat_picks.agent_labels(var.scope.agents or {})}`
 	end
 	return "Given everywhere"
 end

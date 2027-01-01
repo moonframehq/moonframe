@@ -64,6 +64,10 @@ pub(crate) struct Autos {
 pub(crate) type View = (Origin, String);
 
 impl Autos {
+    pub(crate) fn disable(&mut self, id: &str) {
+        self.on.remove(id);
+    }
+
     pub(crate) fn occupied(&self, id: &str) -> bool {
         self.on.contains_key(id) || self.holds(id)
     }
@@ -351,6 +355,9 @@ impl Chats {
         let flag = |key: &str| message.get(key).and_then(Value::as_bool);
         let owner = crate::owner(&view.1);
         let mut state = lock(&self.state);
+        if flag("auto") == Some(true) {
+            state.require_moltis_if_local(id)?;
+        }
         let state = &mut *state;
         let chat = state
             .chats

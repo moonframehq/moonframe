@@ -1,5 +1,6 @@
 -- Picks who gets a variable or a key: everywhere, a folder, or some agents.
 
+local chat_picks: any = use "chat-picks" {}
 local chips = use "chips"
 local segmented = use "segmented"
 
@@ -42,11 +43,11 @@ return component {
 		local offered = props.agents or AGENTS
 		local agents: { any } = {}
 		for _, agent in offered do
-			table.insert(agents, { id = agent, label = agent, icon = `agent-{agent}`, msg = { scope = toggled(scope, agent) } })
+			table.insert(agents, { id = agent, label = chat_picks.agent_label(agent), icon = chat_picks.agent_icon(agent), msg = { scope = toggled(scope, agent) } })
 		end
 		for _, agent in selected do
 			if not table.find(offered, agent) then
-				table.insert(agents, { id = agent, label = `{agent} (unavailable)`, msg = { scope = toggled(scope, agent) } })
+				table.insert(agents, { id = agent, label = `{chat_picks.agent_label(agent)} (unavailable)`, msg = { scope = toggled(scope, agent) } })
 			end
 		end
 		local kinds: { any } = {}

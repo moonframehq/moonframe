@@ -167,6 +167,9 @@ impl Chats {
         let mut state = lock(&self.state);
         let due = |chat: &mut Chat| {
             chat.writer.as_ref()?;
+            if chat.startup_route() != crate::models::pin::Route::Ready {
+                return None;
+            }
             let uploads = &mut chat.host.as_mut()?.uploads;
             let first = uploads.queue.first()?;
             if uploads.busy || uploads.after.is_some_and(|(after, _)| now < after) {
