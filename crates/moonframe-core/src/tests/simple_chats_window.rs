@@ -429,6 +429,18 @@ fn as_many_chats_are_held_as_there_is_room_for() {
         }
         let text = shown(&ws);
         assert!(text.contains("Only the newest are here"), "{text}");
+        // External chats disappear. A partial Simple page was cut, so its
+        // cursor would skip rows. Refetch from the beginning just once.
+        say(&mut ws, "past", &json!("past-changed"));
+        assert_eq!(asked(&mut ws, "past", "find").len(), 1);
+        let empty = json!({"ok":true,"reply":format!("others:{}",seq(&ws)),
+            "action":"find","done":true,"looked":0,"total":0,"rows":[]});
+        say(&mut ws, "past", &empty);
+        let refill = asked(&mut ws, "chat", "history");
+        assert_eq!(refill.len(), 1);
+        assert!(refill[0].get("after").is_none());
+        own_page(&mut ws, "rows", 0, 200, Some("more"));
+        assert_eq!(asked(&mut ws, "chat", "after").len(), 1);
         // It goes on working: filters, and chats that go on.
         for again in 2..12 {
             told(&mut ws, json!({ "field": "project", "value": "sh" }));

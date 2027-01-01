@@ -51,6 +51,8 @@ type View = {
 	own_next: string?,
 	own_last: number,
 	own_after: string?,
+	own_pending: boolean?,
+	own_cutoff: number?,
 	title: string,
 	words: string,
 	project: string,
@@ -113,7 +115,11 @@ local function searching(view: View): boolean
 end
 
 local function settle(state: State, view: View)
+	local own = #view.held.own
 	chats.settle(view.held, { days = state.days, from = state.from, to = state.to, off = state.off, title = view.title, project = view.project, bar = view.bar })
+	if #view.held.own < own then
+		view.own_cutoff = view.held.floor
+	end
 	view.at = nil
 	for index, chat in view.held.shown do
 		if view.open and chat.id == view.open.id then
@@ -135,7 +141,7 @@ end
 -- one whose `next` is `after`, or the first.
 local function ask_own(state: State, view: View, after: string?): any
 	state.turn += 1
-	view.own_after = after
+	view.own_after, view.own_pending = after, true
 	local msg: any = { limit = PAGE, after = after, id = `own:{state.turn}` }
 	if searching(view) then
 		msg.search = view.words
@@ -153,8 +159,23 @@ end
 
 local function ask(state: State, view: View): { any }
 	view.stale, view.progress, view.problem, view.counting = true, nil, nil, {}
-	view.own_known, view.own_next, view.own_last = false, nil, 0
+	view.own_known, view.own_next, view.own_last, view.own_cutoff = false, nil, 0, nil
 	return { ask_own(state, view), ask_past(state, view) }
+end
+
+-- The combined limit can cut through a Simple page, even its last one.
+-- A cursor beyond that page would skip discarded rows when space opens.
+local function more_own(state: State, view: View, asks: { any })
+	if view.own_pending then
+		return
+	end
+	local floor = view.held.floor
+	if view.own_cutoff and (not floor or floor < view.own_cutoff) then
+		view.own_known, view.own_next, view.own_last, view.own_cutoff = false, nil, 0, nil
+		table.insert(asks, ask_own(state, view))
+	elseif view.own_next and (not floor or view.own_last >= floor) then
+		table.insert(asks, ask_own(state, view, view.own_next))
+	end
 end
 
 -- Continuous writes must let the current scan reach its oldest matches.
@@ -204,8 +225,8 @@ local function begin(view: View)
 	view.loaded = true
 end
 
--- Takes in a page of Simple's own chats, and says whether to ask for another.
-local function take_own(view: View, rows: { any }, after: string?): boolean
+-- Takes in a page of Simple's own chats.
+local function take_own(view: View, rows: { any }, after: string?)
 	local own: { any } = {}
 	for _, row in rows do
 		table.insert(own, own_row(row))
@@ -243,7 +264,6 @@ local function take_own(view: View, rows: { any }, after: string?): boolean
 		view.own_last = last.updated
 	end
 	view.own_known = true
-	return view.own_next ~= nil
 end
 
 -- Asks how many messages the rows in sight have, where nobody counted yet.
@@ -282,6 +302,7 @@ end
 
 local function answered(state: State, view: View, msg: any): { any }?
 	if msg.reply == `own:{state.turn}` then
+		view.own_pending = false
 		if not msg.ok then
 			view.problem = msg.error or "Your chats can't be read."
 			return nil
@@ -295,16 +316,13 @@ local function answered(state: State, view: View, msg: any): { any }?
 		end
 		-- Older providers can't distinguish removals from ordinary updates.
 		if removed or (not view.own_after and msg.deletions == nil) then
-			view.own_known, view.own_next, view.own_last = false, nil, 0
+			view.own_known, view.own_next, view.own_last, view.own_cutoff = false, nil, 0, nil
 		end
 		view.deletions = msg.deletions
-		local more = take_own(view, msg.rows or msg.hits or {}, msg.next)
+		take_own(view, msg.rows or msg.hits or {}, msg.next)
 		settle(state, view)
 		local asks = count(view)
-		local floor = view.held.floor
-		if more and (not floor or view.own_last >= floor) then
-			table.insert(asks, ask_own(state, view, view.own_next))
-		end
+		more_own(state, view, asks)
 		return asks
 	elseif msg.reply == `others:{state.seq}` and view.scan ~= "stopped" then
 		if not msg.ok then
@@ -333,7 +351,11 @@ local function answered(state: State, view: View, msg: any): { any }?
 			view.progress.done = true
 			table.insert(asks, { to = "provider:past", msg = { stop = true } })
 		end
-		return if view.progress.done then finished(state, view, asks) else asks
+		if not view.progress.done then
+			return asks
+		end
+		more_own(state, view, asks)
+		return finished(state, view, asks)
 	elseif msg.action == "count" and msg.ok then
 		for _, chat in view.held.others do
 			chat.messages = msg.counts[chat.id] or chat.messages
