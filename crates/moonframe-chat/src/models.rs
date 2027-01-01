@@ -5,6 +5,7 @@
 
 // keep-sorted start
 pub(super) mod availability;
+pub(super) mod pin;
 mod pipe;
 pub(super) mod refresh;
 mod remote;

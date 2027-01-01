@@ -4,6 +4,7 @@
 -- the first prompt, what this app is and how to write its window (`brief`).
 
 local agent_chat = use "agent-chat"
+local chat_picks: any = use "chat-picks" {}
 local chat_colors: any = use "chat-colors"
 local agent_setup = use "agent-setup"
 local app_doors = use "app-doors"
@@ -885,11 +886,16 @@ return component {
 				setup = { card = (setup or tree.setup).card, waits = (setup and setup.waits) or tree.setup.waits }
 			end
 		end
+		local preferred = agent or service and (service.preferred_agent or (not service.deciding and service.default) or nil)
 		local model = not props.chat and service and service.controls and service.controls.moltis and service.controls.moltis.model
 		local start: any = if props.seed then { seed = props.seed.id, linked = props.seed.linked } else nil
 		if model and model.current and model.current ~= "" then
 			start = start or {}
 			start.draft_model = model.current
+		end
+		if not props.chat and service and service.hosts and #service.hosts > 0 then
+			start = start or {}
+			start.draft_hosts = chat_picks.draft_hosts(service.hosts, preferred or service.default)
 		end
 		return agent_chat {
 			id = `talk-{props.seat}`,
@@ -920,7 +926,7 @@ return component {
 			start = start,
 			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			-- None while the provider still finds which: the prompt waits for it.
-			agent = agent or service and (service.preferred_agent or (not service.deciding and service.default) or nil),
+			agent = preferred,
 			deciding = service ~= nil and service.deciding == true,
 			remember_agent = not remote,
 			modes = modes,

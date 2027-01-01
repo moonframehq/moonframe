@@ -87,6 +87,9 @@ pub(crate) fn shown(
         return Vec::new();
     };
     let mut view = prepare(whole, limits);
+    if chat.agent == "moltis" && chat.phase != Phase::Live {
+        view.permissions.clear();
+    }
     let needs_model = chat.agent == "moltis"
         && crate::models::refresh::session(&mut view)
         && chat.host.is_none()

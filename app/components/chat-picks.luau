@@ -130,10 +130,34 @@ local function start(picks: any, mode: any): any
 	return picks
 end
 
+-- The host's first offered agent is the fallback shown in the composer.
+-- Carry only these defaults into update, never the full model catalog.
+local function remote_agent(choices: { string }, preferred: string?): string?
+	return if preferred and table.find(choices, preferred) then preferred else choices[1]
+end
+
+local function draft_hosts(hosts: { any }, preferred: string?): any
+	local defaults: any = {}
+	for _, host in hosts do
+		local lumen = host.controls and host.controls.moltis
+		if not lumen then continue end
+		defaults[host.id] = {
+			agent = remote_agent(host.agents or {}, preferred),
+			model = lumen.model and lumen.model.current,
+		}
+	end
+	return defaults
+end
+
+local function destination(props: any, host: string?): any
+	local hosts = props.start and props.start.draft_hosts
+	return host and hosts and hosts[host]
+end
+
 -- A Simple draft belongs to the destination displayed when the user
 -- began writing. Keep even an unavailable choice until they pick another.
 local function bind(state: any, props: any, agent: string, text: string)
-	if agent ~= "moltis" or state.host or state.chat or props.chat then return end
+	if agent ~= "moltis" or state.chat or props.chat then return end
 	local all = state.picks or {}
 	local picks = all[agent] or {}
 	local settings = picks.settings or {}
@@ -144,8 +168,10 @@ local function bind(state: any, props: any, agent: string, text: string)
 	-- A changed default on restart must never redirect these words to
 	-- another agent, even if Lumen has disappeared from the inventory.
 	state.agent = agent
-	if settings.model or not (props.start and props.start.draft_model) then return end
-	settings.model, picks.implicit = props.start.draft_model, true
+	local remote = destination(props, state.host)
+	local model = if state.host then remote and remote.model else props.start and props.start.draft_model
+	if settings.model or not model or model == "" then return end
+	settings.model, picks.implicit = model, true
 	picks.settings, all[agent], state.picks = settings, picks, all
 end
 
@@ -168,7 +194,13 @@ end
 -- as an ordinary draft. A delivery receipt never carries the text.
 local function prompt(state: any, props: any, chat: string, agent: string?, draft: any): any
 	local ticket = "agent-chat"
-	if agent == "moltis" and not props.to and not props.view and not string.match(draft.prompt, "^%s*[!/]") then
+	-- Only a typed bang without files runs locally. Paths such as
+	-- /usr/bin/env and borrowed bangs are ordinary prompt text.
+	local track = agent == "moltis" and not props.to and not props.view
+	local shell = track and draft.typed and #draft.files == 0 and string.match(draft.prompt, "^!%s*%S")
+	local word = track and string.match(draft.prompt, "^/(%S+)")
+	local slash = word and string.match(word, "^[%w_%.:%-]+$")
+	if track and not shell and not slash then
 		ticket = string.format("prompt-%08x%08x", math.random(0, 0x7fffffff), math.random(0, 0x7fffffff))
 		local deliveries = state.deliveries or {}
 		table.insert(deliveries, { ticket = ticket, chat = chat, prompt = draft.prompt, files = draft.files })
@@ -230,6 +262,9 @@ end
 
 local all = {
 	bind = bind,
+	remote_agent = remote_agent,
+	draft_hosts = draft_hosts,
+	destination = destination,
 	prompt = prompt,
 	receipt = receipt,
 	review = review,

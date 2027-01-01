@@ -91,7 +91,7 @@ fn a_start_carries_its_picks_and_the_last_ones_model_first() {
         "start": "claude", "mode": "plan", "auto_accept": true,
         "settings": { "effort": "high", "fast": true, "unknown": "x" },
     });
-    let sent = Settings::decode(&encoded(start).unwrap()).unwrap();
+    let sent = Settings::decode(&encoded(start).unwrap().encoded).unwrap();
     assert_eq!(sent.agent, "claude");
     assert_eq!(sent.mode.as_deref(), Some("plan"));
     assert!(sent.auto_accept);
@@ -187,7 +187,7 @@ fn moltis_starts_with_the_published_destination_even_without_a_manual_pick() {
     assert_eq!(picker["current"], "b");
     assert_eq!(picker["choices"][1]["description"], "https://b.invalid");
     let sent = |msg: Value| {
-        Settings::decode(&settings(&msg, "moltis", &offers).unwrap().unwrap()).unwrap()
+        Settings::decode(&settings(&msg, "moltis", &offers).unwrap().unwrap().encoded).unwrap()
     };
     assert_eq!(sent(json!({})).options[0].value, OptionValue::Choice {
         id: "b".into()

@@ -65,7 +65,7 @@ type State = {
 	files: { string },
 	sent: { string },
 	-- A prompt waiting for the chat `start` makes.
-	waiting: { prompt: string, files: { string }, typed: boolean? }?,
+	waiting: { prompt: string, files: { string }, typed: boolean?, agent: string? }?,
 	deliveries: { any }?,
 	folds: { [string]: boolean },
 	copied: string?, -- the message copied last, by key
@@ -201,7 +201,9 @@ end
 -- The agent a new chat starts; empty for the provider's default, or, on
 -- another computer, for one that is there.
 local function new_agent(props: Props, state: State): string
-	return state.agent or (if host_of(props, state) then nil else props.agent) or ""
+	local host = host_of(props, state)
+	local destination = chat_picks.destination(props, host)
+	return state.agent or (if host then destination and destination.agent else props.agent) or ""
 end
 
 -- What was picked for a new chat with it, to change.
@@ -251,7 +253,7 @@ end
 -- Sends the draft: to the chat, or a new chat first. `typed` is what the
 -- user wrote and sent, which alone may run as a `!` command.
 local function send_prompt(props: Props, state: State, text: string, typed: boolean?): { any }
-	if state.waiting and new_agent(props, state) == "moltis" then return {} end
+	if state.waiting and state.waiting.agent == "moltis" then return {} end
 	local card = setup_of(props, state)
 	state.unsent = card ~= nil and card.waits ~= nil
 	if state.unsent then
@@ -281,15 +283,16 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	if id then
 		table.insert(sends, tell(props, { focus = id }))
 		local draft = { prompt = prompt, files = files, typed = typed }
-		table.insert(sends, tell(props, chat_picks.prompt(state, props, id, props.agent, draft)))
+		table.insert(sends, tell(props, chat_picks.prompt(state, props, id, props.chat and props.agent or state.agent or props.agent, draft)))
 	else
-		state.waiting = { prompt = prompt, files = files, typed = typed }
-		chat_picks.bind(state, props, new_agent(props, state), prompt)
+		local agent = new_agent(props, state)
+		state.waiting = { prompt = prompt, files = files, typed = typed, agent = agent }
+		chat_picks.bind(state, props, agent, prompt)
 		local start = start_of(props, state)
 		for key, value in props.start or {} do
-			if key ~= "draft_model" then start[key] = value end
+			if key ~= "draft_model" and key ~= "draft_hosts" then start[key] = value end
 		end
-		start.start = new_agent(props, state)
+		start.start = agent
 		start.context = if start.host then props.remote_brief or props.brief
 			elseif props.recipes then (use "chat-recipes" { brief = props.brief, prompt = prompt } :: any) else props.brief
 		start.id = "agent-chat-start"
@@ -393,8 +396,8 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	local machine = if chat then nil else machine_of(props, state, service)
 	local source = machine or service or {}
 	local choices, offers = source.agents or {}, source.controls or {}
-	if machine and state.agent == nil and #choices > 0 and not table.find(choices, agent) then
-		agent = choices[1]
+	if machine and state.agent == nil and #choices > 0 then
+		agent = chat_picks.remote_agent(choices, props.agent or agent)
 	end
 	local show = chat == nil and (#choices > 1 or (#choices == 1 and (compact or machine or choices[1] ~= agent)))
 	local agents, selected, agent_name, agent_event = chat_picks.agents(agent, if show then choices else nil, offers, view)
@@ -806,10 +809,10 @@ end
 				local waiting = state.waiting
 				state.waiting = nil
 				if waiting then
-					table.insert(sends, tell(props, chat_picks.prompt(state, props, msg.chat, new_agent(props, state), waiting)))
+					table.insert(sends, tell(props, chat_picks.prompt(state, props, msg.chat, waiting.agent, waiting)))
 				end
 			else
-				if new_agent(props, state) == "moltis" then chat_picks.restore(state) end
+				if state.waiting and state.waiting.agent == "moltis" then chat_picks.restore(state) end
 				state.error, state.waiting = msg.error or "The chat could not start", nil
 			end
 		elseif type(msg) == "table" and (msg.recover or msg.dismiss_draft) then

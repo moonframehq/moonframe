@@ -99,7 +99,11 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
             return;
         };
         // A session that goes on keeps its own settings.
-        let settings = chat.settings.clone().filter(|_| load.is_none());
+        let settings = chat
+            .settings
+            .as_ref()
+            .filter(|_| load.is_none())
+            .map(|s| s.encoded.clone());
         let tools = chat.host.as_ref().is_some_and(|on| on.tools.is_on());
         (goal, chat.agent.clone(), settings, tools, chat.thread_id)
     };

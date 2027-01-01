@@ -88,7 +88,7 @@ fn stale_sends_and_answers_never_cross_a_rollback_or_replay_on_restore() {
         assert!(!state.chats[0].writer.as_ref().unwrap().moltis_paused);
     }
     crate::versions::watch(&chats.state, &host);
-    chats.send_held();
+    chats.send_held(&host);
     chats
         .command(
             "shell",

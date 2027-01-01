@@ -24,7 +24,7 @@ pub(crate) struct Ask {
     /// The other computer to start it on.
     pub(crate) host: Option<String>,
     /// The settings picked, encoded.
-    pub(crate) settings: Option<String>,
+    pub(crate) settings: Option<offers::Launch>,
     context: Option<String>,
     load: Option<String>,
     /// The user's MCP servers picked for it.

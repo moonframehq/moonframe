@@ -18,7 +18,7 @@ pub(super) struct Frames {
 
 impl State {
     pub(super) fn request_frame(&mut self, id: &str) -> bool {
-        if self.frames.pending || !self.dirty || self.shown.rank(id).is_none() {
+        if self.frames.pending || !self.dirty || !self.history.visible(id, &self.shown) {
             return false;
         }
         self.frames.pending = true;
@@ -202,6 +202,9 @@ mod tests {
         state.frames.sent(now);
         assert_eq!(state.frames.wait(now), None);
 
+        state.shown.show("side", |_| false);
+        state.touch("main");
+        assert!(!state.request_frame("main"));
         state.touch("side");
         assert!(state.request_frame("side"));
         assert!(!state.request_frame("main"));

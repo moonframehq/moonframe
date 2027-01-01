@@ -173,7 +173,11 @@ pub(crate) fn session(
 ) -> bool {
     let (since, suggests) = {
         let state = lock(shared);
-        (state.chat(id).and_then(|chat| chat.cursor), state.suggests)
+        let since = state
+            .chat(id)
+            .filter(|chat| !chat.needs_snapshot())
+            .and_then(|chat| chat.cursor);
+        (since, state.suggests)
     };
     let hello = ClientMessage::Hello {
         client: ClientKind::Gui,
@@ -200,7 +204,7 @@ pub(crate) fn session(
         }
         let waits = state
             .chat(id)
-            .is_some_and(|chat| chat.restarts() || state.versions.waits(chat));
+            .is_some_and(|chat| chat.pinned() || chat.restarts() || state.versions.waits(chat));
         writer.moltis_paused = state.moltis_paused(id);
         if let Some(chat) = state.chat_mut(id) {
             // What was sent while it started goes first, unless it waits for
@@ -231,7 +235,7 @@ pub(crate) fn session(
         match message {
             ServerMessage::Welcome { .. } => {
                 // A valid cursor is resumed with changes, not a snapshot.
-                if chat.cursor.is_some() && chat.transcript.is_some() {
+                if since.is_some() && chat.transcript.is_some() {
                     chat.reached();
                 }
             },
@@ -359,6 +363,9 @@ pub(crate) fn session(
         {
             let available = state.moltis_available();
             if let Some(chat) = state.chat_mut(id) {
+                // The conversation thread survives a handoff, the native
+                // session belongs exclusively to the previous harness.
+                chat.session = None;
                 agent.clone_into(&mut chat.agent);
                 let paused = !available && chat.local_moltis();
                 if let Some(line) = &mut chat.writer {
@@ -386,20 +393,21 @@ pub(crate) fn session(
         {
             return false;
         }
-        if let Some(session) = state
-            .chat(id)
-            .and_then(|chat| chat.transcript.as_ref())
-            .and_then(|transcript| transcript.session.as_ref())
-            .map(|session| session.id.clone())
-            && let Some(chat) = state.chat_mut(id)
-            && chat.session.as_deref() != Some(&session)
-        {
-            chat.session = Some(session);
-            state.unsaved |= chat.agent != crate::recording::AGENT;
+        let mut ready = false;
+        if let Some(chat) = state.chat_mut(id) {
+            ready = chat.pinned()
+                && chat.waiting() > 0
+                && chat.startup_route() != crate::models::pin::Route::Starting;
+            if let Some(session) = chat.transcript.as_ref().and_then(|t| t.session.as_ref())
+                && chat.session.as_ref() != Some(&session.id)
+            {
+                chat.session = Some(session.id.clone());
+                state.unsaved |= chat.agent != crate::recording::AGENT;
+            }
         }
         history::heard(&mut state, id, told);
         state.touch(id);
-        if output && state.request_frame(id) {
+        if (output && state.request_frame(id)) || ready {
             drop(state);
             host.wake();
         }

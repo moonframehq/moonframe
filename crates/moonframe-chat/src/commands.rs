@@ -224,6 +224,29 @@ pub(crate) fn context_of(message: &Value) -> Result<Option<String>, String> {
     }
 }
 
+impl State {
+    /// A draft may arrive before or after the worker's initial snapshot.
+    /// In either order, recheck it on the provider tick before delivery.
+    pub(super) fn submit(
+        &mut self,
+        host: &moonframe_providers::Handle,
+        from: &str,
+        id: &str,
+        command: Command,
+        reply: (Value, &'static str),
+    ) -> Result<Option<Value>, String> {
+        if matches!(command, Command::Cancel) && self.cancel_start(host, id, owner(from)) {
+            return Ok(Some(json!({})));
+        }
+        let prompt = matches!(command, Command::Prompt { .. });
+        let result = send(self, from, id, command, reply)?;
+        if prompt && self.chat(id).is_some_and(Chat::pinned) {
+            host.wake();
+        }
+        Ok(result)
+    }
+}
+
 /// Sends `command` from `from` to chat `id`, or holds it while the chat is not
 /// ready for it; answered when the program acknowledges it.
 pub(crate) fn send(

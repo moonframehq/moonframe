@@ -201,6 +201,14 @@ pub(crate) fn controls(offers: &[Offer]) -> Value {
     Value::Object(controls)
 }
 
+/// The worker receives the encoded options. Keep the explicit destination
+/// separately until the live worker confirms where the first prompt will go.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Launch {
+    pub(crate) encoded: String,
+    pub(crate) pin: Option<String>,
+}
+
 /// The settings `start` asks `agent` to open with, encoded for the program:
 /// `mode`, `settings = { [id] = value }` and `auto_accept`. None when it
 /// names none, as the program then applies the user's last picks itself;
@@ -209,7 +217,7 @@ pub(crate) fn settings(
     start: &Value,
     agent: &str,
     offers: &[Offer],
-) -> Result<Option<String>, String> {
+) -> Result<Option<Launch>, String> {
     let mode = start.get("mode").and_then(Value::as_str);
     let auto_accept = start.get("auto_accept").and_then(Value::as_bool) == Some(true);
     let mut asked: Vec<Setting> = Vec::new();
@@ -268,13 +276,23 @@ pub(crate) fn settings(
     let known = offer.map_or(&[][..], |offer| &offer.options);
     // Sheprd skips unknown choices. A removed provider must never
     // silently send this draft to another provider's default.
+    let mut pin = None;
     if agent == "moltis"
         && let Some(model) = asked.iter().find(|setting| setting.id == "model")
-        && !known
-            .iter()
-            .any(|option| option.id == model.id && option.accepts(&model.value))
     {
-        return Err("That model is no longer available. Choose another model.".into());
+        let OptionValue::Choice { id } = &model.value else {
+            return Err("Choose a model before starting Lumen.".into());
+        };
+        if id.is_empty()
+            || !known
+                .iter()
+                .any(|option| option.id == model.id && option.accepts(&model.value))
+        {
+            return Err("That model is no longer available. Choose another model.".into());
+        }
+        if !start["load"].is_string() {
+            pin = Some(id.clone());
+        }
     }
     for option in known {
         if !asked.iter().any(|setting| setting.id == option.id)
@@ -306,7 +324,7 @@ pub(crate) fn settings(
         options: asked,
     }
     .encode()
-    .map(Some)
+    .map(|encoded| Some(Launch { encoded, pin }))
     .map_err(|error| error.to_string())
 }
 

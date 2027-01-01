@@ -138,7 +138,7 @@ echo '{"event":"result","version":1,"snapshot":{"revision":1,"providers":[],"cat
         )
         .unwrap()
         .unwrap();
-        assert!(settings.contains("left"));
+        assert_eq!(settings.pin.as_deref(), Some("left"));
         assert!(
             offers::settings(
                 &json!({"settings":{"model":"deleted"}}),

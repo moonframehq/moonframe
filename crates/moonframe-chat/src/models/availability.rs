@@ -23,6 +23,41 @@ fn switches_to_moltis(command: &Command) -> bool {
 }
 
 impl Chat {
+    // A cursor Welcome precedes replay, so it cannot revalidate an old
+    // permission or a draft's destination. Ask for a fresh snapshot instead.
+    pub(crate) fn needs_snapshot(&self) -> bool {
+        self.pinned()
+            || self.agent == "moltis"
+                && self
+                    .transcript
+                    .as_ref()
+                    .is_some_and(|t| !t.permissions.is_empty())
+    }
+
+    fn current_answer(&self, command: &Command) -> bool {
+        let Some(t) = &self.transcript else {
+            return false;
+        };
+        if self.writer.is_none()
+            || self.phase != Phase::Live
+            || self.restarts()
+            || !self.held.is_empty()
+        {
+            return false;
+        }
+        t.permissions.iter().any(|request| match command {
+            Command::Answer { permission, option } => {
+                request.id == *permission
+                    && request.question.is_none()
+                    && request.options.iter().any(|o| o.id == *option)
+            },
+            Command::AnswerQuestion { permission, .. } => {
+                request.id == *permission && request.question.is_some()
+            },
+            _ => false,
+        })
+    }
+
     pub(crate) fn local_moltis(&self) -> bool {
         self.host.is_none() && self.agent == "moltis"
     }
@@ -45,22 +80,30 @@ impl State {
     }
 
     pub(crate) fn check_moltis_command(&self, id: &str, command: &Command) -> Result<(), String> {
-        let Some(chat) = self.chat(id).filter(|chat| chat.host.is_none()) else {
+        let Some(chat) = self.chat(id) else {
             return Ok(());
         };
-        if switches_to_moltis(command) && !self.moltis_available() {
-            return Err(UNAVAILABLE.into());
-        }
-        if !chat.local_moltis() || allowed_while_paused(command) {
+        if allowed_while_paused(command) {
             return Ok(());
         }
-        if !self.moltis_available() {
+        if chat.host.is_none()
+            && (switches_to_moltis(command) || chat.local_moltis())
+            && !self.moltis_available()
+        {
             return Err(UNAVAILABLE.into());
         }
-        if matches!(
-            command,
-            Command::Answer { .. } | Command::AnswerQuestion { .. }
-        ) && (chat.writer.is_none() || chat.phase != Phase::Live)
+        if chat.pinned()
+            && (matches!(command, Command::SetAgent { .. })
+                || matches!(command, Command::SetOption { id, .. } if id == "model"))
+        {
+            return Err("Wait for the first prompt or cancel it before changing models.".into());
+        }
+        if chat.agent == "moltis"
+            && matches!(
+                command,
+                Command::Answer { .. } | Command::AnswerQuestion { .. }
+            )
+            && !chat.current_answer(command)
         {
             return Err("Reconnect and review the current request.".into());
         }

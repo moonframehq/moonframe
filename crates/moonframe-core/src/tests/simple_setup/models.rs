@@ -890,3 +890,44 @@ fn draft_destination_after_removing_the_last_file_keeps_only_explicit_picks() {
     let picked = [json!({"pick:setting:model":"left"}), file, remove];
     assert_eq!(draft_destination(&picked, Some(next)), "left".into());
 }
+
+#[test]
+fn a_failed_search_cannot_relabel_a_previous_backends_downloads() {
+    let (_dir, mut ws) = simple();
+    local_open(&mut ws);
+    local_field(&mut ws, "query", "demo");
+    for backend in ["GGUF", "MLX"] {
+        ws.send(LOCAL, LOCAL, data(&json!({"backend":backend})));
+        press(&mut ws, LOCAL, "Search");
+        let search = request(press(&mut ws, LOCAL, "Send search"), "local");
+        assert_eq!(
+            search.get("action").unwrap().get("backend"),
+            Some(&backend.into())
+        );
+        if backend == "GGUF" {
+            let mut results = local_snapshot("unloaded");
+            results["snapshot"]["local"]["results"] =
+                json!([{"id":"fixture/gguf","downloads":2,"likes":1}]);
+            respond(&mut ws, &search, results);
+            assert!(drawn(&ws, LOCAL).contains("fixture/gguf"));
+            continue;
+        }
+        respond(
+            &mut ws,
+            &search,
+            json!({"event":"error","message":"Offline"}),
+        );
+        assert!(!drawn(&ws, LOCAL).contains("fixture/gguf"));
+        ws.send(LOCAL, LOCAL, data(&json!({"result":1})));
+        assert!(!drawn(&ws, LOCAL).contains("Download model"));
+        press(&mut ws, LOCAL, "Search");
+        let late = request(press(&mut ws, LOCAL, "Send search"), "local");
+        let refresh = request(press(&mut ws, LOCAL, "Cancel"), "local");
+        let mut stale = local_snapshot("unloaded");
+        stale["snapshot"]["local"]["results"] =
+            json!([{"id":"fixture/late","downloads":2,"likes":1}]);
+        respond(&mut ws, &late, stale);
+        respond(&mut ws, &refresh, local_snapshot("unloaded"));
+        assert!(!drawn(&ws, LOCAL).contains("fixture/late"));
+    }
+}

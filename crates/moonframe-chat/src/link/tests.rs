@@ -1,3 +1,5 @@
+mod lumen;
+
 use {
     super::*,
     crate::{Chat, State},

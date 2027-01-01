@@ -30,7 +30,10 @@ fn last_session_and_thread_survive_shutdown_before_publish_and_history_eviction(
         chat.thread_id = Some(thread);
         chat.phase = Phase::Live;
         chat.context = Some("private-context".into());
-        chat.settings = Some("private-settings".into());
+        chat.settings = Some(crate::offers::Launch {
+            encoded: "private-settings".into(),
+            pin: Some("private-choice".into()),
+        });
         state.chats.push(chat);
         state.unsaved = true;
         // Simulate an ACP update after the last publish and immediately quit.

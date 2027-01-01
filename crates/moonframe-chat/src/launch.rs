@@ -80,7 +80,7 @@ impl Chats {
             Some(_) => None,
             None => lock(&self.state)
                 .chat(&id)
-                .and_then(|chat| chat.settings.clone()),
+                .and_then(|chat| chat.settings.as_ref().map(|s| s.encoded.clone())),
         };
         #[cfg(unix)]
         let scheduler = self

@@ -242,7 +242,7 @@ pub(crate) struct Chat {
     pub(crate) fresh: bool,
     pub(crate) validation: Option<versions::repair::Run>,
     /// The settings `start` picked, encoded, for a session not opened yet.
-    pub(crate) settings: Option<String>,
+    pub(crate) settings: Option<offers::Launch>,
     /// The names of the MCP servers its program was started with: an agent may
     /// have others of its own, under any name.
     pub(crate) given: Vec<String>,
@@ -654,7 +654,7 @@ impl Native for Chats {
     fn tick(&mut self, host: &Handle) {
         // Before anything starts the next turn.
         versions::watch(&self.state, host);
-        self.send_held();
+        self.send_held(host);
         self.tick_remote(host);
         self.drive_autos();
         #[cfg(unix)]
@@ -924,7 +924,7 @@ impl Chats {
                     {
                         return lock(&self.state).handoff(from, id, agent, reply);
                     }
-                    let sent = self.command(from, id, command, reply, action);
+                    let sent = lock(&self.state).submit(host, from, id, command, (reply, action));
                     self.runs_told(id, sent.is_ok(), ran);
                     sent
                 })
@@ -935,6 +935,7 @@ impl Chats {
 
     /// Sends `command` from `from` to chat `id`, or holds it (see `hold`)
     /// while the chat is not ready for it; answered when the program acknowledges it.
+    #[cfg(test)]
     fn command(
         &self,
         from: &str,

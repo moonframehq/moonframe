@@ -143,12 +143,17 @@ local function permission_card(permission: any, more: number, props: Props): any
 	local key = `request-{permission.id}`
 	local whole = props.whole ~= nil and props.whole[key] == true
 	local cut = not guest and detail ~= nil and #detail > SHORT
-	local unseen = cut and not whole
+	local incomplete = permission.truncated == true
+	local unseen = incomplete or (cut and not whole)
+	local disclosure: { Element } = {}
+	for _, line in permission.disclosure or {} do
+		table.insert(disclosure, ui.text { line, size = "small", wrap = true })
+	end
 	local offered = chat_bypass.beside(props.view, permission)
 	-- The short answers share a row; a long one takes a line of its own.
 	local buttons: { any } = {}
 	local long: { any } = {}
-	if unseen then
+	if unseen and not incomplete then
 		table.insert(buttons, ui.button { "Show all of it", small = true, variant = "primary", msg = { fold = key }, tooltip = "It can be allowed once all of it shows" })
 	end
 	for _, option in permission.options or {} do
@@ -206,6 +211,8 @@ local function permission_card(permission: any, more: number, props: Props): any
 				wrap = true,
 			}
 		),
+		#disclosure > 0 and ui.column { gap = "small", shrink = false, table.unpack(disclosure) },
+		incomplete and ui.text { "This request is incomplete. Only rejection is available.", tone = "danger", wrap = true },
 		guest and permission.guest_text and ui.text { permission.guest_text, size = "small", wrap = true, class = "chat-waiting-guest" },
 		not guest and detail and ui.text {
 			if unseen then shorten(detail) else detail,

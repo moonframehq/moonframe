@@ -2,7 +2,6 @@
 -- page asks for status. Nothing here searches or loads weights on mount.
 local form: any = nil
 local query = ""
-local resultsFor: string? = nil
 
 local function small(text: string): Element
 	return ui.text { text, size = "small", tone = "muted", wrap = true }
@@ -60,13 +59,7 @@ local function submit(state: any): { any }?
 			end
 			action.filename = form.file
 		end
-		if action.kind == "search" then
-			resultsFor = action.backend
-		end
 		action.consent = true
-	end
-	if action.kind ~= "search" then
-		resultsFor = nil
 	end
 	form = nil
 	return send(action)
@@ -76,7 +69,6 @@ local function update(state: any, msg: any, props: any): (any, { any }?)
 	state.problem = nil
 	if props.busy then
 		if msg == "cancel" then
-			resultsFor = nil
 			return state, tell("cancel")
 		end
 		return nil, nil
@@ -87,7 +79,7 @@ local function update(state: any, msg: any, props: any): (any, { any }?)
 		end
 		return state, tell("back")
 	elseif msg == "refresh" then
-		form, resultsFor = nil, nil
+		form = nil
 		return state, send { kind = "status" }
 	elseif form then
 		if msg == "confirm" then
@@ -120,10 +112,10 @@ local function update(state: any, msg: any, props: any): (any, { any }?)
 		end
 	elseif msg.result then
 		local item = info.results[msg.result]
-		if item and resultsFor then
+		if item and info.resultsFor then
 			form = {
-				file = if resultsFor == "GGUF" then "" else nil,
-				action = { kind = "download", backend = resultsFor, id = item.id },
+				file = if info.resultsFor == "GGUF" then "" else nil,
+				action = { kind = "download", backend = info.resultsFor, id = item.id },
 			}
 		end
 	elseif msg.id then
@@ -234,8 +226,8 @@ local function available(info: any, state: any): Element
 			msg = { backend = backend },
 		})
 	end
-	if resultsFor then
-		table.insert(rows, small(if #info.results == 0 then "No matching models." else `Hugging Face · {resultsFor}`))
+	if info.resultsFor then
+		table.insert(rows, small(if #info.results == 0 then "No matching models." else `Hugging Face · {info.resultsFor}`))
 		for index, item in info.results do
 			table.insert(rows, ui.row {
 				align = "center", gap = "small",
@@ -278,11 +270,11 @@ return component {
 	},
 	example = {},
 	init = function()
-		form, query, resultsFor = nil, "", nil
+		form, query = nil, ""
 		return {}
 	end,
 	leave = function()
-		form, query, resultsFor = nil, "", nil
+		form, query = nil, ""
 		return nil
 	end,
 	update = update,

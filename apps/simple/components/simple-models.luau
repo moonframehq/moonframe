@@ -26,6 +26,7 @@ local function ask(state: any, request: any): { any }
 	end
 	state.ticket, state.busy = ticket, request.op
 	state.localAction = request.action and request.action.kind
+	state.searchBackend = if state.localAction == "search" then request.action.backend else nil
 	state.confirm, state.problem, state.progress, state.notice = nil, nil, nil, nil
 	return send(request)
 end
@@ -142,6 +143,9 @@ local function answer(state: any, msg: any): { any }?
 		return nil
 	end
 	if state.localModels then
+		if state.searchBackend and msg.snapshot["local"] then
+			msg.snapshot["local"].resultsFor = state.searchBackend
+		end
 		if op == "select" then
 			msg.snapshot["local"] = snapshot["local"]
 		end
@@ -380,6 +384,7 @@ local function update(state: any, msg: any): (any, { any }?)
 			state.localModels = nil
 			snapshot["local"] = nil
 		elseif type(msg) == "table" and msg.localAction then
+			if snapshot["local"] then snapshot["local"].resultsFor = nil end
 			return state, ask(state, { op = "local", action = msg.localAction })
 		elseif type(msg) == "table" and msg.localChoice then
 			return state, ask(state, { op = "select", choice = msg.localChoice })

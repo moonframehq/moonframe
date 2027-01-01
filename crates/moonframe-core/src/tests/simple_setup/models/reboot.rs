@@ -151,3 +151,39 @@ fn waiting_first_prompt_becomes_a_draft_without_restoring_credentials_or_login_f
             .any(|m| m.get("start") == Some(&"moltis".into()))
     );
 }
+
+#[test]
+fn paths_and_bangs_with_files_recover_as_prompts() {
+    for text in ["/usr/bin/env is missing", "! attached text"] {
+        let (_dir, mut ws) = simple();
+        inventory(&mut ws, true);
+        ws.send(TALK, TALK, data(&json!({"pick_agent":"moltis"})));
+        ws.send(
+            TALK,
+            TALK,
+            data(&json!({"drop":true,"paths":["/tmp/notes.txt"]})),
+        );
+        ws.send(TALK, TALK, data(&json!({"msg":"send","value":text})));
+        ws.send(
+            "provider:chat",
+            TALK,
+            data(&json!({"reply":"agent-chat-start","ok":true,"chat":"c1","cwd":"/mods/window-1"})),
+        );
+        let first = prompt(&mut ws, text);
+        let Some(Data::String(id)) = first.get("id") else {
+            panic!()
+        };
+        assert!(id.starts_with("prompt-"));
+        ws.send(
+            "provider:chat",
+            TALK,
+            data(&json!({"reply":id.to_string(),"ok":false,"error":"offline"})),
+        );
+        live(&mut ws);
+        press(&mut ws, TALK, "Restore draft");
+        ws.send(TALK, TALK, "send-draft".into());
+        let again = prompt(&mut ws, text);
+        assert_eq!(again.get("files"), Some(&data(&json!(["/tmp/notes.txt"]))));
+        assert_eq!(again.get("typed"), Some(&Data::Bool(false)));
+    }
+}
