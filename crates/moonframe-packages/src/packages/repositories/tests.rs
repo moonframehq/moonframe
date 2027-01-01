@@ -175,6 +175,56 @@ fn what_was_fetched_shows_without_the_network() {
 }
 
 #[test]
+fn interrupted_catalog_refresh_recovers_under_the_cache_lock() {
+    let place = Place::new();
+    let before = place.add();
+    let kept = &before.source;
+    let clone = clone::path(kept);
+    let refresh = || refresh(&place.own, &place.cache, &before.id, Some("simple"));
+    let held = hold(&Job::new(&|| false), kept).unwrap();
+    // A forced exit can leave the shallow boundary locked. No other cache
+    // consumer may disturb it while the original job still has the clone.
+    write(&clone, "shallow.lock", "interrupted");
+    write(&clone, "unrelated.lock", "keep");
+    let attempts = Cell::new(0);
+    let cancelled = || {
+        attempts.set(attempts.get() + 1);
+        attempts.get() > 1
+    };
+    let error = refresh_while(&place.own, &place.cache, &before.id, None, &cancelled).unwrap_err();
+    assert!(error.contains("cancelled"), "{error}");
+    assert!(clone.join("shallow.lock").is_file());
+    drop(held);
+
+    place.change(INDEX, &LIST.replace("Acme", "Recovered"));
+    assert_eq!(refresh().unwrap().name, "Recovered");
+    assert!(!clone.join("shallow.lock").exists());
+    assert_eq!(
+        fs::read_to_string(clone.join("unrelated.lock")).unwrap(),
+        "keep"
+    );
+    assert_eq!(
+        added(&place.own, &place.cache, Some("simple")).unwrap()[0].name,
+        "Recovered"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn catalog_recovery_does_not_follow_redirected_cache_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("kept");
+    let clone = clone::path(&kept);
+    let other = dir.path().join("other");
+    write(&other, "at.lock", "in use");
+    fs::create_dir_all(clone.join("refs")).unwrap();
+    std::os::unix::fs::symlink(&other, clone.join("refs/moonframe")).unwrap();
+    let error = hold(&Job::new(&|| false), &kept).unwrap_err();
+    assert!(error.contains("symlink"), "{error}");
+    assert_eq!(fs::read_to_string(other.join("at.lock")).unwrap(), "in use");
+}
+
+#[test]
 fn a_list_that_breaks_leaves_the_one_before() {
     let place = Place::new();
     let before = place.add();

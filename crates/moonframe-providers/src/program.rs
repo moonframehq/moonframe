@@ -16,8 +16,7 @@ pub fn stop_group(child: &mut std::process::Child) {
     let _ = std::process::Command::new("taskkill.exe")
         .args(["/T", "/F", "/PID", &child.id().to_string()])
         .output();
-    crate::process::kill_group(child);
-    let _ = child.wait();
+    crate::process::terminate_group(child);
 }
 
 /// Inherited PATH first, then the user's and system installation folders.

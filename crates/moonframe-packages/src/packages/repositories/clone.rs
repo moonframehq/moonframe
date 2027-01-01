@@ -2,7 +2,7 @@
 //! which git fetches as they are read.
 
 use {
-    crate::packages::git::{git, runner::Job},
+    crate::packages::git::runner::Job,
     std::{
         ffi::OsStr,
         fs,
@@ -18,6 +18,38 @@ const NAMES: u64 = 64 * 1024 * 1024;
 
 pub(super) fn path(kept: &Path) -> PathBuf {
     kept.join("repository.git")
+}
+
+/// Only the private bare cache uses these names. All its Git writers,
+/// including lazy downloads during install, hold the same outer file lock.
+/// A force-killed Git cannot roll its unfinished lockfiles back itself.
+pub(super) fn recover(kept: &Path) -> Result<(), String> {
+    let clone = path(kept);
+    let refs = clone.join("refs");
+    let namespace = refs.join("moonframe");
+    // Never follow a redirected cache or ref directory to someone else's locks.
+    for dir in [kept, &clone, &refs, &namespace] {
+        if dir.is_symlink() {
+            return Err(format!(
+                "Unexpected symlink in catalog cache: {}",
+                dir.display()
+            ));
+        }
+    }
+    for lock in [
+        clone.join("config.lock"),
+        clone.join("shallow.lock"),
+        clone.join("packed-refs.lock"),
+        clone.join("FETCH_HEAD.lock"),
+        clone.join(format!("{AT}.lock")),
+    ] {
+        match fs::remove_file(&lock) {
+            Ok(()) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => return Err(format!("{}: {error}", lock.display())),
+        }
+    }
+    Ok(())
 }
 
 /// Fetches the commit `reference` names at `url`, else its default branch's,
@@ -82,9 +114,14 @@ pub(super) fn read(
 }
 
 /// Git's name for what `folder` holds at `commit`.
-pub(super) fn tree(clone: &Path, commit: &str, folder: &str) -> Result<String, String> {
+pub(super) fn tree(
+    job: &Job<'_>,
+    clone: &Path,
+    commit: &str,
+    folder: &str,
+) -> Result<String, String> {
     // `040000 tree <name>\t<folder>`; a file, a link or a submodule is none.
-    let listed = git(clone, &["ls-tree", "-d", commit, "--", folder])?;
+    let listed = job.run(clone, &["ls-tree", "-d", commit, "--", folder])?;
     (listed.strip_prefix("040000 tree "))
         .and_then(|line| line.split_once('\t'))
         .map(|(tree, _)| tree.to_owned())

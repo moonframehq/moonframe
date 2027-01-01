@@ -274,7 +274,10 @@ fn hold(job: &Job<'_>, kept: &Path) -> Result<fs::File, String> {
     loop {
         job.check()?;
         match file.try_lock() {
-            Ok(()) => return Ok(file),
+            Ok(()) => {
+                clone::recover(kept)?;
+                return Ok(file);
+            },
             Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
             Err(fs::TryLockError::Error(error)) => return Err(failed(error)),
         }
@@ -649,15 +652,25 @@ fn installed(own: &Path, id: &str, version: Version) -> Result<(), String> {
 }
 
 impl Origin {
-    /// Git's name for what its folder holds.
-    fn tree(&self) -> Result<String, String> {
-        clone::tree(&self.clone, &self.commit, &self.folder)
+    /// Even reading a partial clone can launch a Git fetch. Hold the same
+    /// cache lock as refresh until all requested files have arrived.
+    fn tree(&self, checkout: Option<&Path>) -> Result<String, String> {
+        let job = Job::new(&|| false);
+        let kept = self
+            .clone
+            .parent()
+            .ok_or("Missing catalog cache directory")?;
+        let _held = hold(&job, kept)?;
+        let tree = clone::tree(&job, &self.clone, &self.commit, &self.folder)?;
+        if let Some(folder) = checkout {
+            clone::checkout(&job, &self.clone, &tree, folder)?;
+        }
+        Ok(tree)
     }
 
     /// Puts its files in `folder`, which is not there yet.
     fn fetch(&self, folder: &Path) -> Result<Version, String> {
-        let tree = self.tree()?;
-        clone::checkout(&Job::new(&|| false), &self.clone, &tree, folder)?;
+        let tree = self.tree(Some(folder))?;
         // Not a repository of its own. Without this, git run there, by the app
         // too, would find one around the user's folder, such as that of their
         // dotfiles, or one the plugin brings, whose settings run commands. It
@@ -733,7 +746,8 @@ fn update_one(
             "The update source or ref for {id} changed. Reinstall it to switch sources."
         ));
     }
-    if version.is_some_and(|version| Ok(&version.tree) == origin.tree().as_ref()) && folder.is_dir()
+    if version.is_some_and(|version| Ok(&version.tree) == origin.tree(None).as_ref())
+        && folder.is_dir()
     {
         // What it may do is still asked about where that is unanswered.
         recheck(folder, package_name(id), false, approve)?;

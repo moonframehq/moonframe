@@ -130,11 +130,41 @@ fn failed(error: io::Error) -> String {
 }
 
 #[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use {
         crate::packages::git::runner::Job,
         std::{cell::Cell, process::Command, time::Instant},
     };
+
+    #[test]
+    fn cancelled_git_can_roll_back_its_prepared_transaction() {
+        use {
+            crate::packages::{git::command, tests::repo},
+            std::{
+                io::{Write as _, pipe},
+                time::Duration,
+            },
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo(dir.path(), "source", &[("file", "one")]);
+        let lock = repo.join(".git/refs/moonframe/at.lock");
+        let (input, mut send) = pipe().unwrap();
+        // Keep stdin open so Git stays in the prepared transaction until
+        // the runner observes the real ref lock and cancels it.
+        writeln!(send, "start\ncreate refs/moonframe/at HEAD\nprepare").unwrap();
+        let args = ["update-ref", "--stdin"];
+        let mut cmd = command(&repo, &args);
+        cmd.stdin(input);
+        let cancel = || lock.is_file();
+        let job = Job {
+            deadline: Instant::now() + Duration::from_secs(5),
+            cancelled: &cancel,
+        };
+        let error = job.capture(cmd, &args, 1024).unwrap_err();
+        assert!(error.contains("cancelled"), "{error}");
+        assert!(!lock.exists(), "Git did not roll back its prepared ref");
+    }
 
     #[test]
     fn catalog_process_is_stopped_on_cancellation_or_deadline() {
