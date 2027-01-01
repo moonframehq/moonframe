@@ -47,6 +47,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B website/tools/downloads.py >> website/site/_redirects
       - name: Install Netlify CLI
+        continue-on-error: true # Only the spare copy needs it.
         run: npm install --global netlify-cli@27.16.3 # zizmor: ignore[adhoc-packages] -- Version-pinned deployment tool; the static site has no npm project.
       # A spare copy while Cloudflare serves the domains, so it may fail.
       - name: Deploy the spare copy to Netlify
