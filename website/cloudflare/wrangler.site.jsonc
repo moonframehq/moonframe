@@ -1,0 +1,12 @@
+// moonframe.dev: static files only, no Worker script, so requests are not
+// billed. dist/ is written by website/tools/cloudflare.py.
+{
+  "name": "moonframe-dev",
+  "compatibility_date": "2026-09-29",
+  "workers_dev": true,
+  "assets": {
+    "directory": "dist/site",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

@@ -9,6 +9,8 @@ use {
 #[cfg(feature = "updates")]
 pub(super) mod updates;
 
+#[cfg(feature = "mcp-servers")]
+pub(super) mod configuration_set;
 mod welcome;
 
 pub(crate) use welcome::welcome;
@@ -21,6 +23,22 @@ pub(super) type Opened = crate::settings_window::Opened;
 
 /// The menu's Plugins… and, where something can be connected, Settings….
 pub(super) fn on_actions(cx: &mut App) {
+    #[cfg(feature = "mcp-servers")]
+    cx.on_action(|_: &InstallConfigurationSet, cx| {
+        if let Some(app) = hub::front(cx) {
+            app.update(cx, configuration_set::choose);
+        }
+    });
+    #[cfg(feature = "mcp-servers")]
+    cx.on_action(|_: &InstallConfigurationUrl, cx| {
+        if let Some(app) = hub::front(cx) {
+            let url = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default();
+            app.update(cx, |app, cx| configuration_set::from_url(app, url, cx));
+        }
+    });
     cx.on_action(|_: &ShowPlugins, cx| {
         if let Some(app) = hub::front(cx) {
             app.update(cx, MoonframeApp::show_plugins);
@@ -88,6 +106,15 @@ impl MoonframeApp {
     }
 }
 
+#[cfg(not(feature = "connections"))]
+impl MoonframeApp {
+    /// The window that shows plugins' settings, while it is open.
+    pub(crate) fn settings_open(&self, cx: &App) -> Option<WindowId> {
+        let open = self.hub.read(cx).plugins?;
+        windows::is_open(open, cx).then(|| open.window_id())
+    }
+}
+
 impl MoonframeApp {
     /// The mod that draws the settings of the installed plugin in `folder`:
     /// its own, of the `settings` region.
@@ -146,6 +173,28 @@ impl MoonframeApp {
                 })
             })
             .collect()
+    }
+
+    /// The Settings window, while it is open and this app's pages are in it.
+    pub(crate) fn settings_shown(
+        &self,
+        cx: &App,
+    ) -> Option<(WindowId, Entity<crate::settings_window::SettingsWindow>)> {
+        let (window, shown) = self.hub.read(cx).plugins.clone()?;
+        let shown = shown.upgrade().filter(|_| windows::is_open(window, cx))?;
+        let ours = shown.read(cx).main_window() == Some(self.main_window);
+        ours.then(|| (window.window_id(), shown))
+    }
+
+    /// The Settings window, while it is open, whichever main window's.
+    #[cfg(any(feature = "acp", feature = "chat"))]
+    pub(crate) fn any_settings(&self, cx: &App) -> Option<WindowId> {
+        let (window, _) = self.hub.read(cx).plugins.clone()?;
+        windows::is_open(window, cx).then(|| window.window_id())
+    }
+
+    pub(crate) fn settings_open(&self, cx: &App) -> Option<WindowId> {
+        self.settings_shown(cx).map(|(window, _)| window)
     }
 
     /// Opens the app's Settings at `page`, or raises them there.

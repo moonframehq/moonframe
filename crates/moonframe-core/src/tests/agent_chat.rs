@@ -593,3 +593,168 @@ end }
     let prompted = |(_, _, msg): &(String, String, Data)| msg.get("prompt").is_some();
     assert!(!workspace.take_outbox().iter().any(prompted));
 }
+
+fn composed(kind: &str, value: &str) -> Data {
+    Data::map([("msg", kind.into()), ("value", value.into())])
+}
+
+/// A composer whose first prompt waits until its agent is known, as it is
+/// after `{ known = true }`; where each prompt went: a chat, or `new`.
+fn held_back(messages: &[Data]) -> (Workspace, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod {
+    init = function() return { deciding = true } end,
+    update = function(state, msg)
+        if type(msg) == "table" and msg.known then state.deciding = false end
+        if type(msg) == "table" and msg.shows then state.chat = msg.shows end
+        return state
+    end,
+    view = function(state) return chat { id = "test", chat = state.chat, deciding = state.deciding, compact = true } end,
+}
+"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut ws = Workspace::open(
+        crate::Roots::bundled(root, vec![], crate::AppLayer {
+            path: dir.path().into(),
+            keep: vec![],
+        }),
+        false,
+    );
+    let service = Data::map([
+        ("available", true.into()),
+        ("default", "codex".into()),
+        ("agents", Data::List(vec!["codex".into()])),
+        ("chats", Data::List(vec![])),
+    ]);
+    ws.set_host("chat", service);
+    let instance = "shell/agent-chat#test";
+    for msg in messages {
+        let shells = ["known", "shows"].iter().any(|key| msg.get(key).is_some());
+        let to = if shells {
+            "shell"
+        } else {
+            instance
+        };
+        ws.send(to, to, msg.clone());
+        ws.slot(instance).unwrap().view();
+    }
+    let sent = ws.take_outbox().into_iter();
+    let to = sent.filter_map(|(_, _, msg)| match (msg.get("prompt"), msg.get("start")) {
+        (Some(_), _) => Some(format!("{:?}", msg.get("chat"))),
+        (None, Some(_)) => Some("new".to_owned()),
+        (None, None) => None,
+    });
+    let to = to.collect();
+    (ws, to)
+}
+
+/// What the composer of [`held_back`] has in `field`, as text.
+fn composer(ws: &Workspace, field: &str) -> Option<String> {
+    let state = ws.slot("shell/agent-chat#test").unwrap().state();
+    let state = state.unwrap().unwrap();
+    let value = match field {
+        "waiting" => state.get("waiting")?.get("prompt")?,
+        field => state.get(field)?,
+    };
+    match value {
+        Data::String(text) => Some(text.to_string()),
+        other => Some(format!("{other:?}")),
+    }
+}
+
+#[test]
+fn a_prompt_that_waits_for_its_agent_goes_to_a_new_chat_alone() {
+    let waits = |ws: &Workspace| composer(ws, "undecided").is_some();
+    let known = || Data::map([("known", true.into())]);
+    let idea = || composed("send", "an idea");
+    let (ws, sent) = held_back(&[idea()]);
+    assert!(waits(&ws) && sent.is_empty(), "{sent:?}");
+    let (ws, sent) = held_back(&[idea(), known()]);
+    assert!(!waits(&ws));
+    assert_eq!(sent, ["new"]);
+
+    // The user opened another chat meanwhile: it is no prompt of that one.
+    let opened = Data::map([("shows", "other".into())]);
+    let (ws, sent) = held_back(&[idea(), opened, known()]);
+    assert!(!waits(&ws) && sent.is_empty(), "{sent:?}");
+    assert_eq!(composer(&ws, "draft").as_deref(), Some("an idea"));
+
+    // The user took it back.
+    let (ws, sent) = held_back(&[idea(), composed("draft", ""), known()]);
+    assert!(!waits(&ws) && sent.is_empty(), "{sent:?}");
+
+    // A pasted text is still being saved as the agent is known.
+    let paste = |field: (&'static str, Data)| {
+        Data::map([("msg", "paste".into()), ("long", true.into()), field])
+    };
+    let saving = paste(("saving", true.into()));
+    let (ws, sent) = held_back(&[idea(), saving.clone(), known()]);
+    assert!(waits(&ws) && sent.is_empty(), "{sent:?}");
+    let saved = paste(("files", Data::List(vec!["/tmp/pasted-1.txt".into()])));
+    let (ws, sent) = held_back(&[idea(), saving, known(), saved]);
+    assert!(!waits(&ws));
+    assert_eq!(sent, ["new"]);
+}
+
+#[test]
+fn words_spoken_before_the_agent_is_known_go_without_the_draft() {
+    let known = || Data::map([("known", true.into())]);
+    let opened = || Data::map([("shows", "other".into())]);
+    let spoken = |words: &str| Data::map([("spoken", words.into())]);
+    let half = || composed("draft", "half a");
+    // What was said and done, what is sent, and what is left in the box.
+    let cases: [(&[Data], Option<&str>, &str); 7] = [
+        (&[spoken("go"), known()], Some("go"), ""),
+        (&[half(), spoken("go"), known()], Some("go"), "half a"),
+        (
+            &[half(), spoken("go"), spoken("on"), known()],
+            Some("go\non"),
+            "half a",
+        ),
+        // Written on, and then emptied: the words still go.
+        (
+            &[half(), spoken("go"), composed("draft", ""), known()],
+            Some("go"),
+            "",
+        ),
+        // The draft was sent too, before them or after: all of it goes.
+        (
+            &[composed("send", "an idea"), spoken("go"), known()],
+            Some("an idea\ngo"),
+            "",
+        ),
+        (
+            &[
+                half(),
+                spoken("go"),
+                composed("send", "half a day"),
+                known(),
+            ],
+            Some("go\nhalf a day"),
+            "",
+        ),
+        // Not to another chat, nor lost.
+        (
+            &[half(), spoken("go"), opened(), known()],
+            None,
+            "half a\ngo",
+        ),
+    ];
+    for (messages, prompt, draft) in cases {
+        let (ws, sent) = held_back(messages);
+        assert_eq!(sent.len(), usize::from(prompt.is_some()), "{messages:?}");
+        assert_eq!(composer(&ws, "waiting").as_deref(), prompt, "{messages:?}");
+        assert_eq!(
+            composer(&ws, "draft").as_deref(),
+            Some(draft),
+            "{messages:?}"
+        );
+        assert_eq!(composer(&ws, "undecided"), None, "{messages:?}");
+    }
+}

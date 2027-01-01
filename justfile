@@ -177,6 +177,12 @@ viewbench *args:
     cargo build --quiet --release -p moonframe-app
     python3 -B scripts/viewbench.py {{args}}
 
+# What a key costs in a full Forum (examples/plugins/forum), without a window;
+# `--before DIR` times another checkout's in turns with this one.
+forumbench *args:
+    cargo build --quiet --release -p moonframe-app
+    python3 -B scripts/forumbench.py {{args}}
+
 # How long Simple takes to open with many chat windows kept, as medians over
 # several launches; `--before BINARY` runs another build alternately.
 startbench *args:

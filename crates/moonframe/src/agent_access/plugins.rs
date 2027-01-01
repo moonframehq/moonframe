@@ -409,7 +409,7 @@ fn turn_on(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result
     });
     let all = asks.iter().cloned().chain(beside).collect();
     let question = Question::new("Turn on", "Turn On", plugin, all, &others.lines);
-    agreed_to(windows, reach, question)?;
+    agreed_to(windows, who, reach, question)?;
     presence::may_act(who)?;
     named.still(reach)?;
     let expected = plugin.expected()?;
@@ -438,7 +438,7 @@ fn turn_off(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Resul
     // Turning one off alone runs nothing new.
     if !others.lines.is_empty() {
         let question = Question::new("Turn off", "Turn Off", plugin, Vec::new(), &others.lines);
-        agreed_to(windows, reach, question)?;
+        agreed_to(windows, who, reach, question)?;
     }
     named.still(reach)?;
     presence::still_may_act(who)?;
@@ -460,7 +460,7 @@ fn reload(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result<
     if !asks.is_empty() || !others.lines.is_empty() {
         let (verb, yes) = ("Load the changes to", "Load Changes");
         let question = Question::new(verb, yes, plugin, asks.clone(), &others.lines);
-        agreed_to(windows, reach, question)?;
+        agreed_to(windows, who, reach, question)?;
         presence::may_act(who)?;
     }
     named.still(reach)?;
@@ -488,10 +488,15 @@ fn welcome(windows: &Windows, reach: &Reach, plugin: &Managed) -> &'static str {
 }
 
 /// Puts `question` to the user: an error unless they say yes.
-fn agreed_to(windows: &Windows, reach: &Reach, question: Question) -> Result<(), String> {
+fn agreed_to(
+    windows: &Windows,
+    who: &str,
+    reach: &Reach,
+    question: Question,
+) -> Result<(), String> {
     readable(&question)?;
-    answered(windows, reach.window, false, move |window, cx| {
-        question.put(ANSWERS, window, cx)
+    answered(windows, who, reach.window, false, move || {
+        question.card(ANSWERS)
     })
 }
 

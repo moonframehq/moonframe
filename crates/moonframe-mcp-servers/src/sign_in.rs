@@ -10,6 +10,7 @@ use {
     herdr_mcp::gateway::{Config, Record},
     std::{
         collections::BTreeMap,
+        hash::{BuildHasher as _, RandomState},
         process::{Command, Stdio},
         sync::{
             Arc, Mutex, MutexGuard, PoisonError,
@@ -20,16 +21,17 @@ use {
     },
 };
 
-/// How one stands, by the server's name.
+/// How one stands, by the exact record key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Stage {
     Failed(String),
-    Waiting,
+    Waiting(String),
 }
 
 type Open = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 struct Attempt {
+    key: String,
     stage: Stage,
     cancelled: Arc<AtomicBool>,
 }
@@ -58,8 +60,8 @@ impl SignIns {
 
     pub(crate) fn stages(&self) -> BTreeMap<String, Stage> {
         lock(&self.attempts)
-            .iter()
-            .map(|(name, attempt)| (name.clone(), attempt.stage.clone()))
+            .values()
+            .map(|attempt| (attempt.key.clone(), attempt.stage.clone()))
             .collect()
     }
 
@@ -68,6 +70,19 @@ impl SignIns {
         if let Some(attempt) = lock(&self.attempts).remove(name) {
             attempt.cancelled.store(true, Ordering::Release);
         }
+    }
+
+    pub(crate) fn cancel_attempt(&self, name: &str, binding: Option<&str>) -> Result<(), String> {
+        let mut attempts = lock(&self.attempts);
+        let Some(attempt) = attempts.get(name) else {
+            return Err("That sign-in already ended.".into());
+        };
+        if !matches!(&attempt.stage, Stage::Waiting(id) if Some(id.as_str()) == binding) {
+            return Err("This sign-in changed. Check it again.".into());
+        }
+        attempt.cancelled.store(true, Ordering::Release);
+        attempts.remove(name);
+        Ok(())
     }
 
     /// Ends every one, as the provider stops: the next could neither show nor
@@ -88,17 +103,20 @@ impl SignIns {
     ) -> Result<(), String> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let name = record.server.name.clone();
+        let key = record.key().map_err(|error| told(&error))?;
+        let attempt_id = format!("{:016x}", RandomState::new().hash_one(&key));
         {
             let mut attempts = lock(&self.attempts);
             attempts.retain(|_, attempt| {
-                let waits = attempt.stage == Stage::Waiting;
+                let waits = matches!(attempt.stage, Stage::Waiting(_));
                 if waits {
                     attempt.cancelled.store(true, Ordering::Release);
                 }
                 !waits
             });
             attempts.insert(name.clone(), Attempt {
-                stage: Stage::Waiting,
+                key,
+                stage: Stage::Waiting(attempt_id),
                 cancelled: Arc::clone(&cancelled),
             });
         }

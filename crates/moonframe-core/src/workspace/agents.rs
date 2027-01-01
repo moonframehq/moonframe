@@ -3,7 +3,7 @@
 
 use {
     super::Workspace,
-    crate::{AgentCommand, Data, Input, SHELL, module::Module},
+    crate::{AgentCommand, AgentView, Data, Input, SHELL, chat_window, module::Module},
     std::collections::BTreeSet,
 };
 
@@ -12,11 +12,65 @@ use {
 pub struct AgentOffer {
     /// The mod, or the mounted copy of it that is drawn (`window-7#w7`).
     pub name: String,
-    /// Its view may be read and used.
-    pub view: bool,
+    /// What they may do with its view: closed while it does not show.
+    pub view: AgentView,
     pub commands: Vec<AgentCommand>,
     /// What it tells, or what went wrong telling it.
     pub tells: Result<Data, String>,
+}
+
+/// What the user answers before an agent runs a command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentQuestion {
+    pub asks: String,
+    /// What the command does.
+    pub about: String,
+    /// What the button that agrees says, where the mod names it.
+    pub yes: Option<String>,
+}
+
+/// The longest a button that agrees says.
+const MAX_YES: usize = 24;
+
+/// What a button that refuses says, wherever in it: "Do Not Delete".
+const REFUSES: &[&str] = &[
+    "cancel", "decline", "deny", "dismiss", "don't", "never", "no", "not", "nothing", "refuse",
+    "reject",
+];
+/// What refuses when it is all a button says: "Stop Sharing" does something.
+const REFUSES_ALONE: &[&str] = &["back", "close", "keep", "stop"];
+
+/// `label` of the mod `owner` as what a button that agrees may say. Not one
+/// that reads as a no, nor any of a window an agent wrote, wherever that is
+/// mounted: it could have the user agree to what they mean to refuse.
+pub(crate) fn yes_says(owner: &str, label: &str) -> Option<String> {
+    let mut parts = owner.split('/');
+    if parts.any(|part| chat_window(part.split('#').next().unwrap_or(part))) {
+        return None;
+    }
+    let label = label.trim();
+    // Nothing that does not show, which could hide what a word is.
+    let plain = |one: char| {
+        one.is_alphanumeric()
+            || one == ' '
+            || one.is_ascii_punctuation()
+            || "\u{2019}\u{201c}\u{201d}\u{2026}".contains(one)
+    };
+    if label.chars().count() > MAX_YES || !label.chars().all(plain) {
+        return None;
+    }
+    let words = label.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = words
+        .split(|one: char| !one.is_alphanumeric() && one != '\'')
+        .map(|word| word.trim_matches('\''))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let refuses = match words.as_slice() {
+        [] => return None,
+        [alone] => REFUSES.contains(alone) || REFUSES_ALONE.contains(alone),
+        words => words.iter().any(|word| REFUSES.contains(word)),
+    };
+    (!refuses).then(|| label.to_owned())
 }
 
 /// The mod a view belongs to: a component's is the mod that drew it.
@@ -58,8 +112,12 @@ impl Workspace {
         self.offered()
             .filter_map(|(name, module)| {
                 let agents = module.agents()?;
-                let view = agents.view && shown.contains(name);
-                (view || !agents.commands.is_empty()).then(|| AgentOffer {
+                let view = if shown.contains(name) {
+                    agents.view
+                } else {
+                    AgentView::Closed
+                };
+                (view != AgentView::Closed || !agents.commands.is_empty()).then(|| AgentOffer {
                     name: name.to_owned(),
                     view,
                     commands: agents.commands.clone(),
@@ -75,7 +133,7 @@ impl Workspace {
     /// shows, else the one copy of it that does, as a shell mounts one.
     pub fn agent_view(&self, asked: &str) -> Result<String, String> {
         let name = self.shown_as(asked)?;
-        if !self.agent_views().contains(&name) {
+        if !self.guards_view(&name) && !self.agent_views().contains(&name) {
             return Err(format!(
                 "`{name}` does not offer its view to agents (`agents = true` in its mod)"
             ));
@@ -118,12 +176,37 @@ impl Workspace {
     }
 
     /// The mods whose view agents may read and use. What another mod draws
-    /// inside one is that one's to offer.
+    /// inside one is that one's to offer. One that keeps what agents do there
+    /// to the user ([`Self::guards_view`]) is not among them.
     pub fn agent_views(&self) -> BTreeSet<String> {
         self.offered()
-            .filter(|(_, module)| module.agents().is_some_and(|agents| agents.view))
+            .filter(|(name, _)| self.view_access(name) == Some(AgentView::Open))
             .map(|(name, _)| name.to_owned())
             .collect()
+    }
+
+    /// Whether the mod that drew `owner`'s view has the user asked before an
+    /// agent's acts on it (`view = "ask"`), as the shell has: it holds the
+    /// answers to agents' own questions.
+    pub fn asks_first(&self, owner: &str) -> bool {
+        self.view_access(owner) == Some(AgentView::Ask)
+    }
+
+    /// What agents may do with the view of the mod that drew `owner`'s;
+    /// `None` until that mod is loaded.
+    pub fn view_access(&self, owner: &str) -> Option<AgentView> {
+        let module = self.slot(agent_mod(owner))?.module.as_ref()?;
+        Some(
+            module
+                .agents()
+                .map_or(AgentView::Closed, |agents| agents.view),
+        )
+    }
+
+    /// Whether agents see the view of `owner`'s mod as what there is to use,
+    /// and what they do there is the user's to say, or to do.
+    pub fn guards_view(&self, owner: &str) -> bool {
+        self.view_access(owner).is_some_and(AgentView::is_guarded)
     }
 
     /// The mod and message for `command` of the mod `name`, with what the
@@ -157,27 +240,33 @@ impl Workspace {
     }
 
     /// What to ask the user before an agent runs `command` of the mod
-    /// `name`, and what the command does; none for one that needs no yes.
+    /// `name`; none for one that needs no yes.
     pub fn agent_question(
         &self,
         name: &str,
         command: &str,
         value: Option<&str>,
-    ) -> Option<(String, String)> {
+    ) -> Option<AgentQuestion> {
         let module = self.offering(name)?;
         let commands = &module.agents()?.commands;
         let found = commands
             .iter()
             .find(|one| one.name == command && one.asks)?;
-        let asked = module
-            .question(&self.seen_by(name).0, command, value)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| match value {
-                Some(value) => format!("Let the agent run {command} with \u{201c}{value}\u{201d}?"),
-                None => format!("Let the agent run {command}?"),
-            });
-        Some((asked, found.about.clone()))
+        let about = found.about.clone();
+        let said = module.question(&self.seen_by(name).0, command, value);
+        if let Ok((Some(asks), yes)) = said {
+            let yes = yes.and_then(|yes| yes_says(name, &yes));
+            return Some(AgentQuestion { asks, about, yes });
+        }
+        let asks = match value {
+            Some(value) => format!("Let the agent run {command} with \u{201c}{value}\u{201d}?"),
+            None => format!("Let the agent run {command}?"),
+        };
+        Some(AgentQuestion {
+            asks,
+            about,
+            yes: None,
+        })
     }
 }
 

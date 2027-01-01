@@ -41,6 +41,7 @@ title = "My App"               # the menu bar's and bundle's name
 icon = "icon.png"              # default icon.png
 keep = ["terminal"]            # built-in mods it shows (default none)
 on_mount = ["window-*"]        # mods it shows only as instances (`ui.mount { name, id = .. }`): their own copies load on first use, not at launch
+single_instance = true         # opened again, the one running comes forward and takes its links
 requires = ["owner/repo@v1"]   # packages installed with it; "../shared" is one beside it, linked
 version = "1.0.0"              # its version: the bundle's, and what updates compare with
 updates = "owner/my-app"       # GitHub repo it is released from: Check for Updates (needs version)

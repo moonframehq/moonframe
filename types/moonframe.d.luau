@@ -405,8 +405,9 @@ export type StackProps = {
 	-- With `msg`, `command` or `copy`: what a screen reader calls it, over
 	-- its tooltip, else the words inside it.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -692,8 +693,9 @@ export type ButtonProps = {
 	-- What a screen reader calls it, over its label, else its tooltip, else
 	-- its icon's name.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -724,8 +726,9 @@ export type ItemProps = {
 	copy: string?,
 	-- What a screen reader calls it, over its label.
 	accessibility_label: string?,
-	-- What the app asks the user before an agent clicks it.
-	asks: string?,
+	-- What the app asks the user before an agent clicks it. `false`: nothing,
+	-- even in a mod whose `agents` say `view = "ask"`.
+	asks: (string | false)?,
 	semantic: SemanticAction?,
 	-- Attach the same decision that controls the optional content.
 	layout: WidthDecision?,
@@ -4923,6 +4926,12 @@ export type App = {
 	-- Nil with nothing to offer or tell. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,
+	-- While the app asks the user for the agent of the chat that writes
+	-- `window` ("window-3"). A shell that shows that chat gives the card its
+	-- place there with `use "app-question"`; where none does, or not all of
+	-- it shows, the card goes over the window. The app draws it, and only the
+	-- user can answer it.
+	question: { window: string, height: number }?,
 	-- Whether the user lets the app post notifications (`app:notify`);
 	-- nil until the system says, read again as a window comes forward.
 	notifications: NotificationPermission?,
@@ -5519,6 +5528,32 @@ export type WindowMsg =
 	}
 	| { close: string, id: string? }
 
+-- What `{ to = "app:launcher", msg = ... }` asks, from the shell alone: the
+-- mod `install` as an app of its own in the system's list of apps (Linux and
+-- macOS), called `name` (one line, up to 60 characters), with an `icon` in
+-- white on a tile of `color` (`"#rrggbb"`), or a `picture` the user picked.
+-- Opening it shows the copy `ui.mount { "<mod>", id = ..., props = ... }` of
+-- the shell draws, in a window that needs no main window and stays when that
+-- closes; it opens at `size`. The app needs `schemes` in its moonframe.toml,
+-- as a launcher opens the link `<scheme>://window/<mod>`: one for a mod with
+-- no launcher reaches `app/url`, as any other link. Asked again, it changes
+-- the one there. `reply` comes back with `ok`, and `error` when it did not
+-- work; for `list`, with `list`: `{ mod, name, icon?, color? }` each.
+export type LauncherMsg =
+	{
+		install: string,
+		id: string,
+		name: string,
+		icon: string?,
+		color: string?,
+		picture: string?,
+		props: Data?,
+		size: { width: number, height: number }?,
+		reply: Data?,
+	}
+	| { remove: string, reply: Data? }
+	| { list: true, reply: Data? }
+
 -- What the Developer tools (mods/devtools, and only it) ask with
 -- `{ to = "app:devtools", msg = ... }`: where they show; a Luau file of the
 -- app's folders to read (answered with `text`) or save (with `ok`, or
@@ -5540,6 +5575,7 @@ export type DevtoolsMsg =
 -- `"app:sound"` (`msg` `"default"` or a sound file's path),
 -- `"app:icon"` (`msg` `"default"` or an image file's path: the app's icon
 -- in the Dock, changed at once until the app quits; macOS only),
+-- `"app:launcher"` (`msg` a `LauncherMsg`),
 -- `"app:notify"` (`msg` a `NotifyMsg`), `"app:pick"` (`msg` a `PickMsg`),
 -- `"app:desktop"` (`msg` a `DesktopMsg`),
 -- `"app:pick-block"` (`msg` a `PickBlockMsg`),
@@ -6094,8 +6130,9 @@ export type TabKind = {
 -- One thing an agent working in the app may ask of a mod. `msg` arrives in
 -- `update`; with `value` (what to pass, in words) the agent's text comes with
 -- it as a field's `change` does: `{ msg = msg, value = text }`, or `value`
--- set in a table `msg`. With `asks = true` the app asks the user each time, in
--- a dialog of its own: for what deletes, sends, or spends.
+-- set in a table `msg`. With `asks = true` the app asks the user each time, on
+-- a card of its own: only for what cannot be taken back (deletes for good,
+-- sends, spends) or gives an agent more reach.
 export type AgentCommand = {
 	-- a-z, 0-9 and _.
 	name: string,
@@ -6152,18 +6189,23 @@ export type AgentToolCall = {
 }
 
 -- What agents may do with a mod, through the app's own tools (`look`, `act`,
--- `run`). `view`: read and use what it draws, as a person would. `tells`
+-- `run`, `point`). `view`: read and use what it draws, as a person would;
+-- `"ask"`: see its controls and point at them, while the app asks the user
+-- before each act but a click on a control with `asks = false`; `"point"`:
+-- see its controls and point at them, and no more. `tells`
 -- returns what they should know, as data. `question` words what the user is
 -- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
+-- With it, name what the button that agrees does ("Delete"): up to 24
+-- characters. Without, or in a window an agent wrote, it is "Allow".
 -- `plugins`, in main.luau only: turn the app's plugins on (the app asks the
 -- user first) and off, and change the installed ones.
 export type AgentAccess<State> = {
-	view: boolean?,
+	view: (boolean | "ask" | "point")?,
 	commands: { AgentCommand }?,
 	plugins: boolean?,
 	tools: { AgentTool }?,
 	tells: ((state: State, app: App) -> any)?,
-	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
+	question: ((state: State, app: App, command: string, value: string?) -> ...string?)?,
 }
 
 export type Mod<State> = {
@@ -6192,7 +6234,7 @@ export type Mod<State> = {
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers
-	-- commands only.
+	-- commands, and its view only as `"ask"` or `"point"`.
 	agents: (boolean | AgentAccess<State>)?,
 	-- Topics it hears in `update`: names, or prefixes ending in `*`.
 	-- `provider/<name>` carries a provider's data as it changes.
@@ -6438,6 +6480,7 @@ type UseAgentChatProps = {
 	read chat: string?,
 	read agent: string?,
 	read remember_agent: boolean?,
+	read deciding: boolean?,
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,
@@ -6496,6 +6539,7 @@ type UseAnswerRowProps = {
 	read undo_label: string?,
 	read to: string?,
 }
+type UseAppQuestionProps = { read id: string?, read question: { read window: string, read height: number } }
 type UseAudioClipProps = {
 	read peaks: { number }?,
 	read progress: number?,
@@ -6845,6 +6889,7 @@ type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
 	read tools: any,
+	read note: any,
 	read voice: any,
 	read starting: boolean?,
 	read typed: boolean?,
@@ -6852,6 +6897,11 @@ type UseChatBoxProps = {
 	read accepts: boolean?,
 	read usage: any,
 }
+type UseChatBypassProps = {
+	read note: boolean?,
+	read mode: string?,
+}
+type UseChatColorsProps = { read names: boolean?, read shows: boolean? }
 type UseChatComposerReplyContext = any
 type UseChatComposerEditContext = any
 type UseChatComposerPerson = any
@@ -6923,6 +6973,7 @@ type UseChatControlsProps = {
 	read agent: string?,
 	read open: string?,
 	read compact: boolean?,
+	read strong: boolean?,
 }
 type UseChatCopyProps = {
 	read text: string?,
@@ -6933,6 +6984,7 @@ type UseChatCopyProps = {
 	read to: string?,
 	read [number]: any,
 }
+type UseChatDecidedProps = {}
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
 	read title: string?,
@@ -6957,6 +7009,7 @@ type UseChatMachineProps = {
 type UseChatMarkProps = { read row: any }
 type UseChatMarkdownProps = {
 	read text: string?,
+	read plain: string?,
 	read cursor: boolean?,
 	read link: any,
 	read to: string?,
@@ -6964,6 +7017,8 @@ type UseChatMarkdownProps = {
 	read id: string?,
 }
 type UseChatMarkdownSpan = any
+type UseChatMarkdownOpen = any
+type UseChatMarkdownStart = any
 type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,
@@ -7591,6 +7646,7 @@ type UseDotChartProps = {
 type UseDropdownProps = {
 	read open: boolean?,
 	read label: string?,
+	read accessibility_label: string?,
 	read value: string?,
 	read icon: string?,
 	read options: { any },
@@ -7613,6 +7669,7 @@ type UseDropdownProps = {
 	read trigger_width: number?,
 	read max_height: number?,
 	read plain: boolean?,
+	read strong: boolean?,
 }
 type UseDropzoneProps = {
 	read title: string?,
@@ -8006,6 +8063,7 @@ type UseIconButtonProps = {
 	read disabled: boolean?,
 	read tone: string?,
 	read to: string?,
+	read asks: (string | false)?,
 }
 type UseImageViewerProps = {
 	read src: string,
@@ -9359,6 +9417,7 @@ type UseShortcutFieldProps = {
 	read placeholder: string?,
 	read width: number?,
 	read to: string?,
+	read accessibility_label: string?,
 }
 type UseShortcutsItem = any
 type UseShortcutsGroup = any
@@ -9437,6 +9496,7 @@ type UseSignInProps = {
 	read methods: { UseSignInMethod }?,
 	read to: string?,
 	read account: string?,
+	read binding: string?,
 	read done: any,
 	read dismiss: any,
 }
@@ -9645,6 +9705,7 @@ type UseSwitchProps = {
 	read disabled: boolean?,
 	read small: boolean?,
 	read to: string?,
+	read accessibility_label: string?,
 }
 type UseSystemLoadProps = {
 	read cpu: number,
@@ -10277,6 +10338,7 @@ type UseProps = {
 	["agent-run"]: UseAgentRunProps,
 	["ahead-behind"]: UseAheadBehindProps,
 	["answer-row"]: UseAnswerRowProps,
+	["app-question"]: UseAppQuestionProps,
 	["audio-clip"]: UseAudioClipProps,
 	["audio-meter"]: UseAudioMeterProps,
 	["avatar-stack"]: UseAvatarStackProps,
@@ -10299,10 +10361,13 @@ type UseProps = {
 	["channel-row"]: UseChannelRowProps,
 	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
+	["chat-bypass"]: UseChatBypassProps,
+	["chat-colors"]: UseChatColorsProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-connect"]: UseChatConnectProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-copy"]: UseChatCopyProps,
+	["chat-decided"]: UseChatDecidedProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
 	["chat-machine"]: UseChatMachineProps,

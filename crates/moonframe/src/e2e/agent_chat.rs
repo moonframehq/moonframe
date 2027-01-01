@@ -56,12 +56,18 @@ fn a_message_is_copied_as_written(cx: &mut TestAppContext) {
             format!("{:?}", rows.expect("the transcript").rows).contains("\"Copied\"")
         })
     };
-    for (kind, text) in [("user", PROMPT), ("answer", ANSWER)] {
+    // The marks only a chat draws go from an answer, not from a prompt.
+    for (kind, text, expected) in [
+        ("user", PROMPT, PROMPT),
+        ("answer", ANSWER, ANSWER),
+        ("user", ":green[**pass**]", ":green[**pass**]"),
+        ("answer", ":green[**pass**]", "**pass**"),
+    ] {
         let mut window = open(cx, &chat(kind, text));
         assert!(!copied(&mut window), "{kind}");
         window.click("chat-copy-bar");
         let held = window.cx.read_from_clipboard().and_then(|item| item.text());
-        assert_eq!(held.as_deref(), Some(text), "{kind}");
+        assert_eq!(held.as_deref(), Some(expected), "{kind}");
         assert!(copied(&mut window), "{kind}");
         window.click("agent-chat-composer");
         assert!(!copied(&mut window), "{kind}");

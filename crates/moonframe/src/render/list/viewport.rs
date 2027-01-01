@@ -132,7 +132,7 @@ pub(super) fn defer(
         || painter.window.is_none()
         || painter.sink.is_some()
         // Those are found by the view's own nodes, which this copies.
-        || !painter.spots.is_empty()
+        || painter.spots.may_be_in(list)
         || painter.preview
         || painter.in_drag
         || painter.in_kept

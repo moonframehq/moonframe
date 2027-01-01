@@ -1744,6 +1744,15 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   when it is not drawn. A received mod starts from the `state.json` beside its
   folder. With `sketch = true` the answer also has `sketch`, the window as a
   small picture made of data (Simple's `ui-sketch` draws it).
+- `app:launcher`, from the shell alone (macOS, Linux; the `launchers`
+  feature): a mod as an app of its own in the system's list of apps.
+  `{ install = "<mod>", id, name, icon, color, props?, size?, reply? }` (or a
+  `picture` the user picked in place of `icon` and `color`),
+  `{ remove = "<mod>", reply? }`, `{ list = true, reply? }`; the reply has `ok`,
+  `error` and `list`. Opening it shows the copy `ui.mount { "<mod>", id, props }`
+  draws in the shell, in a window that stays when the main one closes and opens
+  without it (`app.window.hidden` is true for the shell meanwhile). The app
+  needs `schemes`, and wants `single_instance = true`, in its moonframe.toml.
 - `app:window-restore`, `msg` `{ mod, id, state }`, from the shell alone: that
   mounted copy starts again from what `app:window-state` answered, as when a
   window goes back to an earlier version. Without a `state` it starts as new.
@@ -2835,8 +2844,8 @@ No WIT change is needed.
 ## Agents that manage the app
 
 An agent the app runs (`app.acp`, `app.chat`) can do what the user can, where
-a mod says so with `agents`. It gets four tools: `look`, `act`, `run` and
-`appear`. Give every mod that shows or does something this field, so "hide
+a mod says so with `agents`. It gets five tools: `look`, `act`, `run`,
+`point` and `appear`. Give every mod that shows or does something this field, so "hide
 the sidebar" or "tick the first one" works by asking:
 
 ```lua
@@ -2851,8 +2860,9 @@ return mod {
 		},
 		-- What it should know to choose: plain data, with the ids commands take.
 		tells = function(state, app) return { notes = state.titles } end,
-		-- What the user is asked before a command with `asks`.
-		question = function(state, app, command, id) return `Delete "{state.titles[id]}"?` end,
+		-- What the user is asked before a command with `asks`, and what the
+		-- button that agrees does: never "OK" or "Yes".
+		question = function(state, app, command, id) return `Delete "{state.titles[id]}"?`, "Delete" end,
 	},
 	...
 }
@@ -2860,18 +2870,36 @@ return mod {
 
 - `agents = true` alone is `{ view = true }`: enough for a mod whose controls
   have labels. Commands are for what takes several clicks or has no control.
-- `asks = true` for what deletes, sends or spends: the app shows the user a
-  dialog first, whatever the agent may do unasked. A control in the view says
+- `asks = true` only for what cannot be taken back: what deletes for good, sends
+  or spends, or gives an agent more reach. The app shows the user a card first,
+  whatever the agent may do unasked: over the window, or in the agent's own
+  chat while the shell shows it (`app.question` in `types/moonframe.d.luau`). Never for what harms nothing or can be
+  undone, such as a setting or a delete with an undo. A control in the view says
   it with its question, `ui.button { "Delete", msg = "delete", asks = "Delete
-  3 photos?" }`: a key or menu that sends the same message asks the same.
+  3 photos?" }`: a key or menu that sends the same message asks the same. The
+  card's button says what the control's label does.
 - The user sees each `act` before it is done: the agent's own pointer goes to
   the element, which scrolls into view and is outlined. Nothing is needed of
   the mod. A click or key of theirs in that view pauses the agent, and a pill
   at its foot has Pause and Stop. In a hidden window an act goes at once.
   `appear` lets the agent choose its pointer's name, color and cursor.
-- Unset, agents can't touch the mod. Leave it unset for one that shows an
-  agent's questions or sets how much it may do, or it would answer itself; such
-  a mod is `guarded`, and may offer commands but not its view.
+- `point` shows the user where something is: the pointer goes to an element,
+  which glows, with a line of the agent's beside it, until they press
+  somewhere. It does nothing to the element, so it never asks. Both work in a
+  mod's own window and in Settings as in the main one, and `app:settings` is
+  Settings' navigation: `act` opens a page, `point` shows the way to it.
+- `view = "ask"` is for a mod that shows an agent's questions or sets how much
+  it may do, as Simple's shell: agents see its controls (no texts, nothing
+  typed) and point at them, and the app asks the user before each act. Put
+  `asks = false` on a control that only shows something else, such as a tab,
+  for an agent to click it unasked; `icon-button` passes it on.
+- `view = "point"` is for a page of secrets or keys, as Simple's Security:
+  agents see its controls and point at them, and never act there. The name of a
+  control is read: keep values out of its label and tooltip.
+- In both, a clickable row with no `accessibility_label` or `tooltip` reads as
+  "(unnamed row)", not as the words in it.
+- A `guarded` mod can offer its view in those two ways only.
+- Unset, agents can't touch the mod.
 - What another mod draws inside this one is that mod's to offer.
 - `plugins = true` in the `agents` of `main.luau`, and nowhere else, lets them
   manage the app's plugins as `app:plugins`: `turn_on` (the app asks the user),

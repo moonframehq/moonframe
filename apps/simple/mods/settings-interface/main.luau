@@ -1,8 +1,8 @@
 -- Settings, Interface: which navigation shows on the left (Sidebar), and how
 -- the open chats show together (Open chats, the layout). The `chat` provider keeps them, for every window of the
 -- app, and takes them from this page (`keepers`), so it is `guarded`. An agent
--- asks for one with the shell's `set_navigation` or `set_layout`, which ask the
--- user.
+-- points at one, or asks for it with the shell's `set_navigation` or
+-- `set_layout`, which ask the user, as a click of its here does.
 
 local choice_cards = use "choice-cards"
 local simple_layout = use "simple-layout"
@@ -39,6 +39,7 @@ return mod<<State>> {
 	region = "settings",
 	order = 1,
 	guarded = true,
+	agents = { view = "ask" },
 	tab = { title = "Interface", icon = "panel-left" },
 	styles = {
 		[".settings-body"] = { padding = { 20, 24 } },

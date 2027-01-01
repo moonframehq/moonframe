@@ -12,6 +12,9 @@
 mod held;
 mod layer;
 pub(crate) mod looks;
+mod point;
+#[cfg(feature = "connections")]
+pub(crate) mod settings;
 // keep-sorted end
 
 pub(crate) use {
@@ -32,6 +35,9 @@ use {
     },
 };
 
+/// What agents call the navigation of Settings, which is no mod's.
+pub(crate) const SETTINGS: &str = "app:settings";
+
 /// How long the pointer takes to an element.
 const GLIDE: Duration = Duration::from_millis(280);
 /// How long a click's ring takes to spread.
@@ -43,24 +49,36 @@ const FORGETS: Duration = Duration::from_secs(60);
 /// How far into an element its pointer goes: in a wide row, to what it says
 /// rather than the empty middle.
 const INTO: Pixels = px(72.);
+/// An element no larger than this is pointed at from its corner, as the
+/// pointer would cover an icon.
+const SMALL: Pixels = px(56.);
 /// How much of a view's top or foot the pill takes.
 const PILL_ROOM: Pixels = px(68.);
 /// How many frames an element not drawn yet is looked for in.
 const LOOKS_FOR: u32 = 2;
 
-/// The agents at work in one window.
+/// The agents at work in an app's windows: its main one, those its mods have
+/// of their own, and its Settings.
 #[derive(Clone, Default)]
 pub(crate) struct Presence {
     agents: Rc<RefCell<Vec<Agent>>>,
     /// Where the user pressed last: a control there may have the keyboard.
-    press: Rc<Cell<Option<Point<Pixels>>>>,
+    press: Rc<Cell<Option<(Home, Point<Pixels>)>>>,
 }
+
+/// The window a view is drawn in; `None` for the main one.
+pub(crate) type Home = Option<WindowId>;
 
 struct Agent {
     /// The window of its chat.
     who: String,
     /// The mod whose view it works in.
     of: String,
+    /// The window that view is drawn in.
+    home: Home,
+    /// That view is all around the user's own work, as the shell is: only a
+    /// press on what the agent uses pauses it.
+    around: bool,
     /// Helpers have a one-shot cancellation instead of a resumable hold.
     on_stop: Option<Box<dyn FnOnce()>>,
     /// The element it goes to next, until a frame has said where that is.
@@ -76,13 +94,16 @@ struct Agent {
     /// The pill is at the view's top, its foot having what the agent uses.
     pill_on_top: bool,
     acted: Option<Instant>,
+    /// It points at the outlined element for the user, and does nothing.
+    points: Option<point::Points>,
     /// When it last began or did anything.
     seen: Instant,
 }
 
 struct Target {
     reference: String,
-    act: ViewAct,
+    /// What it is about to do there; none to point at it.
+    act: Option<ViewAct>,
     reaches: BTreeSet<String>,
     spot: Spot,
     area: Spot,
@@ -104,6 +125,8 @@ pub(crate) struct Plan {
     pub(crate) acting: Acting,
     /// The question the user answers first.
     pub(crate) asks: Option<String>,
+    /// What the button that agrees to it says.
+    pub(crate) yes: Option<String>,
     /// What the field holds that a key would send.
     pub(crate) typed: Option<String>,
     /// The field is secret: neither what it holds nor what an agent puts in
@@ -129,30 +152,38 @@ impl Presence {
     fn go(
         &self,
         who: &str,
-        of: &str,
-        (reference, act): (&str, &ViewAct),
+        (of, home): (&str, Home),
+        (reference, act): (&str, Option<&ViewAct>),
         reaches: BTreeSet<String>,
     ) -> Option<mpsc::Receiver<bool>> {
         let mut agents = self.agents.borrow_mut();
         let now = Instant::now();
         let at = agents.iter().position(|agent| agent.who == who);
         let at = at.unwrap_or_else(|| {
-            agents.push(Agent::new(who, of));
+            agents.push(Agent::new(who, of, home));
             agents.len() - 1
         });
         let agent = &mut agents[at];
-        if agent.of != of {
+        if agent.of != of || agent.home != home {
             agent.of = of.to_owned();
+            if agent.home != home {
+                // One never drawn in that window says nothing of this one.
+                agent.target = None;
+                agent.pill.set(None);
+            }
+            agent.home = home;
             agent.glide = None;
             agent.area = None;
         }
         agent.seen = now;
         agent.outlined = None;
+        agent.acted = None;
+        agent.points = None;
         let undrawn = agent.target.is_some();
         let (tell, told) = mpsc::channel();
         agent.target = Some(Target {
             reference: reference.to_owned(),
-            act: act.clone(),
+            act: act.cloned(),
             reaches,
             spot: Spot::revealed(),
             area: Spot::default(),
@@ -162,31 +193,40 @@ impl Presence {
         (!undrawn).then_some(told)
     }
 
-    /// The nodes the next frame notes the place of: none, unless an agent
-    /// is on its way to one.
-    pub(crate) fn wanted(&self, workspace: &Workspace) -> Wanted {
+    /// The nodes the next frame of the window `home` notes the place of:
+    /// none, unless an agent is on its way to one there.
+    pub(crate) fn wanted(&self, workspace: &Workspace, home: Home) -> Wanted {
         let agents = self.agents.borrow();
-        let mut wanted = Wanted::new();
-        for agent in agents.iter() {
+        let mut wanted = Wanted::default();
+        for agent in agents.iter().filter(|agent| agent.home == home) {
+            agent.follows(workspace, &mut wanted);
             let Some(target) = &agent.target else {
                 continue;
             };
             let reaches = |owner: &str| target.reaches.contains(agent_mod(owner));
-            let found = workspace.view_target(&agent.of, &reaches, &target.reference, &target.act);
-            if let Ok(found) = found {
-                wanted.push((std::ptr::from_ref(found.node), target.spot.clone()));
-                wanted.push((std::ptr::from_ref(found.root), target.area.clone()));
+            let (of, reference) = (&agent.of, &target.reference);
+            let found = match &target.act {
+                Some(act) => workspace
+                    .view_target(of, &reaches, reference, act)
+                    .map(|found| (found.node, found.root)),
+                None => workspace.view_spot(of, &reaches, reference),
+            };
+            if let Ok((node, root)) = found {
+                wanted.add(node, target.spot.clone());
+                wanted.add(root, target.area.clone());
             }
         }
         wanted
     }
 
-    /// After everything of a frame is laid out: sends pointers to where it
+    /// After everything of a frame of the window `home` is laid out: sends pointers to where it
     /// put their elements, and tells those that wait. Whether to draw again.
-    fn settle(&self, still: bool) -> bool {
+    fn settle(&self, home: Home, still: bool) -> bool {
         let mut again = false;
-        for agent in self.agents.borrow_mut().iter_mut() {
+        let mut agents = self.agents.borrow_mut();
+        for agent in agents.iter_mut().filter(|agent| agent.home == home) {
             let Some(target) = &mut agent.target else {
+                again |= agent.follow();
                 continue;
             };
             again = true;
@@ -205,10 +245,7 @@ impl Presence {
             }
             if let Some(found) = &found {
                 let shown = found.visible;
-                let to = point(
-                    shown.left() + INTO.min(shown.size.width / 2.),
-                    shown.center().y,
-                );
+                let to = tip(shown);
                 if let Some(area) = agent.area {
                     // It stays where it is until it would be in the way.
                     let (top, foot) = (area.top() + PILL_ROOM, area.bottom() - PILL_ROOM);
@@ -234,6 +271,7 @@ impl Presence {
             let _ = target.tell.send(found.is_some());
             agent.target = None;
         }
+        agents.retain(|agent| !agent.lost() || is_held(&agent.who));
         again
     }
 
@@ -255,8 +293,23 @@ impl Presence {
         }
     }
 
-    fn has(&self, who: &str) -> bool {
-        self.agents.borrow().iter().any(|agent| agent.who == who)
+    fn with(&self, who: &str, change: impl FnOnce(&mut Agent)) {
+        if let Some(agent) = self.agents.borrow_mut().iter_mut().find(|a| a.who == who) {
+            change(agent);
+        }
+    }
+
+    /// Whether `who` shows, in a window that is still open.
+    fn has(&self, who: &str, cx: &App) -> bool {
+        let agents = self.agents.borrow();
+        agents
+            .iter()
+            .any(|agent| agent.who == who && is_open(agent.home, cx))
+    }
+
+    /// Whether agents are at work in the window `home`.
+    pub(crate) fn is_in(&self, home: Home) -> bool {
+        self.agents.borrow().iter().any(|agent| agent.home == home)
     }
 
     /// Forgets the agents that are done; whether any went.
@@ -274,7 +327,7 @@ impl Presence {
                     false
                 },
                 Some(Hold::Paused) => true,
-                None => past < LINGERS,
+                None => past < agent.lingers(),
             }
         });
         agents.len() != before
@@ -289,7 +342,7 @@ impl Presence {
                 None => agent.seen.elapsed() < LINGERS,
                 Some(hold) => hold == Hold::Paused,
             };
-            if there && is(agent) {
+            if there && agent.points.is_none() && is(agent) {
                 held::set(&agent.who, Some(Hold::Paused));
                 agent.seen = Instant::now();
                 paused = true;
@@ -298,27 +351,30 @@ impl Presence {
         paused
     }
 
-    /// The user pressed at `position`.
-    pub(crate) fn pressed(&self, position: Point<Pixels>) -> bool {
+    /// The user pressed at `position` in the window `home`. Whether that
+    /// paused an agent or took a glow away, which the next frame shows.
+    pub(crate) fn pressed(&self, home: Home, position: Point<Pixels>) -> bool {
         let on_pill = self.agents.borrow().iter().any(|agent| {
-            let pill = agent.pill.get();
+            let pill = agent.pill.get().filter(|_| agent.home == home);
             pill.is_some_and(|pill| pill.contains(&position))
         });
         // The pill has no use for keys, and letting an agent go on is not
         // working where it does.
-        self.press.set((!on_pill).then_some(position));
-        !on_pill && self.pause(|agent| agent.is_at(position))
+        self.press.set((!on_pill).then_some((home, position)));
+        let seen = self.seen_pointed();
+        let paused = !on_pill && self.pause(|agent| agent.is_at(home, position));
+        seen || paused
     }
 
     /// A key went to a view of the mod `owner`.
     fn typed(&self, owner: &str) -> bool {
-        self.pause(|agent| agent_mod(owner) == agent_mod(&agent.of))
+        self.pause(|agent| !agent.around && agent_mod(owner) == agent_mod(&agent.of))
     }
 
-    /// A key went to whatever the user pressed last.
-    fn typed_at_press(&self) -> bool {
-        let press = self.press.get();
-        press.is_some_and(|press| self.pause(|agent| agent.is_at(press)))
+    /// A key went to whatever the user pressed last in the window `home`.
+    fn typed_at_press(&self, home: Home) -> bool {
+        let press = self.press.get().filter(|(there, _)| *there == home);
+        press.is_some_and(|(_, press)| self.pause(|agent| agent.is_at(home, press)))
     }
 
     /// Where the pills are drawn.
@@ -342,10 +398,12 @@ impl Presence {
 }
 
 impl Agent {
-    fn new(who: &str, of: &str) -> Self {
+    fn new(who: &str, of: &str, home: Home) -> Self {
         Self {
             who: who.to_owned(),
             of: of.to_owned(),
+            home,
+            around: false,
             on_stop: None,
             target: None,
             glide: None,
@@ -354,13 +412,34 @@ impl Agent {
             pill: Rc::default(),
             pill_on_top: false,
             acted: None,
+            points: None,
             seen: Instant::now(),
         }
     }
 
-    fn is_at(&self, position: Point<Pixels>) -> bool {
-        self.area.is_some_and(|area| area.contains(&position))
+    fn is_at(&self, home: Home, position: Point<Pixels>) -> bool {
+        let area = if self.around {
+            self.outlined.map(|(element, _)| element)
+        } else {
+            self.area
+        };
+        self.home == home && area.is_some_and(|area| area.contains(&position))
     }
+}
+
+fn is_open(home: Home, cx: &App) -> bool {
+    home.is_none_or(|id| cx.windows().iter().any(|window| window.window_id() == id))
+}
+
+/// Where in an element its pointer goes.
+fn tip(shown: Bounds<Pixels>) -> Point<Pixels> {
+    if shown.size.width <= SMALL && shown.size.height <= SMALL {
+        return shown.bottom_right() - point(px(7.), px(7.));
+    }
+    point(
+        shown.left() + INTO.min(shown.size.width / 2.),
+        shown.center().y,
+    )
 }
 
 impl Glide {
@@ -389,7 +468,10 @@ impl crate::app::MoonframeApp {
     ) -> Result<(Plan, Option<mpsc::Receiver<bool>>), String> {
         let (name, may) = self.agent_view(asked)?;
         let plan = self.agent_plan(asked, reference, act, cx)?;
-        let told = self.presence.go(who, &name, (reference, act), may);
+        let home = self.home_of(&name, cx);
+        let told = (self.presence).go(who, (&name, home), (reference, Some(act)), may);
+        let around = self.workspace.asks_first(&name);
+        self.presence.with(who, |agent| agent.around = around);
         cx.notify();
         Ok((plan, told))
     }
@@ -397,15 +479,29 @@ impl crate::app::MoonframeApp {
     /// The user holds `who`, who asks to act on the mod `of`: this window
     /// shows the pill that lets it go on, if the one that did was closed.
     pub(crate) fn agent_waits(&self, who: &str, of: &str, cx: &mut Context<Self>) {
+        let shown = self.workspace.agent_view(of);
+        let shown = shown.as_deref().unwrap_or(of);
+        let home = match of {
+            SETTINGS => self.settings_open(cx),
+            _ => self.home_of(shown, cx),
+        };
+        let around = self.workspace.asks_first(shown);
         let this = cx.entity_id();
         let others = crate::app::main_windows(cx);
         for who in held::holding(who) {
             let shows =
-                |app: &Entity<Self>| app.entity_id() != this && app.read(cx).presence.has(&who);
-            if self.presence.has(&who) || others.iter().any(shows) {
+                |app: &Entity<Self>| app.entity_id() != this && app.read(cx).presence.has(&who, cx);
+            if self.presence.has(&who, cx) || others.iter().any(shows) {
                 continue;
             }
-            self.presence.agents.borrow_mut().push(Agent::new(&who, of));
+            let mut agents = self.presence.agents.borrow_mut();
+            // It may have been at work in a window closed since.
+            agents.retain(|agent| agent.who != who);
+            agents.push(Agent {
+                around,
+                ..Agent::new(&who, of, home)
+            });
+            drop(agents);
             self.tidy_agents(FORGETS, cx);
             cx.notify();
         }
@@ -423,7 +519,7 @@ impl crate::app::MoonframeApp {
         let reaches = |owner: &str| may.contains(agent_mod(owner));
         let target = self
             .workspace
-            .view_target(&name, &reaches, reference, act)?;
+            .agent_target(&name, &reaches, reference, act)?;
         let typed = match &target.acting {
             Acting::FieldKey {
                 owner, id, value, ..
@@ -438,6 +534,7 @@ impl crate::app::MoonframeApp {
             secret: matches!(target.node, Node::Input(input) if input.secret),
             acting: target.acting,
             asks: target.asks,
+            yes: target.yes,
         })
     }
 
@@ -528,7 +625,7 @@ impl crate::app::MoonframeApp {
                     }
                 }
                 // A diagram, a divider or a list may have it without either.
-                paused | (self.is_main(window) && self.presence.typed_at_press())
+                paused | self.presence.typed_at_press(self.home(window))
             },
         };
         if paused {
@@ -610,8 +707,8 @@ mod tests {
                 presence
                     .go(
                         &who,
-                        "window-3#shown",
-                        (&format!("e{slot}"), &ViewAct::Click),
+                        ("window-3#shown", None),
+                        (&format!("e{slot}"), Some(&ViewAct::Click)),
                         BTreeSet::new(),
                     )
                     .unwrap(),
@@ -631,5 +728,18 @@ mod tests {
                 .collect::<Vec<_>>(),
             [false, true, false]
         );
+    }
+
+    #[test]
+    fn an_agent_never_seen_in_one_window_is_waited_for_in_the_next() {
+        let presence = Presence::default();
+        let go = |home: Option<u64>| {
+            let view = ("tool", home.map(Into::into));
+            presence.go("roams", view, ("e0", None), BTreeSet::new())
+        };
+        assert!(go(None).is_some());
+        assert!(go(None).is_none(), "nobody watches that window");
+        assert!(go(Some(7)).is_some(), "another may well be watched");
+        assert!(go(Some(7)).is_none());
     }
 }
