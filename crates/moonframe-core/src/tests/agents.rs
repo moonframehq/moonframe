@@ -1,7 +1,7 @@
 //! What mods offer agents (`agents`), and what running it sends.
 use {
     super::*,
-    crate::{AgentView, AppLayer, Roots, SHELL, ViewAct},
+    crate::{AgentView, SHELL, ViewAct},
 };
 
 const SHELL_MOD: &str = r#"return mod {
@@ -350,12 +350,13 @@ return mod {
     end,
 }"#;
     write(dir.path(), "mods/keys/main.luau", page);
-    let builtin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
-    let roots = Roots::bundled(builtin, vec![], AppLayer {
-        path: dir.path().to_path_buf(),
+    // Over the app itself, for its components.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let app = crate::AppLayer {
+        path: dir.path().into(),
         keep: vec![],
-    });
-    let mut ws = Workspace::open(roots, false);
+    };
+    let mut ws = Workspace::open(crate::Roots::bundled(root, vec![], app), false);
     ws.set_mod_window("keys", Some(crate::WindowState::default()));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     let tree = ws.agent_tree("keys", &|_| true, &|_, _| None).unwrap();
