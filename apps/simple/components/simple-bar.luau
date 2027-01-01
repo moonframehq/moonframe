@@ -73,7 +73,7 @@ end
 
 -- Nothing until there is a schedule, or one to review or read.
 local function schedules_button(schedules: any): Element
-	local pending = schedules.pending > 0
+	local pending = (schedules.pending or 0) > 0
 	local notify = pending or schedules.unread or schedules.attention
 	local shown = (schedules.count or 0) > 0 or notify
 	return popping("schedules", shown, shown and icon_button {

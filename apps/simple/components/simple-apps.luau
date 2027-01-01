@@ -6,6 +6,14 @@
 -- What is kept, and what was taken off, is the chat provider's
 -- (crates/moonframe-chat/src/bar.rs): every window of Simple has the same.
 
+type SchedulerBadge = {
+	enabled: boolean?,
+	count: number?,
+	pending: number?,
+	unread: boolean?,
+	attention: boolean?,
+}
+
 type Props = {
 	-- The shell's `app`; without it, as in a preview, it draws an empty row.
 	app: any,
@@ -58,6 +66,11 @@ return component {
 		for _, chat in props.chats or {} do
 			of[`window-{chat.window}`] = chat
 		end
+		local scheduler: SchedulerBadge? = app.chat and app.chat.scheduler
+		local schedules_dot = scheduler ~= nil
+			and ((scheduler.pending or 0) > 0 or scheduler.attention == true or scheduler.unread == true)
+		local schedules_active = scheduler ~= nil
+			and (scheduler.enabled == true or (scheduler.count or 0) > 0 or schedules_dot)
 		local listed: { [string]: boolean } = {}
 		local all: { [string]: any } = {}
 		local function add(list: { any }, name: string, kept: boolean)
@@ -72,7 +85,7 @@ return component {
 				icon = (kind and kind.icon) or "layout-grid",
 				kept = kept,
 				chat = of[name],
-				dot = name == "schedules" and app.chat and app.chat.scheduler and (app.chat.scheduler.pending > 0 or app.chat.scheduler.attention or app.chat.scheduler.unread),
+				dot = name == "schedules" and schedules_dot,
 			}
 			all[name] = found
 			table.insert(list, found)
@@ -81,9 +94,6 @@ return component {
 		for _, name in bar.kept or {} do
 			add(kept, name, true)
 		end
-		local scheduler = app.chat and app.chat.scheduler
-		local schedules_active = scheduler ~= nil
-			and (scheduler.enabled == true or (scheduler.count or 0) > 0 or (scheduler.pending or 0) > 0 or scheduler.unread == true or scheduler.attention == true)
 		-- A plugin was installed to be used, so it starts above the line. One
 		-- taken off is offered again from the bar.
 		local removed: { any } = {}

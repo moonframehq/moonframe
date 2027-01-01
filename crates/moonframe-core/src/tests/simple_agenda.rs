@@ -682,11 +682,11 @@ fn schedules_in_the_rail_matches_whether_it_is_active_or_hidden() {
     ws.send(RAIL, RAIL, data("{ menu = 'schedules' }"));
     assert!(rail(&ws).contains("Keep in Activity Bar"));
 
-    // Active (even via unread/attention before enabled) puts it in the rail before opening.
+    // Active (even via a partial table without `pending`) puts it in the rail before opening.
     ws.send(SHELL, SHELL, data("{ activity = false }"));
     ws.set_host(
         "chat",
-        data("{ scheduler = { enabled = false, count = 0, pending = 0, unread = true, attention = false }, bar = { kept = {}, hidden = {} } }"),
+        data("{ scheduler = { unread = true }, bar = { kept = {}, hidden = {} } }"),
     );
     assert!(rail(&ws).contains("app-schedules"));
 
@@ -731,9 +731,13 @@ fn clicking_a_result_explains_what_it_did_and_links_to_its_schedule_or_chat() {
     let inbox = format!(
         r#"inbox = {{
             {{ delivery_id = 'd1', job_id = 'a', title = 'Take a break', text = 'Stand up and stretch.', time = '2026-12-27T12:52:00Z', at = {at} }},
-            {{ title = 'Replies', text = 'Check mentions.', time = '2026-12-27T11:00:00Z', at = {at} }},
+            {{ delivery_id = '', title = 'Replies', text = 'Check mentions.', time = '2026-12-27T11:00:00Z', at = {at} }},
             {{ delivery_id = 'd3', job_id = 'a', chat = '1-1', cwd = '/work/a', text = 'Posted update.', time = '2026-12-27T10:00:00Z', at = {at} }},
             {{ delivery_id = 'd4', job_id = 'gone', title = 'Old task', text = 'No longer scheduled.', time = '2026-12-27T09:00:00Z', at = {at} }},
+            {{ delivery_id = 'd5', job_id = 'gone', chat = '1-1', cwd = '/work/a', text = 'Deleted chat job.', time = '2026-12-27T08:00:00Z', at = {at} }},
+            {{ delivery_id = 'foo', title = 'Dup 1', text = 'A', time = '2026-12-27T07:00:00Z', at = {at} }},
+            {{ delivery_id = 'foo', title = 'Dup 2', text = 'B', time = '2026-12-27T07:00:00Z', at = {at} }},
+            {{ delivery_id = 'foo-2', title = 'Dup 3', text = 'C', time = '2026-12-27T07:00:00Z', at = {at} }},
         }},"#
     );
     tell(&mut ws, &JOBS.replacen("inbox = {},", &inbox, 1));
@@ -756,15 +760,20 @@ fn clicking_a_result_explains_what_it_did_and_links_to_its_schedule_or_chat() {
         Some(&data("{ key = 'schedule-a', seq = 1 }"))
     );
     tell(&mut ws, "{ show_job = 'a' }");
-    assert_eq!(state(&ws).get("open"), Some(&data("'a'")));
     assert_eq!(
         state(&ws).get("reveal"),
         Some(&data("{ key = 'schedule-a', seq = 2 }"))
     );
+    // Switching views or opening a form clears stale reveal so returning won't re-scroll.
+    tell(&mut ws, "'new'");
+    assert_eq!(state(&ws).get("reveal"), None);
+    tell(&mut ws, "'cancel'");
+    tell(&mut ws, "{ show_job = 'a' }");
+    tell(&mut ws, "{ open = 'a' }");
+    assert_eq!(state(&ws).get("reveal"), None);
 
-    // A legacy result without job_id matches its schedule by unique title and stays open
-    // even when a newer result prepends above it.
-    tell(&mut ws, "{ result = '2026-12-27T11_00_00Z' }");
+    // Empty delivery_id falls back to time+title and stays open when a newer item prepends.
+    tell(&mut ws, "{ result = '2026-12-27T11_00_00Z-Replies' }");
     says(&ws, &[
         "Reminder here — does not wake a chat",
         "Show schedule",
@@ -793,10 +802,29 @@ fn clicking_a_result_explains_what_it_did_and_links_to_its_schedule_or_chat() {
         "Show schedule",
     ]);
 
-    // A result from a deleted schedule says so instead of offering dead buttons.
-    tell(&mut ws, "{ result = 'd4' }");
+    // Deleted schedules (both notify and chat with job_id) say so without dead buttons.
+    for id in ["d4", "d5"] {
+        tell(&mut ws, &format!("{{ result = '{id}' }}"));
+        let page = drawn(&ws);
+        assert!(page.contains("This schedule was deleted."), "{id}:\n{page}");
+        assert!(!page.contains("Show schedule"), "{id}:\n{page}");
+    }
+
+    // Ambiguous legacy title matching two active jobs does NOT claim deletion.
+    let dup_jobs = JOBS
+        .replacen("title = \"Replies\"", "title = \"Take a break\"", 1)
+        .replacen(
+            "inbox = {},",
+            &format!(
+                "inbox = {{ {{ title = 'Take a break', text = 'Ambiguous.', time = '2026-12-27T11:00:00Z', at = {at} }} }},"
+            ),
+            1,
+        );
+    tell(&mut ws, &dup_jobs);
+    tell(&mut ws, "{ result = '2026-12-27T11_00_00Z-Take_a_break' }");
     let page = drawn(&ws);
-    assert!(page.contains("This schedule was deleted."), "{page}");
+    assert!(page.contains("Ambiguous."), "{page}");
+    assert!(!page.contains("This schedule was deleted."), "{page}");
     assert!(!page.contains("Show schedule"), "{page}");
 }
 
