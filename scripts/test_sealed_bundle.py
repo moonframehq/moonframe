@@ -228,6 +228,19 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("schedule-week", plan.chosen["components"])
         self.assertIn("chat", plan.chosen["providers"])
 
+    def test_simple_seals_tailscale_only_when_enabled(self):
+        repo = Path(__file__).resolve().parent.parent
+        app = repo / "apps/simple"
+        packages = local_packages(app)
+        base = Plan(repo / "app", app, packages)
+        plugins = {Path(path).name: (app / path).resolve() for path in base.metadata["plugins"]}
+        self.assertNotIn("tailscale", base.chosen["features"])
+        self.assertNotIn("tailscale", base.chosen["providers"])
+        enabled = Plan(repo / "app", app, [*packages, plugins["tailscale"]])
+        self.assertIn("tailscale", enabled.entries["mods"])
+        self.assertIn("tailscale", enabled.chosen["providers"])
+        self.assertIn("tailscale", enabled.chosen["features"])
+
     def test_simple_can_be_sealed_with_voice_on(self):
         repo = Path(__file__).resolve().parent.parent
         app = repo / "apps/simple"

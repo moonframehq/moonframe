@@ -526,6 +526,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         &["recorders"],
     ),
     (
+        "tailscale",
+        include_str!("../../../examples/plugins/tailscale/providers/tailscale/provider.toml"),
+        &["writers"],
+    ),
+    (
         "usage",
         include_str!("../../../app/providers/usage/provider.toml"),
         &["writers"],
