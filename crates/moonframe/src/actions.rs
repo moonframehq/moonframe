@@ -13,6 +13,8 @@ gpui_kit::actions!(moonframe, [
     ShowThemes,
     ShowPlugins,
     ShowSettings,
+    InstallConfigurationSet,
+    InstallConfigurationUrl,
     AboutApp,
     BuildApp,
     CheckForUpdates,
@@ -207,6 +209,24 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         .filter(|menu| crate::app_menu::stands_alone(menu))
     {
         let items = shell_items(menu);
+        #[cfg(feature = "mcp-servers")]
+        let items = {
+            let mut items = items;
+            if menu.title == "File"
+                && moonframe_providers::profile().unwrap_or(&crate::identity().name) == "simple"
+            {
+                items.push(MenuItem::separator());
+                items.push(MenuItem::action(
+                    "Install Configuration Set…",
+                    InstallConfigurationSet,
+                ));
+                items.push(MenuItem::action(
+                    "Install Configuration from Copied URL…",
+                    InstallConfigurationUrl,
+                ));
+            }
+            items
+        };
         if menu.title == "View" {
             view_items.extend(items);
             view_items.push(MenuItem::separator());

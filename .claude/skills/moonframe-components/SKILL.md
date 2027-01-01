@@ -317,7 +317,7 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
 - **Variants:** `{ to = "app:variants", msg = { try = "/abs/x.variants",
   variant = "b" } }` opens one version of the app from a folder
   `moonframe variants` drew live, in a window of its own that keeps
-  nothing, once the user says yes in a system dialog. Only in Developer
+  nothing, once the user says yes in a dialog of the app's own. Only in Developer
   Mode, only from the Variants tab's own mod for the folder it shows, and
   never a variant that names another `binary` or `app` (the
   `variant-grid` component's Try live).
@@ -442,6 +442,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`account-work-watch`](#account-work-watch) | Accounts | Inside `account-work` only. |
 | [`sign-in`](#sign-in) | Accounts | Connecting an account: a mail server, a model provider, a forge. Put it in a `dialog`, a settings page, or under an `account-row`. The provider at `to` keeps the sign-in and publishes `auth`; the mod drawing this must be one it takes sign-ins from. For GitHub and GitLab use `forge-sign-in`. |
 | [`agent-run`](#agent-run) | Agents | Show what an agent started through `app.acp` is doing or did, with Stop and the answers to its permission questions. For the Send feedback dialog, which lists runs with this, use `feedback`; for a chat transcript use `chat-message`. |
+| [`app-question`](#app-question) | Agents | Above the message box of the chat whose window is `app.question.window`, in the shell alone. In any other chat, or a mod of its own, the app asks over the window instead. |
 | [`connect-card`](#connect-card) | Agents | In a chat of your own that shows `app.connections.asks`; `agent-chat` has it already. The mod that draws it must be in the `connections` provider's `askers`. |
 | [`diagram-card`](#diagram-card) | Agents | In a chat or an agent run, for the `app.diagrams` entry its `diagram_*` tool calls showed (`tool-group` and `agent-run` draw it from their `diagrams` prop). For a diagram the mod owns use `ui.diagram`; for Mermaid in an answer a ```mermaid fence draws by itself. |
 | [`feedback`](#feedback) | Agents | Let the user ask for a change to the app itself, from inside it, and follow what the agent does (`app.acp`). For one run on its own use `agent-run`; for a plain form use `dialog`; for chatting with an agent use `composer`. |
@@ -895,6 +896,7 @@ account_work_watch { id = "example" }
 | `about` | what signing in is for, in a sentence |
 | `account` | which service this is, for a provider that signs in to several: goes with each message to `to` |
 | `auth` | where it stands: { status = checking \| signed_out \| pending \| verifying \| signed_in \| expired, login?, detail?, picture?, error?, code?, url?, complete_url?, manual?, paste?, fixed? }; nil reads as checking. While pending, `manual` says the page is the user's to open, and `paste` that it may give a code to paste here. `detail` says how it is signed in, `fixed` that it can't sign out here |
+| `binding` | an optional opaque identifier for the credential destination, echoed to the provider |
 | `dismiss` | sent to the drawing mod by a "Not now" button; without it there is none |
 | `done` | sent to the drawing mod, with `login`, once signed in |
 | `icon` | icon name shown while signed out and once signed in without a picture |
@@ -955,6 +957,22 @@ A whole mod using it, with state: `app/components/demos/sign-in.luau`.
 local agent_run = use "agent-run"
 
 agent_run { request = true, run = { agent = "claude", agent_title = "Claude", id = "1", message = "The status bar is the row at the bottom of app/main.luau; I'll raise its height.", plan = { { content = "Find the status bar's row", status = "completed" }, { content = "Make it 36px tall", status = "in_progress" }, { content = "Run just check", status = "pending" } }, question = { options = { { id = "allow", kind = "allow_once", name = "Allow" }, { id = "always", kind = "allow_always", name = "Always allow" }, { id = "reject", kind = "reject_once", name = "Reject" } }, title = "Edit app/main.luau" }, started = 0, status = "waiting", text = "Make the status bar taller", tool_count = 3, tools = { { id = "a", kind = "read", status = "completed", title = "Read app/main.luau" }, { id = "b", kind = "edit", status = "pending", title = "Edit app/main.luau" } } } }
+```
+
+#### `app-question`
+
+**App Question.** Where the app asks the user about something this chat's agent wants to do, with a button named after it and Cancel.
+
+**When:** Above the message box of the chat whose window is `app.question.window`, in the shell alone. In any other chat, or a mod of its own, the app asks over the window instead.
+
+| Prop | Meaning |
+| --- | --- |
+| `question` | `app.question`, of { window, height } |
+
+```lua
+local app_question = use "app-question"
+
+app_question { question = { height = 120, window = "window-3" } }
 ```
 
 #### `connect-card`

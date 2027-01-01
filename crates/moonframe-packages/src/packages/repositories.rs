@@ -12,9 +12,9 @@
 //! main thread. `cache` is the app's own ([`crate::paths::cache`]).
 
 use {
-    super::{
+    crate::packages::{
         Approve, Contents, List, MANIFEST, Updated,
-        git::short,
+        git::{runner::Job, short},
         install::{put, recheck},
         plugins::{self, Ask, Listing, Meets, alone},
         save,
@@ -146,6 +146,8 @@ fn hex(bytes: &[u8]) -> String {
 /// A repository the user added.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Repository {
+    /// Cache identity includes the entire source URL and ref, unlike the display id.
+    pub source: PathBuf,
     /// As a package's: `github.com/owner/repo`.
     pub id: String,
     /// Its name for people.
@@ -185,6 +187,30 @@ pub(super) fn holds(id: &str) -> bool {
 }
 
 impl Added {
+    /// Every writer, including the CLI, must read the latest registry under a
+    /// stable sibling lock. Do not hold it during Git or user approval.
+    fn edit(
+        own: &Path,
+        change: impl FnOnce(&mut Self) -> Result<bool, String>,
+    ) -> Result<(), String> {
+        let lock = own.join("plugin-repositories.lock");
+        let failed = |e: std::io::Error| format!("{}: {e}", lock.display());
+        fs::create_dir_all(own).map_err(failed)?;
+        let guard = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock)
+            .map_err(failed)?;
+        guard.lock().map_err(failed)?;
+        let mut added = Self::read(own)?;
+        if change(&mut added)? {
+            added.write(own)?;
+        }
+        Ok(())
+    }
+
     fn read(own: &Path) -> Result<Self, String> {
         let path = own.join(FILE);
         match fs::read_to_string(&path) {
@@ -208,6 +234,23 @@ impl Added {
 }
 
 impl Remote {
+    fn matches(&self, entry: &crate::packages::Entry) -> bool {
+        self.url == entry.url && self.reference == entry.reference
+    }
+
+    fn check_installed(&self, list: &List, id: &str) -> Result<(), String> {
+        if list
+            .package
+            .iter()
+            .any(|(plugin, entry)| repository_of(plugin) == Some(id) && !self.matches(entry))
+        {
+            return Err(format!(
+                "Installed plugins from {id} use a different source or ref. Remove them before changing repositories."
+            ));
+        }
+        Ok(())
+    }
+
     /// Where it is kept: apps that added the same one share it.
     fn kept(&self, cache: &Path) -> PathBuf {
         let mut name = Sha256::new();
@@ -221,15 +264,24 @@ impl Remote {
 
 /// Holds the clone in `kept` alone, against every app that shares it, until
 /// dropped.
-fn hold(kept: &Path) -> Result<fs::File, String> {
+fn hold(job: &Job<'_>, kept: &Path) -> Result<fs::File, String> {
     let path = kept.with_extension("lock");
     let failed = |error: std::io::Error| format!("{}: {error}", path.display());
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(failed)?;
     }
     let file = fs::File::create(&path).map_err(failed)?;
-    file.lock().map_err(failed)?;
-    Ok(file)
+    loop {
+        job.check()?;
+        match file.try_lock() {
+            Ok(()) => {
+                clone::recover(kept)?;
+                return Ok(file);
+            },
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+            Err(fs::TryLockError::Error(error)) => return Err(failed(error)),
+        }
+    }
 }
 
 /// What a repository listed when it was last fetched: the commit, then its
@@ -289,6 +341,7 @@ impl Snapshot {
             folder: folder.to_owned(),
         };
         Ok(Repository {
+            source: kept.to_owned(),
             id: id.to_owned(),
             name,
             plugins: index.listings(app, &origin),
@@ -300,17 +353,18 @@ impl Snapshot {
 /// Fetches what `remote` holds now, and keeps its list, or one made of its
 /// folders; `None` if no plugin is in them. Call it with the clone held
 /// ([`hold`]). A list that can't be read leaves the one before.
-fn fetch(remote: &Remote, kept: &Path) -> Result<Option<Snapshot>, String> {
+fn fetch(job: &Job<'_>, remote: &Remote, kept: &Path) -> Result<Option<Snapshot>, String> {
     fs::create_dir_all(kept).map_err(|error| format!("{}: {error}", kept.display()))?;
     let clone = clone::path(kept);
-    let commit = clone::fetch(&clone, &remote.url, remote.reference.as_deref())?;
+    let commit = clone::fetch(job, &clone, &remote.url, remote.reference.as_deref())?;
     let same = Snapshot::read(kept).filter(|before| before.commit == commit);
     let index = match same {
         Some(before) => before.index,
         None => {
-            let index = match clone::read(&clone, &commit, index::FILE, index::LARGEST as u64)? {
+            let index = match clone::read(job, &clone, &commit, index::FILE, index::LARGEST as u64)?
+            {
                 Some(index) => Some(index),
-                None => discover::list(&clone, &commit)?,
+                None => discover::list(job, &clone, &commit)?,
             };
             let Some(index) = index else {
                 return Ok(None);
@@ -358,9 +412,10 @@ pub fn add(
         return Err(taken());
     }
     let kept = remote.kept(cache);
-    let held = hold(&kept)?;
+    let job = Job::new(&|| false);
+    let held = hold(&job, &kept)?;
     let was = kept.exists();
-    let snapshot = match fetch(&remote, &kept) {
+    let snapshot = match fetch(&job, &remote, &kept) {
         Ok(Some(snapshot)) => snapshot,
         none => {
             if !was {
@@ -378,12 +433,14 @@ pub fn add(
     drop(held);
     let repository = snapshot.repository(&source.id, &remote, &kept, app)?;
     alone(own, || {
-        let mut added = Added::read(own)?;
-        if other(&added) {
-            return Err(taken());
-        }
-        added.repository.insert(source.id.clone(), remote.clone());
-        added.write(own)
+        Added::edit(own, |added| {
+            if other(added) {
+                return Err(taken());
+            }
+            remote.check_installed(&List::read(own)?, &source.id)?;
+            added.repository.insert(source.id.clone(), remote.clone());
+            Ok(true)
+        })
     })?;
     Ok(Some(repository))
 }
@@ -398,6 +455,7 @@ pub fn added(own: &Path, cache: &Path, app: Option<&str>) -> Result<Vec<Reposito
             Snapshot::read(&kept)
                 .and_then(|snapshot| snapshot.repository(id, remote, &kept, app).ok())
                 .unwrap_or_else(|| Repository {
+                    source: kept,
                     id: id.clone(),
                     name: package_name(id).to_owned(),
                     plugins: Vec::new(),
@@ -409,6 +467,42 @@ pub fn added(own: &Path, cache: &Path, app: Option<&str>) -> Result<Vec<Reposito
     Ok(found)
 }
 
+/// Register sources together, even offline. Plugins refreshes uncached
+/// repositories when opened. Never change an existing source or pinned ref.
+pub fn register(own: &Path, addresses: &[String], preview: bool) -> Result<(), String> {
+    if addresses.is_empty() {
+        return Ok(());
+    }
+    let merge = |added: &mut Added| {
+        let installed = List::read(own)?;
+        let mut changed = false;
+        for address in addresses {
+            let source = Source::parse(address)?;
+            let remote = Remote {
+                url: source.url,
+                reference: source.reference,
+            };
+            remote.check_installed(&installed, &source.id)?;
+            if let Some(existing) = added.repository.get(&source.id) {
+                if existing != &remote {
+                    return Err(format!(
+                        "{} already has a different source or ref.",
+                        source.id
+                    ));
+                }
+                continue;
+            }
+            added.repository.insert(source.id, remote);
+            changed = true;
+        }
+        Ok(changed)
+    };
+    if preview {
+        return merge(&mut Added::read(own)?).map(drop);
+    }
+    alone(own, || Added::edit(own, merge))
+}
+
 /// Fetches the added repository `id` again.
 pub fn refresh(
     own: &Path,
@@ -416,11 +510,23 @@ pub fn refresh(
     id: &str,
     app: Option<&str>,
 ) -> Result<Repository, String> {
+    refresh_while(own, cache, id, app, &|| false)
+}
+
+/// Stops waiting for the clone and any Git subprocess when its consumer leaves.
+pub fn refresh_while(
+    own: &Path,
+    cache: &Path,
+    id: &str,
+    app: Option<&str>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Repository, String> {
+    let job = Job::new(cancelled);
     let added = Added::read(own)?;
     let remote = added.remote(id)?;
     let kept = remote.kept(cache);
-    let _held = hold(&kept)?;
-    fetch(remote, &kept)?
+    let _held = hold(&job, &kept)?;
+    fetch(&job, remote, &kept)?
         .ok_or_else(|| format!("{id} holds no plugins any more"))?
         .repository(id, remote, &kept, app)
 }
@@ -429,11 +535,11 @@ pub fn refresh(
 /// stay, and are updated no more.
 pub fn remove(own: &Path, id: &str) -> Result<(), String> {
     alone(own, || {
-        let mut added = Added::read(own)?;
-        if added.repository.remove(id).is_none() {
-            return Err(format!("no plugin repository `{id}` is added"));
-        }
-        added.write(own)
+        Added::edit(own, |added| {
+            added.remote(id)?;
+            added.repository.remove(id);
+            Ok(true)
+        })
     })
     // What is in the cache stays: another app may have added it too.
 }
@@ -498,8 +604,11 @@ fn install_approved(
     approve: Approve,
 ) -> Result<Contents, String> {
     alone(own, || {
+        if Added::read(own)?.remote(&origin.repository)? != &origin.remote {
+            return Err("The plugin source changed. Refresh Plugins and try again.".to_owned());
+        }
         let version = RefCell::new(None);
-        let entry = super::Entry {
+        let entry = crate::packages::Entry {
             url: origin.remote.url.clone(),
             reference: origin.remote.reference.clone(),
             link: false,
@@ -514,7 +623,7 @@ fn install_approved(
         if let Some(version) = version.take()
             && let Err(problem) = installed(own, id, version)
         {
-            let _ = super::remove(own, id);
+            let _ = crate::packages::remove(own, id);
             return Err(problem);
         }
         Ok(contents)
@@ -532,25 +641,36 @@ pub(super) fn versions(own: &Path) -> BTreeMap<String, String> {
 /// Keeps which version of `id` is installed, and forgets those of plugins
 /// that no longer are.
 fn installed(own: &Path, id: &str, version: Version) -> Result<(), String> {
-    let list = List::read(own)?;
-    let mut added = Added::read(own)?;
-    added.installed.insert(id.to_owned(), version);
-    added
-        .installed
-        .retain(|id, _| list.package.contains_key(id));
-    added.write(own)
+    Added::edit(own, |added| {
+        let list = List::read(own)?;
+        added.installed.insert(id.to_owned(), version);
+        added
+            .installed
+            .retain(|id, _| list.package.contains_key(id));
+        Ok(true)
+    })
 }
 
 impl Origin {
-    /// Git's name for what its folder holds.
-    fn tree(&self) -> Result<String, String> {
-        clone::tree(&self.clone, &self.commit, &self.folder)
+    /// Even reading a partial clone can launch a Git fetch. Hold the same
+    /// cache lock as refresh until all requested files have arrived.
+    fn tree(&self, checkout: Option<&Path>) -> Result<String, String> {
+        let job = Job::new(&|| false);
+        let kept = self
+            .clone
+            .parent()
+            .ok_or("Missing catalog cache directory")?;
+        let _held = hold(&job, kept)?;
+        let tree = clone::tree(&job, &self.clone, &self.commit, &self.folder)?;
+        if let Some(folder) = checkout {
+            clone::checkout(&job, &self.clone, &tree, folder)?;
+        }
+        Ok(tree)
     }
 
     /// Puts its files in `folder`, which is not there yet.
     fn fetch(&self, folder: &Path) -> Result<Version, String> {
-        let tree = self.tree()?;
-        clone::checkout(&self.clone, &tree, folder)?;
+        let tree = self.tree(Some(folder))?;
         // Not a repository of its own. Without this, git run there, by the app
         // too, would find one around the user's folder, such as that of their
         // dotfiles, or one the plugin brings, whose settings run commands. It
@@ -616,7 +736,18 @@ fn update_one(
     let origin = listing
         .and_then(|listing| listing.origin.as_ref())
         .ok_or_else(|| format!("{} no longer lists it", repository.id))?;
-    if version.is_some_and(|version| Ok(&version.tree) == origin.tree().as_ref()) && folder.is_dir()
+    let current = List::read(own)?;
+    if !current
+        .package
+        .get(id)
+        .is_some_and(|entry| origin.remote.matches(entry))
+    {
+        return Err(format!(
+            "The update source or ref for {id} changed. Reinstall it to switch sources."
+        ));
+    }
+    if version.is_some_and(|version| Ok(&version.tree) == origin.tree(None).as_ref())
+        && folder.is_dir()
     {
         // What it may do is still asked about where that is unanswered.
         recheck(folder, package_name(id), false, approve)?;

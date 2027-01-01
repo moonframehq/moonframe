@@ -19,11 +19,14 @@ nothing of what they say, and saves only that agent's name. It can tell for Clau
 OpenCode and Pi. If you used none of them, or that agent is unavailable, Simple
 uses Claude or the first installed agent.
 
-Until you have a chat of your own, a new one says what Simple does and shows
-three examples to open: the agent factory, and two that turn to others, one
-every five seconds (`components/simple-welcome`). They hold still under the
-pointer and behind another window. They need no agent. The first window an
-agent builds for you says once that you can ask to change it.
+New chats show up to six example apps above the prompt suggestions. Scroll
+sideways or use the arrows to browse, then open the stack at the end for the
+gallery. The first launch makes room for full previews. Shorter windows show
+thumbnails. Each launch favors examples you haven’t opened. The welcome stays
+after your first chat. Turn off **Show in new chats** in the example gallery
+to hide the previews. Open **Apps → Examples** to turn them back on.
+Examples need no agent. The first window an agent
+builds for you says once that you can ask to change it.
 
 The agents installed on your computer are listed under the message box, to pick
 the one a new chat starts with. With none, **Install an agent** there, or
@@ -112,7 +115,7 @@ the message box. Its built-in server runs as `omp acp`.
 - The examples (`examples/`) show what a chat can build. Their windows work, and
   no agent runs until you start a chat of your own from one. Four are about
   agents: a factory to follow their work, a mission control, an office, and a
-  page for the morning after. Settings, under Chats, hides them.
+  page for the morning after. Settings → Chats also controls the previews.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
@@ -452,6 +455,36 @@ the message box. Its built-in server runs as `omp acp`.
 - **Work on This in a Chat**, on an opened item, puts it in a new chat's box
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
+- **File → Install Configuration Set…** opens a TOML file for review.
+  Start with the [team example](configuration-set.example.toml), replace the
+  addresses, and remove anything you want to leave alone. Send the file
+  or host it at a direct HTTPS URL and share a link like
+  `simple://configure?url=https%3A%2F%2Fconfig.example.org%2Fteam.toml`.
+  Recipients can also copy the HTTPS URL and choose **File → Install
+  Configuration from Copied URL…**. Simple confirms the address before
+  downloading, shows the changes, and waits for **Install**. It fetches the
+  file once without credentials or redirects. For a site that requires login,
+  download the file in a browser and open it locally.
+  Keep credentials out of both the file and the link, including URL paths.
+  Usernames and passwords in HTTPS addresses, query strings, fragments,
+  commands, and secret fields are rejected.
+  - `repositories` adds plugin catalogs over HTTPS or SSH. Open Plugins to
+    fetch them with your own Git credentials and choose which plugins to
+    install. Sealed builds cannot add repositories.
+  - Each `[[mcp]]` names an HTTPS server available to all local chats. Use
+    `auth = "oauth"` (default, optional public `client_id`), `"bearer"`,
+    `"header"` (supply the header name as `header`), or `"none"`. Sign in
+    on your own computer. After installation, Simple opens **Finish
+    connecting** for missing sign-ins. Check the destination beside each
+    form before you enter a key or continue in your browser. Existing
+    sign-ins and disabled servers do not require credentials again.
+  - `[preferences]` accepts `appearance` (system, light, dark), `zoom`
+    (0.8 to 2), `light_theme` and `dark_theme` (installed theme names), and
+    `show_unread_count` (true or false). Listed preferences replace local
+    values. Omitted settings, other repositories and existing sign-ins stay.
+  - Reinstalling keeps identical sources and disabled servers. Resolve a
+    conflicting name locally before trying again. Storage errors can leave
+    earlier sections installed. Fix the error and retry the same file.
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has six pages. They cover how a
   new chat opens from other apps (macOS), what shows on the left
@@ -705,6 +738,15 @@ top bar and status line join it as a frame.
   that app or saved UI. Anyone can make a link, so a link only opens what is
   there: it never starts a chat, sends a prompt or changes a setting, and an
   id that isn't there does nothing.
+- **Install as App…** (macOS, Linux), in a saved UI's menu and the top bar of
+  an app, puts it in the system's list of apps with a name and an icon: a
+  symbol on a color, or a picture of yours (components/install-app). Opening
+  it shows its window alone, without the chats, and closing Simple's own
+  window leaves it open. It is a launcher only: it opens `simple://window/<id>`
+  and holds no copy, so it shows the UI as you last saved it, and it never
+  starts an agent. On Linux it is an app of its own to the desktop; on macOS
+  its window is under Simple's Dock icon. **Uninstall App** takes it away, as
+  deleting the saved UI does.
 
 What is kept, and what you took off, is the same in every window of Simple.
 

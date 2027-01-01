@@ -4,7 +4,9 @@
 //! the app whose bundle claims the scheme, starting it if need be. Each
 //! brings the app forward and reaches every module in the front main
 //! window that subscribes to `app/url`, read:
-//! `{ url, scheme, host?, path, query, fragment? }`.
+//! `{ url, scheme, host?, path, query, fragment? }`. But one that names an
+//! installed launcher (`<scheme>://window/<mod>`, `app:launcher`) only opens
+//! its window, with no main window when it is what started the app.
 //!
 //! Any web page can ask to open a link, so one is input like any other: a
 //! scheme the app did not claim, an address too long or one that does not
@@ -12,9 +14,9 @@
 //! before a main window is open (the link started the app) wait for it.
 
 use {
-    super::{MoonframeApp, hub::front},
+    super::{Folders, MoonframeApp, hub::front, launchers},
     futures::{StreamExt as _, channel::mpsc},
-    gpui_kit::{App, Application, Context},
+    gpui_kit::{App, AppContext as _, Application, Context},
     moonframe_core::Data,
     std::{
         collections::{BTreeMap, VecDeque},
@@ -72,12 +74,62 @@ pub(crate) fn opened(links: Vec<String>) {
     }
 }
 
+/// Whether each of `links` opens a window of its own.
+pub(super) fn opens_window(links: &[String]) -> bool {
+    let schemes = SCHEMES.get().map_or(&[][..], Vec::as_slice);
+    !links.is_empty()
+        && links.iter().all(|url| {
+            read(url, schemes).is_some_and(|link| crate::launchers::opens(&link).is_some())
+        })
+}
+
+/// The link of the launcher that started the app, if one did.
+pub(crate) struct Started {
+    url: String,
+    link: Data,
+}
+
+impl Started {
+    /// The launcher it is, and its link. One that is gone leaves the link to
+    /// the main window. Reads a file: not for the main thread.
+    pub(crate) fn launcher(
+        self,
+        folders: &Folders,
+    ) -> Option<(String, crate::launchers::Installed)> {
+        let Some(installed) = launchers::linked(folders, &self.link) else {
+            opened(vec![self.url]);
+            return None;
+        };
+        Some((self.url, installed))
+    }
+}
+
+/// Takes the only link waiting, if it opens a window of its own.
+pub(crate) fn started_by() -> Option<Started> {
+    let mut waiting = Vec::new();
+    if let Some(opened) = OPENED.lock().ok()?.as_mut() {
+        while let Ok(url) = opened.try_recv() {
+            waiting.push(url);
+        }
+    }
+    if let [url] = waiting.as_slice()
+        && let Some(link) = read(url, SCHEMES.get()?)
+        && crate::launchers::opens(&link).is_some()
+    {
+        let url = url.clone();
+        return Some(Started { url, link });
+    }
+    opened(waiting);
+    None
+}
+
 /// Hands each link opened to the front main window, once there is one.
-pub(super) fn deliver(cx: &mut App) {
+pub(super) fn deliver(folders: &Folders, cx: &mut App) {
     let Some(mut opened) = OPENED.lock().ok().and_then(|mut slot| slot.take()) else {
         return;
     };
     let schemes = SCHEMES.get().cloned().unwrap_or_default();
+    let folders = folders.clone();
     cx.spawn(async move |cx| {
         let mut taken = VecDeque::new();
         while let Some(url) = opened.next().await {
@@ -92,10 +144,22 @@ pub(super) fn deliver(cx: &mut App) {
             while cx.update(|cx| front(cx).is_none()) {
                 cx.background_executor().timer(WAIT).await;
             }
+            let installed = if crate::launchers::opens(&link).is_some() {
+                let (folders, link) = (folders.clone(), link.clone());
+                cx.background_spawn(async move { launchers::linked(&folders, &link) })
+                    .await
+            } else {
+                None
+            };
             cx.update(|cx| {
-                if let Some(app) = front(cx) {
-                    app.update(cx, |app, cx| app.open_link(link, cx));
-                }
+                let Some(app) = front(cx) else {
+                    return;
+                };
+                app.update(cx, |app, cx| {
+                    if !installed.is_some_and(|installed| app.open_installed(&installed, cx)) {
+                        app.open_link(link, cx);
+                    }
+                });
             });
         }
     })
@@ -107,6 +171,10 @@ impl MoonframeApp {
     /// tells every module that subscribes to `app/url`.
     fn open_link(&mut self, link: Data, cx: &mut Context<Self>) {
         self.come_forward(cx);
+        #[cfg(feature = "mcp-servers")]
+        if crate::app::plugins::configuration_set::handle_link(self, &link, cx) {
+            return;
+        }
         self.workspace.app_news("url", link);
         self.flush("url", cx);
     }

@@ -3,7 +3,7 @@
 
 use {
     super::Workspace,
-    crate::{AgentCommand, AgentView, Data, Input, SHELL, module::Module},
+    crate::{AgentCommand, AgentView, Data, Input, SHELL, chat_window, module::Module},
     std::collections::BTreeSet,
 };
 
@@ -17,6 +17,60 @@ pub struct AgentOffer {
     pub commands: Vec<AgentCommand>,
     /// What it tells, or what went wrong telling it.
     pub tells: Result<Data, String>,
+}
+
+/// What the user answers before an agent runs a command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentQuestion {
+    pub asks: String,
+    /// What the command does.
+    pub about: String,
+    /// What the button that agrees says, where the mod names it.
+    pub yes: Option<String>,
+}
+
+/// The longest a button that agrees says.
+const MAX_YES: usize = 24;
+
+/// What a button that refuses says, wherever in it: "Do Not Delete".
+const REFUSES: &[&str] = &[
+    "cancel", "decline", "deny", "dismiss", "don't", "never", "no", "not", "nothing", "refuse",
+    "reject",
+];
+/// What refuses when it is all a button says: "Stop Sharing" does something.
+const REFUSES_ALONE: &[&str] = &["back", "close", "keep", "stop"];
+
+/// `label` of the mod `owner` as what a button that agrees may say. Not one
+/// that reads as a no, nor any of a window an agent wrote, wherever that is
+/// mounted: it could have the user agree to what they mean to refuse.
+pub(crate) fn yes_says(owner: &str, label: &str) -> Option<String> {
+    let mut parts = owner.split('/');
+    if parts.any(|part| chat_window(part.split('#').next().unwrap_or(part))) {
+        return None;
+    }
+    let label = label.trim();
+    // Nothing that does not show, which could hide what a word is.
+    let plain = |one: char| {
+        one.is_alphanumeric()
+            || one == ' '
+            || one.is_ascii_punctuation()
+            || "\u{2019}\u{201c}\u{201d}\u{2026}".contains(one)
+    };
+    if label.chars().count() > MAX_YES || !label.chars().all(plain) {
+        return None;
+    }
+    let words = label.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = words
+        .split(|one: char| !one.is_alphanumeric() && one != '\'')
+        .map(|word| word.trim_matches('\''))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let refuses = match words.as_slice() {
+        [] => return None,
+        [alone] => REFUSES.contains(alone) || REFUSES_ALONE.contains(alone),
+        words => words.iter().any(|word| REFUSES.contains(word)),
+    };
+    (!refuses).then(|| label.to_owned())
 }
 
 /// The mod a view belongs to: a component's is the mod that drew it.
@@ -186,27 +240,33 @@ impl Workspace {
     }
 
     /// What to ask the user before an agent runs `command` of the mod
-    /// `name`, and what the command does; none for one that needs no yes.
+    /// `name`; none for one that needs no yes.
     pub fn agent_question(
         &self,
         name: &str,
         command: &str,
         value: Option<&str>,
-    ) -> Option<(String, String)> {
+    ) -> Option<AgentQuestion> {
         let module = self.offering(name)?;
         let commands = &module.agents()?.commands;
         let found = commands
             .iter()
             .find(|one| one.name == command && one.asks)?;
-        let asked = module
-            .question(&self.seen_by(name).0, command, value)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| match value {
-                Some(value) => format!("Let the agent run {command} with \u{201c}{value}\u{201d}?"),
-                None => format!("Let the agent run {command}?"),
-            });
-        Some((asked, found.about.clone()))
+        let about = found.about.clone();
+        let said = module.question(&self.seen_by(name).0, command, value);
+        if let Ok((Some(asks), yes)) = said {
+            let yes = yes.and_then(|yes| yes_says(name, &yes));
+            return Some(AgentQuestion { asks, about, yes });
+        }
+        let asks = match value {
+            Some(value) => format!("Let the agent run {command} with \u{201c}{value}\u{201d}?"),
+            None => format!("Let the agent run {command}?"),
+        };
+        Some(AgentQuestion {
+            asks,
+            about,
+            yes: None,
+        })
     }
 }
 

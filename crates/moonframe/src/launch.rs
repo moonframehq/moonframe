@@ -541,13 +541,14 @@ impl Moonframe {
     }
 }
 
-/// The views every app has: `ui.agent_map`'s, with the `agent-map` feature,
+/// The views every app has: the one an agent's question shows in,
+/// `ui.agent_map`'s, with the `agent-map` feature,
 /// `ui.diagram`'s, with `diagram`,
 /// `ui.web_view`'s, with `web-view`,
 /// `ui.html`'s, with `html`, and `ui.tracks`'s, with `tracks`.
 pub(crate) fn built_in_views() -> Registry {
-    #[allow(unused_mut)]
     let mut views = Registry::default();
+    crate::question::in_chat::register(&mut views);
     #[cfg(feature = "agent-map")]
     crate::agent_map::register(&mut views);
     #[cfg(feature = "diagram")]

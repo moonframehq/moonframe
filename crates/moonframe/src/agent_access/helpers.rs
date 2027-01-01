@@ -436,6 +436,7 @@ mod tests {
             typed: None,
             secret: false,
             asks: None,
+            yes: None,
         };
         assert!(allowed(&plan, "window-1#shown"));
         assert!(!allowed(&plan, "window-1#other"));

@@ -403,10 +403,11 @@ fn a_view_too_large_to_read_whole_asks_rather_than_miss_a_question() {
     let asks = |option: &str| {
         let act = ViewAct::Select(option.into());
         let target = workspace.view_target("page", &anyone, &popover, &act);
-        target.unwrap().asks
+        let target = target.unwrap();
+        (target.asks, target.yes)
     };
-    assert_eq!(asks("Spend").as_deref(), Some("Pay 3?"));
-    assert_eq!(asks("Keep").as_deref(), Some("Let the agent do this?"));
+    assert_eq!(asks("Spend"), (Some("Pay 3?".into()), Some("Spend".into())));
+    assert_eq!(asks("Keep"), (Some("Let the agent do this?".into()), None));
 }
 
 #[test]
@@ -450,6 +451,10 @@ fn an_acts_target_is_the_drawn_node_and_says_what_to_ask_first() {
         asks("button", "Send", ViewAct::Click).as_deref(),
         Some("Send it?")
     );
+    // The button that agrees says what the control does, whatever leads there.
+    let yes = |act| target("button", "Keep", act).yes;
+    assert_eq!(yes(ViewAct::Press("x".into())).as_deref(), Some("Wipe"));
+    assert_eq!(yes(ViewAct::Click), None);
     assert_eq!(asks("button", "Keep", ViewAct::Click), None);
     // Another way to the same message asks the same.
     assert_eq!(

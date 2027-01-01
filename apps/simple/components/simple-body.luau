@@ -181,6 +181,8 @@ return component {
 				started = { started = n },
 				link = "link",
 				doors = if not chat and seat_width >= DOORS.width and seat_height >= DOORS.height then seat_width else nil,
+				height = if app.window.height then seat_height else nil,
+				welcome = state.welcome or {},
 				tools = state.tools == n,
 				ideas = state.ideas,
 				launches = state.launches,

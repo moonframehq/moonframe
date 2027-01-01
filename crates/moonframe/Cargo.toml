@@ -176,7 +176,7 @@ parakeet = ["dep:moonframe-speech", "moonframe-speech/parakeet"]
 past = ["dep:moonframe-past"]
 # The `mcp` native provider: the user's own MCP servers, which Sheprd's gateway
 # gives every chat, listed and changed by an app (apps/simple).
-mcp-servers = ["dep:moonframe-mcp-servers"]
+mcp-servers = ["dep:moonframe-mcp-servers", "dep:ureq"]
 # `app.displays`, and a mod's window placed with `display` and `fullscreen`.
 # Off by default; the starter turns it on.
 displays = []
@@ -212,6 +212,10 @@ hotkey = []
 # `Moonframe::launcher`: the main window as a launcher one system-wide
 # shortcut shows at once (macOS, Windows, X11). Off by default.
 launcher = ["hotkey", "status-item"]
+# `app:launcher`: the shell installs one of the app's mods as an app of its
+# own, with a name and an icon (macOS, Linux). Off by default; the starter
+# turns it on.
+launchers = ["dep:image"]
 # `ui.html`: HTML documents laid out by litehtml (moonframe-html) off the UI
 # thread and painted by moonframe-html-view, with no JavaScript, no network
 # and bounded input. Off by default; the starter turns it on.

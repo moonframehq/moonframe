@@ -320,8 +320,6 @@ fn the_user_is_asked_about_a_command_by_the_names_they_know() {
         ("status", "live".into()),
         ("view", text(&[("title", "Runs")])),
     ]);
-    let versions = vec![text(&[("id", "v1"), ("title", "A map")])];
-    let window = Data::map([("list", Data::List(versions))]);
     ws.set_host(
         "chat",
         Data::map([
@@ -329,7 +327,6 @@ fn the_user_is_asked_about_a_command_by_the_names_they_know() {
             ("default", "claude".into()),
             ("cwd", "/mods".into()),
             ("chats", Data::List(vec![chat])),
-            ("versions", Data::map([("window-1", window)])),
         ]),
     );
     let linear = text(&[("id", "linear"), ("name", "Linear"), ("target", "its URL")]);
@@ -349,26 +346,19 @@ fn the_user_is_asked_about_a_command_by_the_names_they_know() {
             "https://a.test",
             "Add the MCP server https://a.test for every chat?",
         ),
-        ("use_version", "v1", "Go back to “A map”?"),
-        ("keep_app", "gone", "Keep “gone” in the activity bar?"),
-        ("remove_app", "gone", "Take “gone” off the activity bar?"),
         ("delete_chat", "1:a", "Delete the chat “Runs”?"),
+        // Each message after costs what the choice does.
         (
             "set_model",
             "1:a opus",
-            "Switch the chat “Runs” to the model “opus”?",
+            "Switch “Runs” to opus? It may cost more.",
         ),
         (
             "set_effort",
             "1:a high",
-            "Set how hard the model of “Runs” thinks to “high”?",
+            "Change the effort of “Runs” to high? It may cost more.",
         ),
         // Of what is no longer there, only what the agent wants to run.
-        (
-            "use_version",
-            "v9",
-            "Let the agent run use_version with “v9”?",
-        ),
         (
             "delete_chat",
             "9:z",
@@ -376,7 +366,20 @@ fn the_user_is_asked_about_a_command_by_the_names_they_know() {
         ),
     ] {
         let asked = ws.agent_question(SHELL, command, Some(value));
-        assert_eq!(asked.unwrap().0, question, "{command} {value}");
+        assert_eq!(asked.unwrap().asks, question, "{command} {value}");
+    }
+    // What can be taken back is done with no question.
+    for command in [
+        "use_version",
+        "keep_app",
+        "remove_app",
+        "set_navigation",
+        "set_layout",
+    ] {
+        assert!(
+            ws.agent_question(SHELL, command, Some("x")).is_none(),
+            "{command}"
+        );
     }
 }
 
@@ -419,17 +422,14 @@ fn an_agent_manages_the_chats_but_never_what_it_may_do() {
     // Once more is the same chat, not another row for it.
     run(&mut ws, "show_chat", Some("2:b"), false).unwrap();
     assert_eq!(listed(&ws).len(), 2);
+    // What spends more waits for the user.
+    assert!(run(&mut ws, "set_model", Some("2:b opus"), false).is_err());
     let sent = run(&mut ws, "set_model", Some("2:b opus"), true).unwrap();
     assert_eq!(sent[0].2.get("value"), Some(&"opus".into()));
     assert_eq!(sent[0].2.get("chat"), Some(&"b".into()));
     assert_eq!(sent[0].2.get("setting"), Some(&"model".into()));
-    // What ends a chat, or spends more, waits for the user.
-    for command in ["delete_chat", "set_model", "set_effort"] {
-        assert!(
-            run(&mut ws, command, Some("2:b"), false).is_err(),
-            "{command}"
-        );
-    }
+    // What ends a chat waits for the user.
+    assert!(run(&mut ws, "delete_chat", Some("2:b"), false).is_err());
     let sent = run(&mut ws, "delete_chat", Some("2:b"), true).unwrap();
     assert_eq!(sent[0].2.get("close"), Some(&"b".into()));
     assert_eq!(shown(&ws), None);
