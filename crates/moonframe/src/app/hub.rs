@@ -132,6 +132,12 @@ impl Hub {
         self.launch.providers.desktop.as_ref()
     }
 
+    /// What agents' calls reach the windows by, for a test to call as one.
+    #[cfg(all(test, unix, feature = "markdown", feature = "connections"))]
+    pub(super) fn windows(&self) -> Windows {
+        self.launch.windows.clone()
+    }
+
     pub(super) fn entries(&self) -> &moonframe_core::entries::Entries {
         &self.launch.entries
     }

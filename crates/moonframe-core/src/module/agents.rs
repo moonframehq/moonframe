@@ -31,11 +31,55 @@ pub struct AgentCommand {
     pub asks: bool,
 }
 
+/// What agents may do with a mod's view: its `agents`' `view`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AgentView {
+    // keep-sorted start block=yes
+    /// `"ask"`: they see its controls and point at them, but the user is asked
+    /// before each act, except on a control with `asks = false`.
+    Ask,
+    /// Nothing.
+    #[default]
+    Closed,
+    /// `true`: it is read and used as a person would.
+    Open,
+    /// `"point"`: they see its controls and point at them, and that is all:
+    /// whatever is done there, the user does.
+    Point,
+    // keep-sorted end
+}
+
+impl AgentView {
+    /// They see what there is to use and no texts, as what is done there is
+    /// the user's to say, or to do.
+    pub fn is_guarded(self) -> bool {
+        match self {
+            Self::Ask | Self::Point => true,
+            Self::Closed | Self::Open => false,
+        }
+    }
+}
+
+impl Read for AgentView {
+    fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
+        let word = match value {
+            Value::Boolean(true) => return Ok(Self::Open),
+            Value::Boolean(false) => return Ok(Self::Closed),
+            Value::String(word) => word.to_str().ok(),
+            _ => None,
+        };
+        match word.as_deref() {
+            Some("ask") => Ok(Self::Ask),
+            Some("point") => Ok(Self::Point),
+            _ => Err(cx.fail("expected true, false, \"ask\" or \"point\"")),
+        }
+    }
+}
+
 /// A mod's `agents`: `true`, or a table of what it offers.
 #[derive(Clone, Default)]
 pub(crate) struct Agents {
-    /// Its view is read and used as a person would.
-    pub(crate) view: bool,
+    pub(crate) view: AgentView,
     pub(crate) commands: Vec<AgentCommand>,
     /// They may turn the app's plugins on and off, and change them: the
     /// shell's to say.
@@ -52,7 +96,7 @@ pub(crate) struct Agents {
 /// [`Agents`] with no VM handle, to compare one load's with another's.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Contract {
-    view: bool,
+    view: AgentView,
     commands: Vec<AgentCommand>,
     plugins: bool,
     tools: Vec<AgentTool>,
@@ -60,7 +104,15 @@ pub(super) struct Contract {
     question: bool,
 }
 
+/// Why a guarded mod is refused whose view is [`AgentView::Open`].
+pub(super) const GUARDED: &str = "agents: a guarded mod offers commands, not its view, unless as `view = \"ask\"` or `\"point\"`";
+
 impl Agents {
+    /// Whether agents may use its view without the user's yes.
+    pub(super) fn opens(&self) -> bool {
+        self.view == AgentView::Open
+    }
+
     pub(super) fn contract(&self) -> Contract {
         Contract {
             view: self.view,
@@ -96,9 +148,9 @@ impl Read for AgentCommand {
 
 impl Read for Agents {
     fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
-        if let Value::Boolean(view) = value {
+        if matches!(value, Value::Boolean(_)) {
             return Ok(Self {
-                view: *view,
+                view: AgentView::read(value, cx)?,
                 ..Self::default()
             });
         }
@@ -113,7 +165,7 @@ impl Read for Agents {
         }
         let tools = agent_tools::given(fields.get("tools")?.unwrap_or_default(), cx)?;
         Ok(Self {
-            view: fields.get("view")?.unwrap_or(false),
+            view: fields.get("view")?.unwrap_or_default(),
             commands,
             plugins: fields.get("plugins")?.unwrap_or(false),
             tools,

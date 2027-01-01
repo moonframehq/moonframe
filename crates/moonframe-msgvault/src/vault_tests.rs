@@ -1,7 +1,7 @@
 use {
     super::*,
     crate::{archive::Found, sample::Sample},
-    chrono::Datelike,
+    chrono::Datelike as _,
     moonframe_providers::Event,
     std::sync::mpsc,
 };
@@ -75,16 +75,13 @@ fn watch(set: &Set, from: &str, window: &str) {
 
 #[test]
 fn a_view_follows_a_search_through_the_years() {
-    // The sample's mail starts in 2008, and a search reads up to this year.
-    let this_year = i64::from(Local::now().year());
-    let count = this_year - 2008 + 1;
     let set = set(Box::new(Sample), &[true]);
     watch(&set, "window-1/listing#mail", WINDOW);
+    // The sample's mail begins in 2008, and is read up to this year.
+    let this_year = i64::from(Local::now().year());
+    let years = format!("in {} years", this_year - 2008 + 1);
     let told = set.vault.search(WINDOW, "lave-linge", false).unwrap();
-    assert!(
-        told.contains("Darty") && told.contains(&format!("in {count} years")),
-        "{told}"
-    );
+    assert!(told.contains("Darty") && told.contains(&years), "{told}");
     let heard: Vec<Value> = set
         .heard()
         .into_iter()

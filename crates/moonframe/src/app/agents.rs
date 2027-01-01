@@ -95,7 +95,13 @@ impl MoonframeApp {
     /// view of; an error when that is not one.
     pub(crate) fn agent_view(&self, asked: &str) -> Result<(String, BTreeSet<String>), String> {
         let name = self.workspace.agent_view(asked)?;
-        Ok((name, self.workspace.agent_views()))
+        // What stands in the shell is looked at by its own name.
+        let may = if self.workspace.guards_view(&name) {
+            BTreeSet::from([name.clone()])
+        } else {
+            self.workspace.agent_views()
+        };
+        Ok((name, may))
     }
 
     /// What the mod `asked` shows, an element a line, and what is wrong with

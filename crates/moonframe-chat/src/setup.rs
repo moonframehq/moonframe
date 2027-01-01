@@ -30,7 +30,7 @@ mod sign_in;
 pub(crate) use sign_in::{commands, of_chat};
 
 use {
-    crate::{Chats, State, lock},
+    crate::{Chats, State, lock, recent},
     herdr_chat_protocol::Agent,
     install::Install,
     moonframe_providers::Handle,
@@ -66,6 +66,8 @@ pub(crate) struct Tools {
     signed_in: fn(Agent) -> bool,
     login: sign_in::Login,
     save_key: fn(Agent, &str) -> Result<(), String>,
+    /// The agents used on this computer, the last one first (see `recent`).
+    pub(crate) used: fn() -> Vec<Agent>,
 }
 
 impl Default for Tools {
@@ -82,6 +84,7 @@ impl Default for Tools {
                     .map(drop)
                     .map_err(|error| error.to_string())
             },
+            used: recent::used,
         }
     }
 }
@@ -138,6 +141,11 @@ impl Setup {
             self.sign_in = Some(SignIn::offer(agent));
         }
         changed
+    }
+
+    /// Whether agents are being looked for and no look ended yet.
+    pub(crate) fn first_look(&self) -> bool {
+        self.looked.is_none() && self.looking()
     }
 
     fn looking(&self) -> bool {

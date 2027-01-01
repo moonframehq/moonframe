@@ -3,6 +3,7 @@
 use {
     super::{App, Chat, Each, Found, Look, files},
     crate::text,
+    serde::Deserialize,
     serde_json::Value,
     std::path::Path,
 };
@@ -25,6 +26,17 @@ pub(super) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
             message(line, "assistant").is_none_or(|text| each(false, &text))
         }
     });
+}
+
+/// The first line.
+#[derive(Deserialize)]
+struct Session {
+    cwd: String,
+}
+
+pub(super) fn cwd(one: &Found) -> Option<String> {
+    let session = text::heads::<Session>(&one.path).ok()?.next()?;
+    Some(session.cwd)
 }
 
 pub(super) fn read(one: &Found) -> Option<Chat> {

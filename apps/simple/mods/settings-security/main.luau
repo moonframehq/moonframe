@@ -1,7 +1,8 @@
 -- Settings, Security: the SSH and GPG keys made for agents, and the commits
 -- that wait for the user. The `env` provider takes changes only from it and
--- Environment, so it is `guarded`: no agent clicks here, and none is offered
--- a command to change who gets a key.
+-- Environment, so it is `guarded`: an agent shows the user where something is
+-- (`view = "point"`), clicks nothing, and is offered no command to change who
+-- gets a key.
 
 local simple_security = use "simple-security"
 
@@ -10,6 +11,7 @@ return mod {
 	region = "settings",
 	order = 3,
 	guarded = true,
+	agents = { view = "point" },
 	tab = { title = "Security", icon = "shield-check" },
 	styles = { [".settings-body"] = { padding = { 20, 24 } } },
 

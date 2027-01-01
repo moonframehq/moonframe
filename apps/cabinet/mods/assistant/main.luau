@@ -13,6 +13,7 @@
 -- user's own access and may have tools of its own: this is not a sandbox.
 
 local agent_run = use "agent-run"
+local chat_colors: any = use "chat-colors"
 local chat_markdown = use "chat-markdown"
 local composer = use "composer"
 local icon_button = use "icon-button"
@@ -292,7 +293,7 @@ return mod {
 			if words == "" or state.starting or msg.busy then
 				return
 			end
-			local instructions = INSTRUCTIONS
+			local instructions = `{INSTRUCTIONS}\n\n{chat_colors {}}`
 			local context: { [string]: any } = {}
 			local start: { [string]: any } = {
 				start = words,
