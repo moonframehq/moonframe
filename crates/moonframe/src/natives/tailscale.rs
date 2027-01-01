@@ -345,13 +345,16 @@ mod tests {
         let (mut stream, _) = accept(&listener, "GET /localapi/v0/watch-ipn-bus?mask=2");
         write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
         let (mut status, _) = accept(&listener, "GET /localapi/v0/status?peers=false");
+        // Before the drop: macOS refuses to set it on a socket whose peer closed.
+        for socket in [&status, &stream] {
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+        }
         // Withhold the response. Dropping the provider must close both sockets
         // before the normal request timeout, without publishing an error.
         drop(provider);
         for socket in [&mut status, &mut stream] {
-            socket
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
             assert_eq!(socket.read(&mut [0]).unwrap(), 0);
         }
         assert!(matches!(
