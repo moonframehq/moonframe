@@ -1,38 +1,42 @@
-// Keep the full comparison readable in the HTML when scripts are disabled.
-const comparison = document.querySelector(".comparison");
-const controls = comparison.querySelector("fieldset");
-const choices = [...controls.querySelectorAll("input")];
-const table = comparison.querySelector("table");
-const rows = [...table.tBodies[0].rows];
+// Keep the full comparisons readable in the HTML when scripts are disabled.
 const metrics = [
-  ["ms", "Startup plus 100 turns"],
-  ["ms", "100 turns after startup"],
-  ["ms", "Process tree CPU time including startup"],
-  ["MiB", "Idle RAM after 100 turns, shared pages apportioned"],
+  ["ms", "Startup plus 100 turns", 0],
+  ["ms", "100 turns after startup", 0],
+  ["ms", "Process tree CPU time including startup", 0],
+  ["MiB", "Idle RAM after 100 turns, shared pages apportioned", 1],
+  ["MiB", "Storage writes charged to the process tree by Linux", 2],
 ];
 
-function showMetric() {
-  const index = choices.findIndex(choice => choice.checked);
-  const [unit, description] = metrics[index];
-  const values = rows.map(row => Number(row.cells[index + 1].dataset.value));
-  const max = Math.max(...values);
-  for (const row of table.rows) {
-    for (let i = 1; i < row.cells.length; i++) {
-      row.cells[i].hidden = i !== index + 1;
+function setupComparison(comparison) {
+  const controls = comparison.querySelector("fieldset");
+  const choices = [...controls.querySelectorAll("input")];
+  const rows = [...comparison.querySelectorAll("tbody tr")];
+  const values = rows.map(row => [...row.cells].slice(1).map(cell => Number(cell.textContent)));
+  const note = comparison.querySelector(".note");
+
+  function showMetric() {
+    const index = choices.findIndex(choice => choice.checked);
+    const [unit, description, digits] = metrics[index];
+    // The two storage settings share a scale, even when one has zero writes.
+    const max = Math.max(...values.map(row => row[index])) || 1;
+    for (const row of comparison.querySelectorAll("tr")) {
+      for (let i = 1; i < row.cells.length; i++) {
+        row.cells[i].hidden = i !== index + 1;
+      }
     }
+    rows.forEach((row, i) => {
+      const cell = row.cells[index + 1];
+      const value = values[i][index];
+      cell.style.setProperty("--length", (100 * value / max) + "%");
+      cell.textContent = value.toLocaleString("en-US", {minimumFractionDigits: digits}) + " " + unit;
+    });
+    note.textContent = description + ".";
   }
-  rows.forEach((row, i) => {
-    const cell = row.cells[index + 1];
-    cell.style.setProperty("--length", (100 * values[i] / max) + "%");
-    cell.textContent = values[i].toLocaleString("en-US", {minimumFractionDigits: unit === "MiB" ? 1 : 0}) + " " + unit;
-  });
-  comparison.querySelector(".note").textContent = description + ".";
+
+  controls.addEventListener("change", showMetric);
+  controls.hidden = false;
+  for (const table of comparison.querySelectorAll("table")) table.classList.add("chart");
+  showMetric();
 }
 
-for (const row of rows) {
-  for (const cell of row.querySelectorAll("td")) cell.dataset.value = cell.textContent;
-}
-controls.addEventListener("change", showMetric);
-controls.hidden = false;
-table.classList.add("chart");
-showMetric();
+document.querySelectorAll(".comparison").forEach(setupComparison);

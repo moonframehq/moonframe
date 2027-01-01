@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lumen · The built-in coding agent for Sheprd and Simple</title>
-  <meta name="description" content="Choose your model, review edits and resume work in Sheprd and Simple. Compare Lumen with Pi, Claude Code, Codex, OpenCode and fx over 100 turns.">
+  <meta name="description" content="Choose your model, review edits and resume work in Sheprd and Simple. Compare Lumen with Pi-Bolt, Pi, Claude Code, Codex, OpenCode and fx over 100 turns.">
   <link rel="canonical" href="https://moonframe.dev/lumen/">
   <meta name="theme-color" content="#f6eedc">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Moonframe">
   <meta property="og:title" content="Lumen · The built-in coding agent for Sheprd and Simple">
   <meta property="og:url" content="https://moonframe.dev/lumen/">
-  <meta property="og:description" content="Who Lumen suits, where it falls short and how six coding agents compare over 100 scripted turns.">
+  <meta property="og:description" content="Who Lumen suits, where it falls short and how coding agents compare over 100 scripted turns.">
   <link rel="icon" href="/img/icon.png">
   <link rel="stylesheet" href="/apps/collection.css">
   <link rel="stylesheet" href="/header.css">
@@ -44,6 +44,7 @@
       <p class="deck">A coding agent built into Sheprd and <a href="/simple/">Simple</a>. Choose a model, see replies as they arrive and approve edits before they land.</p>
       <div class="actions">
         <a class="button" href="#benchmarks">Compare agents ↓</a>
+        <a href="#pi-bolt">Pi-Bolt results ↓</a>
         <a href="#fit">Is it for me? ↓</a>
       </div>
     </div>
@@ -125,6 +126,80 @@ python3 replay.py --evals</code></pre>
         <p>We built the release helper and installed all five external agents in an Ubuntu 24.04.5 LTS Sheprd VM with 10 virtual CPUs and 12 GiB RAM. The Ryzen 9 9950X3D host was shared, so timings can vary. The VM had no shared host directories. During measurement, networking was restricted to loopback. Each chat used a fresh home directory on the guest disk. We randomized agent order in balanced blocks and rebooted the VM after round 50. We shortened the planned 1,000 rounds to the first 100, keeping every attempt in that range. With only two boots, the confidence intervals give limited information about other machines or days. The CSV records the first 16 characters of each binary’s SHA-256 digest.</p>
         <p>A local server streamed identical replies. Lumen, Pi, Codex, OpenCode and fx used OpenAI Responses. Claude Code received the same events through an in-process Anthropic Messages adapter. Request sizes differed. During timing, no tools ran, no model generated text and the server supplied synthetic token counts.</p>
         <p>Total time adds startup to 100 prompt-to-idle intervals in each run. Turns only excludes startup. Both exclude sampling pauses and window rendering. CPU time includes startup across the process tree. Idle RAM is proportional set size (PSS) after a 150 ms settling period, with shared memory divided among processes. It excludes the desktop app and model weights.</p>
+      </details>
+    </div>
+  </section>
+
+  <section id="pi-bolt" aria-labelledby="bolt-title">
+    <div class="intro">
+      <p class="label">Follow-up · 144 fresh chats · 14,400 turns</p>
+      <h2 id="bolt-title">Lumen, <span>Pi-Bolt</span> <i>and Pi</i></h2>
+      <p>With temporary files in RAM, Lumen finished first in all 24 rounds. On disk, the median times for Pi-Bolt
+        and Lumen were just 1 ms apart. Lumen used about 60% less idle memory than Pi-Bolt in both settings.</p>
+    </div>
+    <div class="comparison">
+      <fieldset hidden>
+        <legend>Compare Pi-Bolt, Lumen and Pi</legend>
+        <label><input type="radio" name="bolt-metric" checked>Total time</label>
+        <label><input type="radio" name="bolt-metric">Turns only</label>
+        <label><input type="radio" name="bolt-metric">CPU</label>
+        <label><input type="radio" name="bolt-metric">RAM</label>
+        <label><input type="radio" name="bolt-metric">Writes</label>
+      </fieldset>
+      <div class="storage">
+        <table data-storage="tmpfs">
+          <caption>RAM-backed storage</caption>
+          <thead>
+            <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Writes<br>MiB</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Lumen</th><td>269</td><td>257</td><td>220</td><td>30.6</td><td>0.00</td></tr>
+            <tr><th scope="row">Pi-Bolt</th><td>572</td><td>543</td><td>240</td><td>75.8</td><td>0.00</td></tr>
+            <tr><th scope="row">Pi</th><td>750</td><td>411</td><td>1105</td><td>158.9</td><td>0.00</td></tr>
+          </tbody>
+        </table>
+        <table data-storage="disk">
+          <caption>VM disk</caption>
+          <thead>
+            <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Writes<br>MiB</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Lumen</th><td>923</td><td>912</td><td>300</td><td>30.5</td><td>8.41</td></tr>
+            <tr><th scope="row">Pi-Bolt</th><td>922</td><td>885</td><td>270</td><td>75.5</td><td>2.09</td></tr>
+            <tr><th scope="row">Pi</th><td>1024</td><td>690</td><td>1130</td><td>155.2</td><td>2.09</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+    </div>
+    <div class="method">
+      <p>Medians cover 24 runs per agent and storage setting, separate from the 100-round study above.
+        On disk, Pi-Bolt led on the first VM boot (829 vs 887 ms) and Lumen led on the second (964 vs 996 ms).</p>
+      <p class="checks"><strong>24 of 24 checks passed.</strong> All three agents streamed, cancelled, read a file and resumed a chat.</p>
+      <div class="sources">
+        <a href="pi-bolt/runs.csv" download>All 144 runs (CSV) ↓</a>
+        <a href="pi-bolt/observations.zip" download>Raw trials and write counts (ZIP) ↓</a>
+        <a href="pi-bolt/replay.py" download>Replay tool (Python) ↓</a>
+        <a href="pi-bolt/README.md" download>Instructions (Markdown) ↓</a>
+      </div>
+      <details>
+        <summary>Why did Lumen write four times as much to disk?</summary>
+        <p>Linux charged Lumen 8.41 MiB of writes per chat and Pi-Bolt 2.09 MiB. In a separate test, we moved only each agent’s
+          session directory into RAM. The rest of the process tree still wrote to disk. The totals fell to 1.91 MiB for Lumen and
+          1.92 MiB for Pi-Bolt in each of three repetitions.</p>
+        <p>The tested Lumen build saved a complete copy of the conversation after each answer so it could recover after a crash.
+          Those copies grew from 1,962 bytes after turn 1 to 105,495 bytes after turn 100. Lumen also kept a journal for interrupted replies.
+          Pi-Bolt appended new records to one session log.</p>
+        <p>These are Linux storage counters. File sizes, bytes passed to write calls and physical drive traffic can all differ.</p>
+      </details>
+      <details>
+        <summary>Verify or repeat the Pi-Bolt comparison</summary>
+        <p>We used <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt 1.7.4</a> with JIT off,
+          Pi 1.12.0 and the same Lumen binary as above. Each chat received 100 scripted replies through the offline Responses fixture.
+          On each boot we used all six agent orders twice per storage setting and alternated which setting ran first.</p>
+        <p>Save the CSV, ZIP and Python file together. Run this in their folder with Python 3.11 or later to check the data offline.</p>
+        <pre><code>python3 -B replay.py</code></pre>
+        <p>The instructions cover a fresh run, the storage controls and the diagnostic traces.</p>
       </details>
     </div>
   </section>

@@ -15,6 +15,7 @@ from zipfile import ZipFile
 SITE = Path(__file__).resolve().parents[1] / "site"
 LUMEN = SITE / "lumen"
 STUDY = LUMEN / "study"
+BOLT = LUMEN / "pi-bolt"
 NAMES = {"claude": "Claude Code", "opencode": "OpenCode", "fx": "fx"}
 CHROME = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")
 
@@ -22,16 +23,19 @@ CHROME = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.whi
 PROBE = """
 <script>
 window.addEventListener("load", () => {
-  const rows = [...document.querySelectorAll(".comparison tbody tr")];
-  const read = () => Object.fromEntries(rows.map(row => [
+  const read = table => Object.fromEntries([...table.tBodies[0].rows].map(row => [
     row.cells[0].innerText, [...row.querySelectorAll("td:not([hidden])")].map(td => td.innerText)
   ]));
-  const results = [];
-  for (const radio of document.querySelectorAll(".comparison input")) {
-    radio.click();
-    results.push(read());
+  const results = {};
+  for (const section of document.querySelectorAll(".comparison")) {
+    for (const radio of section.querySelectorAll("input")) {
+      radio.click();
+      for (const table of section.querySelectorAll("table")) {
+        (results[table.dataset.storage || "study"] ??= []).push(read(table));
+      }
+    }
   }
-  document.querySelector("#replay").open = true;
+  document.querySelectorAll("details").forEach(el => el.open = true);
   const overflow = document.documentElement.scrollWidth > innerWidth;
   parent.postMessage({width: innerWidth, overflow, results}, "*");
 });
@@ -92,6 +96,30 @@ class LumenChart(unittest.TestCase):
         )
         self.assertIn("total_ms", result)
 
+    def test_bolt_replay(self):
+        result = subprocess.check_output(
+            [sys.executable, "-B", "replay.py"], cwd=BOLT, text=True, timeout=10
+        )
+        for mode in ("disk", "tmpfs"):
+            self.assertIn(f"{mode} pi-bolt ", result)
+
+    def test_bolt_mismatched_csv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("replay.py", "observations.zip"):
+                shutil.copy(BOLT / name, tmp)
+            with (BOLT / "runs.csv").open(newline="") as f:
+                rows = list(csv.DictReader(f))
+            rows[0]["write_bytes"] = str(int(rows[0]["write_bytes"]) + 1)
+            with (Path(tmp) / "runs.csv").open("w", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+                writer.writeheader()
+                writer.writerows(rows)
+            result = subprocess.run(
+                [sys.executable, "-B", "-O", "replay.py"], cwd=tmp, capture_output=True, text=True, timeout=10
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("CSV differs", result.stderr)
+
     def test_invalid_startup(self):
         with (LUMEN / "runs.csv").open(newline="") as f:
             rows = list(csv.DictReader(f))
@@ -121,11 +149,31 @@ class LumenChart(unittest.TestCase):
                 value = median(float(row[key]) for row in group)
                 values[name] = [f"{value:,.0f} ms" if unit == "ms" else f"{value:,.1f} MiB"]
             expected.append(values)
+        charts = {"study": expected}
+        with (BOLT / "runs.csv").open(newline="") as f:
+            trials = list(csv.DictReader(f))
+        for mode in ("tmpfs", "disk"):
+            by_agent = {}
+            for row in trials:
+                if row["storage"] == mode:
+                    by_agent.setdefault(row["agent"].title(), []).append(row)
+            charts[mode] = []
+            for key in ("total_ms", "elapsed_ms", "cpu_ms", "idle_mib", "write_bytes"):
+                values = {}
+                for name, group in by_agent.items():
+                    value = median(float(row[key]) for row in group)
+                    if key == "write_bytes":
+                        values[name] = [f"{value / 1024**2:.2f} MiB"]
+                    elif key == "idle_mib":
+                        values[name] = [f"{value:.1f} MiB"]
+                    else:
+                        values[name] = [f"{value:,.0f} ms"]
+                charts[mode].append(values)
         html = (LUMEN / "index.html").read_text()
         html = html.replace('href="/', f'href="{SITE.as_uri()}/').replace('src="/', f'src="{SITE.as_uri()}/')
         html = html.replace("<head>", f'<head><base href="{LUMEN.as_uri()}/">')
         for values in self.probe(html, PROBE):
-            self.assertEqual(values["results"], expected)
+            self.assertEqual(values["results"], charts)
 
     def test_study(self):
         keys = ("total_ms", "idle_mib", "peak_mib", "cpu_ms", "write_bytes", "prompt_bytes")
