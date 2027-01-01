@@ -125,6 +125,8 @@ pub(crate) struct Plan {
     pub(crate) acting: Acting,
     /// The question the user answers first.
     pub(crate) asks: Option<String>,
+    /// What the button that agrees to it says.
+    pub(crate) yes: Option<String>,
     /// What the field holds that a key would send.
     pub(crate) typed: Option<String>,
     /// The field is secret: neither what it holds nor what an agent puts in
@@ -532,6 +534,7 @@ impl crate::app::MoonframeApp {
             secret: matches!(target.node, Node::Input(input) if input.secret),
             acting: target.acting,
             asks: target.asks,
+            yes: target.yes,
         })
     }
 

@@ -107,6 +107,11 @@ pub trait Native: Send {
 
     /// A message from the mod `from`.
     fn receive(&mut self, host: &Handle, from: &str, message: Data);
+
+    /// The app quits, so nothing takes over from this one: called last, just
+    /// before it is dropped, and within the same couple of seconds. Not
+    /// called as it is replaced, nor after it failed.
+    fn quit(&mut self, _host: &Handle) {}
 }
 
 /// Makes a native provider; the app registers one per name, and it is
@@ -392,7 +397,7 @@ pub(crate) fn run(
     let guards_desktop = context.builtin.guards_desktop;
     loop {
         if context.stopped() {
-            return;
+            break;
         }
         // Running::drop wakes either wait even if a callback owns a sender.
         let next = match wait {
@@ -405,7 +410,7 @@ pub(crate) fn run(
         // Neither the shutdown wake nor queued work can reach the provider
         // once the worker observes cancellation.
         if context.stopped() {
-            return;
+            break;
         }
         let result = match next {
             Ok(message) if is_wake(&message) => {
@@ -470,13 +475,22 @@ pub(crate) fn run(
                     Ok(())
                 })
             },
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => break,
         };
         if let Err(problem) = result {
             exit.detach();
             context.ended(problem, crate::RunEnd::Trapped, false);
             return;
         }
+    }
+    if !context.quitting.load(Ordering::Acquire) {
+        return;
+    }
+    if let Err(problem) = guarded(&mut || {
+        provider.quit(&host);
+        Ok(())
+    }) {
+        tracing::warn!(provider = %context.name, "as the app quit: {problem}");
     }
 }
 
@@ -724,5 +738,61 @@ mod tests {
             "second wake took {:?}",
             started.elapsed()
         );
+    }
+
+    /// Says how it left, and as which one of those there were.
+    struct Leaves(usize, std::sync::mpsc::Sender<(usize, &'static str)>);
+
+    impl super::Native for Leaves {
+        fn start(&mut self, _: &Handle) -> Result<(), String> {
+            let _ = self.1.send((self.0, "started"));
+            Ok(())
+        }
+
+        fn needs_tick(&self) -> bool {
+            false
+        }
+
+        fn tick(&mut self, _: &Handle) {}
+
+        fn receive(&mut self, _: &Handle, _: &str, _: Data) {}
+
+        fn quit(&mut self, _: &Handle) {
+            let _ = self.1.send((self.0, "quit"));
+        }
+    }
+
+    impl Drop for Leaves {
+        fn drop(&mut self) {
+            let _ = self.1.send((self.0, "dropped"));
+        }
+    }
+
+    #[test]
+    fn only_the_app_quitting_tells_a_provider_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("providers/leaves");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("provider.toml"), "kind = 'native'\n").unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let factory: super::Factory =
+            Arc::new(move || Box::new(Leaves(count.fetch_add(1, Ordering::Relaxed), tell.clone())));
+        let mut providers = crate::Providers::start_with(
+            dir.path().into(),
+            dir.path().join("build"),
+            Arc::new(|_| {}),
+            crate::Natives::from([("leaves".to_owned(), factory)]),
+        );
+        let next = || {
+            told.recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+        };
+        assert_eq!(next(), (0, "started"));
+        providers.restart("leaves").unwrap();
+        // The next one starts once the last left.
+        assert_eq!([next(), next()], [(0, "dropped"), (1, "started")]);
+        providers.shutdown();
+        assert_eq!([next(), next()], [(1, "quit"), (1, "dropped")]);
     }
 }

@@ -1,6 +1,8 @@
 -- Links to Simple (`schemes` in its moonframe.toml): `simple://app/<id>` opens
 -- an app of the activity bar, `simple://saved/<id>` a saved UI beside a new
--- chat. It hears them on `app/url` and asks the shell to `go` there, as a
+-- chat. `simple://window/<id>` is what an installed one's launcher opens
+-- (components/install-app): the host opens its window, so one heard here has
+-- none any more, and shows in Simple as the other two would. It hears them on `app/url` and asks the shell to `go` there, as a
 -- window does (components/app-go checks that the app or saved UI is there).
 --
 -- Any web page or app can open a link, so it carries no more than that: a
@@ -14,7 +16,7 @@ type Props = { id: string? }
 -- UI (`saved-3`).
 local ID = "^%w[%w_%-%.]*$"
 local MAX_ID = 128
-local KINDS = { app = true, saved = true }
+local KINDS = { app = true, saved = true, window = true }
 
 -- The shell's `{ go = ... }` for `link`, if it is one Simple opens.
 local function target(link: any): any
@@ -26,6 +28,9 @@ local function target(link: any): any
 	local kind, id = string.match(whole, "^/?(%l+)/([^/]+)/?$")
 	if not kind or not KINDS[kind] or not id or #id > MAX_ID or not string.match(id, ID) then
 		return nil
+	end
+	if kind == "window" then
+		kind = if string.match(id, "^saved%-") then "saved" else "app"
 	end
 	return { [kind] = id }
 end

@@ -3,7 +3,7 @@
 The project's website: static HTML, no build step.
 
 ```text
-site/                 what Netlify publishes (netlify.toml at the repo root)
+site/                 what is published (netlify.toml at the repo root)
   index.html          moonframe.dev: markup only
   header.css          shared site-wide masthead styles used by every moonframe.dev page
   home.css, home.js   its styles and script (the plates, viewer, install pickers, hero demo)
@@ -184,7 +184,8 @@ add a scene, what to check, and the chapter times to move with it.
 
 ## Hosting
 
-One Netlify site serves both domains. `netlify.toml` publishes `website/site`
+Cloudflare serves both domains (below). Netlify keeps a spare copy that no domain
+points at, and its step may fail. `netlify.toml` publishes `website/site`
 and skips Netlify's automatic builds. In Netlify, add `moonframe.dev` as the
 primary domain and `docs.moonframe.dev` as a domain
 alias; `_redirects` routes the docs host to `/docs/` and sends
@@ -206,3 +207,16 @@ The deploy job uses this environment. Production uploads are serialized.
 Regenerate and commit any generated pages
 or assets before pushing; changes to source tools or mockups alone do not
 trigger deployment.
+
+### Cloudflare
+
+The same workflow uploads to two Cloudflare Workers that hold only static files:
+`moonframe-dev` serves `moonframe.dev` and `moonframe-docs` serves
+`docs.moonframe.dev`. `tools/cloudflare.py` lays out their folders from `site/`
+and `netlify.toml`. The step needs the `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` secrets of the `website` environment, and fails without
+them.
+
+These live in the Cloudflare zone, not in this repository: a redirect rule from
+`www.moonframe.dev` to `moonframe.dev`, Always Use HTTPS, and records that say the
+domain neither receives nor sends email.

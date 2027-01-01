@@ -3,10 +3,10 @@
 //! and the conversation ask the shell for what the user picks.
 
 use {
-    super::*,
     crate::{
         AppLayer, Roots, SHELL,
         entries::Entries,
+        tests::*,
         view_access::{Acting, ViewAct, ViewTree},
     },
     std::collections::BTreeSet,
@@ -454,7 +454,7 @@ fn a_window_does_what_its_chat_says() {
 }
 
 #[test]
-fn the_cards_open_an_example_and_mark_or_hide_them_all() {
+fn the_gallery_opens_examples_marks_them_read_and_toggles_the_welcome() {
     let (_user, mut ws) = simple("example_gallery { examples = examples.list }", &[]);
     ws.take_outbox();
     let titles = tree(&ws, SHELL).lines();
@@ -465,7 +465,7 @@ fn the_cards_open_an_example_and_mark_or_hide_them_all() {
     );
     press(&mut ws, SHELL, "Compare two job offers");
     press(&mut ws, SHELL, "Mark all as read");
-    press(&mut ws, SHELL, "Hide the examples");
+    press(&mut ws, SHELL, "Show in new chats");
     assert_eq!(heard(&ws), [
         Data::map([("example", "offers".into())]),
         "read-examples".into(),
@@ -562,11 +562,11 @@ fn links_on_their_own_in_an_answer_are_buttons() {
 }
 
 #[test]
-fn a_launcher_offers_the_examples_until_the_user_has_a_chat() {
+fn a_launcher_offers_the_examples_until_hidden() {
     let view = r#"use "simple-chat" { app = app, seat = 1, launcher = true }"#;
     let welcome = "shell/agent-chat#talk-1/simple-welcome#welcome";
     let (_user, mut ws) = simple(view, &[]);
-    let see = format!("See {} examples", ids().len());
+    let see = format!("Browse {} more examples", ids().len() - 6);
     let offered =
         |ws: &Workspace| ws.slot(welcome).is_some() && tree(ws, welcome).lines().contains(&see);
     assert!(offered(&ws));
@@ -588,7 +588,7 @@ fn a_launcher_offers_the_examples_until_the_user_has_a_chat() {
         with("chats", Data::List(vec![chat]))
     };
     ws.set_host("chat", chat("/mods/window-1"));
-    assert!(!offered(&ws));
+    assert!(offered(&ws));
     // The hidden one that finds ideas at each launch is no chat of theirs.
     ws.set_host("chat", chat("/ideas"));
     assert!(offered(&ws));
@@ -596,7 +596,7 @@ fn a_launcher_offers_the_examples_until_the_user_has_a_chat() {
         "chat",
         with("history", Data::map([("total", Data::Integer(3))])),
     );
-    assert!(!offered(&ws));
+    assert!(offered(&ws));
     let Some(Data::Map(mut examples)) = service(&[]).get("examples").cloned() else {
         unreachable!()
     };

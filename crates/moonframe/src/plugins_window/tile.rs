@@ -100,7 +100,7 @@ impl PluginsWindow {
     /// drawn once it has: only until then does the app wake this window.
     pub(super) fn draw_pictures(&mut self, cx: &mut Context<Self>) {
         // The list may be about to bring them.
-        if matches!(self.listed, Listed::Loading) {
+        if self.page.hidden || matches!(self.listed, Listed::Loading) {
             return;
         }
         let apps = main_windows(cx);

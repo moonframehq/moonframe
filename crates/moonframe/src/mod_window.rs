@@ -42,6 +42,26 @@ pub(crate) struct Pane {
     pub(crate) focus: bool,
 }
 
+/// The window an app starts in, when that is not its main one.
+pub(crate) struct First {
+    /// The mounted copy it shows.
+    pub(crate) name: String,
+    pub(crate) title: String,
+    pub(crate) size: Option<(f32, f32)>,
+    /// The app it is to the window system.
+    pub(crate) app_id: String,
+    pub(crate) chrome: moonframe_core::Chrome,
+}
+
+/// What a window is opened to show.
+struct Shown {
+    name: String,
+    sizing: ModWindowSize,
+    /// A mounted copy, not the mod's own.
+    pane: bool,
+    bar: Option<SharedString>,
+}
+
 pub(crate) struct ModWindow {
     app: Entity<MoonframeApp>,
     /// The mod it shows.
@@ -95,8 +115,6 @@ impl ModWindow {
                 .map(|display| display.bounds().size),
         }
         .map(|screen| (f32::from(screen.width), f32::from(screen.height)));
-        let titlebar = sizing.titlebar.unwrap_or_default();
-        let hidden = titlebar == Titlebar::Hidden;
         let barred = is_barred(&sizing, &app, cx);
         // The bar comes on top of what the mod asked for.
         let bar = if barred {
@@ -131,131 +149,25 @@ impl ModWindow {
                 None => (display_id, Bounds::centered(display_id, opens, cx)),
             },
         };
-        let panel = sizing.place.panel;
-        let place = sizing.place;
-        let desktop = crate::window_flags::on_desktop(&place);
-        // On the desktop it paints no background of its own either.
-        let material = desktop || crate::window_material::drawn(sizing.material);
-        let dark = app.read(cx).dark();
+        let desktop = crate::window_flags::on_desktop(&sizing.place);
         let title = SharedString::from(title);
-        let bar = barred.then(|| title.clone());
+        let app_id = (app.read(cx).alone.get(&name).cloned()).unwrap_or_else(crate::app_id);
+        let focus = !crate::background() && !desktop && pane.is_none_or(|(pane, _)| pane.focus);
         let options = WindowOptions {
-            focus: !crate::background() && !desktop && pane.is_none_or(|(pane, _)| pane.focus),
+            focus,
             display_id,
-            window_bounds: Some(if sizing.place.fullscreen {
-                WindowBounds::Fullscreen(bounds)
-            } else {
-                WindowBounds::Windowed(bounds)
-            }),
-            window_min_size: Some(size(px(smallest.0), px(smallest.1))),
-            titlebar: (!desktop).then(|| TitlebarOptions {
-                title: Some(title.clone()),
-                appears_transparent: hidden,
-                traffic_light_position: sizing
-                    .traffic_lights
-                    .filter(|_| hidden)
-                    .map(|(x, y)| point(px(x), px(y))),
-            }),
-            window_decorations: hidden.then_some(WindowDecorations::Client),
-            app_owns_titlebar_drag: hidden,
-            app_id: Some(crate::app_id()),
-            // A panel is clicked without bringing the app's other windows forward.
-            kind: if panel || desktop {
-                WindowKind::PopUp
-            } else {
-                WindowKind::Normal
-            },
-            window_background: if material {
-                WindowBackgroundAppearance::Transparent
-            } else {
-                WindowBackgroundAppearance::Opaque
-            },
-            ..Default::default()
+            app_id: Some(app_id),
+            ..options(&sizing, title.clone(), bounds, smallest, barred)
         };
-        let options = if barred {
-            window_bar::framed(title, true, options)
-        } else {
-            options
+        let shown = Shown {
+            name,
+            sizing,
+            pane: pane.is_some(),
+            bar: barred.then_some(title),
         };
         crate::opening::window(
             options,
-            move |window, cx| {
-                crate::window_flags::apply(window, &place);
-                let view = cx.new(|cx: &mut Context<Self>| {
-                    let focus = cx.focus_handle();
-                    focus.focus(window, cx);
-                    let id = window.window_handle().window_id();
-                    let subscriptions = vec![
-                        cx.observe(&app, |this: &mut Self, app, cx| {
-                            if let Some(backdrop) = &mut this.backdrop {
-                                backdrop.set_dark(app.read(cx).dark());
-                            }
-                            cx.notify();
-                        }),
-                        cx.observe_window_bounds(window, |this, window, cx| {
-                            if let Some(on_desktop) = &this.on_desktop {
-                                on_desktop.drawn();
-                            }
-                            this.sync_window(window, cx);
-                        }),
-                        cx.observe_window_activation(window, |this, window, cx| {
-                            this.sync_window(window, cx);
-                            // A panel goes once another window takes the keyboard.
-                            if this.panel {
-                                if window.is_window_active() {
-                                    this.keyed = true;
-                                } else if this.keyed {
-                                    window.remove_window();
-                                }
-                            }
-                        }),
-                        cx.on_release(move |this, cx| {
-                            crate::render::unconfine(id);
-                            this.app.update(cx, |app, cx| {
-                                app.browsers.window_closing(id);
-                                // A pane's copy is let go after its opener
-                                // heard, who may show it again as it is.
-                                if pane.is_some() {
-                                    app.mod_window_gone(id, true, cx);
-                                    app.sync_mod_window(&this.name, None, cx);
-                                } else {
-                                    app.sync_mod_window(&this.name, None, cx);
-                                    app.mod_window_gone(id, false, cx);
-                                }
-                            });
-                        }),
-                    ];
-                    let this = Self {
-                        _subscriptions: subscriptions,
-                        app,
-                        name,
-                        titlebar,
-                        bar,
-                        focus,
-                        zoomed: crate::zoom::scale(),
-                        panel,
-                        keyed: window.is_window_active(),
-                        dismissed: pane.is_none() && !desktop,
-                        on_desktop: desktop.then(|| Rc::new(OnDesktop::new(window, cx))),
-                        material,
-                        backdrop: (sizing.material).filter(|_| material && !desktop).and_then(
-                            |material| {
-                                crate::window_material::Backdrop::attach(window, material, dark)
-                            },
-                        ),
-                    };
-                    this.sync_window(window, cx);
-                    this
-                });
-                cx.new(|cx| {
-                    let root = Root::new(view, window, cx);
-                    if material {
-                        root.bg(transparent_black())
-                    } else {
-                        root
-                    }
-                })
-            },
+            move |window, cx| Self::root(app, shown, window, cx),
             |opened, cx| {
                 let opened = opened
                     .inspect_err(|error| tracing::warn!("cannot open a mod's window: {error}"));
@@ -263,6 +175,144 @@ impl ModWindow {
             },
             cx,
         );
+    }
+
+    /// Opens the window an app starts in when that is not its main one;
+    /// `make` makes the app in it.
+    pub(crate) fn open_first(
+        first: First,
+        make: impl FnOnce(&mut Window, &mut App) -> Entity<MoonframeApp> + 'static,
+        then: impl FnOnce(Result<WindowHandle<Root>>, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        let sizing = ModWindowSize {
+            size: first.size,
+            ..Default::default()
+        };
+        let barred = window_bar::follows(first.chrome);
+        let screen = cx.primary_display().map(|display| display.bounds().size);
+        let screen = screen.map(|screen| (f32::from(screen.width), f32::from(screen.height)));
+        let (mut opens, mut smallest) = fitted(sizing, screen);
+        if barred {
+            opens.1 += window_bar::HEIGHT;
+            smallest.1 += window_bar::HEIGHT;
+        }
+        let bounds = Bounds::centered(None, size(px(opens.0), px(opens.1)), cx);
+        let title = SharedString::from(first.title);
+        let options = WindowOptions {
+            focus: !crate::background(),
+            app_id: Some(first.app_id),
+            ..options(&sizing, title.clone(), bounds, smallest, barred)
+        };
+        let shown = Shown {
+            name: first.name,
+            sizing,
+            pane: true,
+            bar: barred.then_some(title),
+        };
+        crate::opening::window(
+            options,
+            move |window, cx| {
+                let app = make(window, cx);
+                Self::root(app, shown, window, cx)
+            },
+            then,
+            cx,
+        );
+    }
+
+    /// The view of a window just opened, showing `shown` of `app`.
+    fn root(
+        app: Entity<MoonframeApp>,
+        shown: Shown,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Root> {
+        let Shown {
+            name,
+            sizing,
+            pane,
+            bar,
+        } = shown;
+        let place = sizing.place;
+        let desktop = crate::window_flags::on_desktop(&place);
+        // On the desktop it paints no background of its own either.
+        let material = desktop || crate::window_material::drawn(sizing.material);
+        let dark = app.read(cx).dark();
+        crate::window_flags::apply(window, &place);
+        let view = cx.new(|cx: &mut Context<Self>| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            let id = window.window_handle().window_id();
+            let subscriptions = vec![
+                cx.observe(&app, |this: &mut Self, app, cx| {
+                    if let Some(backdrop) = &mut this.backdrop {
+                        backdrop.set_dark(app.read(cx).dark());
+                    }
+                    cx.notify();
+                }),
+                cx.observe_window_bounds(window, |this, window, cx| {
+                    if let Some(on_desktop) = &this.on_desktop {
+                        on_desktop.drawn();
+                    }
+                    this.sync_window(window, cx);
+                }),
+                cx.observe_window_activation(window, |this, window, cx| {
+                    this.sync_window(window, cx);
+                    // A panel goes once another window takes the keyboard.
+                    if this.panel {
+                        if window.is_window_active() {
+                            this.keyed = true;
+                        } else if this.keyed {
+                            window.remove_window();
+                        }
+                    }
+                }),
+                cx.on_release(move |this, cx| {
+                    crate::render::unconfine(id);
+                    this.app.update(cx, |app, cx| {
+                        app.browsers.window_closing(id);
+                        // A pane's copy is let go after its opener
+                        // heard, who may show it again as it is.
+                        if pane {
+                            app.mod_window_gone(id, true, cx);
+                            app.sync_mod_window(&this.name, None, cx);
+                        } else {
+                            app.sync_mod_window(&this.name, None, cx);
+                            app.mod_window_gone(id, false, cx);
+                        }
+                    });
+                }),
+            ];
+            let this =
+                Self {
+                    _subscriptions: subscriptions,
+                    app,
+                    name,
+                    titlebar: sizing.titlebar.unwrap_or_default(),
+                    bar,
+                    focus,
+                    zoomed: crate::zoom::scale(),
+                    panel: place.panel,
+                    keyed: window.is_window_active(),
+                    dismissed: !pane && !desktop,
+                    on_desktop: desktop.then(|| Rc::new(OnDesktop::new(window, cx))),
+                    material,
+                    backdrop: (sizing.material).filter(|_| material && !desktop).and_then(
+                        |material| crate::window_material::Backdrop::attach(window, material, dark),
+                    ),
+                };
+            this.sync_window(window, cx);
+            this
+        });
+        cx.new(|cx| {
+            let root = Root::new(view, window, cx);
+            if material {
+                root.bg(transparent_black())
+            } else {
+                root
+            }
+        })
     }
 
     /// Whether the bar is over the layout.
@@ -402,6 +452,53 @@ impl Render for ModWindow {
                 // Painted once everything is laid out.
                 canvas(|_, _, _| {}, move |_, (), _, _| on_desktop.drawn()).absolute()
             }))
+    }
+}
+
+/// How a window for `sizing` opens, titled `title`.
+fn options(
+    sizing: &ModWindowSize,
+    title: SharedString,
+    bounds: Bounds<Pixels>,
+    smallest: (f32, f32),
+    barred: bool,
+) -> WindowOptions {
+    let hidden = sizing.titlebar == Some(Titlebar::Hidden);
+    let desktop = crate::window_flags::on_desktop(&sizing.place);
+    let options = WindowOptions {
+        window_bounds: Some(if sizing.place.fullscreen {
+            WindowBounds::Fullscreen(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        }),
+        window_min_size: Some(size(px(smallest.0), px(smallest.1))),
+        titlebar: (!desktop).then(|| TitlebarOptions {
+            title: Some(title.clone()),
+            appears_transparent: hidden,
+            traffic_light_position: sizing
+                .traffic_lights
+                .filter(|_| hidden)
+                .map(|(x, y)| point(px(x), px(y))),
+        }),
+        window_decorations: hidden.then_some(WindowDecorations::Client),
+        app_owns_titlebar_drag: hidden,
+        // A panel is clicked without bringing the app's other windows forward.
+        kind: if sizing.place.panel || desktop {
+            WindowKind::PopUp
+        } else {
+            WindowKind::Normal
+        },
+        window_background: if desktop || crate::window_material::drawn(sizing.material) {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        },
+        ..Default::default()
+    };
+    if barred {
+        window_bar::framed(title, true, options)
+    } else {
+        options
     }
 }
 
