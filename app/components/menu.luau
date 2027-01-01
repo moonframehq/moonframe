@@ -125,10 +125,11 @@ local function draw(props: Props)
 		local default = if submenu then { [expand] = id } else { [event] = id }
 		local label = item.label or id or ""
 		local said = { label }
-		for _, more in { item.subtitle or "", item.detail or "" } do
-			if more ~= "" then
-				table.insert(said, more)
-			end
+		if item.subtitle then
+			table.insert(said, item.subtitle)
+		end
+		if item.detail then
+			table.insert(said, item.detail)
 		end
 		local row = ui.row {
 			class = class,
