@@ -3,8 +3,8 @@
 
 use {
     crate::{
-        Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, recording,
-        versions::Seed,
+        Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, quiet::Tie,
+        recording, versions::Seed,
     },
     moonframe_providers::{
         Handle,
@@ -177,8 +177,10 @@ impl Chats {
         message: &Value,
     ) -> Result<(String, String), String> {
         let ask = self.ask(message, "start")?;
+        let quiet = Tie::asked(message, host.origin())?;
         let shared = Arc::clone(&self.state);
-        if ask.load.is_none() && ask.host.is_none() {
+        // The one started ahead is for the user's next chat, not a quiet one.
+        if ask.load.is_none() && ask.host.is_none() && quiet.is_none() {
             let ahead = lock(&shared).warm_folder(owner, &ask);
             if let Some(cwd) = ahead {
                 give_servers(Path::new(&cwd), &ask)?;
@@ -190,7 +192,10 @@ impl Chats {
                 return Ok(self.list(&mut state, chat, &ask));
             }
         }
-        let chat = self.new_chat(owner, &ask)?;
+        let chat = Chat {
+            quiet,
+            ..self.new_chat(owner, &ask)?
+        };
         if let Err(error) = give_servers(Path::new(&chat.cwd), &ask) {
             // Made for it alone, and still empty.
             let _ = std::fs::remove_dir(&chat.cwd);
