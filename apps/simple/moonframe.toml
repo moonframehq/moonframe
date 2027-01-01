@@ -38,6 +38,7 @@ plugins = [
   "../../examples/plugins/downloads",
   "../../examples/plugins/draw-it",
   "../../examples/plugins/feeds",
+  "../../examples/plugins/film-lab",
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/folder-browser",
   "../../examples/plugins/forum",

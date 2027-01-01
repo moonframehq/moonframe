@@ -75,6 +75,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "notes",
         "parakeet",
         "past",
+        "photo",
         "pi",
         "planner",
         "procs",

@@ -3746,6 +3746,7 @@ export type VideoProps = {
 	style: Style?,
 	state: string?,
 	source: string,
+	still: boolean?,
 	id: string?,
 	-- Device pixels per picture pixel, 1 being 100 %; nil fits it.
 	zoom: number?,
@@ -10139,6 +10140,7 @@ type UseVerticalBarProps = {
 }
 type UseVideoViewerProps = {
 	read source: string,
+	read still: boolean?,
 	read zoom: number?,
 	read center: { number }?,
 	read change: any,
