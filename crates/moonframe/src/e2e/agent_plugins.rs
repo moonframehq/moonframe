@@ -152,10 +152,11 @@ impl Session {
     /// Clicks the dialog's button that says `press`.
     fn press(&self, cx: &mut TestAppContext, press: &str) {
         let id = match press {
-            "Yes" => "agent-asks-yes",
-            _ => "agent-asks-no",
+            "Yes" => "question-answer-0",
+            _ => "question-answer-1",
         };
         let mut cx = VisualTestContext::from_window(cx.windows()[0], cx);
+        cx.executor().advance_clock(crate::question::ARMS);
         cx.run_until_parked();
         let at = cx.debug_bounds(id).unwrap().center();
         cx.simulate_click(at, gpui_kit::Modifiers::default());
@@ -618,6 +619,7 @@ fn typing_as_a_question_comes_up_never_says_yes(cx: &mut TestAppContext) {
                 cx.run_until_parked();
                 if session.asks(cx) {
                     let window = cx.windows()[0];
+                    cx.executor().advance_clock(crate::question::ARMS);
                     // What a key says is drawn before the next is heard.
                     for key in keys.split(' ') {
                         assert!(session.asks(cx), "{key} came too late");

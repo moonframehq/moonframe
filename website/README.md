@@ -206,3 +206,16 @@ The deploy job uses this environment. Production uploads are serialized.
 Regenerate and commit any generated pages
 or assets before pushing; changes to source tools or mockups alone do not
 trigger deployment.
+
+### Cloudflare, beside Netlify
+
+The same workflow also uploads to two Cloudflare Workers that hold only static
+files, `moonframe-dev` and `moonframe-docs`, so they can be checked on their
+`workers.dev` addresses before the domains move. `tools/cloudflare.py` lays out
+their folders from `site/` and `netlify.toml`. The step is skipped until the
+`website` environment has the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+secrets.
+
+Moving the domains is not done yet. It needs the custom domains on both Workers,
+a redirect rule from `www.moonframe.dev`, and the domain's email forwarding set
+up again in Cloudflare.

@@ -140,13 +140,13 @@ local function tells(state: State): any
 	}
 end
 
-local function question(state: State, _: any, _: string, value: string?): string?
+local function question(state: State, _: any, _: string, value: string?): (string?, string?)
 	for _, member in state.members do
 		if id_of(member) == value then
-			return `Take {member.name} off your crew?`
+			return `Take {member.name} off your crew?`, "Take Off"
 		end
 	end
-	return nil
+	return nil, nil
 end
 
 -- How each one's chat stands. The list of chats says so without a permission.

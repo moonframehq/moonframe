@@ -3,6 +3,8 @@
 
 use {
     crate::{
+        app::links::Started,
+        launchers::Installed,
         packages,
         paths::{self, Folders},
         placement::Saved,
@@ -95,23 +97,26 @@ pub(super) fn read_ahead(
         .ok()
 }
 
-/// Runs `open` with what `reading` read: now if it is done, as it is unless
-/// the disk is slow, else once it is. The main thread never waits for it.
+/// Runs `open` with what `reading` read, and the launcher that `started` the
+/// app: now if it is done, as it is unless the disk is slow, else once it is.
+/// The main thread never waits for it, nor for the launcher's file.
 pub(super) fn once_read(
     reading: Option<JoinHandle<Ahead>>,
+    started: Option<(Started, Folders)>,
     cx: &mut App,
-    open: impl FnOnce(Option<Ahead>, &mut App) + 'static,
+    open: impl FnOnce(Option<Ahead>, Option<(String, Installed)>, &mut App) + 'static,
 ) {
-    let Some(reading) = reading else {
-        return open(None, cx);
-    };
-    if reading.is_finished() {
-        return open(reading.join().ok(), cx);
+    let join = |reading: JoinHandle<Ahead>| reading.join().ok();
+    if started.is_none() && reading.as_ref().is_none_or(JoinHandle::is_finished) {
+        return open(reading.and_then(join), None, cx);
     }
     cx.spawn(async move |cx| {
-        let read = cx.background_spawn(async move { reading.join().ok() });
-        let read = read.await;
-        cx.update(|cx| open(read, cx));
+        let read = cx.background_spawn(async move {
+            let launcher = started.and_then(|(started, folders)| started.launcher(&folders));
+            (reading.and_then(join), launcher)
+        });
+        let (read, launcher) = read.await;
+        cx.update(|cx| open(read, launcher, cx));
     })
     .detach();
 }
@@ -177,7 +182,7 @@ pub(super) fn provider_options(asked: &ProviderOptions, folders: &Folders) -> Pr
 }
 
 /// The frame, size and place `chrome` asks for, or where the window was.
-pub(super) fn placed(chrome: Chrome, saved: Option<&Saved>, cx: &App) -> WindowOptions {
+pub(crate) fn placed(chrome: Chrome, saved: Option<&Saved>, cx: &App) -> WindowOptions {
     let least = chrome.min_size.unwrap_or(moonframe_core::SMALLEST_WINDOW);
     // The shell's size if it asks, kept within the screen.
     let (width, height) = crate::variants::size_asked()

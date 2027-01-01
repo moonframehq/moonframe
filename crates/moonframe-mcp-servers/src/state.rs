@@ -15,13 +15,23 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Known {
-    /// By name, those that need a sign-in or a key and have it.
-    pub(crate) signed_in: BTreeSet<String>,
+    /// By record key. Keep failures distinct from an empty credential store.
+    pub(crate) signed_in: Result<BTreeSet<String>, String>,
     pub(crate) stages: BTreeMap<String, Stage>,
     /// How many tools each has, by its key: another address is another server.
     pub(crate) tools: BTreeMap<String, usize>,
+}
+
+impl Default for Known {
+    fn default() -> Self {
+        Self {
+            signed_in: Ok(BTreeSet::new()),
+            stages: BTreeMap::new(),
+            tools: BTreeMap::new(),
+        }
+    }
 }
 
 impl Known {
@@ -35,16 +45,20 @@ impl Known {
     }
 }
 
-fn signed_in(config: &Config, settings: &Settings) -> BTreeSet<String> {
-    // All at once: each read of the keyring is a call to another process.
-    let known = config.all_signed_in().unwrap_or_else(|error| {
-        tracing::warn!("mcp: the sign-ins cannot be read: {error}");
-        BTreeSet::new()
-    });
-    settings
+fn signed_in(config: &Config, settings: &Settings) -> Result<BTreeSet<String>, String> {
+    let mut candidates = settings
         .active()
-        .filter(|record| record.server.auth != Auth::None && known.contains(&record.id))
-        .map(|record| record.server.name.clone())
+        .filter(|record| record.server.enabled && record.server.auth != Auth::None)
+        .peekable();
+    if candidates.peek().is_none() {
+        return Ok(BTreeSet::new());
+    }
+    let known = config
+        .all_signed_in()
+        .map_err(|error| crate::own::told(&error))?;
+    candidates
+        .filter(|record| known.contains(&record.id))
+        .map(|record| record.key().map_err(|error| crate::own::told(&error)))
         .collect()
 }
 
@@ -133,11 +147,15 @@ impl Tools {
         settings
             .active()
             .filter(|record| record.server.enabled && record.server.url.is_some())
-            .filter(|record| {
-                record.server.auth == Auth::None || signed_in.contains(&record.server.name)
+            .filter_map(|record| {
+                let key = record.key().ok()?;
+                if known.contains_key(&key) {
+                    return None;
+                }
+                let ready = record.server.auth == Auth::None
+                    || signed_in.as_ref().is_ok_and(|signed| signed.contains(&key));
+                ready.then(|| (key, record.clone()))
             })
-            .filter_map(|record| Some((record.key().ok()?, record.clone())))
-            .filter(|(key, _)| !known.contains_key(key))
             .collect()
     }
 }
