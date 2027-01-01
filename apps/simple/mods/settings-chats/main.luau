@@ -37,7 +37,7 @@ return mod<<State>> {
 			{ name = "delete_old_chats", about = "Pick when chats are deleted, counted from the last message in each: the old ones go at once, for good.", msg = "days", value = "30, 90 or 365 days, or never", asks = true },
 			{ name = "always_keep_favorites", about = "Whether favorites stay however old they are.", msg = "keep-favorites", value = "on or off", asks = true },
 			{ name = "always_keep_chats_in_folders", about = "Whether chats in folders stay however old they are.", msg = "keep-filed", value = "on or off", asks = true },
-			{ name = "show_examples", about = "Show or hide the example chats on the Apps page.", msg = "examples", value = "on or off" },
+			{ name = "show_examples", about = "Show or hide example previews in new chats and on the Apps page.", msg = "examples", value = "on or off" },
 			{ name = "repair_windows", about = "Whether a chat's window that breaks is repaired by itself.", msg = "mends", value = "on or off" },
 		},
 		tells = function(state: State, app)

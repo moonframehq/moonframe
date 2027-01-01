@@ -118,7 +118,7 @@ return component {
 		["start"] = "the place to open on: `apps`, `new`, `improve`, `saved` or `examples`",
 		["apps"] = "what `simple-apps` returned",
 		["saved"] = "`app.chat.saved`, the saved UIs",
-		["examples"] = "`app.chat.examples`; none show while they are hidden",
+		["examples"] = "`app.chat.examples`; the full gallery remains available when previews are hidden",
 		["kinds"] = "the shell's `app.kinds`, for the icon of a window with no picture",
 		["opens"] = "what Simple opens with, as `saved-uis` has it",
 		["width"] = "what it has to fill",
@@ -169,10 +169,8 @@ return component {
 			state.query = msg.value or ""
 		elseif msg.go or msg.apps then
 			return go(state, msg.go or msg.apps)
-		elseif msg.hide_examples then
-			local _, sends = go(state, "apps")
-			table.insert(sends, { to = "parent", msg = { ask = { hide_examples = true, id = "apps:act" } } })
-			return state, sends
+		elseif msg.hide_examples ~= nil then
+			return state, { { to = "parent", msg = { ask = { hide_examples = msg.hide_examples, id = "apps:act" } } } }
 		elseif msg.action == "list_ui" then
 			state.list = msg.list or {}
 		elseif msg.action == "delete_ui" then
@@ -188,7 +186,8 @@ return component {
 	build = function(props: Props, state: State)
 		local place = place_of(state, props)
 		local examples = props.examples
-		local tries: { any } = if examples and not examples.hidden then examples.list or {} else {}
+		local list: { any } = if examples and examples.list then examples.list else {}
+		local tries: { any } = if examples and not examples.hidden then list else {}
 		if place == "new" then
 			return recipe_picker { id = "ideas" }
 		elseif place == "improve" then
@@ -203,7 +202,7 @@ return component {
 		elseif place == "saved" then
 			return saved_uis { id = "saved", start = props.opens or "last", kinds = props.kinds, width = props.width, narrow = props.narrow, mac = props.mac }
 		elseif place == "examples" then
-			return ui.column { grow = true, gap = "none", example_gallery { examples = tries, back = true } }
+			return ui.column { grow = true, gap = "none", example_gallery { examples = list, hidden = examples and examples.hidden, back = true } }
 		end
 
 		local room = math.min(props.width, MOST) - 2 * EDGE
@@ -290,6 +289,7 @@ return component {
 					shrink = false,
 					ui.text { "Apps", size = "title", weight = "semibold" },
 					ui.spacer(),
+					examples and examples.hidden and #list > 0 and ui.button { "Examples", small = true, variant = "ghost", msg = { go = "examples" } },
 					not props.narrow and ui.row { width = 280, shrink = false, field },
 				},
 				props.narrow and ui.row { shrink = false, field },
