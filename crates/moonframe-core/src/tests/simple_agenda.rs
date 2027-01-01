@@ -810,22 +810,27 @@ fn clicking_a_result_explains_what_it_did_and_links_to_its_schedule_or_chat() {
         assert!(!page.contains("Show schedule"), "{id}:\n{page}");
     }
 
-    // Ambiguous legacy title matching two active jobs does NOT claim deletion.
+    // Unmatched or ambiguous legacy titles (no job_id) do NOT claim deletion.
     let dup_jobs = JOBS
         .replacen("title = \"Replies\"", "title = \"Take a break\"", 1)
         .replacen(
             "inbox = {},",
             &format!(
-                "inbox = {{ {{ title = 'Take a break', text = 'Ambiguous.', time = '2026-12-27T11:00:00Z', at = {at} }} }},"
+                "inbox = {{ {{ title = 'Take a break', text = 'Ambiguous.', time = '2026-12-27T11:00:00Z', at = {at} }}, {{ title = 'Renamed earlier', text = 'Renamed.', time = '2026-12-27T10:00:00Z', at = {at} }} }},"
             ),
             1,
         );
     tell(&mut ws, &dup_jobs);
-    tell(&mut ws, "{ result = '2026-12-27T11_00_00Z-Take_a_break' }");
-    let page = drawn(&ws);
-    assert!(page.contains("Ambiguous."), "{page}");
-    assert!(!page.contains("This schedule was deleted."), "{page}");
-    assert!(!page.contains("Show schedule"), "{page}");
+    for (id, text) in [
+        ("2026-12-27T11_00_00Z-Take_a_break", "Ambiguous."),
+        ("2026-12-27T10_00_00Z-Renamed_earlier", "Renamed."),
+    ] {
+        tell(&mut ws, &format!("{{ result = '{id}' }}"));
+        let page = drawn(&ws);
+        assert!(page.contains(text), "{page}");
+        assert!(!page.contains("This schedule was deleted."), "{page}");
+        assert!(!page.contains("Show schedule"), "{page}");
+    }
 }
 
 /// What a letter typed in the form costs with the month open. Run by hand, as the one below.

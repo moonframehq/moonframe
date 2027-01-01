@@ -213,7 +213,6 @@ type InboxItem = {
 type JobIndex = {
 	by_id: { [string]: any },
 	by_title: { [string]: any },
-	title_count: { [string]: number },
 }
 
 local function nonempty(value: string?): string?
@@ -221,20 +220,21 @@ local function nonempty(value: string?): string?
 end
 
 local function index_jobs(jobs: { any }?): JobIndex
-	local by_id: { [string]: any }, by_title: { [string]: any }, title_count: { [string]: number } = {}, {}, {}
+	local by_id: { [string]: any }, by_title: { [string]: any } = {}, {}
 	if not jobs then
-		return { by_id = by_id, by_title = by_title, title_count = title_count }
+		return { by_id = by_id, by_title = by_title }
 	end
+	local seen: { [string]: number } = {}
 	for _, job in jobs do
 		by_id[job.job_id] = job
 		local title = nonempty(job.title)
 		if title then
-			local count = (title_count[title] or 0) + 1
-			title_count[title] = count
+			local count = (seen[title] or 0) + 1
+			seen[title] = count
 			by_title[title] = if count == 1 then job else nil
 		end
 	end
-	return { by_id = by_id, by_title = by_title, title_count = title_count }
+	return { by_id = by_id, by_title = by_title }
 end
 
 local function resolve_result_job(index: JobIndex, item: InboxItem): (any, boolean)
@@ -247,8 +247,7 @@ local function resolve_result_job(index: JobIndex, item: InboxItem): (any, boole
 		return nil, false
 	end
 	local title = nonempty(item.title)
-	local count = if title then index.title_count[title] or 0 else 0
-	return if count == 1 and title then index.by_title[title] else nil, count == 0
+	return if title then index.by_title[title] else nil, false
 end
 
 local function result_detail(parts: any, item: InboxItem, job: any, deleted: boolean, name: string?): Element
