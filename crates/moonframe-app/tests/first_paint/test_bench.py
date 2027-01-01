@@ -1,5 +1,6 @@
 """First-paint driver regressions without a window, helper or network."""
 import json
+import os
 from pathlib import Path
 import queue
 import subprocess
@@ -72,17 +73,32 @@ class DriverTests(unittest.TestCase):
                 plain = enqueue([old])
                 self.assertIs(provider.take("trialold"), plain)
 
+    def make_session(self, root):
+        simple = root / "apps/simple"
+        simple.mkdir(parents=True)
+        (simple / "moonframe.toml").touch()
+        helper = root / "sheprd-acp"
+        helper.touch()
+        with patch.dict(os.environ, PAINT_DIR=str(root)), patch("session.ctypes.CDLL") as libc:
+            libc.return_value.prctl.return_value = 0
+            return Session("sheprd", root / "out", root, helper, root, "sse")
+
+    def test_setup_failure_releases_provider_and_private_home(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp, patch("session.Provider") as provider:
+            root = Path(tmp)
+            with patch.object(Path, "write_text", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    self.make_session(root)
+            provider.return_value.close.assert_called_once()
+            self.assertEqual(list(root.glob("h*")), [])
+
     def test_cleanup_survives_capture_failure(self):
         for primary in (False, True):
-            with self.subTest(primary=primary), tempfile.TemporaryDirectory() as tmp:
-                session = Session.__new__(Session)
-                session.home = Path(tmp) / "home"
-                session.home.mkdir()
+            with self.subTest(primary=primary), tempfile.TemporaryDirectory(dir="/tmp") as tmp, patch("session.Provider"):
+                session = self.make_session(Path(tmp))
                 session.save = Mock(side_effect=OSError("disk full"))
                 session.frames = Mock(ring=[1])
                 session.stop_processes = Mock()
-                session.log = Mock()
-                session.server = Mock()
                 error = RuntimeError if primary else OSError
                 with patch("sys.stderr"), self.assertRaisesRegex(error, "driver" if primary else "disk full"):
                     try:
@@ -93,7 +109,7 @@ class DriverTests(unittest.TestCase):
                 session.frames.close.assert_called_once()
                 session.stop_processes.assert_called_once()
                 session.server.close.assert_called_once()
-                session.log.close.assert_called_once()
+                self.assertTrue(session.log.closed)
                 self.assertFalse(session.home.exists())
 
     def test_helper_without_lumen_fails_before_display_or_configuration(self):

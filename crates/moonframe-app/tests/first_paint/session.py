@@ -61,15 +61,25 @@ class Session:
         parent = Path(os.environ.get("PAINT_DIR", HERE)).resolve()
         if len(os.fsencode(parent)) > 38:
             raise RuntimeError("Use a shorter PAINT_DIR for AF_UNIX chat sockets")
-        self.home = Path(tempfile.mkdtemp(dir=parent, prefix="h"))
-        self.server = Provider(transport)
         self.processes = []
         self.frames = None
+        self.xtools = Path(os.environ.get("XTOOLS", "/usr"))
+        # The driver can only call close() once construction has succeeded.
+        with contextlib.ExitStack() as cleanup:
+            self.home = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=parent, prefix="h")))
+            self.log = cleanup.enter_context((out / "app.log").open("wb"))
+            self.server = cleanup.enter_context(contextlib.closing(Provider(transport)))
+            self.prepare_home()
+            self.guard = [str(HERE / "isolate"), str(self.home), str(self.mf), str(self.bin),
+                          str(self.acp), str(self.server.server_port)]
+            self.cleanup = cleanup.pop_all()
+
+    def prepare_home(self):
         self.env = dict(HOME=str(self.home), PATH=f"{self.home}/bin:/usr/bin:/bin",
                       LANG="C.UTF-8", TERM="xterm-256color", SHELL="/bin/sh",
                       XDG_SESSION_TYPE="x11", VK_DRIVER_FILES="/usr/share/vulkan/icd.d/lvp_icd.json",
                       LP_NUM_THREADS="4", GIT_CONFIG_NOSYSTEM="1", TMPDIR=str(self.home),
-                      SHEPRD_PROVIDER_PROFILE=app, HC_SESSION="paint")
+                      SHEPRD_PROVIDER_PROFILE=self.app, HC_SESSION="paint")
         for name, relative in {"XDG_CONFIG_HOME": "c", "XDG_STATE_HOME": "s", "XDG_DATA_HOME": "d",
                   "XDG_CACHE_HOME": "k", "XDG_RUNTIME_DIR": "r", "HERDR_CONFIG_PATH": "config.toml",
                   "HERDR_SOCKET_PATH": "a.sock", "HERDR_CLIENT_SOCKET_PATH": "a-client.sock",
@@ -77,7 +87,7 @@ class Session:
             self.env[name] = str(self.home / relative)
         for name in ("c", "s", "d", "k", "r", "bin", "work"):
             (self.home / name).mkdir(mode=0o700)
-        if bundle:
+        if self.bundle:
             # An installed helper must not mask a broken bundle lookup.
             for name in ("sheprd-acp", "herdr-acp"):
                 stub = self.home / "bin" / name
@@ -88,9 +98,6 @@ class Session:
         (self.home / "config.toml").write_text('onboarding = false\n[ui]\nprompt_new_tab_name = false\n[terminal]\ndefault_shell = "/bin/sh"\nshell_mode = "non_login"\n')
         (self.home / "fixture.txt").write_text("synthetic read result\n")
         (self.home / "work/fixture.txt").write_text("synthetic read result\n")
-        self.log = (out / "app.log").open("wb")
-        self.guard = [str(HERE / "isolate"), str(self.home), str(self.mf), str(self.bin), str(self.acp), str(self.server.server_port)]
-        self.xtools = Path(os.environ.get("XTOOLS", "/usr"))
 
     def launch(self, args, env=None, **kwargs):
         p = sp.Popen(args, env=env or self.env, cwd=self.home / "work", start_new_session=True,
@@ -151,7 +158,10 @@ class Session:
         self.env['DISPLAY'] = f":{display}"
         (self.home / "bus.conf").write_text(f'<busconfig><type>session</type><listen>unix:path={self.home}/bus</listen><policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>')
         bus = self.launch(["/usr/bin/dbus-daemon", f"--config-file={self.home}/bus.conf", "--nofork", "--print-address=1"], stdout=sp.PIPE)
-        self.env["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().decode().strip()
+        if bus.stdout is None:
+            raise RuntimeError("Missing private D-Bus address pipe")
+        with bus.stdout as address:
+            self.env["DBUS_SESSION_BUS_ADDRESS"] = address.readline().decode().strip()
         if not self.env["DBUS_SESSION_BUS_ADDRESS"] or server.poll() is not None:
             raise RuntimeError("Private X11 or D-Bus failed")
         os.environ["XAUTHORITY"] = self.env["XAUTHORITY"]
@@ -162,11 +172,13 @@ class Session:
         body = {"version": 1, "profile": self.app, **fields}
         with sp.Popen(self.guard + [self.acp, "providers", "--json"], cwd=self.home / "work", env=self.env,
                       stdin=sp.PIPE, stdout=sp.PIPE, stderr=self.log) as setup:
-            setup.stdin.write((json.dumps(body) + "\n").encode())
-            setup.stdin.flush()
             # Closing stdin is the cancellation signal for providers --json.
             # Leave it open until a terminal result, with a bounded wait.
             try:
+                if setup.stdin is None or setup.stdout is None:
+                    raise RuntimeError("Missing provider setup pipes")
+                setup.stdin.write((json.dumps(body) + "\n").encode())
+                setup.stdin.flush()
                 deadline = time.monotonic() + 15
                 buf = b""
                 while True:
@@ -237,15 +249,14 @@ class Session:
         raise RuntimeError("no native window")
 
     def save(self, name):
+        if self.frames is None:
+            raise RuntimeError("No display available for screenshot")
         self.frames.grab()[2].save(self.out / f"{name}.png")
 
     def close(self):
         primary = sys.exc_info()[1]
         try:
-            with contextlib.ExitStack() as cleanup:
-                cleanup.callback(shutil.rmtree, self.home)
-                cleanup.callback(self.log.close)
-                cleanup.callback(self.server.close)
+            with self.cleanup as cleanup:
                 for name in ("presents", "frames.jsonl"):
                     cleanup.callback(self.copy_evidence, name)
                 cleanup.callback(self.stop_processes)

@@ -1,14 +1,19 @@
 """Loopback Responses over RFC 6455, with no HTTP inference endpoint."""
 import json
+from queue import Queue
 import threading
 import time
+from typing import Any
+
 from websockets.exceptions import ConnectionClosed
 from websockets.protocol import State
-from websockets.sync.server import serve
+from websockets.sync.server import ServerConnection, serve
+
+from fixture import StreamTurn
 
 
 class ResponsesTurn:
-    def __init__(self, ws, body):
+    def __init__(self, ws: ServerConnection, body: dict[str, Any]):
         self.ws = ws
         self.body = body
         self.released = threading.Event()
@@ -16,12 +21,12 @@ class ResponsesTurn:
     def send(self, kind, **fields):
         self.ws.send(json.dumps({"type": f"response.{kind}", **fields}))
 
-    def text(self, text):
+    def text(self, text: str) -> int:
         when = time.monotonic_ns()
         self.send("output_text.delta", output_index=0, content_index=0, delta=text)
         return when
 
-    def tool(self, callid):
+    def tool(self, callid: str) -> None:
         item = dict(type="function_call", id="fc_" + callid, name="read_file", call_id=callid, arguments="")
         index = dict(output_index=1, item_id=item["id"])
         self.send("output_item.added", output_index=1, item=item)
@@ -32,15 +37,15 @@ class ResponsesTurn:
         self.send("output_item.done", output_index=1, item=item)
         self.finish([item])
 
-    def finish(self, output=None):
+    def finish(self, output: list[dict[str, str]] | None = None) -> None:
         self.send("completed", response=dict(status="completed", output=output or [],
                   usage=dict(input_tokens=4, output_tokens=2)))
         self.released.set()
 
-    def still_open(self):
+    def still_open(self) -> bool:
         return not self.released.is_set() and self.ws.state == State.OPEN
 
-    def cancelled(self, timeout=5):
+    def cancelled(self, timeout: float = 5) -> bool:
         # No close initiated here. The helper must abandon the incomplete
         # response without waiting for the server to send its next event.
         try:
@@ -52,7 +57,7 @@ class ResponsesTurn:
             self.released.set()
 
 
-def server(turns):
+def server(turns: Queue[StreamTurn]):
     def discovery(ws, request):
         if request.path == "/v1/models":
             reply = ws.respond(200, json.dumps({"data": [{"id": "fixture-model"}]}))
@@ -63,7 +68,7 @@ def server(turns):
             return ws.respond(404, "unknown route")
         return None
 
-    def handle(ws):
+    def handle(ws: ServerConnection) -> None:
         try:
             while True:
                 message = json.loads(ws.recv())

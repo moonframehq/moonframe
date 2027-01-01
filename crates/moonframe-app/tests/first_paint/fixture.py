@@ -1,4 +1,5 @@
 """A streaming OpenAI-compatible loopback fixture. Only the driver can continue an answer."""
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import queue
@@ -6,10 +7,12 @@ import select
 import socket
 import threading
 import time
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class StreamTurn(Protocol):
+    body: dict[str, Any]
+
     def text(self, text: str) -> int: ...
     def tool(self, callid: str) -> None: ...
     def finish(self) -> None: ...
@@ -30,7 +33,7 @@ def matches_prompt(message, prompt_id):
 
 
 class Turn:
-    def __init__(self, handler, body):
+    def __init__(self, handler: "Handler", body: dict[str, Any]):
         self.http = handler
         self.body = body
         self.released = threading.Event()
@@ -39,29 +42,29 @@ class Turn:
         self.http.wfile.write(b'data: ' + json.dumps(obj, separators=(',', ':')).encode() + b'\r\n\r\n')
         self.http.wfile.flush()
 
-    def text(self, text):
+    def text(self, text: str) -> int:
         when = time.monotonic_ns()
         self.send({"choices": [{"delta": {"content": text}}]})
         return when
 
-    def tool(self, callid):
+    def tool(self, callid: str) -> None:
         self.send({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": callid, "type": "function",
                   "function": {"name": "read_file", "arguments": json.dumps({"path": "fixture.txt"})}}]}}]})
         self.finish("tool_calls")
 
-    def finish(self, reason="stop"):
+    def finish(self, reason: str = "stop") -> None:
         self.send({"choices": [{"finish_reason": reason, "delta": {}}]})
         self.http.wfile.write(b'data: [DONE]\r\n\r\n')
         self.http.wfile.flush()
         self.released.set()
 
-    def still_open(self):
+    def still_open(self) -> bool:
         conn = self.http.connection
         # The handler only reads again after the gate is released. An EOF
         # here means the consumer abandoned the stream before our proof.
         return not self.released.is_set() and not select.select([conn], [], [], 0)[0]
 
-    def cancelled(self, timeout=5):
+    def cancelled(self, timeout: float = 5) -> bool:
         self.http.connection.settimeout(timeout)
         try:
             return self.http.connection.recv(1) == b""
@@ -73,7 +76,13 @@ class Turn:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    def log_message(self, *args): pass
+
+    def __init__(self, request, client_address, server, *, turns: queue.Queue[StreamTurn]):
+        self.turns = turns
+        super().__init__(request, client_address, server)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
 
     def reply(self, obj):
         body = json.dumps(obj).encode()
@@ -102,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         turn = Turn(self, body)
-        self.server.turns.put(turn)
+        self.turns.put(turn)
         if not turn.released.wait(timeout=180):
             self.close_connection = True
 
@@ -110,23 +119,22 @@ class Handler(BaseHTTPRequestHandler):
 class Provider:
     def __init__(self, transport):
         self.transport = transport
-        self.turns = queue.Queue()
+        self.turns: queue.Queue[StreamTurn] = queue.Queue()
         if transport == "websocket":
             import responses
             self.backend = responses.server(self.turns)
         else:
-            self.backend = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-            self.backend.turns = self.turns
+            self.backend = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, turns=self.turns))
         self.server_port = self.backend.socket.getsockname()[1]
         self.url = f'http://127.0.0.1:{self.server_port}/v1'
         threading.Thread(target=self.backend.serve_forever, daemon=True).start()
 
     def close(self):
         self.backend.shutdown()
-        if self.transport == "sse":
+        if isinstance(self.backend, ThreadingHTTPServer):
             self.backend.server_close()
 
-    def take(self, prompt_id: str, callid=None, timeout=15) -> StreamTurn:
+    def take(self, prompt_id: str, callid: str | None = None, timeout: float = 15) -> StreamTurn:
         turn = self.turns.get(timeout=timeout)
         body = turn.body
         responses = self.transport == "websocket"
