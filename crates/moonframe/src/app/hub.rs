@@ -332,7 +332,10 @@ impl Hub {
         windows.serve(cx);
         entries::listen(hub.read(cx).launch.entries.clone(), cx);
         cx.on_window_closed(|cx, id| {
-            if let Some(hub) = hub_of(cx) {
+            // An app with a window that stands alone goes on from there.
+            if !home::closed(id, cx)
+                && let Some(hub) = hub_of(cx)
+            {
                 hub.update(cx, |hub, _| hub.window_closed(id));
             }
         })
@@ -351,8 +354,9 @@ impl Hub {
         }
         hear_notification_clicks(cx);
         menu_bar::listen(cx);
-        links::deliver(cx);
+        links::deliver(&folders, cx);
         take_panes(&folders, cx);
+        launchers::refresh(&folders, cx);
         #[cfg(feature = "updates")]
         {
             updates::check_hourly(&folders, cx);
@@ -723,9 +727,10 @@ fn on_every(cx: &mut App, f: impl Fn(&mut MoonframeApp, &mut Context<MoonframeAp
 /// opens a little below and right of the front main window, and keeps no
 /// state across launches (only the first window does). Does nothing
 /// before the app has started. A window hidden in place of closing
-/// (`stay_open`) comes back instead.
+/// (`stay_open`) comes back instead, as does the one closed while another
+/// window stands alone (`home`).
 pub fn open_main_window(cx: &mut App) {
-    if staying::show(cx) {
+    if staying::show(cx) || home::bring_back(cx) {
         return;
     }
     // After any window still opening, which this one cascades from.
@@ -979,7 +984,10 @@ fn take_panes(folders: &Folders, cx: &mut App) {
                             crate::launcher::toggle();
                         } else if request.forward {
                             // Another launch of this app, which runs once.
-                            app.come_forward(cx);
+                            // One that opens a window leaves the main one be.
+                            if !links::opens_window(&request.links) {
+                                app.come_forward(cx);
+                            }
                             links::opened(request.links);
                         } else {
                             app.open_pane(request, cx);

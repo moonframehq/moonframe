@@ -209,6 +209,10 @@ hotkey = []
 # `Moonframe::launcher`: the main window as a launcher one system-wide
 # shortcut shows at once (macOS, Windows, X11). Off by default.
 launcher = ["hotkey", "status-item"]
+# `app:launcher`: the shell installs one of the app's mods as an app of its
+# own, with a name and an icon (macOS, Linux). Off by default; the starter
+# turns it on.
+launchers = ["dep:image"]
 # `ui.html`: HTML documents laid out by litehtml (moonframe-html) off the UI
 # thread and painted by moonframe-html-view, with no JavaScript, no network
 # and bounded input. Off by default; the starter turns it on.

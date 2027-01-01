@@ -51,13 +51,12 @@ enum Name {
 
 impl IconName {
     pub fn new(name: &str) -> Option<Self> {
-        if let Some(rest) = name.strip_prefix(APP_ICON) {
-            return app_icon(rest).then(|| Self(Name::App(name.into())));
+        // Lucide has names of its own that start as an app's do: `app-window`.
+        if let Ok(index) = ICONS.binary_search(&name) {
+            return Some(Self(Name::Bundled(ICONS[index])));
         }
-        ICONS
-            .binary_search(&name)
-            .ok()
-            .map(|index| Self(Name::Bundled(ICONS[index])))
+        let rest = name.strip_prefix(APP_ICON)?;
+        app_icon(rest).then(|| Self(Name::App(name.into())))
     }
 
     pub fn name(&self) -> &str {

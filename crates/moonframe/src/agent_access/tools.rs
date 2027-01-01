@@ -233,7 +233,7 @@ fn call(
         return Err("There is no such tool.".to_owned());
     }
     if found.asks {
-        asked(windows, window, &name, &found, args)?;
+        asked(windows, &who.window, window, &name, &found, args)?;
         presence::may_act(&who.window)?;
     } else {
         unasked()?;
@@ -291,6 +291,7 @@ impl Drop for Waiting {
 /// The user's yes to `tool` with `args`: an error without one.
 fn asked(
     windows: &Windows,
+    who: &str,
     window: Chosen,
     name: &str,
     tool: &AgentTool,
@@ -306,7 +307,14 @@ fn asked(
     }
     let with = (!with.is_empty()).then(|| with.join("\n"));
     let about: String = tool.about.chars().take(MAX_QUESTION).collect();
-    confirmed(windows, window, &question, &about, with.as_deref())
+    confirmed(
+        windows,
+        who,
+        window,
+        (&question, None),
+        &about,
+        with.as_deref(),
+    )
 }
 
 /// Passes on what the mod `from` answers: only to a call of its own, still

@@ -40,7 +40,7 @@ fallback definitions are omitted.
 - Native provider manifests select their Cargo features. Any selected Wasm
   provider enables Wasmtime; only selected Wasm providers are built.
 - `ui.terminal`, `ui.browser`, `ui.map`, `ui.markdown` and `ui.video` select their host capabilities.
-- `app:awake`, `app:dock`, `app:guard`, `app:hotkey`, `app:restart`, `app:share` and `app:status-item`, `app:pdf` (the `browser` feature), `app.crash` and `app.displays`, a window's `display` or `fullscreen`, a socket provider and a provider's `restart` select theirs, as a wasm provider's `http`, `storage`, `secrets` and `files` capabilities do.
+- `app:awake`, `app:dock`, `app:guard`, `app:hotkey`, `app:launcher` (the `launchers` feature), `app:restart`, `app:share` and `app:status-item`, `app:pdf` (the `browser` feature), `app.crash` and `app.displays`, a window's `display` or `fullscreen`, a socket provider and a provider's `restart` select theirs, as a wasm provider's `http`, `storage`, `secrets` and `files` capabilities do.
   Literal terminal property tables select their engine, defaulting to
   Alacritty; literal `ghostty` and `herdr-core` selections enable those
   optional capabilities too. Otherwise
@@ -89,7 +89,7 @@ explicit declarations. Comments and quoted documentation are not scanned as
 code. A runtime trace alone would miss unopened screens and is not used.
 
 Supported extra features are `acp`, `alacritty`, `awake`, `browser`, `chat`, `crash`,
-`displays`, `dock`, `docs`, `forge`, `ghostty`, `git`, `guard`, `herdr-core`, `map`,
+`displays`, `dock`, `docs`, `forge`, `ghostty`, `git`, `guard`, `herdr-core`, `launchers`, `map`,
 `markdown`, `prose`, `restart`, `shell`, `socket`, `speech`, `terminal`, `tokio`, `updates`, `usage`,
 `video`, and `wasm`. A custom Rust native provider needs a custom
 library host; the profile bundler cannot compile an unknown native provider.

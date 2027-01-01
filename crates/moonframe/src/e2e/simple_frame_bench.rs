@@ -163,7 +163,7 @@ fn open_real(cx: &mut TestAppContext) -> Window<'_> {
         cx,
         workspace,
         user,
-        Registry::default(),
+        crate::launch::built_in_views(),
         Natives::default(),
         Root::new,
     );
@@ -263,7 +263,11 @@ fn frames_of_simple(cx: &mut TestAppContext) {
     window.settle();
     window.cx.update(|_, cx| {
         let problems = app.read(cx).workspace.problems();
-        assert!(problems.is_empty(), "{problems:?}");
+        // The library alone lacks the native ones: the bench tells their data.
+        let real = problems
+            .iter()
+            .find(|(_, error)| !error.to_string().contains("this build has no native"));
+        assert!(real.is_none(), "{problems:?}");
     });
     let shown = |window: &mut Window<'_>, text: &str| {
         let app = window.app.clone();
@@ -279,6 +283,24 @@ fn frames_of_simple(cx: &mut TestAppContext) {
     assert!(shown(&mut window, "Chat 1: and number 39?"));
 
     time(&mut window, "nothing changed", |_, _, _| {});
+
+    // The shown chat's agent asks something, in the chat, and no more changes.
+    let answer = window.cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            crate::question::Question::new("bot", "Delete it?", "For good.", &["Delete", "Cancel"])
+                .ask_in_chat("window-1", app, window, cx)
+        })
+    });
+    window.settle();
+    let over = window.cx.update(|window, _| window.has_active_prompt());
+    assert!(!over, "it is not in the chat");
+    time(&mut window, "a question waiting in the chat", |_, _, _| {});
+    // Told no by its last answer, for what follows to be timed without it.
+    window
+        .cx
+        .update(|window, cx| crate::question::in_chat::refuse(window, cx));
+    window.settle();
+    drop(answer);
 
     // Made ahead: what the provider's thread does is not the window's.
     let mut answers: Vec<Data> = (0..WARMUP + FRAMES)
