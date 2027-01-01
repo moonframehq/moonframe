@@ -2,6 +2,7 @@
 -- full previews. Only a new launch picks a different set.
 local chat_empty = use "chat-empty"
 local example_picture = use "example-picture"
+local history_watch = use "history-watch"
 
 type Props = {
 	id: string?, examples: { any }, launches: number?, first: boolean?, height: number?, room: any, suggestions: { any }?,
@@ -58,6 +59,14 @@ local function featured(props: Props, kept: { string }): ({ string }, { [string]
 		end
 	end
 	return ids, by_id
+end
+
+local function same_ids(a: { string }, b: { string }): boolean
+	if #a ~= #b then return false end
+	for i, id in a do
+		if b[i] ~= id then return false end
+	end
+	return true
 end
 
 -- Leave the leading edge of the next example visible. With more room,
@@ -189,6 +198,10 @@ return component {
 			local target = math.max(0, state.page + msg.step * 2)
 			state.reveal = { x = target * stride(state.width), seq = if state.reveal then state.reveal.seq + 1 else 1 }
 			return state
+		elseif type(msg) == "table" and msg.keep then
+			if same_ids(msg.keep, state.ids) then return nil end
+			state.ids = msg.keep
+			return state
 		end
 		return state, { { to = "shell", msg = msg } }
 	end,
@@ -199,6 +212,7 @@ return component {
 		local cards: { any } = {}
 		local width = stride(state.width) - GAP
 		local ids, by_id = featured(props, state.ids)
+		local sync = not same_ids(ids, state.ids)
 		for _, id in ids do
 			table.insert(cards, card(by_id[id], width, large))
 		end
@@ -221,6 +235,7 @@ return component {
 				state.right and edge(false, state.over),
 			},
 			height >= 240 and props.suggestions and chips(props.suggestions),
+			sync and history_watch { id = "keep", msg = { keep = ids } },
 		}
 	end,
 }

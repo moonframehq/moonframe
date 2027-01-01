@@ -285,6 +285,57 @@ fn unread_examples_come_first_and_stay_put_when_read() {
 }
 
 #[test]
+fn replacement_examples_stay_put_when_marked_read() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = launch(user.path(), &Memory::default());
+    let mut choices = examples();
+    for item in choices["list"].as_array_mut().unwrap() {
+        item["unread"] = json!(true);
+    }
+    publish(
+        &mut ws,
+        json!({"examples": choices, "history": {"total": 2}}),
+    );
+    let mut current = cards(&ws);
+    assert_eq!(current.len(), 6);
+
+    // Disable a featured example twice so an unshown unread one replaces it
+    // each time, then mark that replacement read while other unshown examples
+    // remain unread.
+    for _ in 0..2 {
+        let removed = current[1].clone();
+        choices["list"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|item| item["title"].as_str() != Some(removed.as_str()));
+        publish(
+            &mut ws,
+            json!({"examples": choices, "history": {"total": 2}}),
+        );
+        let replaced = cards(&ws);
+        assert_eq!(replaced.len(), 6);
+        let added = replaced
+            .iter()
+            .find(|title| !current.contains(title))
+            .cloned()
+            .expect("replacement card");
+
+        for item in choices["list"].as_array_mut().unwrap() {
+            if item["title"].as_str() == Some(added.as_str()) {
+                item["unread"] = json!(false);
+            }
+        }
+        publish(
+            &mut ws,
+            json!({"examples": choices, "history": {"total": 2}}),
+        );
+        assert_eq!(cards(&ws), replaced);
+        current = replaced;
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
 fn suggestions_beside_the_examples_still_reach_the_chat_and_shell() {
     let user = tempfile::tempdir().unwrap();
     let mut ws = launch(user.path(), &Memory::default());
@@ -477,19 +528,60 @@ fn onboarding_cost() {
     };
     let user = tempfile::tempdir().unwrap();
     let mut ws = launch(user.path(), &Memory::default());
+    ws.set_window(WindowState {
+        active: true,
+        size: Some((760, 500)),
+        ..WindowState::default()
+    });
     publish(&mut ws, json!({}));
+    let uses_clock = ws
+        .take_outbox()
+        .iter()
+        .any(|(to, _, msg)| to == "clock" && msg.get("start").is_some());
     if ws.slot(WELCOME).is_some() {
-        let measures = [0, 400]
-            .map(|x| data(&json!({"measured":true,"width":640,"content_width":1280,"x":x})));
-        let scrolled = (0..ROUNDS).map(|i| {
-            let done = measures[i % 2].clone();
+        if !uses_clock {
+            ws.send(
+                WELCOME,
+                WELCOME,
+                data(&json!({"measured":true,"width":640,"content_width":1280,"x":0})),
+            );
+            ws.take_outbox();
+        }
+        let hovers = ["hover", "leave"].map(|phase| data(&json!({"msg":"cards","phase":phase})));
+        let hovered = (0..ROUNDS).map(|i| {
+            let msg = hovers[i % 2].clone();
             let started = std::time::Instant::now();
-            ws.send(WELCOME, WELCOME, done);
+            ws.send(WELCOME, WELCOME, msg);
             let took = started.elapsed();
             ws.take_outbox();
             took
         });
-        told("scrolling examples", scrolled.collect());
+        told("redrawing the welcome on hover", hovered.collect());
+
+        if uses_clock {
+            let done = data(&json!({ "clock": "simple-welcome", "done": true }));
+            let turned = (0..ROUNDS).map(|_| {
+                let done = done.clone();
+                let started = std::time::Instant::now();
+                ws.send("provider:clock", WELCOME, done);
+                let took = started.elapsed();
+                ws.take_outbox();
+                took
+            });
+            told("a card turning", turned.collect());
+        } else {
+            let measures = [0, 400]
+                .map(|x| data(&json!({"measured":true,"width":640,"content_width":1280,"x":x})));
+            let scrolled = (0..ROUNDS).map(|i| {
+                let done = measures[i % 2].clone();
+                let started = std::time::Instant::now();
+                ws.send(WELCOME, WELCOME, done);
+                let took = started.elapsed();
+                ws.take_outbox();
+                took
+            });
+            told("scrolling examples", scrolled.collect());
+        }
     }
 
     let (_user, mut ws) = with_windows(&[1], &Memory::default());
