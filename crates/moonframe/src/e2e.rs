@@ -18,6 +18,8 @@ mod agent_plugins;
 mod agent_presence;
 #[cfg(any(feature = "acp", feature = "chat"))]
 mod agent_presence_bench;
+#[cfg(any(feature = "acp", feature = "chat"))]
+mod agent_windows;
 mod both_backends;
 mod carry_modifiers;
 mod carry_move_bench;

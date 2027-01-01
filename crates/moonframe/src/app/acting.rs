@@ -30,10 +30,11 @@ pub(crate) struct Windows {
     pub(crate) helpers: moonframe_chat::helpers::Bridge,
 }
 
-/// The window that took an act, for the read after it.
+/// The window that took an act, for the read after it: a main one, or one
+/// the mod it was done to is drawn in.
 pub(crate) type Chosen = WindowId;
 
-/// Which main window work is for.
+/// Which window work is for.
 #[derive(Clone, Debug, Default)]
 pub(crate) enum Which {
     // keep-sorted start block=yes
@@ -45,7 +46,8 @@ pub(crate) enum Which {
     #[default]
     Front,
     /// The front one if it shows the mod of this name to agents, else
-    /// another that does.
+    /// another that does; and if the mod is drawn in a window of its own or
+    /// in Settings, that one.
     #[cfg_attr(
         not(any(feature = "acp", feature = "chat", feature = "connections")),
         allow(dead_code)
@@ -67,7 +69,7 @@ impl Windows {
         .detach();
     }
 
-    /// Runs `work` on the app of the main window `which` says, on the main
+    /// Runs `work` on the app of the window `which` says, on the main
     /// thread, and waits up to `timeout` for its answer
     /// and the window it ran in: from a provider's thread, never the main
     /// one. Given up, it does not run later.
@@ -97,14 +99,14 @@ impl Windows {
             {
                 return;
             }
-            let result = match main_window(&which, cx) {
+            let result = match window_for(&which, cx) {
                 Some((app, window)) => window
                     .update(cx, |_, window, cx| {
                         app.update(cx, |app, cx| work(app, window, cx))
                     })
                     .unwrap_or_else(|error| Err(format!("the window is gone: {error}")))
                     .map(|answer| (answer, window.window_id())),
-                None => Err("the app has no such main window open".to_owned()),
+                None => Err("that window of the app is closed".to_owned()),
             };
             let _ = answer.send(result);
         });
@@ -134,12 +136,12 @@ impl Windows {
     }
 }
 
-/// The main window `which` says, and its app.
-fn main_window(which: &Which, cx: &App) -> Option<(Entity<MoonframeApp>, AnyWindowHandle)> {
+/// The window `which` says, and its app.
+fn window_for(which: &Which, cx: &App) -> Option<(Entity<MoonframeApp>, AnyWindowHandle)> {
     let app = match which {
         Which::At(id) => hub::every(cx)
             .into_iter()
-            .find(|app| app.read(cx).main_window == *id)?,
+            .find(|app| app.read(cx).draws_in(*id, cx))?,
         Which::Front => hub::front(cx)?,
         Which::Drawing(name) | Which::Showing(name) => {
             let any = matches!(which, Which::Drawing(_));
@@ -158,7 +160,16 @@ fn main_window(which: &Which, cx: &App) -> Option<(Entity<MoonframeApp>, AnyWind
             }
         },
     };
-    let id = app.read(cx).main_window;
+    let own = match which {
+        Which::At(id) => Some(*id),
+        Which::Showing(name) => {
+            let app = app.read(cx);
+            let shown = app.workspace.agent_view(name).ok();
+            shown.and_then(|name| app.home_of(&name, cx))
+        },
+        Which::Drawing(_) | Which::Front => None,
+    };
+    let id = own.unwrap_or(app.read(cx).main_window);
     let window = cx
         .windows()
         .into_iter()
@@ -184,6 +195,18 @@ impl MoonframeApp {
     ) -> Result<ViewTree, String> {
         let live = |owner: &str, id: &str| self.inputs.text(owner, id, cx);
         self.workspace.view_tree(name, reaches, &live)
+    }
+
+    /// The same as an agent is shown it.
+    #[cfg(any(feature = "acp", feature = "chat"))]
+    pub(crate) fn read_for_agent(
+        &self,
+        name: &str,
+        reaches: &dyn Fn(&str) -> bool,
+        cx: &App,
+    ) -> Result<ViewTree, String> {
+        let live = |owner: &str, id: &str| self.inputs.text(owner, id, cx);
+        self.workspace.agent_tree(name, reaches, &live)
     }
 
     /// Does `act` to the element `reference` of the mod `name`'s view, as

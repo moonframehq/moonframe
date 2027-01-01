@@ -7,6 +7,7 @@ local menu = use "menu"
 type Props = {
 	open: boolean?,
 	label: string?,
+	accessibility_label: string?,
 	value: string?,
 	icon: string?,
 	options: { any },
@@ -29,6 +30,7 @@ type Props = {
 	trigger_width: number?,
 	max_height: number?,
 	plain: boolean?,
+	strong: boolean?,
 }
 
 -- The preview's options, typed loosely: they mix kinds of entries.
@@ -50,6 +52,7 @@ return component {
 	props = {
 		["open"] = "true while the menu shows",
 		["label"] = "muted text before the value (\"Shell\")",
+		["accessibility_label"] = "what it sets, for a screen reader and for agents, where its name is beside it, as in a `settings-row`",
 		["value"] = "text on the button; defaults to the selected option's label",
 		["icon"] = "icon before the text",
 		["options"] = "`menu` items: { id, label, icon?, shortcut?, detail?, danger?, disabled? }, \"separator\", { heading = ... }",
@@ -71,6 +74,7 @@ return component {
 		["chevron"] = "icon at the button's end (default \"chevron-down\"; \"chevrons-up-down\" for a select)",
 		["max_height"] = "cap the menu's height in pixels and scroll it, for a long list",
 		["plain"] = "only small text that opens the menu, with no box, icon or chevron, for a line of settings under a field",
+		["strong"] = "with `plain`, darker than the text around it",
 		["trigger_width"] = "the button's width in pixels, the chevron pushed to its end (default: as wide as its text)",
 	},
 	styles = {
@@ -87,6 +91,7 @@ return component {
 		[".dropdown-plain"] = { padding = { 2, 5 }, radius = 6, color = "muted-foreground" },
 		[".dropdown-plain:hover"] = { background = "list-hover", color = "foreground" },
 		[".dropdown-plain:selected"] = { background = "list-hover", color = "foreground" },
+		[".dropdown-strong"] = { color = "foreground", weight = "medium" },
 		[".dropdown-disabled"] = { opacity = 0.5 },
 		[".dropdown-label"] = { color = "muted-foreground" },
 		[".dropdown-icon"] = { color = "muted-foreground" },
@@ -142,6 +147,9 @@ dropdown {
 
 		local plain = props.plain == true
 		local class = { if plain then "dropdown-plain" else "dropdown-trigger" }
+		if plain and props.strong then
+			table.insert(class, "dropdown-strong")
+		end
 		if props.disabled then
 			table.insert(class, "dropdown-disabled")
 		end
@@ -152,6 +160,7 @@ dropdown {
 			selected = props.open == true,
 			msg = if props.disabled then nil else props.toggle,
 			to = props.to,
+			accessibility_label = props.accessibility_label and `{props.accessibility_label}: {value or props.placeholder or "Choose…"}`,
 			props.icon and not plain and ui.icon { name = props.icon :: any, class = "dropdown-icon" },
 			props.label and ui.text { props.label, class = "dropdown-label" },
 			ui.text { value or props.placeholder or "Choose…", truncate = true, size = if plain then "small" else nil },

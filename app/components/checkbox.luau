@@ -73,6 +73,7 @@ checkbox { label = "All files", indeterminate = true, msg = "toggle-all" }]],
 			align = if props.description then "start" else "center",
 			msg = if props.disabled then nil else props.msg,
 			to = props.to,
+			accessibility_label = if props.label and props.description then `{props.label} {props.description}` else props.label or props.description,
 			box,
 			(props.label or props.description) and ui.column {
 				gap = "none",

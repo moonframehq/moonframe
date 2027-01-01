@@ -123,6 +123,14 @@ local function draw(props: Props)
 		local submenu = item.items
 		local open = submenu ~= nil and props.expanded ~= nil and props.expanded == id
 		local default = if submenu then { [expand] = id } else { [event] = id }
+		local label = item.label or id or ""
+		local said = { label }
+		if item.subtitle then
+			table.insert(said, item.subtitle)
+		end
+		if item.detail then
+			table.insert(said, item.detail)
+		end
 		local row = ui.row {
 			class = class,
 			align = "center",
@@ -132,6 +140,7 @@ local function draw(props: Props)
 			shrink = not scrolling,
 			selected = (highlighted or open) and not item.disabled,
 			tooltip = item.tooltip,
+			accessibility_label = table.concat(said, " "),
 			msg = if item.disabled then nil else (item.msg or default),
 			to = item.to or props.to,
 			copy = if item.disabled then nil else item.copy,
@@ -145,10 +154,10 @@ local function draw(props: Props)
 				then ui.column {
 					grow = true,
 					gap = "none",
-					ui.text { item.label or id or "", truncate = true },
+					ui.text { label, truncate = true },
 					ui.text { item.subtitle, class = "menu-subtitle", truncate = true },
 				}
-				else ui.row { grow = true, ui.text { item.label or id or "", truncate = true } },
+				else ui.row { grow = true, ui.text { label, truncate = true } },
 			item.detail and ui.text { item.detail, class = "menu-detail" },
 			item.shortcut and kbd { keys = item.shortcut, small = true, plain = true },
 			submenu and ui.icon { name = "chevron-right", size = "small", class = "menu-chevron" },
