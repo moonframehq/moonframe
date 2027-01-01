@@ -455,6 +455,36 @@ the message box. Its built-in server runs as `omp acp`.
 - **Work on This in a Chat**, on an opened item, puts it in a new chat's box
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
+- **File → Install Configuration Set…** opens a TOML file for review.
+  Start with the [team example](configuration-set.example.toml), replace the
+  addresses, and remove anything you want to leave alone. Send the file
+  or host it at a direct HTTPS URL and share a link like
+  `simple://configure?url=https%3A%2F%2Fconfig.example.org%2Fteam.toml`.
+  Recipients can also copy the HTTPS URL and choose **File → Install
+  Configuration from Copied URL…**. Simple confirms the address before
+  downloading, shows the changes, and waits for **Install**. It fetches the
+  file once without credentials or redirects. For a site that requires login,
+  download the file in a browser and open it locally.
+  Keep credentials out of both the file and the link, including URL paths.
+  Usernames and passwords in HTTPS addresses, query strings, fragments,
+  commands, and secret fields are rejected.
+  - `repositories` adds plugin catalogs over HTTPS or SSH. Open Plugins to
+    fetch them with your own Git credentials and choose which plugins to
+    install. Sealed builds cannot add repositories.
+  - Each `[[mcp]]` names an HTTPS server available to all local chats. Use
+    `auth = "oauth"` (default, optional public `client_id`), `"bearer"`,
+    `"header"` (supply the header name as `header`), or `"none"`. Sign in
+    on your own computer. After installation, Simple opens **Finish
+    connecting** for missing sign-ins. Check the destination beside each
+    form before you enter a key or continue in your browser. Existing
+    sign-ins and disabled servers do not require credentials again.
+  - `[preferences]` accepts `appearance` (system, light, dark), `zoom`
+    (0.8 to 2), `light_theme` and `dark_theme` (installed theme names), and
+    `show_unread_count` (true or false). Listed preferences replace local
+    values. Omitted settings, other repositories and existing sign-ins stay.
+  - Reinstalling keeps identical sources and disabled servers. Resolve a
+    conflicting name locally before trying again. Storage errors can leave
+    earlier sections installed. Fix the error and retry the same file.
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has six pages. They cover how a
   new chat opens from other apps (macOS), what shows on the left

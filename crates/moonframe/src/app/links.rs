@@ -107,6 +107,10 @@ impl MoonframeApp {
     /// tells every module that subscribes to `app/url`.
     fn open_link(&mut self, link: Data, cx: &mut Context<Self>) {
         self.come_forward(cx);
+        #[cfg(feature = "mcp-servers")]
+        if crate::app::plugins::configuration_set::handle_link(self, &link, cx) {
+            return;
+        }
         self.workspace.app_news("url", link);
         self.flush("url", cx);
     }

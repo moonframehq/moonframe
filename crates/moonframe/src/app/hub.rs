@@ -25,6 +25,7 @@ mod closing;
 mod dispatch;
 mod files;
 mod scheduler;
+mod settings_writer;
 // keep-sorted end
 
 use {
@@ -81,6 +82,7 @@ pub(crate) struct Hub {
     pub(super) tailor: Option<activity::TailorHub>,
     /// Rate-limiting and debounced saving for `app:zoom` across every window.
     pub(super) zoom: zooming::Zoom,
+    pub(super) settings_writer: settings_writer::Writer,
     /// Open scratch windows across all main windows: canonical folder to
     /// `(entry name, owning window)`.
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
@@ -240,11 +242,15 @@ impl Hub {
             scheduler::listen(events, cx);
             // Processes are told to leave as the app quits, and waited for.
             cx.on_app_quit(|hub, cx| {
-                hub.zoom.flush();
+                hub.flush_zoom(cx.background_executor());
+                let settings = hub.settings_writer.drain();
                 let bg = cx.background_executor().clone();
                 let quit_tailor = hub.tailor.as_ref().map(|tailor| tailor.begin_quit(bg));
                 hub.providers.shutdown();
                 async move {
+                    if let Some(task) = settings {
+                        task.await;
+                    }
                     if let Some(flush) = quit_tailor {
                         flush.await;
                     }
@@ -314,6 +320,7 @@ impl Hub {
                 history,
                 tailor: None,
                 zoom: zooming::Zoom::default(),
+                settings_writer: settings_writer::Writer::default(),
                 scratch: HashMap::new(),
                 plugins: None,
                 visible_mods_only: workspace.visible_mods_only(),
