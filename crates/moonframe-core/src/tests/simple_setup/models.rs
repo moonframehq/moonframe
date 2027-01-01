@@ -10,14 +10,23 @@ const PAGE: &str = "settings-models/simple-models#page";
 const CARD: &str = "shell/agent-chat#talk-1/agent-setup#models";
 
 fn inventory(ws: &mut Workspace, configured: bool) {
-    let model = json!({"current":"left","current_name":"A · same","id":"model","choices":[
-        {"id":"left","name":"A · same"},{"id":"right","name":"B · same"}
-    ]});
-    ws.set_host("chat", data(&json!({
-        "available":true, "default":"codex","agents":["codex","moltis"],"cwd":"/mods",
-        "controls":{"codex":{"name":"Codex"},"moltis":{"name":"Moltis","model":configured.then_some(model)}},
-        "chats":[], "hosts":[], "setup":ready(json!({}))
-    })));
+    inventory_with_default(ws, configured.then_some(("left", "A · same")));
+}
+
+fn inventory_with_default(ws: &mut Workspace, choice: Option<(&str, &str)>) {
+    let model = choice.map(|(id, name)| {
+        json!({"current":id,"current_name":name,"id":"model","choices":[
+            {"id":"left","name":"A · same"},{"id":"right","name":"B · same"}
+        ]})
+    });
+    ws.set_host(
+        "chat",
+        data(&json!({
+            "available":true, "default":"codex","agents":["codex","moltis"],"cwd":"/mods",
+            "controls":{"codex":{"name":"Codex"},"moltis":{"name":"Moltis","model":model}},
+            "chats":[], "hosts":[], "setup":ready(json!({}))
+        })),
+    );
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
@@ -811,4 +820,53 @@ fn changed_default_does_not_move_a_draft_and_failed_starts_restore_the_prompt() 
         Some(&"right".into())
     );
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+fn draft_destination(changes: &[Value], after_switch: Option<Value>) -> Data {
+    let (_dir, mut ws) = simple();
+    inventory(&mut ws, true);
+    ws.send(TALK, TALK, data(&json!({"pick_agent":"moltis"})));
+    for change in changes {
+        ws.send(TALK, TALK, data(change));
+    }
+
+    // Both endpoints still offer the same model name. Only the default changes.
+    inventory_with_default(&mut ws, Some(("right", "B · same")));
+    if let Some(change) = after_switch {
+        ws.send(TALK, TALK, data(&change));
+    }
+    ws.take_outbox();
+    ws.send(TALK, TALK, "send-draft".into());
+    let start = heard(&mut ws)
+        .into_iter()
+        .find(|msg| msg.get("start") == Some(&"moltis".into()))
+        .expect("start Moltis with the prepared draft");
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    start.get("settings").unwrap().get("model").unwrap().clone()
+}
+
+#[test]
+fn draft_destination_is_bound_when_a_file_is_picked_without_typing() {
+    let file = json!({"drop":true,"paths":["/tmp/notes.txt"]});
+    assert_eq!(draft_destination(&[file], None), "left".into());
+}
+
+#[test]
+fn draft_destination_is_bound_when_a_suggestion_fills_the_composer() {
+    let suggestion = json!({"suggested":{"text":"Explain this","by":"Example","n":1}});
+    assert_eq!(draft_destination(&[suggestion], None), "left".into());
+}
+
+#[test]
+fn draft_destination_after_removing_the_last_file_keeps_only_explicit_picks() {
+    let file = json!({"drop":true,"paths":["/tmp/notes.txt"]});
+    let remove = json!({"unfile":1});
+    let next = json!({"drop":true,"paths":["/tmp/next.txt"]});
+    let cleared = [file.clone(), remove.clone()];
+    assert_eq!(
+        draft_destination(&cleared, Some(next.clone())),
+        "right".into()
+    );
+    let picked = [json!({"pick:setting:model":"left"}), file, remove];
+    assert_eq!(draft_destination(&picked, Some(next)), "left".into());
 }

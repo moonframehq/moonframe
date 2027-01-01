@@ -626,7 +626,6 @@ end
 		end
 		if kind == "draft" then
 			state.draft = msg.value or ""
-			chat_picks.bind(state, props, new_agent(props, state), state.draft)
 			state.from = if state.draft == "" then nil else state.from
 			state.borrowed = if state.draft == "" then nil else state.borrowed
 			state.pick = 1
@@ -771,7 +770,6 @@ end
 		elseif type(msg) == "table" and msg.pick_agent then
 			state.open = ""
 			state.agent = msg.pick_agent
-			chat_picks.bind(state, props, state.agent, state.draft)
 			if props.remember_agent and not host_of(props, state) then
 				table.insert(sends, tell(props, { prefer_agent = msg.pick_agent }))
 			end
@@ -823,7 +821,11 @@ end
 		else
 			return nil
 		end
-		if not id and not state.agent and chat_draft.composing(state) then chat_picks.bind(state, props, new_agent(props, state), state.draft) end
+		-- Files and suggestions can start a draft without a text edit, even
+		-- after choosing an agent. A pending start still owns its model.
+		if not id and not state.waiting then
+			chat_picks.bind(state, props, new_agent(props, state), state.draft)
+		end
 		hold(props, state, sends)
 		if props.room ~= nil and fitted and chat_draft.needs_room(state) then
 			table.insert(sends, { to = "parent", msg = props.room })
