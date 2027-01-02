@@ -16,12 +16,9 @@ const ShiftThemes = (() => {
   const between = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
   const validList = (value, length, test) =>
     Array.isArray(value) && value.length === length && value.every(test);
+  // With /u, a valid surrogate pair is one code point outside the surrogate range.
   const validName = (name) =>
-    typeof name === "string" &&
-    name.length <= 32 &&
-    !!name.trim() &&
-    name.isWellFormed() &&
-    !/[\x00-\x1f]/.test(name);
+    typeof name === "string" && name.length <= 32 && !!name.trim() && !/[\x00-\x1f\ud800-\udfff]/u.test(name);
   function copyName(name, catalog) {
     // Leave room for " copy 16" without splitting a UTF-16 pair.
     let prefix = "";

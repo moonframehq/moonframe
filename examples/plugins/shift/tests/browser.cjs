@@ -28,6 +28,7 @@ async function deck(page, directory = web) {
 
 async function navigation(page) {
   const { desks, publish } = await deck(page);
+  assert.equal(await page.locator('[data-chat="a"]').count(), 1, "Shift did not mount its first chat");
   await page.selectOption("#themes", "Lantern Grove");
   await page.mouse.move(250, 460);
   await page.mouse.down();
@@ -75,7 +76,7 @@ async function studio(page) {
   await page.click("#export");
   await page.click("#load");
   const copy = await page.inputValue("#designName");
-  assert(copy.isWellFormed() && copy.endsWith(" copy"));
+  assert.equal(copy, "a".repeat(23) + " copy");
   await page.click("#save");
   await page.reload();
   assert.equal(await page.inputValue("#themes"), copy);
@@ -162,6 +163,10 @@ async function benchmark(page, directory) {
     if (process.argv[2] === "--bench") {
       await benchmark(page, resolve(process.argv[3] || web));
     } else {
+      // The WebKit bundled with macOS 13.0 predates this String method.
+      await page.addInitScript(() => {
+        delete String.prototype.isWellFormed;
+      });
       await navigation(page);
       await studio(page);
       await page.goto(file("../tests/labels.html"));

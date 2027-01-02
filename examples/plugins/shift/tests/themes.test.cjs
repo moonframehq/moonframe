@@ -106,12 +106,16 @@ test("copy names and imported part labels stay valid Unicode within the input li
   const catalog = new Set([name]);
   for (let i = 1; i < 16; i++) {
     const copy = themes.copyName(name, catalog);
-    assert(copy.isWellFormed() && copy.length <= 32 && !catalog.has(copy));
+    assert(copy.length <= 32 && !catalog.has(copy));
+    assert.equal(copy, "a".repeat(23) + " copy" + (i === 1 ? "" : " " + i));
     assert.equal(themes.parse(JSON.stringify({ ...base, name: copy })).name, copy);
     catalog.add(copy);
   }
   assert.equal(themes.copyName("🚀".repeat(16), catalog), "🚀".repeat(12) + " copy");
-  for (const invalid of ["\ud83d", "a\ude80"]) {
+  const label = "a".repeat(30) + "🚀";
+  const valid = { ...base, name: label, parts: [{ ...base.parts[0], label }] };
+  assert.deepEqual(themes.parse(JSON.stringify(valid)), valid);
+  for (const invalid of ["\ud83d", "a\ude80", "🚀\ud83d", "\ude80🚀", "a\nb"]) {
     assert.throws(() => themes.parse(JSON.stringify({ ...base, name: invalid })));
     assert.throws(() => themes.validate({ ...base, parts: [{ ...base.parts[0], label: invalid }] }));
   }
