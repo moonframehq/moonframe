@@ -22,83 +22,64 @@
  ],
  "segments": [
   {
+   "name": "intro",
    "actions": [
     [
      "wait",
      1
     ]
    ],
-   "hold": 7.5
+   "hold": 6.5
   },
   {
+   "name": "made",
    "actions": [
     [
      "wait",
      1
     ]
    ],
-   "hold": 8.5
+   "hold": 11
   },
   {
+   "name": "show",
    "actions": [
     [
      "wait",
      0.5
     ],
     [
-     "type",
-     "Why is the "
-    ],
-    [
-     "type",
-     "sky blue?"
+     "exec",
+     "\"$HOME/film/drag\" type 'Why is the sky blue?'"
     ]
    ],
-   "hold": 6
+   "hold": 4
   },
   {
+   "name": "sky",
    "actions": [
     [
      "key",
      "return"
     ]
    ],
-   "hold": 5.5
+   "hold": 4.4,
+   "voice_delay": 0.7
   },
   {
+   "name": "factory",
    "actions": [
     [
-     "click",
-     2165,
-     430
+     "key",
+     "cmd+n"
     ],
     [
      "wait",
      0.8
     ],
     [
-     "type",
-     "Plan a weekend "
-    ],
-    [
-     "type",
-     "trip from San "
-    ],
-    [
-     "type",
-     "Francisco to Big "
-    ],
-    [
-     "type",
-     "Sur, with the "
-    ],
-    [
-     "type",
-     "stops on a "
-    ],
-    [
-     "type",
-     "map."
+     "exec",
+     "\"$HOME/film/drag\" type 'Make me a factory for my agents.'"
     ],
     [
      "wait",
@@ -109,77 +90,84 @@
      "return"
     ]
    ],
-   "hold": 13
+   "hold": 12
   },
   {
+   "name": "approve",
    "actions": [
     [
      "click",
-     1378,
-     1448
-    ]
-   ],
-   "hold": 6.5
-  },
-  {
-   "actions": [
+     2420,
+     1505
+    ],
     [
-     "click",
-     2462,
-     1350
-    ]
-   ],
-   "hold": 8.5
-  },
-  {
-   "actions": [
+     "exec",
+     "\"$HOME/film/drag\" type 'Approve the login fix and the faster search, and start dark mode.'"
+    ],
     [
      "wait",
      0.3
     ],
     [
-     "exec",
-     "\"$HOME/film/drag\" 1086 221 1221 221 1500"
+     "key",
+     "return"
     ]
    ],
-   "hold": 5.5
+   "hold": 15,
+   "voice_delay": 1.5
   },
   {
+   "name": "keep",
    "actions": [
     [
-     "click",
-     1482,
-     1417
-    ]
-   ],
-   "hold": 9
-  },
-  {
-   "actions": [
-    [
-     "click",
-     2094,
+     "hover",
+     2326,
      150
     ],
     [
      "wait",
-     0.8
+     1.5
     ],
     [
-     "type",
-     "Should I rent "
-    ],
-    [
-     "type",
-     "or buy a "
-    ],
-    [
-     "type",
-     "home?"
+     "click",
+     2326,
+     150
     ],
     [
      "wait",
-     0.4
+     1.3
+    ],
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ]
+   ],
+   "hold": 8.5
+  },
+  {
+   "name": "release",
+   "actions": [
+    [
+     "wait",
+     1
+    ]
+   ],
+   "hold": 11.5
+  },
+  {
+   "name": "ship",
+   "actions": [
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Make a window to ship version 2.0.'"
+    ],
+    [
+     "wait",
+     0.3
     ],
     [
      "key",
@@ -189,10 +177,206 @@
    "hold": 10
   },
   {
+   "name": "parts",
    "actions": [
     [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
      "exec",
-     "\"$HOME/film/drag\" 287 611 353 611 1500"
+     "\"$HOME/film/drag\" type 'Do the tests in Ship 2.0.'"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     0.5
+    ],
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Write the release notes in Ship 2.0.'"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     0.5
+    ],
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Approve the fixes in Ship 2.0.'"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 18
+  },
+  {
+   "name": "pointers",
+   "actions": [
+    [
+     "wait",
+     0.1
+    ],
+    [
+     "click",
+     420,
+     392
+    ],
+    [
+     "wait",
+     10.85
+    ],
+    [
+     "click",
+     2264,
+     325
+    ]
+   ],
+   "hold": 14
+  },
+  {
+   "name": "return",
+   "actions": [
+    [
+     "wait",
+     2
+    ],
+    [
+     "click",
+     420,
+     307
+    ],
+    [
+     "wait",
+     2
+    ],
+    [
+     "hover",
+     1230,
+     610
+    ]
+   ],
+   "hold": 11.5
+  },
+  {
+   "name": "mission",
+   "actions": [
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Show every agent at work, and what it costs.'"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 11
+  },
+  {
+   "name": "lineage",
+   "actions": [
+    [
+     "click",
+     2420,
+     1505
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Now show who started whom.'"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 7
+  },
+  {
+   "name": "agents-map",
+   "actions": [
+    [
+     "click",
+     433,
+     30,
+     "quiet"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     470,
+     96,
+     "quiet"
+    ],
+    [
+     "wait",
+     2.5
+    ],
+    [
+     "key",
+     "cmd+f"
     ],
     [
      "wait",
@@ -200,143 +384,183 @@
     ],
     [
      "exec",
-     "\"$HOME/film/drag\" 627 554 663 554 1300"
+     "\"$HOME/film/drag\" type menu"
+    ],
+    [
+     "wait",
+     2
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     2
     ]
    ],
-   "hold": 7
+   "hold": 14,
+   "voice_delay": 2.45
   },
   {
+   "name": "replay",
    "actions": [
     [
-     "click",
-     2420,
-     1505
+     "key",
+     "escape"
     ],
     [
      "wait",
      0.3
     ],
     [
-     "type",
-     "Add a spare "
-    ],
-    [
-     "type",
-     "room I'd rent "
-    ],
-    [
-     "type",
-     "out for $900 "
-    ],
-    [
-     "type",
-     "a month."
+     "key",
+     "escape"
     ],
     [
      "wait",
      0.4
     ],
     [
-     "key",
-     "return"
-    ]
-   ],
-   "hold": 12
-  },
-  {
-   "actions": [
-    [
-     "wait",
-     1
+     "click",
+     1555,
+     237
     ],
     [
-     "exec",
-     "\"$HOME/film/drag\" 461 571 580 571 1600"
-    ]
-   ],
-   "hold": 7
-  },
-  {
-   "actions": [
+     "click",
+     1555,
+     237
+    ],
     [
      "click",
-     2420,
-     1505
+     1555,
+     237
     ],
     [
      "wait",
      0.3
     ],
     [
-     "type",
-     "Now compare two "
-    ],
-    [
-     "type",
-     "homes side by "
-    ],
-    [
-     "type",
-     "side, and hide "
-    ],
-    [
-     "type",
-     "the settings I "
-    ],
-    [
-     "type",
-     "don't use."
+     "click",
+     1467,
+     237
     ],
     [
      "wait",
-     0.4
+     5.5
     ],
-    [
-     "key",
-     "return"
-    ]
-   ],
-   "hold": 12.5
-  },
-  {
-   "actions": [
-    [
-     "wait",
-     1
-    ],
-    [
-     "exec",
-     "\"$HOME/film/drag\" 682 391 629 391 1600"
-    ]
-   ],
-   "hold": 7.5
-  },
-  {
-   "actions": [
     [
      "click",
-     2665,
+     2775,
+     237
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "hover",
+     2420,
+     330
+    ]
+   ],
+   "hold": 14.5
+  },
+  {
+   "name": "office",
+   "actions": [
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.7
+    ],
+    [
+     "click",
+     2708,
      150
+    ],
+    [
+     "wait",
+     0.9
+    ],
+    [
+     "click",
+     604,
+     1574
+    ],
+    [
+     "wait",
+     0.9
+    ],
+    [
+     "click",
+     1934,
+     533
+    ],
+    [
+     "wait",
+     1.8
+    ],
+    [
+     "click",
+     1062,
+     787
     ],
     [
      "wait",
      0.8
     ],
     [
-     "type",
-     "Help me write "
+     "click",
+     1534,
+     774
     ],
     [
-     "type",
-     "a toast for "
+     "wait",
+     0.4
     ],
     [
-     "type",
-     "my sister Maya's "
+     "exec",
+     "\"$HOME/film/drag\" 1051 747 543 747 1700"
     ],
     [
-     "type",
-     "wedding to Tom."
+     "wait",
+     0.3
+    ],
+    [
+     "click",
+     594,
+     578
+    ],
+    [
+     "wait",
+     1
+    ],
+    [
+     "click",
+     1060,
+     358
+    ]
+   ],
+   "hold": 19
+  },
+  {
+   "name": "rent",
+   "actions": [
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Should I rent or buy a home?'"
     ],
     [
      "wait",
@@ -350,48 +574,222 @@
    "hold": 9
   },
   {
+   "name": "room",
    "actions": [
-    [
-     "click",
-     1600,
-     798
-    ],
-    [
-     "wait",
-     0.3
-    ],
-    [
-     "type",
-     " Cheers!"
-    ],
-    [
-     "wait",
-     0.5
-    ],
     [
      "click",
      2420,
      1505
     ],
     [
-     "type",
-     "When I had "
+     "wait",
+     0.3
     ],
     [
-     "type",
-     "the flu, she "
+     "exec",
+     "\"$HOME/film/drag\" type 'Add a spare room I'\"'\"'d rent out for $900 a month.'"
     ],
     [
-     "type",
-     "drove six hours "
+     "wait",
+     0.4
     ],
     [
-     "type",
-     "to bring me "
+     "key",
+     "return"
     ],
     [
-     "type",
-     "soup."
+     "wait",
+     5.5
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 461 571 580 571 1600"
+    ]
+   ],
+   "hold": 16
+  },
+  {
+   "name": "homes",
+   "actions": [
+    [
+     "click",
+     2420,
+     1505
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Now compare two homes side by side, and hide the settings I don'\"'\"'t use.'"
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 12
+  },
+  {
+   "name": "versions",
+   "actions": [
+    [
+     "click",
+     2306,
+     150
+    ],
+    [
+     "wait",
+     1.8
+    ],
+    [
+     "click",
+     2133,
+     570
+    ],
+    [
+     "wait",
+     1.4
+    ],
+    [
+     "click",
+     2306,
+     150
+    ],
+    [
+     "wait",
+     0.9
+    ],
+    [
+     "click",
+     2053,
+     262
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Rent or buy'"
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 12.5,
+   "voice_delay": 1.2
+  },
+  {
+   "name": "trip",
+   "actions": [
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Plan a weekend trip from San Francisco to Big Sur, with the stops on a map.'"
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     6
+    ],
+    [
+     "click",
+     1378,
+     1448
+    ]
+   ],
+   "hold": 16
+  },
+  {
+   "name": "budget",
+   "actions": [
+    [
+     "click",
+     2350,
+     1407
+    ],
+    [
+     "wait",
+     3.6
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 1109 259 1244 259 1500"
+    ]
+   ],
+   "hold": 9
+  },
+  {
+   "name": "auto",
+   "actions": [
+    [
+     "click",
+     2010,
+     1407
+    ],
+    [
+     "wait",
+     1.5
+    ],
+    [
+     "click",
+     1544,
+     1407
+    ],
+    [
+     "wait",
+     8.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 1250 115 1120 115 1000"
+    ]
+   ],
+   "hold": 15
+  },
+  {
+   "name": "order",
+   "actions": [
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Draw how an order moves through my bakery.'"
     ],
     [
      "wait",
@@ -402,30 +800,53 @@
      "return"
     ]
    ],
-   "hold": 12
+   "hold": 10
   },
   {
+   "name": "order-text",
    "actions": [
     [
+     "exec",
+     "\"$HOME/film/drag\" 830 629 620 629 1400"
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
      "click",
-     2665,
-     150
+     2420,
+     1505
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Add a text message when it'\"'\"'s ready.'"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 13
+  },
+  {
+   "name": "website",
+   "actions": [
+    [
+     "key",
+     "cmd+n"
     ],
     [
      "wait",
      0.8
     ],
     [
-     "type",
-     "Build a website "
-    ],
-    [
-     "type",
-     "for my bakery, "
-    ],
-    [
-     "type",
-     "Crumb."
+     "exec",
+     "\"$HOME/film/drag\" type 'Build a website for my bakery, Crumb.'"
     ],
     [
      "wait",
@@ -441,27 +862,57 @@
     ],
     [
      "click",
-     520,
-     1397
+     568,
+     1392
     ]
    ],
-   "hold": 12
+   "hold": 11
   },
   {
+   "name": "coding",
    "actions": [
     [
      "wait",
      1
     ]
    ],
-   "hold": 8.5
+   "hold": 10.7,
+   "voice_delay": 4.2
   },
   {
+   "name": "page",
    "actions": [
     [
      "click",
-     2140,
-     1577
+     2420,
+     1505
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Hide the code. I only need the page and a terminal.'"
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 11
+  },
+  {
+   "name": "modes",
+   "actions": [
+    [
+     "click",
+     2200,
+     1572
     ],
     [
      "wait",
@@ -469,42 +920,111 @@
     ],
     [
      "hover",
-     2215,
+     2260,
      1505
     ]
    ],
    "hold": 8.5
   },
   {
+   "name": "local",
+   "actions": [
+    [
+     "wait",
+     1
+    ]
+   ],
+   "hold": 12
+  },
+  {
+   "name": "crew-on",
    "actions": [
     [
      "key",
      "escape"
     ],
     [
-     "exec",
-     "\"$HOME/film/drag\" release"
+     "key",
+     "cmd+n"
     ],
     [
      "wait",
-     0.2
+     0.7
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Turn on Crew.'"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     4.5
     ],
     [
      "click",
-     2597,
+     1718,
+     1045
+    ]
+   ],
+   "hold": 11
+  },
+  {
+   "name": "crew",
+   "actions": [
+    [
+     "click",
+     595,
      150
     ],
     [
      "wait",
-     2.2
+     1.3
     ],
     [
-     "type",
-     "big "
+     "click",
+     855,
+     540
     ],
     [
-     "type",
-     "sur"
+     "wait",
+     0.6
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'My open pull requests'"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     3.6
+    ],
+    [
+     "click",
+     2392,
+     1235
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     2662,
+     1386
     ],
     [
      "wait",
@@ -512,27 +1032,14 @@
     ],
     [
      "click",
-     2645,
-     242
+     595,
+     150
     ]
    ],
-   "hold": 10
+   "hold": 16.5
   },
   {
-   "actions": [
-    [
-     "wait",
-     0.2
-    ],
-    [
-     "click",
-     1500,
-     242
-    ]
-   ],
-   "hold": 7
-  },
-  {
+   "name": "plugins",
    "actions": [
     [
      "exec",
@@ -540,7 +1047,7 @@
     ],
     [
      "wait",
-     0.8
+     0.3
     ],
     [
      "click",
@@ -550,13 +1057,65 @@
     ],
     [
      "wait",
-     0.8
+     0.6
     ],
     [
      "click",
      190,
-     215,
+     262,
      "quiet"
+    ],
+    [
+     "wait",
+     2.6
+    ]
+   ],
+   "hold": 8,
+   "voice_delay": 4.1
+  },
+  {
+   "name": "agent-talk",
+   "actions": [
+    [
+     "exec",
+     "\"$HOME/film/drag\" type talk"
+    ],
+    [
+     "wait",
+     0.5
+    ],
+    [
+     "click",
+     2338,
+     622
+    ],
+    [
+     "wait",
+     0.9
+    ],
+    [
+     "click",
+     2100,
+     1025
+    ],
+    [
+     "wait",
+     1
+    ],
+    [
+     "click",
+     782,
+     352,
+     "quiet"
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "click",
+     420,
+     390
     ],
     [
      "wait",
@@ -564,13 +1123,113 @@
     ],
     [
      "click",
-     2242,
-     605
+     2649,
+     235
+    ],
+    [
+     "wait",
+     1
+    ],
+    [
+     "click",
+     2688,
+     1500
+    ],
+    [
+     "wait",
+     0.2
+    ],
+    [
+     "click",
+     533,
+     1556
     ]
    ],
-   "hold": 9
+   "hold": 20,
+   "voice_delay": 1.6
   },
   {
+   "name": "draw",
+   "actions": [
+    [
+     "exec",
+     "\"$HOME/.local/bin/screencast-hover\" 80 2"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "click",
+     160,
+     22,
+     "quiet"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     190,
+     262,
+     "quiet"
+    ],
+    [
+     "wait",
+     1.6
+    ],
+    [
+     "click",
+     1900,
+     447,
+     "quiet"
+    ],
+    [
+     "key",
+     "cmd+a"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type draw"
+    ],
+    [
+     "wait",
+     0.5
+    ],
+    [
+     "click",
+     2338,
+     622
+    ],
+    [
+     "wait",
+     0.9
+    ],
+    [
+     "click",
+     2100,
+     1025
+    ],
+    [
+     "wait",
+     1
+    ],
+    [
+     "click",
+     782,
+     352,
+     "quiet"
+    ],
+    [
+     "key",
+     "cmd+n"
+    ]
+   ],
+   "hold": 14
+  },
+  {
+   "name": "sketch",
    "actions": [
     [
      "wait",
@@ -578,8 +1237,246 @@
     ],
     [
      "click",
-     912,
-     342,
+     420,
+     474
+    ],
+    [
+     "wait",
+     1.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" circle 520 370 140 140 900"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type Timer"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" box 760 235 430 270 900"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type Steps"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" box 560 590 380 74 800"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type Start"
+    ]
+   ],
+   "hold": 12.2,
+   "voice_delay": 3.8
+  },
+  {
+   "name": "drawn",
+   "actions": [
+    [
+     "click",
+     2736,
+     1564
+    ],
+    [
+     "wait",
+     1.5
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 10.5
+  },
+  {
+   "name": "architecture",
+   "actions": [
+    [
+     "wait",
+     1
+    ]
+   ],
+   "hold": 15.0
+  },
+  {
+   "name": "connections",
+   "actions": [
+    [
+     "exec",
+     "\"$HOME/.local/bin/screencast-hover\" 80 2"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "click",
+     160,
+     22,
+     "quiet"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     190,
+     214,
+     "quiet"
+    ],
+    [
+     "wait",
+     1.3
+    ],
+    [
+     "click",
+     900,
+     642
+    ],
+    [
+     "wait",
+     0.9
+    ]
+   ],
+   "hold": 11
+  },
+  {
+   "name": "catalogue",
+   "actions": [
+    [
+     "click",
+     1790,
+     1020
+    ],
+    [
+     "wait",
+     2
+    ],
+    [
+     "hover",
+     1400,
+     581
+    ],
+    [
+     "wait",
+     1.5
+    ],
+    [
+     "hover",
+     1380,
+     1200
+    ]
+   ],
+   "hold": 11,
+   "voice_delay": 1.6
+  },
+  {
+   "name": "x-mcp",
+   "actions": [
+    [
+     "click",
+     1450,
+     690
+    ],
+    [
+     "key",
+     "cmd+a"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type Twitter"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     1430,
+     945
+    ],
+    [
+     "key",
+     "cmd+a"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type https://api.x.com/mcp"
+    ],
+    [
+     "wait",
+     1
+    ],
+    [
+     "hover",
+     1370,
+     1084
+    ]
+   ],
+   "hold": 12
+  },
+  {
+   "name": "news",
+   "actions": [
+    [
+     "click",
+     782,
+     352,
+     "quiet"
+    ],
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Show me the news from NASA.'"
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     4.5
+    ],
+    [
+     "click",
+     700,
+     912
+    ]
+   ],
+   "hold": 13
+  },
+  {
+   "name": "morning",
+   "actions": [
+    [
+     "click",
+     433,
+     30,
+     "quiet"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     470,
+     145,
      "quiet"
     ],
     [
@@ -588,65 +1485,240 @@
     ],
     [
      "click",
-     612,
-     470
-    ]
-   ],
-   "hold": 7
-  },
-  {
-   "actions": [
-    [
-     "click",
-     2529,
-     150
-    ]
-   ],
-   "hold": 6
-  },
-  {
-   "actions": [
-    [
-     "key",
-     "escape"
-    ],
-    [
-     "exec",
-     "\"$HOME/film/drag\" release"
+     1650,
+     1100
     ],
     [
      "wait",
-     0.3
+     4
     ],
-    [
-     "click",
-     2460,
-     150
-    ]
-   ],
-   "hold": 6.5
-  },
-  {
-   "actions": [
     [
      "key",
-     "escape"
-    ],
-    [
-     "exec",
-     "\"$HOME/film/drag\" release"
+     "cmd+n"
     ],
     [
      "wait",
-     0.3
+     0.6
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'Every morning at 9, tell me what'\"'\"'s new from NASA.'"
+    ],
+    [
+     "wait",
+     0.2
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     2.6
     ],
     [
      "click",
-     612,
-     675
+     420,
+     562
+    ],
+    [
+     "wait",
+     2
+    ],
+    [
+     "click",
+     2640,
+     1150
     ]
    ],
-   "hold": 7
+   "hold": 25.5
+  },
+  {
+   "name": "home",
+   "actions": [
+    [
+     "click",
+     420,
+     223,
+     "quiet"
+    ],
+    [
+     "wait",
+     1.8
+    ],
+    [
+     "click",
+     595,
+     150
+    ],
+    [
+     "wait",
+     3
+    ],
+    [
+     "click",
+     2266,
+     1184
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'What my agents shipped overnight, and what needs me'"
+    ],
+    [
+     "wait",
+     0.2
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 19.5
+  },
+  {
+   "name": "past",
+   "actions": [
+    [
+     "key",
+     "cmd+y"
+    ],
+    [
+     "wait",
+     2.2
+    ],
+    [
+     "key",
+     "cmd+a"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'big sur'"
+    ],
+    [
+     "wait",
+     1
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 640 200 300 151 1500"
+    ]
+   ],
+   "hold": 10.5
+  },
+  {
+   "name": "learn",
+   "actions": [
+    [
+     "click",
+     610,
+     234,
+     "quiet"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "click",
+     2650,
+     347
+    ],
+    [
+     "wait",
+     2.2
+    ],
+    [
+     "click",
+     1992,
+     1423
+    ],
+    [
+     "wait",
+     3.6
+    ],
+    [
+     "click",
+     2067,
+     1378
+    ],
+    [
+     "wait",
+     1.2
+    ],
+    [
+     "click",
+     2077,
+     977
+    ]
+   ],
+   "hold": 13.8
+  },
+  {
+   "name": "studio",
+   "actions": [
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     600,
+     1577
+    ],
+    [
+     "wait",
+     1.2
+    ],
+    [
+     "click",
+     665,
+     1503
+    ],
+    [
+     "wait",
+     0.5
+    ],
+    [
+     "click",
+     900,
+     1504,
+     "quiet"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" type 'What'\"'\"'s taking the most space on this computer?'"
+    ],
+    [
+     "wait",
+     0.2
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 16.2,
+   "voice_delay": 3.0
+  },
+  {
+   "name": "share",
+   "actions": [
+    [
+     "click",
+     2382,
+     150
+    ]
+   ],
+   "hold": 7,
+   "voice_delay": 1.4
   }
  ],
  "teardown": []

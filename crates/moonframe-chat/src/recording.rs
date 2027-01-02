@@ -7,6 +7,22 @@ use {
 
 pub(super) const AGENT: &str = "Mockup";
 
+/// Whether the history leaves `agent`'s chats out. Scripted ones are not the
+/// user's, but in a build made to record, what is filmed has to list them.
+pub(super) fn left_out(agent: &str) -> bool {
+    agent == AGENT && !cfg!(feature = "chat-recording")
+}
+
+/// Names the environment variable with the MCP servers of a scripted agent, as
+/// a JSON list: `sheprd-acp mockup` takes none itself.
+pub(super) const SERVERS_ENV: &str = "MOONFRAME_RECORDING_MCP";
+
+/// Whether a scripted agent gets the app's tools, as the others do. Only in a
+/// build made to record, whose script may then show them at work.
+pub(super) fn has_tools() -> bool {
+    cfg!(feature = "chat-recording")
+}
+
 /// A validated absolute fixture path, only when explicitly configured.
 pub(super) fn configure(
     settings: &Value,
