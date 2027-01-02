@@ -71,9 +71,11 @@ class TerminalStudy(unittest.TestCase):
 
 
     def test_native_sessions(self):
-        table = Comparison("native")
-        table.feed((TUI / "index.html").read_text())
-        for name, rounds, turns, pace in (("native", 8, 100, 0), ("native-paced", 1, 3, 20)):
+        for name, rounds, turns, pace in (("native-read", 8, 100, 0), ("native", 8, 100, 0),
+                                          ("native-paced", 1, 3, 20)):
+            reads = name == "native-read"
+            table = Comparison("reads" if reads else "native")
+            table.feed((TUI / "index.html").read_text())
             with gzip.open(TUI / f"{name}.jsonl.gz", "rt") as source:
                 records = [json.loads(line) for line in source]
             order = list(dict.fromkeys(row["app"] for row in records))
@@ -89,6 +91,7 @@ class TerminalStudy(unittest.TestCase):
                 self.assertEqual(len(row["samples"]), turns)
                 for j, sample in enumerate(row["samples"], 1):
                     self.assertEqual(sample["turn"], j)
+                    self.assertEqual(sample["reads"], int(reads))
                     self.assertTrue(0 < sample["request_ms"] <= sample["send_ms"]
                                     <= sample["first_ms"] <= sample["idle_ms"])
                     self.assertIn(f'{sample["tools"]} tools', table.labels[row["app"]])

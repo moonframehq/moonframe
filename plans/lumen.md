@@ -335,11 +335,12 @@ PSS or cold-start targets.
 
 The [direct comparison](../website/site/lumen/tui/index.html#direct)
 adds GitHub Copilot CLI and separates terminal output from native headless
-completion. [The optional headless build](https://github.com/moonframehq/moonframe/tree/d1e3c241c614655a4e3f01d7f5a8e4486b8e098f/apps/lumen#run-without-acp)
-runs Moonkit’s turn loop against an OpenAI Responses endpoint. It supports
-one-shot prompts, stdin and a JSON Lines session with in-memory history.
-The 3,200-turn comparison exercises text only. Tool approvals, persistent
-sessions and standalone coding tasks remain open.
+completion. [The live build at `da00fb66`](https://github.com/moonframehq/moonframe/tree/da00fb66cafa394e74a7af9130823cc83b86cb06/apps/lumen#run-without-acp)
+runs the same Moonkit turn loop in `lm --chat`, `lm -p` and `lm --headless`.
+All three modes accept a scoped workspace. We measured 3,200 turns with
+one verified file read each and 3,200 with the same tools available but
+unused. The seven-client terminal test includes the live TUI. Per-call
+approval, persistent sessions and standalone coding evaluations remain open.
 
 **Proposed release targets** for a hosted-model release build on a documented
 Linux reference VM. Use a fresh home on guest disk with normal persistence
