@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lumen in the terminal · Typing, startup and scrollback · Moonframe</title>
+  <meta name="description" content="Compare typing latency, startup and memory across five terminal apps. See how Lumen’s offline preview handles a million lines of scrollback.">
+  <link rel="canonical" href="https://moonframe.dev/lumen/tui/">
+  <link rel="icon" href="/img/icon.png">
+  <link rel="stylesheet" href="/apps/collection.css">
+  <link rel="stylesheet" href="/header.css">
+  <link rel="stylesheet" href="tui.css">
+  <script defer src="chart.js"></script>
+</head>
+<body>
+<div class="site-head">
+  <header class="site-mast">
+    <span>Open source · MIT</span>
+    <a class="site-brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+    <a class="site-repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
+  </header>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="/vision/">Vision</a>
+    <a href="/#tour">Tour</a>
+    <a class="site-wide" href="/#components">Components</a>
+    <a href="/docs/">Docs</a>
+    <span class="div" aria-hidden="true"></span>
+    <a href="/apps/">Apps</a>
+    <a href="/moonmail/">Moonmail</a>
+    <a href="/moondata/">Moondata</a>
+  </nav>
+</div>
+<main>
+  <section class="spread" aria-labelledby="title">
+    <div>
+      <p class="label">Terminal benchmarks · Linux</p>
+      <h1 id="title">Lumen in the <i>terminal.</i></h1>
+      <p class="lead">How quickly does a letter come back after you type it? We measured 800 keystrokes across five terminal apps.</p>
+      <p>The <a href="https://github.com/moonframehq/moonframe/pull/989">Lumen preview</a> uses mock data. The full apps load different services and settings. These timings cover terminal input and output only. No prompt went to a model.</p>
+      <div class="actions">
+        <a class="button" href="trials.csv" download>All 50 runs (CSV) ↓</a>
+        <a href="#method">How we measured ↓</a>
+      </div>
+    </div>
+    <div class="comparison">
+      <fieldset hidden>
+        <legend>Compare a measurement</legend>
+        <label><input type="radio" name="metric" value="1" checked>Median key</label>
+        <label><input type="radio" name="metric" value="2">P95 key</label>
+        <label><input type="radio" name="metric" value="3">Startup</label>
+        <label><input type="radio" name="metric" value="4">Memory</label>
+      </fieldset>
+      <table id="typing">
+        <caption>10 launches and 160 keystrokes per app · Lower is better</caption>
+        <thead>
+          <tr><th scope="col">App</th><th scope="col">Median key<br>ms</th><th scope="col">P95 key<br>ms</th><th scope="col">Startup<br>ms</th><th scope="col">RSS<br>MiB</th></tr>
+        </thead>
+        <tbody>
+          <tr data-app="lm"><th scope="row">Lumen<small>lm preview</small></th><td>0.135</td><td>0.206</td><td>1.66</td><td>2.84</td></tr>
+          <tr data-app="pi"><th scope="row">Pi<small>1.12.0</small></th><td>0.826</td><td>2.722</td><td>245.81</td><td>91.48</td></tr>
+          <tr data-app="claude"><th scope="row">Claude Code<small>2.1.358</small></th><td>1.397</td><td>2.206</td><td>94.36</td><td>133.62</td></tr>
+          <tr data-app="codex"><th scope="row">Codex<small>0.180.0</small></th><td>1.995</td><td>2.426</td><td>360.49</td><td>169.88</td></tr>
+          <tr data-app="opencode"><th scope="row">OpenCode<small>2.7.0</small></th><td>2.951</td><td>9.236</td><td>330.60</td><td>432.59</td></tr>
+        </tbody>
+      </table>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+    </div>
+  </section>
+
+  <section class="spread" id="scrollback" aria-labelledby="history">
+    <div>
+      <p class="label">Scrollback · Lumen preview only</p>
+      <h2 id="history">A million lines, <i>both ways.</i></h2>
+      <p>We opened the last page, paged back to the first line and returned to the end. The driver checked every visible character against the original file.</p>
+      <p>All <strong>76,924 frames</strong> matched on the larger file. Peak memory stayed at <strong>3.04 MiB</strong> at both sizes.</p>
+    </div>
+    <table>
+      <caption>One pass per file · 80-column ASCII lines</caption>
+      <thead><tr><th scope="col">Lines</th><th scope="col">10,000</th><th scope="col">1,000,000</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Frames checked</th><td>770</td><td>76,924</td></tr>
+        <tr><th scope="row">Open last page</th><td>1.386 ms</td><td>1.926 ms</td></tr>
+        <tr><th scope="row">Median page</th><td>0.150 ms</td><td>0.155 ms</td></tr>
+        <tr><th scope="row">P95 page</th><td>0.240 ms</td><td>0.253 ms</td></tr>
+        <tr><th scope="row">Slowest page</th><td>1.191 ms</td><td>3.226 ms</td></tr>
+        <tr><th scope="row">Peak RSS</th><td>3.04 MiB</td><td>3.04 MiB</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="method" aria-labelledby="methods">
+    <p class="label">Test setup · AMD Ryzen 9 9950X3D</p>
+    <h2 id="methods">How we measured</h2>
+    <p>We timed the bytes each program wrote to a 92 × 30 Linux pseudo-terminal. The clock stops before the terminal emulator draws those bytes on screen. The OS file cache could be warm. The measurements include all the startup work each app performs. They cannot isolate the cost of a UI library.</p>
+    <details>
+      <summary>Startup, typing and memory</summary>
+      <p>We rotated launch order over ten rounds. Each app got a fresh home and empty workspace. OpenCode ran with <code>--standalone</code> to include its server. Pi trusted the temporary workspace. Codex and Claude Code used local placeholder endpoints and skipped onboarding.</p>
+      <p>After detecting each app’s prompt and checking that kernel echo was off, the driver typed Ω. Startup includes everything from process launch until the app wrote Ω back. After 500 ms the driver typed 16 more distinct characters at least 50 ms apart. It never pressed Enter.</p>
+      <p>We pooled the 160 key timings per app to find the median and the 95th percentile (the 152nd fastest key). Startup and memory are medians across ten launches. We summed the resident memory of the app and its visible descendants after the typing test. Shared pages can count more than once.</p>
+    </details>
+    <details>
+      <summary>Scrollback verification and reader overhead</summary>
+      <p>The scrollback run used a later preview build with a fix for rapid navigation. Each page showed 27 lines, with one line of overlap. Timing ended at the frame terminator, before the driver checked the rows. The initial frame and the Home key counted toward verification only. Linux reported peak process RSS via <code>VmHWM</code>, excluding the driver and OS file cache.</p>
+      <p>We repeated both passes while checking the downloadable driver. All frames matched again. For one million lines the median was 0.156 ms, P95 was 0.264 ms and peak RSS was 3.09 MiB. The slowest page took 22.174 ms, so an occasional pause can last much longer than the median suggests.</p>
+      <p>In a separate check over 30 warm launches per build, the reader took the release binary from 603.6 to 642.6 KiB. Median RSS rose from 2,888 to 2,960 KiB. Both builds wrote zero idle bytes over one second.</p>
+    </details>
+    <details>
+      <summary>Download the drivers and repeat the tests</summary>
+      <p>Use Linux, Python 3.11 or later with <code>psutil</code>, and the CLI versions above on your path. Save both files under <code>bench/</code> alongside a <code>target/release/lm</code> binary. The second test needs a build with <code>--history</code>. We used local release builds of the preview. The typing test predates the scrollback fix, and the exact binaries are unavailable here.</p>
+      <div class="downloads"><a href="compare.py" download>compare.py ↓</a><a href="scroll.py" download>scroll.py ↓</a><a href="trials.csv" download>trials.csv ↓</a></div>
+      <pre>python3 bench/compare.py --rounds 10 lm opencode pi codex claude &gt; rerun.csv
+python3 bench/scroll.py --steps 40000</pre>
+      <p>Run in a disposable environment. The driver uses a temporary home and sets local proxy addresses. Those settings do not guarantee network isolation.</p>
+    </details>
+  </section>
+</main>
+<footer><a href="/">← Moonframe</a><a href="#title">Back to top ↑</a></footer>
+</body>
+</html>

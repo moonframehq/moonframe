@@ -314,6 +314,12 @@ Use three separate scorecards. Record failures and skips as well as wins.
    total cost per success including failed attempts. Unknown stays unknown.
    Synthetic tokens check accounting only.
 
+The [terminal preview study](../website/site/lumen/tui/index.html) compares
+typing, launch and resident memory across five apps and checks Lumen’s
+scrollback up to one million lines. The preview uses offline fixtures.
+Its RSS and warm-cache timings cannot establish the configured agent’s
+PSS or cold-start targets.
+
 **Proposed release targets** for a hosted-model release build on a documented
 Linux reference VM. Measure medians of at least five alternating runs. Show
 individual results, startup, turns alone and totals. Record variability and
