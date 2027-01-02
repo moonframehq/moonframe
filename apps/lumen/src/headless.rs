@@ -130,6 +130,14 @@ fn read_prompt(
     Ok(Some(prompt))
 }
 
+fn plain_answer(mut text: String, terminal: bool) -> String {
+    if terminal {
+        // Provider output must not issue terminal commands. Pipes carry the original text.
+        text.retain(|ch| matches!(ch, '\n' | '\t') || !ch.is_control());
+    }
+    text
+}
+
 pub(super) fn run() -> Result<()> {
     let mut options = Options::parse()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -163,10 +171,23 @@ pub(super) fn run() -> Result<()> {
         if options.json {
             emit(json!({"type":"done","text":text}))?;
         } else {
-            writeln!(io::stdout().lock(), "{}", text)?;
+            let mut out = io::stdout().lock();
+            writeln!(out, "{}", plain_answer(text, out.is_terminal()))?;
         }
         if !options.session {
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_answer;
+
+    #[test]
+    fn terminal_answers_keep_formatting_but_drop_control_codes() {
+        let reply = "界\n\t\x1b[m\r\x07\u{9b}0m";
+        assert_eq!(plain_answer(reply.into(), true), "界\n\t[m0m");
+        assert_eq!(plain_answer(reply.into(), false), reply);
     }
 }

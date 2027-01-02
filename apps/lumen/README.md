@@ -70,7 +70,9 @@ path and success flag. Raw tool results stay out of the event stream.
 
 ### Headless output
 
-`-p` prints the final answer. Piped UTF-8 input (up to 4 MiB) follows the
+`-p` prints the final answer. On a terminal it drops control characters
+except tabs and newlines. Redirected output preserves the original text.
+Piped UTF-8 input (up to 4 MiB) follows the
 optional prompt after a blank line. With `--json`, stdout is JSON Lines with
 `delta` and `tool` events and a `done` event containing the complete answer in `text`.
 `--headless` emits `{"type":"ready"}`, then reads one JSON prompt per line
