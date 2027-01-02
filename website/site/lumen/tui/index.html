@@ -73,7 +73,7 @@
     <div>
       <p class="label">Streaming · Loopback only</p>
       <h2 id="stream-title">Same prompts, <i>same replies.</i></h2>
-      <p>Six apps sent the same three prompts to a local mock server. On all 108 turns, the server waited until the first paragraph’s marker reached the terminal before sending the second paragraph.</p>
+      <p>Six apps sent the same three prompts to a local Rust mock server. On all 108 turns, the server waited until the first paragraph’s marker reached the terminal before sending the second paragraph.</p>
       <p><strong>Lumen is a control.</strong> Its test client shows the cost of streaming into the preview without agent tools. The other apps run their own agent logic and advertise different tools. No tools ran.</p>
       <div class="actions">
         <a href="stream.csv" download class="button">All 108 turns (CSV) ↓</a>
@@ -94,12 +94,12 @@
           <tr><th scope="col">App</th><th scope="col">First text<br>ms</th><th scope="col">Tail<br>ms</th><th scope="col">Request<br>ms</th><th scope="col">RSS<br>MiB</th></tr>
         </thead>
         <tbody>
-          <tr data-app="lm"><th scope="row">Lumen<small>Control · 0 tools</small></th><td>0.73</td><td>0.88</td><td>0.47</td><td>3.00</td></tr>
-          <tr data-app="pi-bolt"><th scope="row">Pi-Bolt<small>6 tools</small></th><td>17.26</td><td>17.78</td><td>1.77</td><td>44.80</td></tr>
-          <tr data-app="pi"><th scope="row">Pi<small>4 tools</small></th><td>18.73</td><td>34.39</td><td>3.09</td><td>96.62</td></tr>
-          <tr data-app="codex"><th scope="row">Codex<small>11 tools</small></th><td>24.01</td><td>33.41</td><td>12.08</td><td>196.85</td></tr>
-          <tr data-app="opencode"><th scope="row">OpenCode<small>10 tools</small></th><td>52.15</td><td>85.33</td><td>28.73</td><td>480.39</td></tr>
-          <tr data-app="claude"><th scope="row">Claude Code<small>13 tools</small></th><td>118.66</td><td>134.08</td><td>15.23</td><td>151.60</td></tr>
+          <tr data-app="lm"><th scope="row">Lumen<small>Control · 0 tools</small></th><td>0.27</td><td>0.40</td><td>0.16</td><td>3.01</td></tr>
+          <tr data-app="pi-bolt"><th scope="row">Pi-Bolt<small>6 tools</small></th><td>16.86</td><td>17.25</td><td>1.25</td><td>44.73</td></tr>
+          <tr data-app="pi"><th scope="row">Pi<small>4 tools</small></th><td>18.57</td><td>34.65</td><td>3.01</td><td>96.72</td></tr>
+          <tr data-app="codex"><th scope="row">Codex<small>11 tools</small></th><td>24.20</td><td>33.68</td><td>12.24</td><td>197.36</td></tr>
+          <tr data-app="opencode"><th scope="row">OpenCode<small>10 tools</small></th><td>53.22</td><td>85.81</td><td>30.16</td><td>473.92</td></tr>
+          <tr data-app="claude"><th scope="row">Claude Code<small>13 tools</small></th><td>117.61</td><td>133.34</td><td>14.41</td><td>151.12</td></tr>
         </tbody>
       </table>
       <p class="note" aria-live="polite" aria-atomic="true"></p>
@@ -179,7 +179,14 @@
       <p>We ran the clients one at a time in a Linux network namespace with only loopback available. Each of six rounds rotated the launch order. Every launch used a fresh home, dummy credentials and a new local server. The model name <code>gpt-5.4</code> was a label. No live model saw a request.</p>
       <p>Pi, Pi-Bolt, Codex, OpenCode and the Lumen test client used OpenAI Responses. For Claude Code the server translated the same events to the Messages protocol. It checked each scripted user message and prior reply in order. System prompts and tool definitions vary. The CSV records request sizes, tool counts and separate Codex title requests.</p>
       <p>After typing the prompt, we timed from Enter to the incoming request headers, the first paragraph’s marker and the second paragraph’s marker. The last marker can precede the app returning to idle. We sampled process-tree RSS 350 ms later. These are short conversations with no inference delay. Lumen’s benchmark build has a minimal loopback client and lacks the full agent backend.</p>
-      <div class="downloads"><a href="stream.py" download>Mock server and driver ↓</a><a href="stream.csv" download>Per-turn results ↓</a></div>
+      <div class="downloads"><a href="stream.py" download>PTY driver ↓</a><a href="stream.csv" download>Per-turn results ↓</a><a href="https://github.com/moonframehq/moonframe/tree/94fd145e0770e969e1955cebf9b7ed4ef9709af6/apps/lumen/bench/mock">Rust mock source ↗</a></div>
+    </details>
+    <details>
+      <summary>How much time did the mock server add?</summary>
+      <p>The Rust server prepared the replies before launch. Across 108 turns, reading and checking the request and writing the first fragment took a median of 68.64 µs and a P95 of 160.97 µs. Timing started just after the server accepted the connection, excluding setup and any wait to be scheduled.</p>
+      <p>For each turn we divided that interval by the time to first text. The five full agents had median shares of 0.08% to 0.57%. The faster Lumen control spent 13.56% of its time there. The chart includes the full elapsed time.</p>
+      <p>We also ran 900 requests without a TUI, timing from a fresh TCP connection to receipt of the first marker. Median time fell from 353.16 µs with Python to 25.65 µs with speed-optimized Rust. With 56,000 extra bytes of text, it fell from 395.07 µs to 36.55 µs. The trials include a third build optimized for size.</p>
+      <div class="downloads"><a href="mock.csv" download>Server trials ↓</a><a href="https://github.com/moonframehq/moonframe/tree/94fd145e0770e969e1955cebf9b7ed4ef9709af6/apps/lumen/bench#rust-mock-server">Server benchmark instructions ↗</a></div>
     </details>
     <details>
       <summary>Matched text and page timing</summary>
@@ -195,7 +202,7 @@
     </details>
     <details>
       <summary>Download the drivers and repeat the tests</summary>
-      <p>Use Linux, Python 3.11 or later with <code>psutil</code>, and the CLI versions above on your path. Save all four drivers under <code>bench/</code> and put a local preview build with <code>--history</code> at <code>target/release/lm</code>. Install the <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt Linux x64 release</a> as <code>pi-bolt</code> alongside stock <code>pi</code>. The shared scrollback test also requires Node.js and npm. Streaming needs Bubblewrap, Python with psutil at <code>/usr/bin/python3</code>, and the optional <code>fixture</code> feature in <a href="https://github.com/moonframehq/moonframe/tree/fe056685e7b09cd91460da2e76fd6786c6ae9cb6/apps/lumen">the preview</a>. Run the commands from <code>apps/lumen</code>.</p>
+      <p>Use Linux, Python 3.11 or later with <code>psutil</code>, and the CLI versions above on your path. Save all four drivers under <code>bench/</code> and put a local preview build with <code>--history</code> at <code>target/release/lm</code>. Install the <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt Linux x64 release</a> as <code>pi-bolt</code> alongside stock <code>pi</code>. The shared scrollback test also requires Node.js and npm. Streaming needs Bubblewrap, Python with psutil at <code>/usr/bin/python3</code>, and the optional <code>fixture</code> feature in <a href="https://github.com/moonframehq/moonframe/tree/94fd145e0770e969e1955cebf9b7ed4ef9709af6/apps/lumen">the preview</a>. Run the commands from <code>apps/lumen</code>.</p>
       <div class="downloads"><a href="compare.py" download>compare.py ↓</a><a href="stream.py" download>stream.py ↓</a><a href="resume.py" download>resume.py ↓</a><a href="scroll.py" download>scroll.py ↓</a><a href="trials.csv" download>trials.csv ↓</a></div>
       <pre>cargo build --release --locked
 deps=$(mktemp -d)
@@ -203,7 +210,8 @@ npm install --prefix "$deps" --ignore-scripts @xterm/headless@6.0.0
 python3 bench/compare.py --rounds 12 lm opencode pi pi-bolt codex claude &gt; rerun.csv
 NODE_PATH="$deps/node_modules" python3 bench/resume.py &gt; pages.csv
 python3 bench/scroll.py --steps 40000
-cargo build --release --locked --features fixture
+cargo build --locked --release --features fixture --bin lm
+cargo rustc --locked --release --features fixture --bin lm-mock -- -C opt-level=3
 python3 bench/stream.py &gt; turns.csv</pre>
       <p>Run in a disposable environment. The streaming driver requires a loopback-only network. The separate typing and history drivers use temporary homes and local proxy settings that do not guarantee network isolation.</p>
     </details>

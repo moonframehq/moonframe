@@ -84,10 +84,40 @@ class TerminalStudy(unittest.TestCase):
             for row in rows:
                 self.assertTrue(0 < float(row["request_ms"]) < float(row["first_ms"]) < float(row["tail_ms"]))
                 self.assertGreater(int(row["request_bytes"]), 0)
+                self.assertGreater(float(row["server_first_us"]), 0)
+                self.assertGreater(float(row["server_tail_us"]), 0)
                 self.assertEqual(int(row["title_calls"]), int(app == "codex" and row["turn"] == "1"))
                 self.assertIn(row["tools"] + " tools", table.labels[app])
             self.assertEqual(cells, [f"{median(float(r[key]) for r in rows):.2f}"
                                      for key in ("first_ms", "tail_ms", "request_ms", "rss_mib")])
+
+    def test_server_cost(self):
+        page = (TUI / "index.html").read_text()
+        with (TUI / "stream.csv").open(newline="") as source:
+            turns = list(csv.DictReader(source))
+        times = sorted(float(row["server_first_us"]) for row in turns)
+        self.assertIn(f"{median(times):.2f} µs", page)
+        self.assertIn(f"{times[math.ceil(.95 * len(times)) - 1]:.2f} µs", page)
+        shares = {app: median(float(r["server_first_us"]) / (10 * float(r["first_ms"]))
+                              for r in turns if r["app"] == app) for app in {r["app"] for r in turns}}
+        control = shares.pop("lm")
+        self.assertIn(f"{control:.2f}%", page)
+        self.assertIn(f"{min(shares.values()):.2f}% to {max(shares.values()):.2f}%", page)
+        with (TUI / "mock.csv").open(newline="") as source:
+            trials = list(csv.DictReader(source))
+        expected = {(n, padding, turn) for n in range(50) for padding in (0, 56000) for turn in (1, 2, 3)}
+        sizes = {}
+        for build in ("python", "size", "rust"):
+            rows = [r for r in trials if r["implementation"] == build]
+            keys = [(int(r["round"]), int(r["padding"]), int(r["turn"])) for r in rows]
+            self.assertCountEqual(keys, expected)
+            for key, row in zip(keys, rows):
+                self.assertEqual(sizes.setdefault(key, row["request_bytes"]), row["request_bytes"])
+                self.assertTrue(0 < float(row["first_us"]) < float(row["full_us"]))
+            if build != "size":
+                for padding in ("0", "56000"):
+                    first = median(float(r["first_us"]) for r in rows if r["padding"] == padding)
+                    self.assertIn(f"{first:.2f} µs", page)
 
     def test_paging(self):
         table = Comparison("paging")
