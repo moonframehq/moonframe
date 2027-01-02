@@ -95,6 +95,7 @@ pub(super) enum Mark {
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Row {
+    // keep-sorted start
     Bar(u16),
     Blank,
     Field {
@@ -111,6 +112,7 @@ pub(super) enum Row {
         text: String,
         dim: bool,
     },
+    // keep-sorted end
 }
 
 #[derive(Debug, PartialEq)]
@@ -306,9 +308,11 @@ fn wrap(text: &str, cells: usize) -> Vec<String> {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Place {
+    // keep-sorted start
     Beside,
     Hidden,
     Over,
+    // keep-sorted end
 }
 
 #[derive(Default)]

@@ -17,10 +17,12 @@ use {
     unicode_segmentation::UnicodeSegmentation,
 };
 
+// keep-sorted start
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "headless")]
 pub mod tool;
+// keep-sorted end
 
 pub const COMMAND: &str = "/report";
 const FORM: &str = "https://github.com/moonframehq/moonframe/issues/new?template=";
@@ -39,8 +41,10 @@ pub fn command(text: &str) -> Option<&str> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
+    // keep-sorted start
     Bug,
     Idea,
+    // keep-sorted end
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

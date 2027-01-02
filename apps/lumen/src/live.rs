@@ -8,10 +8,12 @@ use std::{
 };
 
 use {ratatui::crossterm::event::KeyCode, tokio_util::sync::CancellationToken};
+// keep-sorted start
 mod commands;
 mod editor;
 mod models;
 mod rows;
+// keep-sorted end
 use rows::Rows;
 pub(super) use {
     commands::{Action, Choice},
@@ -25,12 +27,14 @@ use crate::{
 };
 
 enum Request {
+    // keep-sorted start
     Models,
     Turn {
         model: Arc<str>,
         prompt: String,
         stop: CancellationToken,
     },
+    // keep-sorted end
 }
 
 pub(super) enum Event {

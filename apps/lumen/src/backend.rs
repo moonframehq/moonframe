@@ -1,7 +1,9 @@
 //! One native Moonkit session per CLI process or chat worker.
+// keep-sorted start
 mod history;
 #[cfg(test)]
 mod tests;
+// keep-sorted end
 use {
     history::{Compaction, History},
     moonkit_harness::{Approval, Host, RunnerEvent, ToolHookAction, ToolOutcome, Turn},
@@ -56,8 +58,10 @@ pub(super) enum Update {
 
 #[derive(Debug)]
 pub(super) enum ToolStatus {
+    // keep-sorted start
     Done,
     Failed(&'static str),
+    // keep-sorted end
 }
 
 // Headless consumers receive only the existing success flag.
@@ -72,8 +76,10 @@ impl Serialize for ToolStatus {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Retry {
+    // keep-sorted start
     RateLimit,
     Reconnect,
+    // keep-sorted end
 }
 
 type RetryNotice = dyn Fn(Retry) + Send + Sync;

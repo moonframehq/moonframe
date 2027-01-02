@@ -87,10 +87,12 @@ impl Selection {
 }
 
 enum Status {
+    // keep-sorted start
     Failed(&'static str),
     Loaded,
     Loading,
     Unloaded,
+    // keep-sorted end
 }
 
 impl Models {

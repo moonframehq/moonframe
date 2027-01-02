@@ -13,12 +13,14 @@ use {
 
 use crate::{Message, Preview, live::Chat};
 
+// keep-sorted start
 mod catalog;
 #[cfg(unix)]
 mod store;
-pub(super) use catalog::{Account, Catalog};
 #[cfg(test)]
 mod tests;
+// keep-sorted end
+pub(super) use catalog::{Account, Catalog};
 
 const AUTH: &str = "https://auth.openai.com";
 pub(super) const BASE: &str = "https://chatgpt.com/backend-api/codex";
@@ -30,11 +32,13 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone, Copy, Default)]
 pub(super) enum Mode {
+    // keep-sorted start
     #[cfg(unix)]
     #[default]
     Saved,
     #[cfg_attr(not(unix), default)]
     Temporary,
+    // keep-sorted end
 }
 
 impl Mode {
