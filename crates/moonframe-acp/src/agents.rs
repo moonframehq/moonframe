@@ -121,7 +121,11 @@ mod tests {
             let known = find(agent.name()).unwrap();
             let dir = tempfile::tempdir().unwrap();
             assert_eq!(known.locate(dir.path().as_os_str()), Found::Missing);
-            let (program, args) = agent.candidates()[0];
+            // Lumen has no command of its own to look for.
+            let Some((program, args)) = agent.candidates().first() else {
+                assert_eq!(*agent, herdr_chat_protocol::Agent::Moltis);
+                continue;
+            };
             let file = install(dir.path(), program);
             let args = args.iter().map(|arg| (*arg).to_owned()).collect();
             assert_eq!(
