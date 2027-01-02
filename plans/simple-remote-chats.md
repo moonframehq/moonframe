@@ -31,6 +31,34 @@ Sheprd says so.
 machine reached by a command that runs a script (`ssh box`, `docker exec -i
 box`). The tests use it, with a second state folder as the "remote" computer.
 
+## Optional worker for a new remote chat
+
+In Simple, choose another computer beside the agent. Leave **Worker ID** empty
+for an ordinary chat, or type one exact ID from the chat host's
+`$HOME/.config/simple/targets.json` before sending the first prompt. Changing
+computers clears the field. IDs are case-sensitive and match
+`[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. The saved ID stays visible above the composer.
+Start a new chat to choose a different worker.
+
+The agent, its normal tools and typed `!` commands still run on the chat host.
+Only `worker_exec` goes to the selected worker, for operations and exact arguments
+allowed there. This gives the agent an additional tool, with no isolation of its
+existing tools. It does not turn on desktop sharing, or require it.
+
+The shell includes `worker = "linux-1"` with `start` and `host`. The detached
+chat program must support `--mcp-server` and the agent must accept MCP (Pi does
+not). The chat host needs `simple-worker-host` on its trusted PATH. On launch
+and Resume, Simple checks `simple-worker-host mcp --target linux-1` with empty
+stdin. The host validates the configured target before EOF, without running an
+operation. A missing target, binary or unsupported program fails the launch.
+This does not verify worker availability. The same command and arguments go
+directly to the agent as the `simple-worker` stdio MCP server. Worker failures
+are never routed to another computer.
+
+Reconnecting attaches to the existing process. Restart and history reopen keep
+the same ID in `host.worker` in the chat record and `chat_workers(chat, target)`
+in SQLite. Neither the desktop tools script nor plugin messages select a target.
+
 ## Staying connected
 
 | What happens | What the chat does |
