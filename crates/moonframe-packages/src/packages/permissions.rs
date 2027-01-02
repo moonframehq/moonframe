@@ -11,13 +11,49 @@
 //! name and folder: see [`super::consent`]. The app then gives the package's
 //! mods what was allowed and nothing more ([`Grants`]). One it does not
 //! declare, or that was never answered, is off.
+//!
+//! An app adds permissions of its own ([`declare`]), asked about the same way.
 
 use {
     super::{Contents, List, manifest, needs, plugins},
-    moonframe_core::{Grants, Roots},
+    moonframe_core::{Grants, HostPermissions, Roots},
     moonframe_providers::{Choices, place},
-    std::path::{Path, PathBuf},
+    std::{
+        path::{Path, PathBuf},
+        sync::{Arc, OnceLock},
+    },
 };
+
+/// The permissions of the app that runs, set once at launch.
+static HOST: OnceLock<Arc<HostPermissions>> = OnceLock::new();
+
+/// Adds the app's own `permissions` to Moonframe's, before any package is
+/// read. Only the first call counts.
+pub fn declare(permissions: HostPermissions) {
+    if HOST.set(Arc::new(permissions)).is_err() {
+        tracing::error!("an app declares its permissions once: these are left out");
+    }
+}
+
+/// The permissions of the app that runs.
+#[cfg(not(test))]
+fn host() -> Option<Arc<HostPermissions>> {
+    HOST.get().cloned()
+}
+
+/// As one test's app has them: the others share the process.
+#[cfg(test)]
+fn host() -> Option<Arc<HostPermissions>> {
+    tests::DECLARED.with_borrow(Clone::clone)
+}
+
+/// `roots` keeping from packages what the app that runs guards.
+pub(crate) fn guarded(roots: Roots) -> Roots {
+    match host() {
+        Some(host) => roots.guarding(host),
+        None => roots,
+    }
+}
 
 /// A permission: its name in `moonframe.toml`, a short one for the user and
 /// its icon, what they are told it allows, and the grant it is.
@@ -113,23 +149,43 @@ pub(super) fn declared(folder: &Path) -> Result<Vec<(String, String)>, String> {
         return Err(needs::unknown(unknown));
     }
     // In one order, each once, however they are written.
-    Ok(PERMISSIONS
-        .iter()
-        .filter(|one| names.iter().any(|name| name == one.name))
-        .map(|one| (one.name.to_owned(), one.what.to_owned()))
+    let own = PERMISSIONS.iter().map(|one| (one.name, one.what));
+    let host = host();
+    let host = (host.iter().flat_map(|host| host.iter())).filter(|one| known(one.name).is_none());
+    Ok(own
+        .chain(host.map(|one| (one.name, one.what)))
+        .filter(|(asks, _)| names.iter().any(|name| name == asks))
+        .map(|(name, what)| (name.to_owned(), what.to_owned()))
         .collect())
 }
 
 /// The first of `names` that no permission has here: a later Moonframe's.
 pub(super) fn unknown(names: &[String]) -> Option<&str> {
-    (names.iter().map(String::as_str)).find(|name| known(name).is_none())
+    (names.iter().map(String::as_str)).find(|name| known(name).is_none() && !is_host(name))
 }
 
 /// The title and icon of the permission `name`.
 pub(super) fn looks(name: &str) -> (&'static str, &'static str) {
-    known(name).map_or(("Use your chats", "message-square"), |one| {
+    if let Some(one) = known(name) {
+        return (one.title, one.icon);
+    }
+    let host = host().and_then(|host| host.get(name).copied());
+    host.map_or(("Use your chats", "message-square"), |one| {
         (one.title, one.icon)
     })
+}
+
+fn is_host(name: &str) -> bool {
+    host().is_some_and(|host| host.get(name).is_some())
+}
+
+/// Adds what the permission `name` allows to `grants`.
+fn allow(grants: &mut Grants, name: &str) {
+    if let Some(permission) = known(name) {
+        (permission.grant)(grants);
+    } else if let Some(host) = host() {
+        grants.host = grants.host.and(host.granted(name));
+    }
 }
 
 fn known(name: &str) -> Option<&'static Permission> {
@@ -214,8 +270,8 @@ fn grant_folder(
     let mut grants = Grants::default();
     for (asks, _) in &asked {
         let allowed = (refused.as_ref()).is_some_and(|refused| !refused.contains(asks));
-        if let Some(permission) = known(asks).filter(|_| allowed) {
-            (permission.grant)(&mut grants);
+        if allowed {
+            allow(&mut grants, asks);
         }
     }
     roots.granting(folder, grants)
@@ -226,11 +282,9 @@ fn grant_folder(
 pub fn granting_declared(roots: Roots, folder: &Path) -> Result<Roots, String> {
     let mut grants = Grants::default();
     for (asks, _) in declared(folder)? {
-        if let Some(permission) = known(&asks) {
-            (permission.grant)(&mut grants);
-        }
+        allow(&mut grants, &asks);
     }
-    Ok(roots.granting(folder, grants))
+    Ok(guarded(roots).granting(folder, grants))
 }
 
 #[cfg(test)]

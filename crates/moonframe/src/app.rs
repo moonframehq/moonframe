@@ -119,7 +119,7 @@ pub(crate) use {
 
 pub use hub::open_main_window;
 pub(crate) use {
-    hub::{Hub, Launch, every as main_windows},
+    hub::{Hub, Launch, every as main_windows, front as front_app},
     listeners::display_number,
     main_window::MainWindow,
     window_state::{main_state, window_state, window_state_under},
@@ -730,6 +730,7 @@ impl MoonframeApp {
             Command::ShowPlugins => self.show_plugins(cx),
             Command::ShowThemes => self.show_themes(cx),
             Command::Inspect => self.inspect_for(from, cx),
+            Command::PickElement => self.begin_inspect(from, moonframe_core::PickMode::Element, cx),
             Command::InspectLayout => self.inspect_layout_for(from, cx),
             Command::CheckForUpdates => self.check_for_updates(true, cx),
             Command::ForgetSignIns => self.browsers.forget_sign_ins(window, cx),

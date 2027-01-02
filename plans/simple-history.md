@@ -46,6 +46,8 @@ gives `day`, the heading ("Today", "Yesterday", "November", "2025"), and `time`
 | `{ viewing = chat \| false }` | what this window shows: that chat is read, and stays so |
 | `{ read = chat \| true, on? }` | reads one (`on = false`: unread again), or all, the examples too |
 | `{ move = chat, folder = id \| false }` | |
+| `{ about_chat = chat }` | `title`, `named` (the user gave it), `folder?` |
+| `{ rename_chat = chat, name }` | `title`, `named`; an empty `name` gives back the agent's title |
 | `{ new_folder = name }`, `{ rename_folder = id, name }`, `{ delete_folder = id }` | `folder`, the id |
 | `{ keep_chats = { days, favorites, filed }, confirm? }` | without `confirm`, `would_delete`, a count, and nothing is changed; with it, set and done |
 

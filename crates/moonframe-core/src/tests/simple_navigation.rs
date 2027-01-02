@@ -336,3 +336,25 @@ fn a_window_from_before_the_bar_grows_by_it_once() {
     assert_eq!(shown(&ws), ["right"]);
     assert_eq!(grown(&mut ws, (728, 480)), (728, 480));
 }
+
+#[test]
+fn the_chat_s_title_leaves_the_sidebar_its_room() {
+    let (_dir, mut ws) = simple(&["sidebar"]);
+    let widest = |ws: &Workspace| {
+        let title = ws.slot("shell/ui-bookmark#versions-1").expect("the title");
+        let view = format!("{:?}", title.view());
+        let (_, rest) = view.split_once("max_width: Some(").expect("a limit");
+        rest.split_once(')').unwrap().0.to_owned()
+    };
+    // With the icons, the bar is as wide as the window.
+    chats(&mut ws, None);
+    open(&mut ws);
+    sized(&mut ws, 900, 700);
+    assert_eq!(widest(&ws), "360.0");
+    // With none, it is beside the sidebar.
+    chats(&mut ws, Some("none"));
+    assert_eq!(widest(&ws), "120.0");
+    ws.send(SHELL, SHELL, Data::map([("sidebar", false.into())]));
+    fine(&ws);
+    assert_eq!(widest(&ws), "360.0");
+}

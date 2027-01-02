@@ -82,31 +82,32 @@ end
 
 -- What the chat came to: its answer's text, `false` if it can't, nil while
 -- it works.
-local function answer(service: any, id: string): (string | false)?
+-- Also tell the owner whether the chat is listed and working.
+local function status(service: any, id: string): ((string | false)?, boolean, boolean)
 	for _, chat in (service and service.chats) or {} do
 		if chat.id ~= id then
 			continue
 		end
 		if chat.status == "failed" or chat.status == "ended" then
-			return false
+			return false, true, false
 		end
 		local view = chat.view
 		if not view then
-			return nil
+			return nil, true, false
 		end
 		-- It wants a tool, which nobody is there to allow.
 		if #(view.permissions or {}) > 0 or view.status == "failed" or view.status == "exited" then
-			return false
+			return false, true, false
 		end
 		if view.status ~= "idle" then
-			return nil
+			return nil, true, true
 		end
 		local rows = view.rows or {}
 		local over = false
 		for index = #rows, 1, -1 do
 			local row = rows[index]
 			if row.type == "answer" then
-				return if row.streaming then nil else row.text or ""
+				return (if row.streaming then nil else row.text or ""), true, true
 			elseif row.type == "user" then
 				break
 			end
@@ -115,19 +116,23 @@ local function answer(service: any, id: string): (string | false)?
 			-- may be from before it was asked.
 			over = over or row.type == "turn"
 		end
-		return if over then false else nil
+		return (if over then false else nil), true, false
 	end
-	return nil
+	return nil, false, false
 end
 
-local all = { plan = plan, why_not = why_not, start = start, answer = answer }
+local function answer(service: any, id: string): (string | false)?
+	return (status(service, id))
+end
+
+local all = { plan = plan, why_not = why_not, start = start, answer = answer, status = status }
 
 return component {
 	title = "Quiet Chat",
 	category = "Simple",
 	icon = "message-square",
 	description = "The functions that start a chat nobody sees, in a mode that never acts, and read its answer; it draws nothing.",
-	when = "Inside `simple-ideas`, `learn-chats` and `learn-year` only.",
+	when = "Inside Simple’s ideas, memories, window repairs and Change this.",
 	props = {},
 	example = { shows = true },
 

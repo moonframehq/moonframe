@@ -52,8 +52,31 @@ pub struct Rehearsed {
 /// sends, and nothing is saved. It writes the stage's shell, reads files and
 /// runs Luau, so call it on a thread.
 pub fn rehearse(layers: &[PathBuf], stage: &Path, it: &Rehearsal) -> io::Result<Rehearsed> {
+    draw(layers, stage, it, None)
+}
+
+/// Draw an entry in its actual confinement, using its registered initial state.
+pub fn rehearse_entry(
+    layers: &[PathBuf],
+    stage: &Path,
+    it: &Rehearsal,
+    entries: &crate::entries::Entries,
+) -> io::Result<Rehearsed> {
+    draw(layers, stage, it, Some(entries))
+}
+
+fn draw(
+    layers: &[PathBuf],
+    stage: &Path,
+    it: &Rehearsal,
+    entries: Option<&crate::entries::Entries>,
+) -> io::Result<Rehearsed> {
     fs::write(stage.join("main.luau"), SHELL_FILE)?;
     let roots = Roots::new(layers.iter().cloned()).over(stage.to_owned());
+    let roots = match entries {
+        Some(entries) => entries.apply(roots),
+        None => roots,
+    };
     let mut workspace = Workspace::open(roots, false);
     workspace.set_host(
         "rehearsal",
@@ -64,10 +87,12 @@ pub fn rehearse(layers: &[PathBuf], stage: &Path, it: &Rehearsal) -> io::Result<
         ]),
     );
     let copy = format!("{}#{}", it.of, it.copy);
-    if it.relaunched {
-        workspace.restore_window(&it.of, &it.copy, it.state.clone());
-    } else {
-        workspace.reload_window(&it.of, &it.copy, it.state.clone());
+    if entries.is_none() {
+        if it.relaunched {
+            workspace.restore_window(&it.of, &it.copy, it.state.clone());
+        } else {
+            workspace.reload_window(&it.of, &it.copy, it.state.clone());
+        }
     }
     let mut errors = workspace.broken_in(&copy);
     if workspace.slot(&copy).is_none() {

@@ -36,6 +36,7 @@ pub mod entries;
 mod error;
 mod file_drag;
 mod headroom;
+mod host_permissions;
 mod keys;
 pub mod luau_mount;
 mod menus;
@@ -71,6 +72,7 @@ pub use {
     diagnostic::{ViewDiagnostic, ViewLevel},
     error::Error,
     file_drag::file_drag_paths,
+    host_permissions::{Granted, HostPermission, HostPermissions, Needs},
     keys::{Chord, KeyAnswer, Keys, Once, Pressed},
     menus::{About, AppMenu, MenuCommand, MenuEntry, MenuNeed},
     miniature::{Card, Ink, Miniature, Piece},

@@ -19,7 +19,7 @@
 //! components, and styles, with none of its mods unless the app keeps them.
 
 use {
-    crate::disk,
+    crate::{disk, host_permissions::Granted},
     std::{
         collections::{BTreeMap, BTreeSet},
         fmt,
@@ -27,6 +27,7 @@ use {
     },
 };
 
+mod hosts;
 mod packaged;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub struct Roots {
     /// The mods of the app's own that load as they are first used, by name
     /// (`window-*`); see [`Roots::loading_on_mount`].
     lazy: Vec<String>,
+    host: hosts::Declared,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +84,8 @@ pub struct Grants {
     /// Draws the way back and forward (the region `header-start`): it reads
     /// where the user has been, and takes them there with `app:go`.
     pub trail: bool,
+    /// Which of the app's own permissions it has.
+    pub host: Granted,
 }
 
 impl Grants {
@@ -97,6 +101,7 @@ impl Grants {
             poke_chats,
             pages,
             trail,
+            host,
         } = other;
         self.read_chats >= read_chats
             && self.suggest >= suggest
@@ -107,6 +112,7 @@ impl Grants {
             && self.poke_chats >= poke_chats
             && self.trail >= trail
             && self.pages >= pages
+            && self.host.covers(host)
     }
 }
 
@@ -254,6 +260,7 @@ impl Roots {
             sent_states: BTreeMap::new(),
             on_mount: BTreeSet::new(),
             lazy: Vec::new(),
+            host: hosts::Declared::default(),
         }
     }
 
@@ -674,7 +681,7 @@ impl Roots {
                 "providers"
                     if matches!(
                         entry.namespace.as_str(),
-                        crate::entries::RECEIVED | crate::entries::SCRATCH
+                        crate::entries::RECEIVED | crate::entries::TRYOUT | crate::entries::SCRATCH
                     ) =>
                 {
                     continue;
@@ -774,11 +781,11 @@ impl Roots {
             .filter(|(layer, _)| layer.role != Role::Package)
             .flat_map(|(_, files)| files.keys().cloned())
             .collect();
-        let has_chats = self.has_chats();
+        let asks = self.has_chats() || self.host_permissions().is_some();
         let mut found = BTreeMap::new();
         let mut added: BTreeMap<String, Vec<(Grants, PathBuf)>> = BTreeMap::new();
         for (layer, files) in layers {
-            let plugin = layer.plugin.filter(|_| has_chats);
+            let plugin = layer.plugin.filter(|_| asks);
             for (name, path) in files {
                 if let Some(grants) = plugin {
                     added.entry(name).or_default().push((grants, path));

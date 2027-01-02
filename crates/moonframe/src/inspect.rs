@@ -227,8 +227,7 @@ pub(crate) struct Inspector {
     /// The mod that started this pick (`command = "inspect"`): it hears
     /// the pick on `app/inspect` once the card's choice is confirmed.
     pub(crate) asker: Option<String>,
-    /// One-shot same-owner layout request. Never open or persist a card.
-    pub(crate) layout_only: bool,
+    pub(crate) mode: moonframe_core::PickMode,
     /// Where the highlight was last drawn, to animate it from there.
     pub(crate) highlight: Rc<RefCell<crate::overlay::Highlight>>,
     /// How it measures, and what that needs.
@@ -323,7 +322,7 @@ pub(crate) fn pick(placed: &Placed, workspace: &Workspace, asker: Option<&str>) 
 }
 
 /// The innermost mod that drew `placed`, and the innermost line within it.
-fn origin(placed: &Placed, workspace: &Workspace) -> (String, String) {
+pub(crate) fn origin(placed: &Placed, workspace: &Workspace) -> (String, String) {
     let (owner, source, line) = source_of(placed, workspace);
     let at = location(source.as_deref(), line);
     (owner, at)

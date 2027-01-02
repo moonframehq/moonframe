@@ -18,7 +18,7 @@ local function parties(props: Props): { [string]: string }
 	for _, chat in props.live do
 		local party = string.match(chat.cwd or "", "window%-%d+$")
 		if party and chat.owner == "shell" then
-			titles[party] = (chat.view and chat.view.title) or titles[party] or "New chat"
+			titles[party] = chat.name or (chat.view and chat.view.title) or titles[party] or "New chat"
 		end
 	end
 	return titles

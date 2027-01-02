@@ -9,6 +9,7 @@ site/                 what is published (tools/cloudflare.py lays it out)
   home.css, home.js   its styles and script (the plates, viewer, install pickers, hero demo)
   vision/             Moonframe v2 vision & five pillars (Monograph layout + interactive plates)
   moondata/             Moondata overview, Studio screenshots and interactive plan comparison
+  lumen/              Lumen preview, offline chat benchmarks and their replay tool
   app-links.js        the #app-<id> links that open an app in the viewer
   film.js             the tour film's player
   docs/index.html     docs.moonframe.dev (a Worker of its own)
@@ -32,6 +33,37 @@ Preview locally with any static server, from `site/`:
 ```sh
 cd website/site && python3 -m http.server 8000
 ```
+
+The [Lumen benchmarks](site/lumen/) link to an offline [interactive study](site/lumen/study/).
+The replay ZIP includes the raw observations, functional checks, evaluator patch,
+checksums and instructions. Apply the patch before running the Sheprd evaluator.
+It gives Pi and Pi-Bolt distinct entries while using the same Pi RPC bridge.
+Only the selected executable is mounted for each chat. Build the helper
+separately using the included Moonkit and Sheprd patches.
+
+The [matched-tool study](site/lumen/tools/) runs after each main batch on
+the same boot. Its replay ZIP includes the tool inventory, the six-tool
+build patch, both raw batches and an offline verifier. Run `python3 -B verify.py`
+in the extracted directory. Refresh the inventory and results with the main
+study so the binaries and boot IDs stay aligned. Tool counts are first-request
+observations from separate probes. Timed chats never invoke a tool.
+
+The icons show each harness's main source language, including TypeScript for
+the ahead-of-time compiled Pi-Bolt. The Rust, TypeScript and Zig marks come
+from [Simple Icons 16.38.1](https://github.com/simple-icons/simple-icons/tree/16.38.1/icons)
+(CC0). The homepage tints the SVGs by language. The standalone study embeds
+the same paths and colors them to match each agent's line.
+
+Refresh the study HTML, CSV, JSON and ZIP together from one verified journal.
+Run all harnesses in every round, including when adding a new harness. Update
+the homepage table, copy and `evals.md` to match. Keep the earlier five-round
+tmpfs test separate.
+From `website/site/lumen/`, `python3 replay.py --summary runs.csv` still reports
+the earlier numbers.
+
+Run `python3 website/tools/test-lumen.py` from the root to check the study,
+homepage and interactive charts at phone and desktop widths. Set `CHROME` to
+a Chrome or Chromium executable if neither is on your PATH.
 
 After adding or changing components, refresh the browser's data from the
 repo root:

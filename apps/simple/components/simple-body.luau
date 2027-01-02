@@ -196,7 +196,7 @@ return component {
 			}
 		end
 		local function stage(taken: any): any
-			return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, staged = props.staged, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
+			return chat_stage { app = app, n = seat, change_chat = chat and chat.chat, room = room, mod = props.mod, talk = talk, there = props.there, staged = props.staged, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
 		end
 		if not columns then
 			return stage(props.taken)

@@ -116,6 +116,7 @@ mod placement;
 mod plugin_icon;
 mod plugin_index;
 mod plugin_tests;
+mod plugins_page;
 mod plugins_window;
 #[cfg_attr(
     not(any(feature = "acp", feature = "chat")),
@@ -218,7 +219,8 @@ pub use {
     hosted::{HostView, Messenger, ViewInit},
     launch::{AppOptions, EmbeddedEntries, LogLayer, Moonframe, OptionTakes, app_options},
     moonframe_core::{
-        self, Data, ListSource, SCHEMA_VERSION, Schema, SharedList, ViewDiagnostic, ViewLevel,
+        self, Data, HostPermission, HostPermissions, ListSource, Needs, SCHEMA_VERSION, Schema,
+        SharedList, ViewDiagnostic, ViewLevel,
         entries::{
             BuildPolicy, CheckOptions, Diagnostic, Entries, Entry, EntryFiles, EntryKind,
             EntryState, EntryStatus, RootPolicy, Severity, ViewSnapshot,
@@ -230,6 +232,7 @@ pub use {
         check_entry, to_json,
         window_agent::{AgentClient, EditPermission, WindowAgent},
     },
+    plugins_page::PluginsPage,
     rust_embed,
 };
 

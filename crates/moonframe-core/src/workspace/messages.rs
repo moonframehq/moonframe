@@ -224,6 +224,12 @@ impl Workspace {
                 continue;
             }
             if let Some(provider) = to.strip_prefix(PROVIDER) {
+                let clicked =
+                    || pressed && actor.is_some_and(|actor| agent_mod(actor) == agent_mod(&from));
+                if let Err(error) = self.may_send(&from, provider, &msg, clicked) {
+                    self.refuse(&from, error);
+                    continue;
+                }
                 if let Some(cascade) = &causes {
                     let index = self.outbox.len();
                     if let Some(history) = self.slot_mut(&from).and_then(|s| s.history.as_mut()) {

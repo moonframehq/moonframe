@@ -78,7 +78,7 @@ local function chats_of(app: any, rows: { any }?, shown: string?): { Entry }
 		listed[id] = true
 		local chat = live[id]
 		local view = chat and chat.view
-		title = (view and view.title) or title
+		title = (chat and chat.name) or (view and view.title) or title
 		table.insert(out, {
 			id = `chat:{id}`, label = title, tag = "Chat", icon = "message-circle",
 			chat = id, said = row and row.reply, time = row and row.time, words = row and row.folder_name,

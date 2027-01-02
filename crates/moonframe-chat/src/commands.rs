@@ -65,6 +65,8 @@ pub(crate) const ACTIONS: &[&str] = &[
     "read",
     "read_chat",
     "move",
+    "about_chat",
+    "rename_chat",
     "new_folder",
     "rename_folder",
     "delete_folder",
