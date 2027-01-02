@@ -50,10 +50,10 @@ window.addEventListener("load", () => {
   };
   document.querySelectorAll("details").forEach(el => el.open = true);
   const results = {};
-  const main = document.querySelector("#benchmarks tbody");
+  const main = document.querySelector("#vm-study tbody");
   const initialMotion = main.getAnimations({subtree: true}).length;
   let moved = false;
-  for (const section of document.querySelectorAll(".comparison")) {
+  for (const section of document.querySelectorAll(".previous .comparison")) {
     for (const radio of section.querySelectorAll("input")) {
       radio.click();
       if (main.getAnimations({subtree: true}).length) moved = true;
@@ -63,15 +63,22 @@ window.addEventListener("load", () => {
       }
     }
   }
+  const terminals = [];
+  for (const chart of document.querySelectorAll(".terminal .comparison")) {
+    for (const radio of chart.querySelectorAll("input")) {
+      radio.click();
+      terminals.push(read(chart.querySelector("table")).values);
+    }
+  }
   const overflow = document.documentElement.scrollWidth > innerWidth;
-  const summary = document.querySelector("#benchmarks .intro").innerText;
-  const checks = document.querySelector("#benchmarks .checks strong").innerText;
+  const summary = document.querySelector("#vm-study .intro").innerText;
+  const checks = document.querySelector("#vm-study .checks strong").innerText;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const icons = [...document.querySelectorAll("tbody th")].map(th => {
+  const icons = [...document.querySelectorAll(".previous tbody th")].map(th => {
     const img = th.querySelector("img");
     return [label(th).split(" · ")[0], img?.naturalWidth && img.alt];
   });
-  parent.postMessage({width: innerWidth, overflow, results, summary, checks, initialMotion, moved, reduced, icons}, "*");
+  parent.postMessage({width: innerWidth, overflow, terminals, results, summary, checks, initialMotion, moved, reduced, icons}, "*");
 });
 </script>
 """
@@ -318,6 +325,17 @@ class LumenChart(unittest.TestCase):
         html = html.replace('href="/', f'href="{SITE.as_uri()}/').replace('src="/', f'src="{SITE.as_uri()}/')
         html = html.replace("<head>", f'<head><base href="{LUMEN.as_uri()}/">')
         for values in self.probe(html, PROBE):
+            self.assertTrue(values["terminals"])
+            for view in values["terminals"]:
+                numbers = []
+                for name, cells in view:
+                    self.assertEqual(len(cells), 1)
+                    if cells[0] == "—":
+                        self.assertEqual(name.split(" · ")[0], "fx")
+                        continue
+                    self.assertRegex(cells[0], r"^[0-9,.]+ (ms|MiB)$")
+                    numbers.append(float(cells[0].split()[0].replace(",", "")))
+                self.assertEqual(numbers, sorted(numbers))
             self.assertEqual(values["results"], charts)
             self.assertEqual(values["initialMotion"], 0)
             self.assertEqual(values["moved"], not values["reduced"])

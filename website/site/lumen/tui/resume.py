@@ -1,4 +1,4 @@
-"""Open identical numbered text in local fixtures. No prompts are submitted."""
+"""Open identical numbered text in local fixtures. fx history is prepared with scripted loopback replies."""
 
 import base64
 import csv
@@ -14,7 +14,7 @@ import tempfile
 import time
 from uuid import UUID
 
-from compare import Terminal, profile
+from compare import APPS, Terminal, profile
 
 SESSION = "019ac060-1111-7123-babc-111122223333"
 STAMP = "2026-03-01T12:00:00.000Z"
@@ -100,6 +100,18 @@ def opencode(home, entries, command, env):
     return re.search(rb"ses_\w+", result.stdout + result.stderr)[0].decode()
 
 
+def copilot(home, entries):
+    start = dict(sessionId=SESSION, version=1, producer="copilot-agent", copilotVersion="1.0.129",
+                 startTime=STAMP, selectedModel="gpt-5.4", context=dict(cwd=str(home)))
+    parent = str(UUID(int=1, version=4))
+    yield dict(type="session.start", id=parent, parentId=None, timestamp=STAMP, data=start)
+    for n, (role, text) in enumerate(entries, 2):
+        key = str(UUID(int=n, version=4))
+        yield dict(type=role + ".message", id=key, parentId=parent, timestamp=STAMP,
+                   data=dict(content=text, messageId=key))
+        parent = key
+
+
 def setup(app, root, count):
     command, env = profile(app, root)
     home = Path(root)
@@ -112,6 +124,15 @@ def setup(app, root, count):
         path = home / "session.jsonl"
         write(path, pi(home, entries))
         command += ["--session", str(path)]
+    elif app == "fx":
+        from fx_history import prepare
+        command += ["session", "resume", prepare(command, env, entries)]
+    elif app == "copilot":
+        folder = home / ".copilot/session-state" / SESSION
+        write(folder / "events.jsonl", copilot(home, entries))
+        (folder / "workspace.yaml").write_text(
+            f"id: {SESSION}\ncwd: {home}\ncreated_at: {STAMP}\nupdated_at: {STAMP}\n")
+        command += ["--resume", SESSION]
     elif app == "claude":
         project = re.sub("[^a-zA-Z0-9]", "-", root)
         write(home / ".claude/projects" / project / f"{SESSION}.jsonl", claude(home, entries))
@@ -215,6 +236,10 @@ def trial(app, count, steps):
 def validate(view, count, steps):
     if len(view) != 2 * steps + 1 or view[0][2] != count - 1 or view[-1][2] != count - 1:
         raise ValueError(f"did not open and return to the tail: {view}")
+    # Some terminals leave paging to the emulator. Only accept a missing
+    # timing when every key left the verified final page unchanged.
+    if all(row == [None, *view[0][1:]] for row in view[1:]):
+        view = view[:1]
     for i, (ms, first, last) in enumerate(view):
         if ms is None or first is None or last - first + 1 < 8:
             raise ValueError(f"missing or incomplete page {i}: {view}")
@@ -223,12 +248,11 @@ def validate(view, count, steps):
 
 
 if __name__ == "__main__":
-    apps = ["lm", "opencode", "pi", "pi-bolt", "codex", "claude"]
     count, steps = 10000, 8
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["round", "app", "rss_mib", "step", "action", "ms", "first", "last"])
-    for n in range(len(apps)):
-        for app in apps[n:] + apps[:n]:
+    for n in range(len(APPS)):
+        for app in APPS[n:] + APPS[:n]:
             print(n, app, file=sys.stderr, flush=True)
             rss, view = trial(app, count, steps)
             validate(view, count, steps)

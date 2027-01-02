@@ -35,7 +35,13 @@ Preview locally with any static server, from `site/`:
 cd website/site && python3 -m http.server 8000
 ```
 
-The [Lumen benchmarks](site/lumen/) link to an offline [interactive study](site/lumen/study/).
+The [Lumen benchmarks](site/lumen/) show the same agent roster for the Sheprd
+helper, direct terminals, typing and paging. Raw data and drivers live in
+[the terminal folder](site/lumen/tui/). Run `python3 website/tools/test-lumen-tui.py`
+to verify the roster and the published measurements. The separate native
+protocol tests include just the clients with verified read drivers.
+
+The earlier VM results link to an offline [interactive study](site/lumen/study/).
 The replay ZIP includes the raw observations, functional checks, evaluator patch,
 checksums and instructions. Apply the patch before running the Sheprd evaluator.
 It gives Pi and Pi-Bolt distinct entries while using the same Pi RPC bridge.

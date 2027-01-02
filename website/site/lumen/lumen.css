@@ -22,7 +22,7 @@ fieldset:not([hidden]) { display:grid; grid-template-columns:1.3fr 1.3fr .8fr .8
 label { position:relative; text-align:center; font:550 14px/42px var(--sans); border-radius:4px }
 label:has(:checked) { background:var(--ink); color:var(--paper) }
 label:has(:focus-visible) { outline:3px solid var(--rust); outline-offset:2px }
-label:hover { text-decoration:underline; text-underline-offset:4px }
+label:hover:not(:has(:checked)) { background:#3629170d }
 input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer }
 table { width:100%; border-collapse:collapse; font:14px var(--mono); text-align:right }
 caption, .note, .method, .availability { font:14px/1.55 var(--sans); color:var(--muted) }
@@ -124,4 +124,36 @@ h3 { font-size:clamp(24px,2.26vw,29px); margin:10px 0 12px }
   .storage table:not(.chart) { font-size:10px }
   #log-comparison table:not(.chart) tbody th { white-space:normal; width:72px }
   .storage table:not(.chart) tbody th { font-size:11px; padding-right:4px }
+}
+
+.jump { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; padding:14px 0; border-bottom:1px solid var(--ink) }
+main .jump a { color:var(--ink); font:550 14px var(--sans); padding:8px 10px; border-radius:5px }
+main .jump a:hover { background:#3629170d; text-decoration:none }
+.terminal:not(#benchmarks) fieldset:not([hidden]) { grid-template-columns:1.2fr repeat(3,1fr) }
+.terminal small { display:block; color:var(--muted); font:400 12px/1.35 var(--sans); margin-top:2px }
+.terminal .chart td::before {
+  background:linear-gradient(to right, var(--bar,var(--teal)) max(1px,var(--length)), transparent max(1px,var(--length)));
+}
+.terminal .chart td.missing::before { background:none }
+#method { padding:36px 0 }
+#method > p:not(.label) { margin-bottom:20px; font-size:18px; line-height:1.5 }
+#method details { border-top:1px solid var(--rule); font:15px/1.5 var(--sans); padding:6px 0 }
+#method details p a { display:inline; margin:0; padding:0 }
+#method pre { max-width:100%; background:#efe3c9; padding:14px; margin:16px 0; white-space:pre-wrap; overflow-wrap:anywhere }
+#method code, #method pre { font:14px/1.55 var(--mono) }
+.previous > summary { padding:20px 0; font:600 16px/1.5 var(--sans) }
+.previous { border-bottom:1px solid var(--ink) }
+.previous .actions a { display:inline-block; margin:0; text-decoration:none }
+.previous .actions .button { padding:14px 18px }
+.previous p a { display:inline; margin:0; padding:0 }
+@media (max-width:800px) {
+  .jump { display:grid; grid-template-columns:repeat(4,1fr); gap:4px }
+  main .jump a { text-align:center; padding:9px 0 }
+  #scrollback table { margin-top:18px }
+}
+@media (max-width:520px) {
+  .jump { grid-template-columns:repeat(3,1fr) }
+  main .jump a { font-size:12px }
+  .terminal table:not(.chart) tbody th { white-space:normal; width:20% }
+  .terminal small { font-size:11px }
 }

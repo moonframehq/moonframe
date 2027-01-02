@@ -20,17 +20,32 @@ import psutil
 
 
 LM = Path(__file__).resolve().parents[1] / "target/release/lm"
+# The measured launch order rotates one position per round.
 READY = {
-    # keep-sorted start
-    "claude": "❯",
-    "codex": "gpt-5.4",
-    "lm": "Membership",
+    "lm": "Ask L",
     "opencode": "Ask anything",
     "pi": "(auto)",
     "pi-bolt": "(auto)",
-    # keep-sorted end
+    "codex": "gpt-5.4",
+    "claude": "❯",
+    "copilot": "gpt-5.4",
+    "fx": "gpt-5.4",
 }
+APPS = tuple(READY)
 KEYS = "αβγδεζηθικλμνξοπ"
+
+
+def configure_fx(root, env, url):
+    model = "gpt-5.4"
+    folder = Path(root, ".fx")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    metadata = dict(context_window=262144, max_output_tokens=8192, supports_tool_use=True)
+    provider = dict(protocol="openai-responses", base_url=url, auth=dict(type="none"),
+                    model_metadata={model: metadata})
+    config = dict(provider="local", auto_upgrade=False, permission_mode="ask",
+                  providers=dict(local=provider), models=dict(local=model))
+    (folder / "settings.json").write_text(json.dumps(config))
+    env.update(FX_AUTO_UPGRADE="0", FX_SOUND="0")
 
 
 def profile(app, root):
@@ -43,6 +58,15 @@ def profile(app, root):
                OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_DISABLE_MODELS_FETCH="1",
                PI_SKIP_VERSION_CHECK="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
                DISABLE_AUTOUPDATER="1")
+    if app == "copilot":
+        folder = Path(root, ".copilot")
+        folder.mkdir()
+        (folder / "config.json").write_text(json.dumps({"trustedFolders": [str(root)]}))
+        env.update(COPILOT_OFFLINE="true", COPILOT_MODEL="gpt-5.4", COPILOT_PROVIDER_TYPE="openai",
+                   COPILOT_PROVIDER_BASE_URL="http://127.0.0.1:1/v1", COPILOT_PROVIDER_WIRE_API="responses",
+                   COPILOT_PROVIDER_TRANSPORT="http")
+    if app == "fx":
+        configure_fx(root, env, "http://127.0.0.1:1/v1")
     if app in ("pi", "pi-bolt"):
         command += ["--approve"]  # Empty disposable workspace only.
     if app == "opencode":
@@ -124,7 +148,11 @@ class Terminal:
 
 def trial(app):
     with tempfile.TemporaryDirectory(dir=Path.home()) as root:
-        term = Terminal(*profile(app, root))
+        command, env = profile(app, root)
+        if app == "lm":
+            env.update(OPENAI_BASE_URL="http://127.0.0.1:1/v1", OPENAI_MODEL="gpt-5.4")
+            command += ["--chat", "--workspace", "."]
+        term = Terminal(command, env)
         try:
             term.read(READY[app].encode())
             term.type_key("Ω")
@@ -152,9 +180,11 @@ def summary(rows):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rounds", type=int, default=12)
-    parser.add_argument("apps", nargs="*", default=list(READY))
+    parser.add_argument("--rounds", type=int, default=2 * len(APPS))
+    parser.add_argument("apps", nargs="*", default=APPS)
     args = parser.parse_args()
+    if not set(args.apps) <= set(READY):
+        parser.error("unknown app")
     rows = []
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["round", "app", "launch_ms", "rss_mib", "idle_bytes",
