@@ -1,4 +1,4 @@
-"""Drive interactive clients against a loopback-only, gated Responses fixture."""
+"""Drive interactive clients against a loopback-only Responses fixture."""
 
 import argparse
 import csv
@@ -91,12 +91,11 @@ def read_report(server):
 
 
 @contextmanager
-def provider(app, turns):
-    with subprocess.Popen([MOCK, app, str(turns), "--gated"], stdin=subprocess.PIPE,
+def mock_server(app, turns, *options):
+    with subprocess.Popen([MOCK, app, str(turns), *options], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as server:
         try:
-            hello = read_report(server)
-            yield server, hello["port"], hello["script"]
+            yield server, read_report(server)
             server.stdin.write(b"Q")
             server.stdin.flush()
             if server.wait(timeout=2):
@@ -106,7 +105,20 @@ def provider(app, turns):
                 server.kill()
 
 
-def wait(term, marker, seconds=6):
+@contextmanager
+def provider(app, turns, pace=None):
+    options = ["--gated"] if pace is None else delivery(pace)
+    with mock_server(app, turns, *options) as (server, hello):
+        yield server, hello["port"], hello["script"]
+
+
+def delivery(pace):
+    return ["--paced-ms", str(pace), "--control"] if pace else ["--burst", "--control"]
+
+
+def wait(term, *markers, seconds=6):
+    # Ungated replies can render both markers in the same PTY read.
+    seen = []
     data = bytearray()
     deadline = time.perf_counter() + seconds
     while (left := deadline - time.perf_counter()) > 0 and select.select([term.fd], [], [], left)[0]:
@@ -121,14 +133,17 @@ def wait(term, marker, seconds=6):
             os.write(term.fd, b"\033[1;1R")
         if b"\033[c" in chunk:
             os.write(term.fd, b"\033[?1;2c")
-        if marker.encode() in data:
-            return time.monotonic_ns()
+        now = time.monotonic_ns()
+        while markers[len(seen)].encode() in data:
+            seen.append(now)
+            if len(seen) == len(markers):
+                return seen
     visible = re.sub(rb"\033\[[0-?]*[ -/]*[@-~]", b"", data).decode(errors="replace")
-    raise TimeoutError(f"missing {marker!r}, output: {' '.join(visible.split())[-440:]}")
+    raise TimeoutError(f"missing {markers[len(seen)]!r}, output: {' '.join(visible.split())[-440:]}")
 
 
-def run(app, turns, debug):
-    with tempfile.TemporaryDirectory(dir=Path.home()) as root, provider(app, turns) as (server, port, script):
+def run(app, turns, debug, pace):
+    with tempfile.TemporaryDirectory(dir=Path.home()) as root, provider(app, turns, pace) as (server, port, script):
         cmd, env, ready = client(app, root, port)
         term = Terminal(cmd, env)
         rows = []
@@ -142,17 +157,20 @@ def run(app, turns, debug):
                 term.read(timeout=.08)
                 start = time.monotonic_ns()
                 os.write(term.fd, b"\r")
-                shown = wait(term, first)
-                server.stdin.write(b"R")
-                server.stdin.flush()
-                end = wait(term, tail)
+                if pace is None:
+                    shown, = wait(term, first)
+                    server.stdin.write(b"R")
+                    server.stdin.flush()
+                    end, = wait(term, tail)
+                else:
+                    shown, end = wait(term, first, tail, seconds=6 + .012 * pace)
                 term.read(timeout=.35)
                 server.stdin.write(b"S")
                 server.stdin.flush()
                 stats = read_report(server)
                 if debug:
                     print(stats, file=sys.stderr)
-                if stats["turn"] != i or not start < stats["arrived"] < shown < end:
+                if stats["turn"] != i or not start < stats["arrived"] < shown <= end:
                     raise ValueError("missing, extra or out-of-order generation")
                 rows.append([i, (shown-start)/1e6, (end-start)/1e6, term.memory(),
                              stats["bytes"], stats["tools"], (stats["arrived"]-start)/1e6,
@@ -169,12 +187,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--pace-ms", type=int, help="delay per word, 0 for burst, omit for gated")
     parser.add_argument("--turns", type=int, default=3)
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("apps", nargs="*", default=list(APPS))
     args = parser.parse_args()
     if not 1 <= args.turns <= 999 or args.rounds < 1:
         parser.error("expected 1-999 turns and at least one round")
+    if args.pace_ms is not None and not 0 <= args.pace_ms <= 1000:
+        parser.error("expected 0–1000 ms per word")
     if not set(args.apps) <= set(APPS):
         parser.error("unknown app")
     if not args.inside:
@@ -183,11 +204,11 @@ if __name__ == "__main__":
         sys.exit("expected isolated loopback")
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["round", "app", "turn", "first_ms", "tail_ms", "rss_mib", "request_bytes", "tools",
-                  "request_ms", "title_calls", "server_first_us", "server_tail_us"])
+                  "request_ms", "title_calls", "server_first_us", "server_tail_us", "delivery"])
     for n in range(args.rounds):
         offset = n % len(args.apps)
         for name in args.apps[offset:] + args.apps[:offset]:
             print(n, name, file=sys.stderr, flush=True)
-            for row in run(name, args.turns, args.debug):
-                out.writerow([n, name, *row])
+            for row in run(name, args.turns, args.debug, args.pace_ms):
+                out.writerow([n, name, *row, "gated" if args.pace_ms is None else f"{args.pace_ms}ms"])
             sys.stdout.flush()

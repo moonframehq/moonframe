@@ -26,6 +26,32 @@ class Streaming(unittest.TestCase):
                 self.assertIn("http://127.0.0.1:12345", config)
                 self.assertIn(stream.MODEL, config)
 
+    def test_burst_and_paced_send_identical_event_streams(self):
+        for app, route, field in [("lumen", "responses", "input"), ("claude", "messages", "messages")]:
+            outputs = []
+            for options in (["--burst"], ["--paced-ms", "5"]):
+                with self.subTest(app=app, options=options), stream.mock_server(
+                    app, 1, *options, "--control"
+                ) as (server, hello):
+                    prompt = hello["script"][0][0]
+                    data = json.dumps({"model": stream.MODEL, "stream": True,
+                                       field: [{"role": "user", "content": prompt}]}).encode()
+                    with socket.create_connection(("127.0.0.1", hello["port"]), timeout=3) as conn:
+                        conn.sendall(f"POST /v1/{route} HTTP/1.0\r\nContent-Length: {len(data)}\r\n\r\n".encode() + data)
+                        output = bytearray()
+                        while chunk := conn.recv(8192):
+                            output.extend(chunk)
+                    outputs.append(output)
+                    server.stdin.write(b"S")
+                    server.stdin.flush()
+                    stats = stream.read_report(server)
+                    self.assertEqual(stats["turn"], 1)
+                    self.assertLess(stats["arrived"], stats["send_ns"])
+                    if options[0] == "--paced-ms":
+                        gaps = len(hello["answers"][0].split()) - 1
+                        self.assertGreaterEqual(stats["span_ns"], gaps * 5_000_000)
+            self.assertEqual(*outputs)
+
     def test_gate_over_real_loopback(self):
         for app, route, field in [("lm", "responses", "input"), ("claude", "messages", "messages")]:
             with self.subTest(app=app), stream.provider(app, 1) as (server, port, script):

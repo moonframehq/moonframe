@@ -5,6 +5,10 @@ exclude the terminal emulator, display presentation and model response time.
 The recorded run used an AMD Ryzen 9 9950X3D and the release build of lm.
 Use Python 3.11 or newer and psutil. Run from `apps/lumen`.
 
+For the real Lumen backend and six other agents without a terminal, see
+[Headless harness timing](HARNESS.md). The burst comparison covers 4,900
+turns. A separate paced check exercises incremental delivery.
+
 ## Input and startup
 
 ```sh
@@ -93,11 +97,30 @@ full agent. System context, tools and session persistence vary across apps.
 Treat these measurements as a short scripted interaction, with no claim
 about live model speed or a production Lumen backend.
 
+## Delivery modes
+
+Both drivers support burst and paced delivery with the same 12 text events
+and identical response bytes for a given wire protocol. The default TUI
+test retains its separate two-paragraph gate. The default headless test
+uses burst delivery.
+
+| Driver option | Rust server | Behavior |
+| --- | --- | --- |
+| Omit in `stream.py` | `--gated` | Hold the second paragraph until the first marker reaches the PTY |
+| `--pace-ms 0` | `--burst` | Send all events in one write, with no intentional wait |
+| `--pace-ms 20` | `--paced-ms 20` | Send the first word immediately and the rest at 20 ms intervals |
+
+Use `python3 -B bench/stream.py --rounds 1 --pace-ms 20` to exercise the
+terminal clients with pacing. Without gating both markers may appear in
+one PTY read. Equal times are valid. The tail marker starts the second
+paragraph, so it precedes the final word in paced mode. The headless driver
+instead waits for the complete reply and the idle event.
+
 ## Rust mock server
 
 [`lm-mock`](mock/main.rs) binds an ephemeral IPv4 loopback port. It serves
 one scripted client at a time. Python drives the PTY and signals when to
-release the tail over a pipe. Rust prepares both SSE batches before launch,
+release the tail over a pipe. Rust prepares the SSE batches before launch,
 reuses the body buffer, checks the conversation and writes each batch with
 TCP_NODELAY. No thread creation or response serialization occurs per turn.
 

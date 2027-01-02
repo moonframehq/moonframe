@@ -1,4 +1,4 @@
-//! Prepare both batches of server-sent events before a client starts.
+//! Prepare all batches of server-sent events before a client starts.
 use serde_json::{Value, json};
 
 pub(super) const MODEL: &str = "gpt-5.4";
@@ -10,11 +10,16 @@ pub(super) struct Turn {
     pub answer: String,
     pub markers: [String; 2],
     pub first: Vec<u8>,
+    pub middle: Vec<Vec<u8>>,
     pub tail: Vec<u8>,
 }
 
 impl Turn {
     pub fn new(n: usize, messages: bool) -> Self {
+        Self::build(n, messages, false)
+    }
+
+    pub fn build(n: usize, messages: bool, words: bool) -> Self {
         // Rotate the leading letters so an incremental redraw emits a whole marker.
         let marker = |offset: usize| -> String {
             (0..8)
@@ -40,17 +45,32 @@ impl Turn {
             answer,
             markers,
             first: HEAD.as_bytes().to_vec(),
+            middle: Vec::new(),
             tail: Vec::new(),
         };
-        if messages {
-            turn.messages(n, &a, &b);
+        let chunks = if words {
+            a.split_inclusive(' ')
+                .chain(b.split_inclusive(' '))
+                .collect::<Vec<_>>()
         } else {
-            turn.responses(n, &a, &b);
+            vec![a.as_str(), b.as_str()]
+        };
+        turn.middle.resize_with(chunks.len() - 2, Vec::new);
+        if messages {
+            turn.messages(n, &chunks);
+        } else {
+            turn.responses(n, &chunks);
         }
         turn
     }
 
-    fn responses(&mut self, n: usize, a: &str, b: &str) {
+    fn batches(&mut self) -> impl Iterator<Item = &mut Vec<u8>> {
+        std::iter::once(&mut self.first)
+            .chain(&mut self.middle)
+            .chain(std::iter::once(&mut self.tail))
+    }
+
+    fn responses(&mut self, n: usize, chunks: &[&str]) {
         let mut sequence = 0;
         let mut send = |bytes: &mut Vec<u8>, kind: &str, mut event: Value| {
             event["sequence_number"] = json!(sequence);
@@ -73,11 +93,11 @@ impl Turn {
         fields["part"] = part.clone();
         send(first, "response.content_part.added", fields.clone());
         fields.as_object_mut().unwrap().remove("part");
-        fields["delta"] = json!(a);
-        send(first, "response.output_text.delta", fields.clone());
+        for (bytes, text) in self.batches().zip(chunks) {
+            fields["delta"] = json!(text);
+            send(bytes, "response.output_text.delta", fields.clone());
+        }
         let tail = &mut self.tail;
-        fields["delta"] = json!(b);
-        send(tail, "response.output_text.delta", fields.clone());
         fields.as_object_mut().unwrap().remove("delta");
         fields["text"] = json!(self.answer);
         send(tail, "response.output_text.done", fields.clone());
@@ -99,7 +119,7 @@ impl Turn {
         send(tail, "response.completed", json!({"response":response}));
     }
 
-    fn messages(&mut self, n: usize, a: &str, b: &str) {
+    fn messages(&mut self, n: usize, chunks: &[&str]) {
         emit(
             &mut self.first,
             "message_start",
@@ -112,7 +132,7 @@ impl Turn {
             "content_block_start",
             json!({"index":0,"content_block":{"type":"text","text":""}}),
         );
-        for (bytes, text) in [(&mut self.first, a), (&mut self.tail, b)] {
+        for (bytes, text) in self.batches().zip(chunks) {
             emit(
                 bytes,
                 "content_block_delta",

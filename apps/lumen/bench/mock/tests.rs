@@ -65,7 +65,10 @@ fn bounded_http_requests() {
     let mut buf = vec![];
     let route = "/v1/responses";
     let probe = b"GET /v1/responses HTTP/1.1\r\nUpgrade: websocket\r\n\r\n";
-    assert!(request(&mut &probe[..], route, &mut buf).unwrap().is_none());
+    assert!(matches!(
+        request(&mut &probe[..], route, &mut buf).unwrap(),
+        RequestKind::Probe
+    ));
     for header in [
         "Content-Length: 8388609",
         "Transfer-Encoding: chunked",
@@ -77,10 +80,42 @@ fn bounded_http_requests() {
     }
     let raw = b"POST /v1/messages?beta=true HTTP/1.1\r\ncontent-length: 2\r\n\r\n{}";
     assert!(request(&mut &raw[..], route, &mut buf).is_err());
-    assert!(
-        request(&mut &raw[..], "/v1/messages", &mut buf)
-            .unwrap()
-            .is_some()
-    );
+    assert!(matches!(
+        request(&mut &raw[..], "/v1/messages", &mut buf).unwrap(),
+        RequestKind::Post(_)
+    ));
     assert_eq!(buf, b"{}");
+}
+
+#[test]
+fn word_events_keep_identical_text_on_both_wires() {
+    for messages in [false, true] {
+        let turn = Turn::build(13, messages, true);
+        let chunks: Vec<_> = std::iter::once(&turn.first)
+            .chain(&turn.middle)
+            .chain(std::iter::once(&turn.tail))
+            .map(|batch| {
+                let pieces = deltas(batch);
+                assert_eq!(pieces.len(), 1);
+                pieces.into_iter().next().unwrap()
+            })
+            .collect();
+        assert_eq!(chunks.concat(), Turn::new(13, messages).answer);
+        assert_eq!(chunks.len(), turn.answer.split_whitespace().count());
+    }
+}
+
+#[test]
+fn host_context_does_not_replace_the_scripted_prompt() {
+    let turns = [Turn::new(1, false)];
+    let mut request: Request = serde_json::from_value(json!({
+        "model":MODEL, "stream":true, "input":[
+            {"role":"user","content":"<sheprd sum=\"test\">Context</sheprd>\nReview example 001"}
+        ]
+    }))
+    .unwrap();
+    assert!(!request.validate(&turns, 0, false).unwrap());
+    request.input[0].content =
+        json!("<sheprd sum=\"test\">Review example 001</sheprd>\nUnexpected");
+    assert!(request.validate(&turns, 0, false).is_err());
 }

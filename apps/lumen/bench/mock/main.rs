@@ -1,4 +1,4 @@
-//! Single-client, loopback-only Responses and Messages fixture for stream.py.
+//! Single-client, loopback-only Responses and Messages fixture for stream.py and harness.py.
 // keep-sorted start
 mod script;
 #[cfg(test)]
@@ -9,7 +9,7 @@ use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rustix::{
@@ -68,6 +68,13 @@ impl Request {
                 let Some(text) = block.as_str().or_else(|| block.get("text")?.as_str()) else {
                     continue;
                 };
+                // ACP can prefix the user message with the host context note.
+                let text = if role == "user" && text.starts_with("<sheprd ") {
+                    text.split_once("</sheprd>")
+                        .map_or(text, |(_, prompt)| prompt.trim_start())
+                } else {
+                    text
+                };
                 if codex
                     && self.tools.is_empty()
                     && text.contains("User prompt:")
@@ -96,8 +103,16 @@ impl Request {
     }
 }
 
-fn request(reader: &mut impl BufRead, route: &str, buf: &mut Vec<u8>) -> io::Result<Option<u64>> {
-    let mut probe = false;
+enum RequestKind {
+    // keep-sorted start
+    Models,
+    Post(u64),
+    Probe,
+    // keep-sorted end
+}
+
+fn request(reader: &mut impl BufRead, route: &str, buf: &mut Vec<u8>) -> io::Result<RequestKind> {
+    let mut get = None;
     let mut header = String::new();
     let mut len = None;
     let mut budget = 65536;
@@ -114,11 +129,13 @@ fn request(reader: &mut impl BufRead, route: &str, buf: &mut Vec<u8>) -> io::Res
             let mut words = header.split_ascii_whitespace();
             let method = words.next();
             let path = words.next().and_then(|p| p.split('?').next());
-            if path != Some(route) || !matches!(method, Some("POST" | "GET")) {
-                return Err(io::Error::other("unexpected HTTP route"));
-            }
-            // OpenCode probes for a WebSocket before falling back to POST.
-            probe = method == Some("GET");
+            get = match (method, path) {
+                (Some("GET"), Some("/v1/models")) => Some(RequestKind::Models),
+                // OpenCode probes for a WebSocket before falling back to POST.
+                (Some("GET"), Some(p)) if p == route => Some(RequestKind::Probe),
+                (Some("POST"), Some(p)) if p == route => None,
+                _ => return Err(io::Error::other("unexpected HTTP route")),
+            };
         } else if let Some((name, value)) = header.split_once(':') {
             if name.eq_ignore_ascii_case("Content-Length") && len.is_none() {
                 len = Some(value.trim().parse::<usize>().map_err(io::Error::other)?);
@@ -130,8 +147,8 @@ fn request(reader: &mut impl BufRead, route: &str, buf: &mut Vec<u8>) -> io::Res
         }
         budget -= n as u64;
     }
-    if probe {
-        return Ok(None);
+    if let Some(kind) = get {
+        return Ok(kind);
     }
     let arrived = now();
     let len = len
@@ -139,7 +156,7 @@ fn request(reader: &mut impl BufRead, route: &str, buf: &mut Vec<u8>) -> io::Res
         .ok_or_else(|| io::Error::other("missing or excessive body length"))?;
     buf.resize(len, 0);
     reader.read_exact(buf)?;
-    Ok(Some(arrived))
+    Ok(RequestKind::Post(arrived))
 }
 
 fn release() -> io::Result<()> {
@@ -167,15 +184,27 @@ struct Stats {
     titles: usize,
     arrived: u64,
     first_ns: u64,
+    span_ns: u64,
+    send_ns: u64,
     tail_ns: u64,
     size: usize,
     tools: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Mode {
+    // keep-sorted start
+    Burst,
+    Gated,
+    Immediate,
+    Paced(Duration),
+    // keep-sorted end
+}
+
 struct Server {
     claude: bool,
     codex: bool,
-    gated: bool,
+    mode: Mode,
     turns: Vec<Turn>,
     title: Turn,
     stats: Stats,
@@ -193,8 +222,20 @@ impl Server {
         } else {
             "/v1/responses"
         };
-        let Some(arrived) = request(&mut BufReader::new(&socket), route, &mut self.buf)? else {
-            return socket.write_all(b"HTTP/1.0 501 Not Implemented\r\nContent-Length: 0\r\n\r\n");
+        let arrived = match request(&mut BufReader::new(&socket), route, &mut self.buf)? {
+            RequestKind::Post(arrived) => arrived,
+            RequestKind::Models => {
+                let models = json!({"data":[{"id":MODEL}]}).to_string();
+                return write!(
+                    socket,
+                    "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{models}",
+                    models.len()
+                );
+            },
+            RequestKind::Probe => {
+                return socket
+                    .write_all(b"HTTP/1.0 501 Not Implemented\r\nContent-Length: 0\r\n\r\n");
+            },
         };
         let req: Request = serde_json::from_slice(&self.buf)?;
         let stats = &mut self.stats;
@@ -204,14 +245,28 @@ impl Server {
             return socket.write_all(&self.title.tail);
         }
         let turn = &self.turns[stats.index];
+        stats.send_ns = now();
         socket.write_all(&turn.first)?;
         let first_ns = now() - accepted;
-        if self.gated {
-            release()?;
+        match self.mode {
+            Mode::Gated => release()?,
+            Mode::Paced(interval) => {
+                let mut deadline = Instant::now();
+                for bytes in &turn.middle {
+                    deadline += interval;
+                    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                    socket.write_all(bytes)?;
+                }
+                deadline += interval;
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            },
+            Mode::Burst | Mode::Immediate => {},
         }
         let released = now();
         socket.write_all(&turn.tail)?;
-        stats.tail_ns = now() - released;
+        let done = now();
+        stats.tail_ns = done - released;
+        stats.span_ns = done - accepted - first_ns;
         stats.first_ns = first_ns;
         stats.arrived = arrived;
         stats.size = self.buf.len();
@@ -232,7 +287,7 @@ impl Server {
         println!(
             "{}",
             json!({"turn":s.index,"titles":s.titles,"arrived":s.arrived,"bytes":s.size,
-            "tools":s.tools,"first_ns":s.first_ns,"tail_ns":s.tail_ns})
+            "tools":s.tools,"first_ns":s.first_ns,"tail_ns":s.tail_ns,"span_ns":s.span_ns,"send_ns":s.send_ns})
         );
         Ok(true)
     }
@@ -240,34 +295,64 @@ impl Server {
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let gated = args.last().is_some_and(|s| s == "--gated");
+    let controlled = args.last().is_some_and(|s| s == "--control");
+    let options = &args[..args.len() - usize::from(controlled)];
+    let mode = match options.get(2..).unwrap_or_default() {
+        [] => Mode::Immediate,
+        [flag] if flag == "--gated" => Mode::Gated,
+        [flag] if flag == "--burst" => Mode::Burst,
+        [flag, ms] if flag == "--paced-ms" => {
+            let delay = ms.parse::<u64>().map_err(io::Error::other)?;
+            if !(1..=1000).contains(&delay) {
+                return Err(io::Error::other("expected 1 to 1000 ms per fragment"));
+            }
+            Mode::Paced(Duration::from_millis(delay))
+        },
+        _ => {
+            return Err(io::Error::other(
+                "expected --gated, --burst or --paced-ms N",
+            ));
+        },
+    };
     let app = args.first().map(String::as_str).unwrap_or("lm");
     let count = args
         .get(1)
         .map_or(Ok(3), |s| s.parse::<usize>())
         .map_err(io::Error::other)?;
     if !(1..=999).contains(&count)
-        || args.len() > 2 + usize::from(gated)
         || !matches!(
             app,
-            "lm" | "pi" | "pi-bolt" | "codex" | "opencode" | "claude"
+            "lm" | "lumen" | "fx" | "pi" | "pi-bolt" | "codex" | "opencode" | "claude"
         )
     {
-        return Err(io::Error::other("usage: lm-mock [APP [TURNS [--gated]]]"));
+        return Err(io::Error::other(
+            "usage: lm-mock [APP [TURNS [--gated | --burst | --paced-ms N] [--control]]]",
+        ));
     }
     let claude = app == "claude";
     let mut server = Server {
         claude,
         codex: app == "codex",
-        gated,
-        turns: (1..=count).map(|n| Turn::new(n, claude)).collect(),
+        mode,
+        turns: (1..=count)
+            .map(|n| {
+                let mut turn = Turn::build(n, claude, matches!(mode, Mode::Burst | Mode::Paced(_)));
+                if matches!(mode, Mode::Burst) {
+                    for bytes in turn.middle.drain(..) {
+                        turn.first.extend_from_slice(&bytes);
+                    }
+                    turn.first.append(&mut turn.tail);
+                }
+                turn
+            })
+            .collect(),
         title: Turn::new(0, false),
         stats: Stats::default(),
         buf: Vec::with_capacity(65536),
     };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
-    if !gated {
+    if !controlled && !matches!(mode, Mode::Gated) {
         println!("http://127.0.0.1:{port}/v1");
         while server.stats.index < count {
             server.serve(listener.accept()?.0)?;
@@ -279,7 +364,8 @@ fn main() -> io::Result<()> {
         .iter()
         .map(|t| (&t.prompt, &t.markers[0], &t.markers[1]))
         .collect();
-    println!("{}", json!({"port":port,"script":script}));
+    let answers: Vec<_> = server.turns.iter().map(|t| &t.answer).collect();
+    println!("{}", json!({"port":port,"script":script,"answers":answers}));
     let input = io::stdin();
     let mut fds = [
         PollFd::new(&listener, PollFlags::IN),
