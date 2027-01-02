@@ -27,9 +27,17 @@ return {
 		chat.waiting, chat.asks = true, "permission"
 		app.host("chat", service)
 		test.has(app.text(FLOOR), "Rover · Permission")
-		chat.status = "ended"
+		chat.status, chat.unread = "ended", true
 		app.host("chat", service)
 		test.has(app.text(FLOOR), "Rover · Ended")
+		test.lacks(app.text(FLOOR), "New reply")
+		chat.view, chat.name = nil, "Release investigation"
+		app.topic("simple/chats", { titles = { one = "Old title" } })
+		app.host("chat", service)
+		test.has(app.text(FLOOR), "Release investigation · Ended")
+		chat.name = nil
+		app.host("chat", service)
+		test.has(app.text(FLOOR), "Old title · Ended")
 		service.chats = {}
 		app.host("chat", service)
 		test.lacks(app.text(FLOOR), "Rover")
@@ -48,15 +56,22 @@ return {
 		test.equal(app.state(FLOOR).serial, 0)
 		send("a")
 		send("a")
-		local pending = app.state(FLOOR).pending
+		local pending = app.state(FLOOR).delivery.key
 		test.equal(pending, "1")
 		app.topic("shell/poked", { key = pending, by = "another", ok = true })
-		test.equal(app.state(FLOOR).pending, pending)
+		test.equal(app.state(FLOOR).delivery.kind, "pending")
+		app.send(FLOOR, { page = "floor", data = { action = "select", id = "b" } })
 		app.topic("shell/poked", { key = pending, by = "shift", ok = false, error = "Chat ended" })
-		test.equal(app.state(FLOOR).pending, nil)
-		test.equal(app.state(FLOOR).result.error, "Chat ended")
-		send("a")
+		local result = app.state(FLOOR).delivery
+		test.equal(result.kind, "finished")
+		test.equal(result.id, "a")
+		test.equal(result.error, "Chat ended")
+		send("b")
 		test.equal(app.state(FLOOR).serial, 2)
+		app.send(FLOOR, { page = "floor", data = { action = "select" } })
+		app.send(FLOOR, { asked = "2", ok = false, error = "Denied" })
+		test.equal(app.state(FLOOR).delivery.id, "b")
+		test.equal(app.state(FLOOR).delivery.error, "Denied")
 	end,
 	["other plugins cannot operate a station"] = function(test: PluginTest)
 		local app = open(test)

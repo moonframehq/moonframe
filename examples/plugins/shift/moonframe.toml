@@ -1,5 +1,5 @@
 [plugin]
-description = "Orbit your agents in a 3D workshop, inspect their latest answers and send follow-ups"
+description = "Build a 3D world for your chats, see which agents need you and send follow-ups"
 miniature   = '{"mark":[{"icon":{"name":"orbit","ink":"accent"}}]}'
 permissions = ["chats.poke", "chats.read"]
 title       = "Shift"

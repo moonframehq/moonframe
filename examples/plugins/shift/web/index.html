@@ -4,10 +4,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="stylesheet" href="shift.css" />
   <title>Shift</title>
-  <canvas aria-label="Orbital workshop. Drag to rotate, scroll to zoom."></canvas>
+  <canvas aria-label="Shift. Drag to rotate, scroll to zoom."></canvas>
   <div id="labels"></div>
   <header>
-    <div><b>Shift</b><small id="count"></small></div>
+    <div>
+      <b>Shift</b>
+      <select id="themes" aria-label="Theme"></select>
+      <button id="build">Build</button>
+      <small id="count"></small>
+    </div>
     <button id="new">＋ New chat</button>
   </header>
   <div id="empty" hidden>Start a chat to bring your first agent on deck.</div>
@@ -27,23 +32,28 @@
         placeholder="Ask a follow-up…"
       ></textarea>
       <button id="send">Send via Shift ↑</button>
-      <div id="notice" role="status"></div>
     </form>
+    <div id="notice" role="status"></div>
     <button id="open">Open chat ↗</button>
   </aside>
   <footer>
     <div>
-      <button id="left" aria-label="Orbit left">↶</button><button id="reset">Reset view</button
-      ><button id="right" aria-label="Orbit right">↷</button>
+      <button id="left" aria-label="Orbit left">↶</button>
+      <button id="reset">Reset view</button>
+      <button id="right" aria-label="Orbit right">↷</button>
     </div>
     <small id="hint">Drag to orbit · Scroll to zoom</small>
     <div id="pages">
-      <button id="prev" aria-label="Previous deck">‹</button><span></span
-      ><button id="next" aria-label="Next deck">›</button>
+      <button id="prev" aria-label="Previous deck">‹</button>
+      <span></span>
+      <button id="next" aria-label="Next deck">›</button>
     </div>
   </footer>
   <script src="moonframe.js"></script>
   <script src="workshop.js"></script>
+  <script src="themes.js"></script>
+  <script src="presets.js"></script>
+  <script src="studio.js"></script>
   <script src="labels.js"></script>
   <script src="shift.js"></script>
 </html>

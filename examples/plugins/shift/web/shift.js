@@ -2,20 +2,9 @@
 const $ = (selector) => document.querySelector(selector);
 const canvas = $("canvas");
 let scene = workshop(canvas);
-const lights = {
-  "New reply": "#91dfff",
-  Working: "#69ffca",
-  Starting: "#69ffca",
-  Idle: "#ffdb9a",
-  Permission: "#ffa770",
-  "Needs you": "#ffa770",
-  Failed: "#ff8688",
-  Ended: "#a9b0c5",
-};
-const paints = [0xff864c, 0x54d4c8, 0xb797ff];
-const drafts = new Map();
+let theme;
+let camera, previousLabels;
 const size = 3;
-let pending = false;
 let desks = [],
   stations = [],
   page = 0,
@@ -53,30 +42,26 @@ function draw(now) {
   const c = Math.cos(angle),
     slope = Math.sin(angle) * Math.sin(pitch);
   const cx = w / 2 + focus * (w * 0.264 - w / 2 - (selected?.x || 0) * c * scale);
-  const cy = h * 0.5 + (0.85 - focus * (0.25 + (selected?.x || 0) * slope)) * scale;
+  const cy = h * 0.5 + (1.13 - focus * (0.53 + (selected?.x || 0) * slope)) * scale;
+  camera = { angle, pitch, scale, cx, cy };
   scene?.draw(angle, pitch, scale, cx, cy);
   // Keep the labels clear of the header and of one another at oblique angles.
   const cell = w / Math.max(stations.length, 1);
   for (const [i, desk] of stations.entries()) {
-    desk.cx = cx + desk.x * c * scale;
-    desk.cy = cy + (desk.x * slope - 1.25 * Math.cos(pitch)) * scale;
+    const x = cx + desk.x * c * scale;
+    const y = cy + (desk.x * slope - 1.25 * Math.cos(pitch)) * scale;
     const button = desk.button;
     button.hidden = !!selected;
     if (selected) continue;
     const margin = Math.min(cell / 2, Math.min(0.26 * w, 215) / 2 + 4);
-    button.style.left = Math.max(i * cell + margin, Math.min((i + 1) * cell - margin, desk.cx)) + "px";
-    button.style.top = Math.min(h - 60, Math.max(h * 0.05 + 98, desk.cy - 1.45 * scale)) + "px";
-    desk.radius = scale;
+    button.style.left = Math.max(i * cell + margin, Math.min((i + 1) * cell - margin, x)) + "px";
+    button.style.top = Math.min(h - 60, Math.max(h * 0.05 + 92, y - 1.72 * scale)) + "px";
   }
 }
 function select(desk) {
-  if (selected) {
-    if ($("textarea").value) drafts.set(selected.id, $("textarea").value);
-    else drafts.delete(selected.id);
-  }
+  if (selected) selected.draft = $("textarea").value;
   selected = desk;
-  $("textarea").value = drafts.get(desk?.id) || "";
-  $("#notice").textContent = "";
+  $("textarea").value = desk?.draft || "";
   moonframe.send({ action: "select", id: desk?.id });
 
   if (desk) {
@@ -96,8 +81,7 @@ function panel() {
   $("#count").hidden = !!selected;
   $("#pages").hidden = !!selected || desks.length <= size;
   if (!selected) return;
-  $("#agent").textContent =
-    selected.agent + "  /  " + String(desks.indexOf(selected) + 1).padStart(2, "0");
+  $("#agent").textContent = selected.agent + "  /  " + String(desks.indexOf(selected) + 1).padStart(2, "0");
   $("h2").textContent = selected.title;
   $("#status").textContent = selected.status;
   $("#status").style.color = selected.light;
@@ -108,8 +92,9 @@ function panel() {
       : selected.status === "Working"
         ? "Working on your request…"
         : "Open chat to see the full thread.");
-  $("form").hidden = ["Ended", "Needs you", "Permission", "Failed"].includes(selected.status);
-  $("#send").disabled = !!sending || pending;
+  $("#notice").textContent = sending === selected.id ? "Sending…" : selected.notice || "";
+  $("form").hidden = !selected.canSend;
+  $("#send").disabled = !!sending;
   $("textarea").disabled = sending === selected.id;
 }
 function showDeck() {
@@ -127,49 +112,58 @@ function showDeck() {
   $("#empty").hidden = !!desks.length;
   for (const [i, d] of stations.entries()) {
     d.x = (i - (stations.length - 1) / 2) * 3.6;
-    d.paint = paints[i];
-    d.light = lights[d.status];
+    d.light = ShiftThemes.lights[d.status];
   }
-  const mesh = JSON.stringify(stations.map((d) => [d.id, d.status, d.title]));
+  const mesh = stations.map((d) => d.status).join("|");
+  const labels = JSON.stringify(stations.map((d) => [d.id, d.status, d.title]));
+  if (labels !== previousLabels) {
+    previousLabels = labels;
+    updateLabels($("#labels"), stations, select);
+    render();
+  }
   if (mesh !== previousMesh) {
     previousMesh = mesh;
-    scene?.deck(stations);
-    updateLabels($("#labels"), stations, select);
+    scene?.deck(stations, theme);
     render();
   }
   panel();
 }
+themeStudio({ kept: moonframe.kept, keep: (values) => moonframe.keep(values) }, shiftPresets, (design) => {
+  theme = design;
+  previousMesh = null;
+  showDeck();
+});
 moonframe.listen((data) => {
+  // Reuse each station for its lifetime. Its unsaved text and feedback leave with it.
   const old = new Map(desks.map((d) => [d.id, d]));
-  desks = (Array.isArray(data.desks) ? data.desks : []).map((d) =>
-    Object.assign(old.get(d.id) || {}, d, { answer: d.answer }),
-  );
-  for (const id of drafts.keys()) if (!desks.some((d) => d.id === id)) drafts.delete(id);
-  pending = !!data.pending;
-  restricted = data.restricted;
-  if (selected && !desks.includes(selected)) {
-    selected = null;
-    select(null);
-  }
-  if (selected) page = Math.floor(desks.indexOf(selected) / size);
-  if (sending && data.result && data.result.key !== lastResult) {
-    if (!data.result.error) drafts.delete(sending);
-    if (selected?.id === sending) {
-      if (!data.result.error) $("textarea").value = "";
-      $("#notice").textContent = data.result.error || "Sent as a plugin follow-up";
+  const result = data.result;
+  const delivered = result && result.key !== lastResult;
+  desks = (Array.isArray(data.desks) ? data.desks : []).map((d) => {
+    const desk = Object.assign(old.get(d.id) || {}, d, { answer: d.answer });
+    if (delivered && result.id === d.id) {
+      desk.notice = result.error || "Sent as a plugin follow-up";
+      if (!result.error) {
+        desk.draft = "";
+        if (selected === desk) $("textarea").value = "";
+      }
     }
-    sending = null;
-  }
-  lastResult = data.result?.key;
+    return desk;
+  });
+  if (delivered && result.id === sending) sending = null;
+  if (data.pending) sending = data.pending.id;
+  if (result) lastResult = result.key;
+  restricted = data.restricted;
+  if (selected && !desks.includes(selected)) select(null);
+  if (selected) page = Math.floor(desks.indexOf(selected) / size);
   showDeck();
 });
 
 $("form").onsubmit = (event) => {
   event.preventDefault();
   const text = $("textarea").value.trim();
-  if (!selected || sending || pending || !text) return;
+  if (!selected?.canSend || sending || !text) return;
   sending = selected.id;
-  $("#notice").textContent = "Sending…";
+  selected.notice = "";
   panel();
   moonframe.send({ action: "send", id: selected.id, text });
 };
@@ -205,11 +199,16 @@ canvas.onpointermove = (e) => {
   if (drag.moved) orbit(drag.angle - dx * 0.006, drag.pitch + dy * 0.004);
 };
 canvas.onpointerup = (e) => {
-  if (drag && !drag.moved && !selected) {
-    const distance = (d) => Math.hypot(e.clientX - d.cx, e.clientY - d.cy);
-    const hit = stations
-      .filter((d) => distance(d) < d.radius * 1.17)
-      .sort((a, b) => distance(a) - distance(b))[0];
+  if (drag && !drag.moved && !selected && camera && scene) {
+    const { cx, cy, scale, angle, pitch } = camera;
+    const hit = ShiftThemes.stationAt(
+      theme,
+      stations,
+      (e.clientX - cx) / scale,
+      (cy - e.clientY) / scale,
+      angle,
+      pitch,
+    );
     if (hit) select(hit);
   }
   drag = null;
@@ -223,7 +222,7 @@ canvas.onwheel = (e) => {
   render();
 };
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape") select(null);
+  if (e.key === "Escape" && !$("#studio").open) select(null);
 });
 addEventListener("resize", render);
 canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
