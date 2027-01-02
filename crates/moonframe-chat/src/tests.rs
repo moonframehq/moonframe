@@ -22,6 +22,10 @@ pub(super) fn simple_packages(root: &Path) -> Vec<PathBuf> {
 pub(crate) type Seen = Arc<Mutex<Vec<Event>>>;
 
 pub(crate) fn host(settings: &str, dir: &Path) -> (Handle, Seen) {
+    // One profile for the whole process, as it is set once: the tests of
+    // Lumen's models need Simple's, and chats saved before one of them ran
+    // would else be refused as another profile's after.
+    moonframe_providers::set_profile("simple");
     let seen: Seen = Arc::new(Mutex::new(Vec::new()));
     let events: moonframe_providers::Events = {
         let seen = Arc::clone(&seen);

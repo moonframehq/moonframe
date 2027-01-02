@@ -9281,6 +9281,7 @@ dependencies = [
  "arboard",
  "base64 0.23.1",
  "block2 0.6.2",
+ "chrono",
  "core-graphics-types 0.2.0",
  "dispatch2",
  "futures",
@@ -9341,6 +9342,7 @@ dependencies = [
  "moonframe-procs",
  "moonframe-projects",
  "moonframe-providers",
+ "moonframe-replay",
  "moonframe-runs",
  "moonframe-scheduler",
  "moonframe-shared-page",
@@ -10169,6 +10171,16 @@ dependencies = [
  "sheprd-client",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "moonframe-replay"
+version = "1.11.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zstd 0.14.3",
 ]
 
 [[package]]

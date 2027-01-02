@@ -450,21 +450,10 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
     } else {
         (None, text)
     };
-    let mut lines: Vec<&str> = prompt.split('\n').collect();
-    let mut names = Vec::new();
-    for _ in 0..files {
-        match lines.last() {
-            Some(line) if line.starts_with(ATTACHED) => {
-                names.push(text::head(&line[ATTACHED.len()..], 512));
-                lines.pop();
-            },
-            _ => break,
-        }
-    }
-    names.reverse();
+    let (words, names) = said_with_files(prompt, files);
     Row::User {
         key,
-        text: text::head(lines.join("\n").trim_end(), limits.text),
+        text: text::head(&words, limits.text),
         files: names,
         context: context.is_some(),
         guest: guest.map(guest_name),
@@ -474,6 +463,22 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
             .then(|| poked(text).0.map(|by| text::head(by, 100)))
             .flatten(),
     }
+}
+
+/// What the user said in `prompt`, and the names of the `files` its last
+/// lines say went with it.
+pub fn said_with_files(prompt: &str, files: usize) -> (String, Vec<String>) {
+    let mut lines: Vec<&str> = prompt.split('\n').collect();
+    let mut names = Vec::new();
+    for _ in 0..files {
+        match lines.last().and_then(|line| line.strip_prefix(ATTACHED)) {
+            Some(name) => names.push(text::head(name, 512)),
+            None => break,
+        }
+        lines.pop();
+    }
+    names.reverse();
+    (lines.join("\n").trim_end().to_owned(), names)
 }
 
 /// ACP also uses Failed for cancelled calls. Only a matching sub-agent
@@ -616,16 +621,29 @@ fn gist(text: &str) -> String {
 /// What a list of chats says of `row`; `None` for one that says nothing.
 fn line(row: &Row) -> Option<String> {
     match row {
-        Row::Answer { text, .. } => text
-            .lines()
-            .rev()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map(|line| text::head(line, 200)),
+        Row::Answer { text, .. } => said_line(false, text),
         Row::Tools(group) => Some(group.current.clone().unwrap_or_else(|| group.title.clone())),
-        Row::User { text, .. } => text::first_line(text, 200),
+        Row::User { text, .. } => said_line(true, text),
         _ => None,
     }
+}
+
+/// The line a list of chats shows of a message: the user's first, or the last
+/// of the agent's.
+pub fn said_line(user: bool, text: &str) -> Option<String> {
+    if user {
+        return text::first_line(text, 200);
+    }
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| text::head(line, 200))
+}
+
+/// The opening of an answer, as [`reply`] has it.
+pub fn said_opening(text: &str) -> Option<String> {
+    text::plain(text, 300)
 }
 
 /// The opening of the agent's last answer, as plain text for a list of
@@ -642,5 +660,5 @@ pub(crate) fn reply(transcript: &Transcript) -> Option<String> {
             },
             _ => None,
         })?;
-    text::plain(&text, 300)
+    said_opening(&text)
 }

@@ -465,7 +465,7 @@ impl Chats {
         };
         let mut state = lock(&self.state);
         state.history.wanted = true;
-        let opened = Db::open(&store.with_extension("sqlite"))
+        let opened = Db::open(&crate::history_of(store))
             .and_then(|db| Ok((db.summary()?, db.cwds()?, db.ids_from()?, db)));
         let (summary, cwds, ids_from, db) = match opened {
             Ok(opened) => opened,
