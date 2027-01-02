@@ -1,12 +1,14 @@
-use ratatui::{
-    Frame,
-    buffer::Buffer,
-    layout::Rect,
-    style::{Color, Style},
+use {
+    ratatui::{
+        Frame,
+        buffer::Buffer,
+        layout::Rect,
+        style::{Color, Style},
+    },
+    ratatui_braille_bar::BrailleBar,
+    unicode_segmentation::UnicodeSegmentation,
+    unicode_width::UnicodeWidthStr,
 };
-use ratatui_braille_bar::BrailleBar;
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 use crate::{
     Preview,

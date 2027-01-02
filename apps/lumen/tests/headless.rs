@@ -1,15 +1,37 @@
 #![cfg(all(feature = "fixture", feature = "headless"))]
 
 use std::{
-    io::{BufRead, BufReader, Write},
-    process::{Command, Output, Stdio},
+    io::BufRead,
+    process::{Output, Stdio},
+    time::Duration,
 };
 
-use serde_json::Value;
+use {
+    serde_json::Value,
+    tokio::{
+        io::{AsyncWriteExt, BufReader},
+        process::Command,
+    },
+};
+
+fn bounded<T>(future: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), future)
+                .await
+                .expect("CLI or fixture timed out")
+        })
+}
 
 fn cli() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lm"));
-    command.env_clear().env("OPENAI_MODEL", "gpt-5.4");
+    command
+        .kill_on_drop(true)
+        .env_clear()
+        .env("OPENAI_MODEL", "gpt-5.4");
     command
 }
 
@@ -18,40 +40,46 @@ fn run(args: &[&str], stdin: &str, turns: &str) -> Output {
 }
 
 fn replay(args: &[&str], stdin: &str, turns: &str, mode: &str) -> Output {
-    let mut mock = Command::new(
-        std::path::Path::new(env!("CARGO_BIN_EXE_lm"))
-            .with_file_name(format!("lm-mock{}", std::env::consts::EXE_SUFFIX)),
-    )
-    .args(["lumen", turns, mode])
-    .stdout(Stdio::piped())
-    .spawn()
-    .unwrap();
-    let url = BufReader::new(mock.stdout.take().unwrap())
-        .lines()
-        .next()
-        .unwrap()
-        .unwrap();
-    let mut lm = cli()
-        .args(args)
-        .env("OPENAI_BASE_URL", url)
-        .stdin(Stdio::piped())
+    bounded(async {
+        use tokio::io::AsyncBufReadExt;
+        let mut mock = Command::new(
+            std::path::Path::new(env!("CARGO_BIN_EXE_lm"))
+                .with_file_name(format!("lm-mock{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .kill_on_drop(true)
+        .args(["lumen", turns, mode])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    lm.stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
-    let output = lm.wait_with_output().unwrap();
-    if !output.status.success() {
-        let _ = mock.kill();
-    }
-    let status = mock.wait().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert!(status.success());
-    output
+        let url = BufReader::new(mock.stdout.take().unwrap())
+            .lines()
+            .next_line()
+            .await
+            .unwrap()
+            .unwrap();
+        let mut lm = cli()
+            .args(args)
+            .env("OPENAI_BASE_URL", url)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        lm.stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.as_bytes())
+            .await
+            .unwrap();
+        let output = lm.wait_with_output().await.unwrap();
+        if !output.status.success() {
+            let _ = mock.kill().await;
+        }
+        let status = mock.wait().await.unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(status.success());
+        output
+    })
 }
 
 #[test]
@@ -107,7 +135,7 @@ fn refuses_missing_credentials_invalid_input_and_remote_plaintext() {
         &["-p", "--base-url", "http://127.0.0.1/v1", "  "],
         &["-p", "--model"],
     ] {
-        let output = cli().args(args).output().unwrap();
+        let output = bounded(async { cli().args(args).output().await.unwrap() });
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
     }
@@ -154,10 +182,13 @@ fn read_tool_reaches_the_provider_and_continues_the_same_session() {
 
 #[test]
 fn rejects_create_permission_without_a_directory() {
-    let result = cli()
-        .args(["--headless", "--allow-create"])
-        .output()
-        .unwrap();
+    let result = bounded(async {
+        cli()
+            .args(["--headless", "--allow-create"])
+            .output()
+            .await
+            .unwrap()
+    });
     assert!(!result.status.success());
     assert!(
         String::from_utf8(result.stderr)

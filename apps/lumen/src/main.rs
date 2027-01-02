@@ -1,14 +1,16 @@
 //! Offline preview, explicit Moonkit sessions and scripted benchmark controls.
 use std::io;
 
-use ratatui::crossterm::{
-    event::{
-        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
-        KeyModifiers,
+use {
+    ratatui::crossterm::{
+        event::{
+            self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent,
+            KeyEventKind, KeyModifiers,
+        },
+        execute,
     },
-    execute,
+    unicode_segmentation::UnicodeSegmentation,
 };
-use unicode_segmentation::UnicodeSegmentation;
 
 use catalog::{Item, Menu};
 
@@ -184,6 +186,32 @@ impl Preview {
         {
             return false;
         }
+        #[cfg(feature = "headless")]
+        if let Some(chat) = &mut self.live {
+            if text == Some("") {
+                return false;
+            }
+            let notice = chat.notice.take();
+            if let Some(text) = text {
+                if self.draft.len() + text.len() > 64 * 1024 {
+                    chat.notice = Some("64 KiB limit · edit before sending");
+                } else if text
+                    .chars()
+                    .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+                {
+                    chat.notice = Some("Control code · edit before sending");
+                } else {
+                    self.draft.push_str(text);
+                    return true;
+                }
+                return chat.notice != notice;
+            }
+            if let Some((idx, _)) = self.draft.grapheme_indices(true).next_back() {
+                self.draft.truncate(idx);
+                return true;
+            }
+            return notice.is_some();
+        }
         let field = if self.menu.is_some() {
             &mut self.query
         } else {
@@ -321,26 +349,20 @@ enum Message {
 
 fn main() -> io::Result<()> {
     use std::{sync::mpsc, thread};
-    let mut args = std::env::args_os().skip(1).peekable();
-    if args
-        .peek()
-        .is_some_and(|arg| arg == "-p" || arg == "--headless")
-    {
-        #[cfg(feature = "headless")]
-        return headless::run().map_err(io::Error::other);
-        #[cfg(not(feature = "headless"))]
-        return Err(io::Error::other("rebuild lm with --features headless"));
-    }
+    let mut args = std::env::args_os().skip(1);
     #[cfg(feature = "headless")]
     let mut config = None;
     #[cfg(feature = "fixture")]
     let mut port = None;
     let file = match (args.next(), args.next(), args.next()) {
         (None, None, None) => None,
-        (Some(flag), _, _) if flag == "--chat" => {
+        (Some(flag), ..) if flag == "--chat" || flag == "-p" || flag == "--headless" => {
             #[cfg(feature = "headless")]
             {
-                config = Some(headless::chat_config().map_err(io::Error::other)?);
+                config = headless::run().map_err(io::Error::other)?;
+                if config.is_none() {
+                    return Ok(());
+                }
                 None
             }
             #[cfg(not(feature = "headless"))]
@@ -493,6 +515,10 @@ fn run(
             Message::Input(input) => match input? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
                     if quit(key) {
+                        #[cfg(feature = "headless")]
+                        if let Some(chat) = &mut preview.live {
+                            chat.cancel();
+                        }
                         break;
                     }
                     interacted = true;

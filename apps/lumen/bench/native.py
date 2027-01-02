@@ -1,6 +1,7 @@
 """Persistent native CLI protocols, with no ACP process or terminal."""
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -65,10 +66,33 @@ def copilot_session(proc, env):
             return msg["result"]["sessionId"]
 
 
+@dataclass
+class Read:
+    """Exactly one matching start/completion pair for a file-read turn."""
+    expected: str | None
+    call: str | None = None
+    completed: bool = False
+
+    def start(self, call, path):
+        if not self.expected or not call or self.call or path != Path(self.expected).name:
+            raise ValueError("unexpected read or path")
+        self.call = call
+
+    def finish(self, call, success):
+        if not self.call or call != self.call or self.completed or success is not True:
+            raise ValueError("unexpected or failed tool completion")
+        self.completed = True
+
+    def verify(self):
+        if self.completed != bool(self.expected):
+            raise ValueError("missing file read")
+
+
 def copilot_turn(proc, session, i, text, expected_path=None):
     send(proc, dict(jsonrpc="2.0", id=i+1, method="session.send",
                     params=dict(sessionId=session, prompt=text)), True)
     accepted = False
+    read = Read(expected_path)
     while True:
         msg = receive(proc, True)
         if msg.get("id") == i+1:
@@ -92,14 +116,21 @@ def copilot_turn(proc, session, i, text, expected_path=None):
         elif kind == "session.idle":
             if not accepted or event["data"].get("aborted"):
                 raise ValueError("prompt not completed")
+            read.verify()
             return
-        elif kind == "tool.execution_start" and (not expected_path or event["data"]["toolName"] != "view"):
-            raise ValueError(kind)
-        elif kind == "session.error" or (kind.startswith("tool.execution") and not expected_path):
+        elif kind == "tool.execution_start":
+            data = event["data"]
+            if data.get("toolName") != "view" or data.get("toolCallId") != f"call_{i}":
+                raise ValueError(kind)
+            read.start(data["toolCallId"], data["arguments"]["path"])
+        elif kind == "tool.execution_complete":
+            read.finish(event["data"]["toolCallId"], event["data"]["success"])
+        elif kind == "session.error" or kind.startswith("tool.execution"):
             raise ValueError(kind)
 
 
-def pi_turn(proc, text, read_file=False):
+def pi_turn(proc, text, expected_path=None):
+    read = Read(expected_path)
     send(proc, dict(type="prompt", message=text))
     accepted = False
     while True:
@@ -114,19 +145,29 @@ def pi_turn(proc, text, read_file=False):
         elif kind == "agent_end":
             if not accepted or event["messages"][-1].get("stopReason") != "stop":
                 raise ValueError("prompt not completed")
+            read.verify()
             return
-        elif kind == "tool_execution_start" and not (read_file and event["toolName"] == "read"):
-            raise ValueError(kind)
+        elif kind in ("tool_execution_start", "tool_execution_end"):
+            if event["toolName"] != "read":
+                raise ValueError(kind)
+            if kind == "tool_execution_start":
+                read.start(event["toolCallId"], event["args"]["path"])
+            else:
+                read.finish(event["toolCallId"], event["isError"] is False)
 
 
-def lumen_turn(proc, text, read_file=False):
+def lumen_turn(proc, text, expected_path=None):
+    read = Read(expected_path)
     send(proc, dict(prompt=text))
     parts = []
     while True:
         event = receive(proc)
-        if event["type"] == "tool" and read_file and event["name"] == "read_file" and event["success"]:
+        if event["type"] == "tool" and event["name"] == "read_file":
+            read.start(event["name"], event["path"])
+            read.finish(event["name"], event["success"])
             continue
         if event["type"] == "done" and event["text"] == "".join(parts):
+            read.verify()
             return
         if event["type"] != "delta":
             raise ValueError("unexpected Lumen event or mismatched final text")
@@ -192,9 +233,9 @@ def run(app, turns, pace, read_file):
                     if copilot:
                         events = copilot_turn(proc, session, i, text, expected)
                     elif app == "lumen":
-                        events = lumen_turn(proc, text, read_file)
+                        events = lumen_turn(proc, text, expected)
                     else:
-                        events = pi_turn(proc, text, read_file)
+                        events = pi_turn(proc, text, expected)
                     for delta in events:
                         if first is None and delta:
                             first = time.monotonic_ns()

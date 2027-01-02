@@ -72,7 +72,9 @@ def trial(path, count, steps, root):
         with path.open("rb") as source:
             top = count - ROWS
             actions = [(None, 0)] + [(b"\033[5~", 1 - ROWS)] * steps
-            actions += [(b"\033[H", -count)] + [(b"\033[6~", ROWS - 1)] * steps
+            if steps * (ROWS - 1) < count - ROWS:
+                actions.append((b"\033[H", -count))
+            actions += [(b"\033[6~", ROWS - 1)] * steps
             if steps * (ROWS - 1) < count - ROWS:
                 actions += [(b"\033[F", count)]
             for key, delta in actions:

@@ -139,3 +139,30 @@ fn copilot_replays_timestamped_user_messages_in_order() {
     req.input[2].content[0]["text"] = json!(format!("<current_datetime>{}", turns[1].prompt));
     assert!(req.validate(&turns, 1, false).is_err());
 }
+
+#[test]
+fn file_read_requires_a_single_matching_output() {
+    let output = json!({"type":"function_call_output","call_id":"call_1","output":"LUMEN_FILE_001_VERIFIED"});
+    let mut req: Request =
+        serde_json::from_value(json!({"model":MODEL,"stream":true,"input":[output]})).unwrap();
+    assert!(req.verify_read(1).is_ok());
+    assert!(req.verify_read(2).is_err());
+    req.input[0].output = json!({"metadata":"LUMEN_FILE_001_VERIFIED"});
+    assert!(req.verify_read(1).is_err());
+    req.input[0].output = json!([{"type":"input_text","text":"LUMEN_FILE_001_VERIFIED"}]);
+    assert!(req.verify_read(1).is_ok());
+    req.input[0].kind = "unrelated".into();
+    assert!(req.verify_read(1).is_err());
+    req.input = serde_json::from_value(json!([output, output])).unwrap();
+    assert!(req.verify_read(1).is_err());
+}
+
+#[test]
+fn all_supported_turns_have_unique_markers() {
+    let mut seen = std::collections::HashSet::new();
+    for n in 1..=999 {
+        for marker in Turn::new(n, false).markers {
+            assert!(seen.insert(marker));
+        }
+    }
+}

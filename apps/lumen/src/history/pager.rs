@@ -6,8 +6,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom},
 };
 
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use {unicode_segmentation::UnicodeSegmentation, unicode_width::UnicodeWidthStr};
 
 use super::{Move, Page};
 
@@ -230,8 +229,7 @@ impl<R: Read + Seek> Pager<R> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::io::Cursor;
+    use {super::*, std::io::Cursor};
 
     fn pager(text: &str) -> Pager<Cursor<&[u8]>> {
         Pager::new(Cursor::new(text.as_bytes())).unwrap()
@@ -284,25 +282,26 @@ mod tests {
         let mut p = pager("head\n0123456789abcdef\nthree\nfour\nfive\nsix");
         p.page(Move::Start, 4, 2).unwrap();
         assert_eq!(p.page(Move::Rows(3), 4, 2).unwrap().lines, ["89ab", "cdef"]);
-        assert_eq!(
-            p.page(Move::Rows(0), 8, 2).unwrap().lines,
-            ["89abcdef", "three"]
-        );
+        assert_eq!(p.page(Move::Rows(0), 8, 2).unwrap().lines, [
+            "89abcdef", "three"
+        ]);
         assert_eq!(p.page(Move::End, 8, 2).unwrap().lines, ["five", "six"]);
-        assert_eq!(
-            p.page(Move::Rows(0), 9, 3).unwrap().lines,
-            ["four", "five", "six"]
-        );
+        assert_eq!(p.page(Move::Rows(0), 9, 3).unwrap().lines, [
+            "four", "five", "six"
+        ]);
     }
 
     #[test]
     fn empty_blank_controls_and_graphemes() {
         assert!(pager("").page(Move::Start, 4, 10).unwrap().lines.is_empty());
         let mut p = pager("a\r\n\n東👩‍💻a\u{0301}\n\x1b[2J");
-        assert_eq!(
-            p.page(Move::Start, 4, 10).unwrap().lines,
-            ["a", "", "東👩‍💻", "a\u{0301}", " [2J"]
-        );
+        assert_eq!(p.page(Move::Start, 4, 10).unwrap().lines, [
+            "a",
+            "",
+            "東👩‍💻",
+            "a\u{0301}",
+            " [2J"
+        ]);
     }
 
     #[test]

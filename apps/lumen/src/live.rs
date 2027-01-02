@@ -1,14 +1,12 @@
 //! The UI owns only display rows. The worker owns the provider and private history.
 use std::{
-    collections::VecDeque,
     sync::mpsc::{self, SyncSender},
     thread,
 };
 
-use ratatui::crossterm::event::KeyCode;
-use tokio::sync::oneshot;
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use {ratatui::crossterm::event::KeyCode, tokio_util::sync::CancellationToken};
+mod rows;
+use rows::Rows;
 
 use crate::{
     Message,
@@ -17,7 +15,7 @@ use crate::{
 
 struct Request {
     prompt: String,
-    stop: oneshot::Receiver<()>,
+    stop: CancellationToken,
 }
 
 pub(super) enum Event {
@@ -38,42 +36,60 @@ pub(super) enum Role {
     // keep-sorted end
 }
 
+enum State {
+    // keep-sorted start
+    Idle,
+    Opening,
+    Running(CancellationToken),
+    Unavailable,
+    // keep-sorted end
+}
+
 pub(super) struct Chat {
     requests: SyncSender<Request>,
-    stop: Option<oneshot::Sender<()>>,
-    pub ready: bool,
+    state: State,
+    pub notice: Option<&'static str>,
     pub model: String,
     pub access: &'static str,
     pub destination: String,
-    pub rows: VecDeque<(Role, String, bool)>,
+    rows: Rows,
     width: usize,
     page: usize,
     pub scroll: usize,
-    bytes: usize,
-    running: bool,
     streamed: bool,
 }
 
 fn worker(
     config: Config,
-    tx: SyncSender<Message>,
+    tx: &tokio::sync::mpsc::Sender<Event>,
     rx: mpsc::Receiver<Request>,
 ) -> crate::backend::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let mut session = Session::open(config)?;
-    let send = |event| tx.send(Message::Live(event)).is_ok();
+    let send = |event| tx.blocking_send(event).is_ok();
     if !send(Event::Ready) {
         return Ok(());
     }
     for request in rx {
-        let result = runtime.block_on(async {
-            tokio::select! {
-                result = session.turn(request.prompt, |event| { send(Event::Update(event)); }) => result.map_err(|e| e.to_string()),
-                _ = request.stop => Err("Stopped · a file operation may still finish".to_owned()),
-            }
-        });
+        let result = runtime
+            .block_on(
+                session.turn(request.prompt, request.stop, |update| async move {
+                    tx.send(Event::Update(update))
+                        .await
+                        .map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+                }),
+            )
+            .map_err(|error| {
+                if matches!(
+                    error.downcast_ref::<moonkit_harness::Error>(),
+                    Some(moonkit_harness::Error::Cancelled)
+                ) {
+                    return "Stopped · a file operation may still finish".to_owned();
+                }
+                error.to_string()
+            });
         if !send(Event::Finished(result)) {
             break;
         }
@@ -86,8 +102,8 @@ impl Chat {
         let (requests, rx) = mpsc::sync_channel(1);
         let chat = Self {
             requests,
-            stop: None,
-            ready: false,
+            state: State::Opening,
+            notice: None,
             model: clean(&config.model),
             destination: url::Url::parse(&config.base)
                 .map(|url| url.origin().ascii_serialization())
@@ -99,24 +115,36 @@ impl Chat {
             } else {
                 "No tools"
             },
-            rows: VecDeque::new(),
+            rows: Rows::default(),
             scroll: 0,
             width: 80,
             page: 1,
-            bytes: 0,
-            running: false,
             streamed: false,
         };
+        // Keep the synchronous terminal bus off the single-thread executor.
+        // A stalled UI must allow the runner to poll cancellation.
+        let (output, mut events) = tokio::sync::mpsc::channel(1);
         thread::spawn(move || {
-            if let Err(err) = worker(config, tx.clone(), rx) {
-                let _ = tx.send(Message::Live(Event::Finished(Err(err.to_string()))));
+            while let Some(event) = events.blocking_recv() {
+                if tx.send(Message::Live(event)).is_err() {
+                    break;
+                }
+            }
+        });
+        thread::spawn(move || {
+            if let Err(err) = worker(config, &output, rx) {
+                let _ = output.blocking_send(Event::Finished(Err(err.to_string())));
             }
         });
         chat
     }
 
     pub fn busy(&self) -> bool {
-        self.running
+        matches!(self.state, State::Running(_))
+    }
+
+    pub fn ready(&self) -> bool {
+        matches!(self.state, State::Idle | State::Running(_))
     }
 
     pub fn navigate(&mut self, code: KeyCode) -> bool {
@@ -134,29 +162,28 @@ impl Chat {
     }
 
     pub fn cancel(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
+        if let State::Running(stop) = &self.state {
+            stop.cancel();
         }
     }
 
     pub fn submit(&mut self, draft: &mut String) -> bool {
-        if !self.ready || self.busy() || draft.trim().is_empty() {
+        if !matches!(self.state, State::Idle) || self.notice.is_some() || draft.trim().is_empty() {
             return false;
         }
-        let (stop, rx) = oneshot::channel();
+        let stop = CancellationToken::new();
         if self
             .requests
             .try_send(Request {
                 prompt: draft.clone(),
-                stop: rx,
+                stop: stop.clone(),
             })
             .is_err()
         {
             self.append(Role::Error, "Worker unavailable. Restart lm.", true);
             return true;
         }
-        self.running = true;
-        self.stop = Some(stop);
+        self.state = State::Running(stop);
         self.scroll = 0;
         self.streamed = false;
         self.append(Role::User, draft, true);
@@ -168,7 +195,7 @@ impl Chat {
     pub fn receive(&mut self, event: Event, draft_empty: bool) -> bool {
         match event {
             Event::Ready => {
-                self.ready = true;
+                self.state = State::Idle;
                 true
             },
             Event::Update(Update::Delta { text }) => {
@@ -197,9 +224,12 @@ impl Chat {
             },
             Event::Finished(result) => {
                 // The History footer hides progress, but an empty draft shows a busy hint.
-                let status_changed = self.scroll == 0 || (self.running && draft_empty);
-                self.running = false;
-                self.stop = None;
+                let status_changed = self.scroll == 0 || (self.busy() && draft_empty);
+                self.state = if self.busy() {
+                    State::Idle
+                } else {
+                    State::Unavailable
+                };
                 let changed = match result {
                     Ok(text) if !self.streamed && !text.is_empty() => {
                         self.append(Role::Assistant, &text, true)
@@ -212,68 +242,56 @@ impl Chat {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub fn visible_height(&self) -> u16 {
+        self.rows.len().min(self.page) as u16
+    }
+
+    pub fn visible(&self) -> impl Iterator<Item = (Role, &str, bool)> {
+        // Walk from the tail on the common follow path.
+        self.rows.iter().rev().skip(self.scroll).take(self.page)
+    }
+
     pub fn resize(&mut self, columns: u16, height: u16) {
-        self.page = usize::from(height.saturating_sub(9).max(1));
-        let width = usize::from(columns.saturating_sub(6).max(1));
-        if self.width == width || columns < 40 {
-            self.scroll = self.scroll.min(self.rows.len().saturating_sub(self.page));
+        if columns < 40 || height < 13 {
             return;
         }
-        self.width = width;
-        // Each logical line keeps its original text so widening restores long lines.
-        let rows = std::mem::take(&mut self.rows);
-        let scroll = self.scroll;
-        self.scroll = 0;
-        self.bytes = 0;
-        for (role, text, start) in rows {
-            self.append(role, &text, start);
+        let top = self.rows.len().saturating_sub(self.scroll + self.page);
+        self.page = usize::from(height - 9);
+        let width = usize::from(columns - 6);
+        let anchor = if self.width != width {
+            self.width = width;
+            self.rows.reflow(width, top)
+        } else {
+            top
+        };
+        if self.scroll != 0 {
+            self.scroll = self.rows.len().saturating_sub(anchor + self.page);
         }
-        self.scroll = scroll.min(self.rows.len().saturating_sub(self.page));
+        self.rows.trim();
+        self.scroll = self.scroll.min(self.rows.len().saturating_sub(self.page));
     }
 
     fn append(&mut self, role: Role, text: &str, start: bool) -> bool {
-        let mut text = clean(text);
-        // A delta can complete the previous glyph or change its cell width.
-        // Re-segment just that boundary, leaving ordinary ASCII appends alone.
-        if !start
-            && let Some((_, row, _)) = self.rows.back_mut()
-            && let Some(first) = text.chars().next()
-            && first != '\n'
-            && (!first.is_ascii() || !row.ends_with(|ch: char| ch.is_ascii()))
-            && let Some((offset, tail)) = row.grapheme_indices(true).next_back()
-        {
-            text.insert_str(0, tail);
-            self.bytes -= tail.len();
-            row.truncate(offset);
-        }
         let previous = self.rows.len();
-        for (index, part) in text.split('\n').enumerate() {
-            if start || index > 0 || self.rows.is_empty() {
-                self.rows.push_back((role, String::new(), true));
-            }
-            let mut used = self.rows.back().unwrap().1.width();
-            for grapheme in part.graphemes(true) {
-                let width = grapheme.width();
-                if used + width > self.width && used > 0 {
-                    self.rows.push_back((role, String::new(), false));
-                    used = 0;
-                }
-                self.rows.back_mut().unwrap().1.push_str(grapheme);
-                self.bytes += grapheme.len();
-                used += width;
-            }
+        let evicted = self.rows.append(role, &clean(text), start, self.width);
+        let pinned = self.scroll != 0;
+        if pinned {
+            self.scroll = (self.scroll + self.rows.len() + evicted).saturating_sub(previous);
         }
-        if self.scroll != 0 {
-            self.scroll += self.rows.len() - previous;
-        }
-        while self.rows.len() > 8192 || self.bytes > 2 * 1024 * 1024 {
-            self.bytes -= self.rows.pop_front().unwrap().1.len();
-        }
-        // A pinned page stays still until eviction removes one of its rows.
         let max = self.rows.len().saturating_sub(self.page);
-        let changed = self.scroll == 0 || self.scroll > max;
+        let changed = !pinned || self.scroll == 0 || self.scroll > max;
         self.scroll = self.scroll.min(max);
         changed
+    }
+}
+
+impl Drop for Chat {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }
 
@@ -315,21 +333,38 @@ mod tests {
         chat.append(Role::Assistant, &text, true);
         assert_eq!(chat.rows.len(), 2);
         chat.resize(90, 13);
-        assert_eq!(chat.rows[0].1, text);
+        assert_eq!(chat.rows.iter().next().unwrap().1, text);
         chat.append(Role::Assistant, "\n\nsecond\na\nb", false);
         chat.scroll = 1;
         chat.append(Role::Assistant, "\nthird\x1b", false);
         assert_eq!(chat.scroll, 2);
-        assert_eq!(chat.rows.back().unwrap().1, "third");
+        assert_eq!(chat.rows.iter().next_back().unwrap().1, "third");
         chat.resize(40, 13);
-        assert_eq!(chat.rows[2].1, "");
-        assert_eq!(chat.rows[3].1, "second");
+        assert_eq!(chat.rows.iter().nth(2).unwrap().1, "");
+        assert_eq!(chat.rows.iter().nth(3).unwrap().1, "second");
+    }
+
+    #[test]
+    fn resize_keeps_the_readers_logical_line() {
+        let mut chat = chat();
+        chat.resize(40, 13);
+        chat.append(Role::Assistant, &"0123456789".repeat(10), true);
+        chat.append(Role::Assistant, "\nanchor\nb\nc\nd\ne\nf\ng\nh", false);
+        chat.navigate(KeyCode::PageUp);
+        assert_eq!(chat.visible().last().unwrap().1, "anchor");
+        chat.resize(180, 13);
+        assert_eq!(chat.visible().last().unwrap().1, "anchor");
     }
 
     #[test]
     fn streamed_graphemes_wrap_like_a_complete_answer() {
-        for (padding, glyph) in [(32, "👩‍💻"), (33, "❤️"), (32, "🇫🇷"), (33, "e\u{301}")]
-        {
+        for (padding, glyph) in [
+            (33, "♈︎"),
+            (32, "👩‍💻"),
+            (33, "❤️"),
+            (32, "🇫🇷"),
+            (33, "e\u{301}"),
+        ] {
             let prefix = "x".repeat(padding);
             let mut whole = chat();
             whole.resize(40, 13);
@@ -340,8 +375,10 @@ mod tests {
                 let (left, right) = glyph.split_at(split);
                 streamed.append(Role::Assistant, &format!("{prefix}{left}"), true);
                 streamed.append(Role::Assistant, &format!("{right}!"), false);
-                assert!(streamed.rows == whole.rows, "{glyph} split at {split}");
-                assert_eq!(streamed.bytes, whole.bytes);
+                assert!(
+                    streamed.rows.iter().eq(whole.rows.iter()),
+                    "{glyph} split at {split}"
+                );
             }
         }
     }
@@ -350,7 +387,7 @@ mod tests {
     fn history_only_redraws_when_visible_rows_or_the_hint_change() {
         let mut chat = chat();
         chat.resize(92, 30);
-        chat.running = true;
+        chat.state = State::Running(CancellationToken::new());
         let delta = |text: &str| Event::Update(Update::Delta { text: text.into() });
         assert!(chat.receive(delta(&"row\n".repeat(40)), true));
         assert!(chat.navigate(KeyCode::PageUp));
@@ -367,7 +404,7 @@ mod tests {
         ));
         assert!(chat.receive(Event::Finished(Ok("done".into())), true));
         assert!(chat.navigate(KeyCode::End));
-        assert_eq!(chat.rows.back().unwrap().1, "done");
+        assert_eq!(chat.rows.iter().next_back().unwrap().1, "done");
         assert!(!chat.receive(delta("\x1b"), true));
         assert!(chat.receive(delta("visible"), true));
     }
@@ -381,7 +418,7 @@ mod tests {
         chat.navigate(KeyCode::PageDown);
         assert!(!chat.append(Role::Assistant, &"new\n".repeat(21), false));
         assert!(chat.append(Role::Assistant, "more\n", false));
-        chat.running = true;
+        chat.state = State::Running(CancellationToken::new());
         assert!(!chat.receive(Event::Finished(Ok(String::new())), false));
         chat.resize(92, 9000);
         assert_eq!(chat.scroll, 0);
@@ -392,13 +429,11 @@ mod tests {
         let mut chat = chat();
         chat.append(Role::Assistant, &"test\n".repeat(9000), true);
         assert_eq!(chat.rows.len(), 8192);
-        let (tx, mut rx) = oneshot::channel();
-        chat.stop = Some(tx);
-        chat.running = true;
-        chat.ready = true;
+        let stop = CancellationToken::new();
+        chat.state = State::Running(stop.clone());
         let mut draft = String::from("later");
         chat.cancel();
-        assert!(rx.try_recv().is_ok());
+        assert!(stop.is_cancelled());
         assert!(!chat.submit(&mut draft));
         assert_eq!(draft, "later");
         chat.receive(Event::Finished(Err("Stopped".into())), false);

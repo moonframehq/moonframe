@@ -22,8 +22,18 @@ impl Turn {
     pub fn build(n: usize, messages: bool, words: bool) -> Self {
         // Rotate the leading letters so an incremental redraw emits a whole marker.
         let marker = |offset: usize| -> String {
+            let number = (n - 1) * 2 + offset;
+            // Preserve the first 13 pairs, then mix in the higher base-26
+            // digits so an earlier turn cannot satisfy a later marker check.
             (0..8)
-                .map(|j| char::from(b'A' + (((n - 1) * 2 + offset + j * 3) % 26) as u8))
+                .map(|j| {
+                    let digit = match j {
+                        1 => number / 26,
+                        2 => number / (26 * 26),
+                        _ => 0,
+                    };
+                    char::from(b'A' + ((number + digit + j * 3) % 26) as u8)
+                })
                 .collect()
         };
         let (prompt, markers, a, b) = if n == 0 {

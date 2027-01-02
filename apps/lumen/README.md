@@ -45,11 +45,21 @@ That sends prompts, piped data and any tool results to OpenAI and can incur char
 
 `lm --chat` displays the destination origin, model and access level. Enter
 sends a turn. Esc stops the current request and keeps completed history.
-You can draft the next message during streaming. Page Up, Page Down, Home
-and End navigate recent output. F2 cycles the four palettes. The preview’s
-sample account, model and skill pickers stay out of live chat. Use Ctrl C
-or Ctrl Q to exit. No session is saved. The display retains up to 8,192
-rows or 2 MiB of text. Moonkit manages model history separately.
+You can draft the next message during streaming. Live drafts accept up to
+64 KiB of UTF-8. Pasted tabs and line breaks appear as symbols in the composer
+and reach the provider unchanged. A paste that exceeds the limit or contains
+other control codes is rejected in full. Edit the draft to clear the warning
+before sending.
+
+Page Up, Page Down, Home and End navigate recent output. F2 cycles the four
+palettes. The preview’s sample account, model and skill pickers stay out of
+live chat. Use Ctrl C or Ctrl Q to exit. No session is saved. The display
+retains up to 8,192 rows or 2 MiB of text.
+
+Chat and headless sessions retain Moonkit’s compacted history after successful
+turns. They discard the oldest complete turns or compacted groups to keep
+at most 4,096 messages and 2 MiB of serialized history. A group larger than
+the budget is dropped in full. Interrupted turns stay out of model history.
 
 ![Kitty session with two real workspace reads using the local scripted provider](docs/live.png)
 
@@ -62,11 +72,14 @@ including hidden files. Choose a directory suitable for that provider.
 `--allow-create` additionally permits creating new files. It requires
 `--workspace`. These flags authorize operations for the entire session
 without further prompts. The host cannot overwrite files or run commands.
+Creates stage and sync the contents in the destination directory, then
+publish the file with a hard link. The filesystem must support hard links.
 Cancellation does not undo file operations that have already started.
 
 Reads and creates are limited to 48 KiB per file. Directory listings and
 search results return up to 128 entries. Tool events expose the operation,
-path and success flag. Raw tool results stay out of the event stream.
+path and success flag, including failures and permission denials. Raw tool
+results stay out of the event stream.
 
 ### Headless output
 
@@ -77,9 +90,9 @@ optional prompt after a blank line. With `--json`, stdout is JSON Lines with
 `delta` and `tool` events and a `done` event containing the complete answer in `text`.
 `--headless` emits `{"type":"ready"}`, then reads one JSON prompt per line
 (up to 4 MiB including the newline). Send the next prompt after `done`.
-EOF discards history. Errors end the process with a nonzero status and
-diagnostics on stderr. See the [direct benchmarks](bench/DIRECT.md) for a
-fully offline replay.
+EOF discards history. A failed JSON write stops the active turn. Errors end
+the process with a nonzero status and diagnostics on stderr. See the
+[direct benchmarks](bench/DIRECT.md) for a fully offline replay.
 
 ## Compare layouts
 

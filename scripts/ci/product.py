@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 
@@ -54,7 +55,8 @@ def execute():
         package()
     elif task in ("test", "ui"):
         if app in STANDALONE:
-            run("cargo", "fmt", "--all", "--", "--check")
+            nightly = re.search(r'^nightly_toolchain := "(nightly-[0-9-]+)"$', (ROOT / "justfile").read_text(), re.M)
+            run("cargo", "+" + nightly[1], "fmt", "--all", "--check")
         elif sys.platform == "darwin":
             if app in TYPED:
                 run("just", "types")
@@ -81,7 +83,13 @@ def execute():
                 run("cargo", "test", "--locked", "-p", "moonmail-network", "-p",
                     "moonmail-calendar", "--lib", "--features", "read-only")
         if app in STANDALONE:
+            run("cargo", "clippy", "--locked", "--all-targets", "--all-features", "--", "-D", "warnings")
             run("cargo", "test", "--locked", "--all-features")
+            if app == "lumen":
+                run("cargo", "build", "--locked", "--all-features", "--bins")
+                target = os.environ.get("CARGO_TARGET_DIR", "target")
+                os.environ["LM_TEST_BIN_DIR"] = os.path.join(target, "debug")
+                run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "bench")
             return
         if app == "msgvault":
             os.environ["MSGVAULT_DEMO"] = "1"

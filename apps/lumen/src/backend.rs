@@ -1,10 +1,22 @@
 //! One native Moonkit session per CLI process or chat worker.
-use moonkit_harness::{Approval, Host, RunnerEvent, ToolOutcome, Turn};
-use moonkit_llm::{ChatMessage, ToolCall};
-use moonkit_providers::{Endpoint, Protocol, Provider};
-use serde::Serialize;
-use serde_json::Value;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+mod history;
+#[cfg(test)]
+mod tests;
+use {
+    history::{Compaction, History},
+    moonkit_harness::{Approval, Host, RunnerEvent, ToolHookAction, ToolOutcome, Turn},
+    moonkit_llm::{ChatMessage, ProviderIdentity, ToolCall},
+    moonkit_providers::{Endpoint, Protocol, Provider},
+    serde::Serialize,
+    serde_json::Value,
+    std::{
+        io,
+        path::PathBuf,
+        sync::{Arc, Mutex},
+        time::Duration,
+    },
+    tokio_util::sync::CancellationToken,
+};
 
 use crate::tools::Workspace;
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -34,16 +46,60 @@ pub(super) enum Update {
 
 struct Direct<F> {
     send: F,
+    stop: CancellationToken,
+    error: Mutex<Option<io::Error>>,
+    compaction: Compaction,
     workspace: Option<Arc<Workspace>>,
 }
 
 #[async_trait::async_trait]
-impl<F: Fn(Update) + Send + Sync> Host for Direct<F> {
+impl<F, Fut> Host for Direct<F>
+where
+    F: Fn(Update) -> Fut + Send + Sync,
+    Fut: Future<Output = io::Result<()>> + Send,
+{
+    async fn cancelled(&self) {
+        self.stop.cancelled().await;
+    }
+
+    async fn before_compaction(
+        &self,
+        _: &ProviderIdentity,
+        messages: &[ChatMessage],
+    ) -> moonkit_harness::Result<()> {
+        self.compaction.begin(messages.len());
+        Ok(())
+    }
+
+    async fn before_llm_call(
+        &self,
+        _: &ProviderIdentity,
+        messages: &mut Vec<ChatMessage>,
+        _: &[Value],
+    ) -> moonkit_harness::Result<()> {
+        self.compaction.capture(messages);
+        Ok(())
+    }
+
+    // Moonkit invokes this once per result in model order, including denials.
+    async fn tool_result_persist(&self, call: &ToolCall, result: &Value) -> ToolHookAction {
+        self.deliver(Update::Tool {
+            name: call.name.clone(),
+            path: call.arguments["path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            success: result.get("error").is_none(),
+        })
+        .await;
+        ToolHookAction::Continue
+    }
+
     fn event(&self, _: RunnerEvent) {}
 
     async fn stream_delta(&self, event: RunnerEvent) {
         if let RunnerEvent::TextDelta(text) = event {
-            (self.send)(Update::Delta { text });
+            self.deliver(Update::Delta { text }).await;
         }
     }
 
@@ -68,15 +124,14 @@ impl<F: Fn(Update) + Send + Sync> Host for Direct<F> {
         };
         let name = call.name.clone();
         let args = call.arguments.clone();
-        let result = tokio::task::spawn_blocking(move || workspace.run(&name, &args)).await;
-        (self.send)(Update::Tool {
-            name: call.name.clone(),
-            path: call.arguments["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            success: matches!(result, Ok(Ok(_))),
-        });
+        let stop = self.stop.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            if stop.is_cancelled() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            workspace.run(&name, &args)
+        })
+        .await;
         match result {
             Ok(Ok(value)) => ToolOutcome::Success(value),
             Ok(Err(err)) => ToolOutcome::Failure(err.to_string()),
@@ -85,11 +140,27 @@ impl<F: Fn(Update) + Send + Sync> Host for Direct<F> {
     }
 }
 
+impl<F, Fut> Direct<F>
+where
+    F: Fn(Update) -> Fut,
+    Fut: Future<Output = io::Result<()>>,
+{
+    async fn deliver(&self, update: Update) {
+        if self.stop.is_cancelled() {
+            return;
+        }
+        if let Err(error) = (self.send)(update).await {
+            self.error.lock().unwrap().get_or_insert(error);
+            self.stop.cancel();
+        }
+    }
+}
+
 pub(super) struct Session {
     model: Arc<Provider>,
     workspace: Option<Arc<Workspace>>,
     schemas: Vec<Value>,
-    history: Vec<ChatMessage>,
+    history: History,
 }
 
 impl Session {
@@ -115,26 +186,35 @@ impl Session {
             model: Arc::new(endpoint.model(&config.model)),
             workspace,
             schemas,
-            history: Vec::new(),
+            history: History::default(),
         })
     }
 
-    pub async fn turn(
+    pub async fn turn<Fut: Future<Output = io::Result<()>> + Send>(
         &mut self,
         prompt: String,
-        send: impl Fn(Update) + Send + Sync,
+        stop: CancellationToken,
+        send: impl Fn(Update) -> Fut + Send + Sync,
     ) -> Result<String> {
-        // Keep the last complete history intact on cancellation or provider errors.
-        let mut messages = self.history.clone();
-        messages.push(ChatMessage::user(prompt));
-        let mut turn = Turn::new(self.model.clone(), messages);
+        let mut turn = Turn::new(self.model.clone(), self.history.request(prompt));
+        // The next before_llm_call after compaction must be the actual retry.
+        // Deterministic compaction never issues an intervening summary request.
+        turn.compaction.mode = moonkit_llm::CompactionMode::Deterministic;
         turn.tools.clone_from(&self.schemas);
+        turn.limits.max_tool_result_bytes = crate::tools::RESULT_LIMIT;
         let host = Direct {
             workspace: self.workspace.clone(),
+            stop,
+            error: Mutex::default(),
+            compaction: Compaction::default(),
             send,
         };
-        let result = moonkit_harness::run(turn, &host).await?;
-        self.history = result.messages;
+        let result = moonkit_harness::run(turn, &host).await;
+        if let Some(error) = host.error.into_inner().unwrap() {
+            return Err(error.into());
+        }
+        let result = result?;
+        self.history.commit(result.messages, host.compaction);
         Ok(result.text)
     }
 }

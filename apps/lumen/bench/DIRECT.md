@@ -23,7 +23,15 @@ The server first requested a file by relative path with Lumen’s `read_file`,
 Pi’s or Pi-Bolt’s `read`, or Copilot’s `view`. It required the matching
 call ID and file-specific marker in the next request before answering.
 Copilot’s permission round trip is timed. The driver approves a read once
-only for the expected path. All 3,200 reads passed.
+only for the expected path. All 3,200 turns passed the original ID and
+marker check. Those records cannot establish the exact number of tool
+executions per turn.
+
+The current driver also requires exactly one successful native read of the
+expected path. The mock counts a read only after receiving a matching
+`function_call_output` with the file marker. Reply markers now stay unique
+past turn 13. A fresh one-round check verified 100 reads per client under
+these rules. The timing table below reports the original eight rounds.
 
 | Client | First text ms | Idle ms | P95 idle ms | 100 turns ms | PSS at 100 MiB | Growth MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

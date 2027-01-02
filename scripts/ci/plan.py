@@ -245,7 +245,7 @@ def plan(files=None, *, nightly=False, release=False):
         package(PRODUCTS)
         examples.add("*")
         packages.update(PACKAGE)
-        audits.update(["framework", "providers"])
+        audits.update(["framework", "providers", "standalone"])
 
     if files is None:
         full()
@@ -254,7 +254,10 @@ def plan(files=None, *, nightly=False, release=False):
         name, _, sub = rest.partition("/")
         base = path.rsplit("/", 1)[-1]
         if base in {"Cargo.lock", "Cargo.toml", "deny.toml"}:
-            audits.add("providers" if "/providers/" in path else "framework")
+            if top == "apps" and name in STANDALONE:
+                audits.add("standalone")
+            else:
+                audits.add("providers" if "/providers/" in path else "framework")
         if path.endswith((".rs", ".toml", ".luau", ".sh", ".swift", ".py")):
             flags.add("repository")
         if top == ".github":
@@ -277,7 +280,7 @@ def plan(files=None, *, nightly=False, release=False):
                 elif sub == "package.yml":
                     packages.update(PACKAGE)
                 elif sub == "supply-chain.yml":
-                    audits.update(["framework", "providers"])
+                    audits.update(["framework", "providers", "standalone"])
                 elif sub == "site.yml":
                     flags.add("site")
         elif path == ".claude/skills/moonframe-components/SKILL.md":
@@ -502,7 +505,7 @@ def plan(files=None, *, nightly=False, release=False):
             if top == "assets":
                 select(PRODUCTS, "ui")
         elif path == "deny.toml":
-            audits.add("providers")
+            audits.update(["providers", "standalone"])
         elif path in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "justfile"} or top in {".cargo", "wit"}:
             flags.update(["build", "lint", "providers", "features", "rune", "pi", "planner"])
             if path == "justfile":

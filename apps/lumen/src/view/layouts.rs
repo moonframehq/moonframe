@@ -1,7 +1,9 @@
-use super::*;
-use crate::{
-    catalog::THEMES,
-    panels::{JOBS, SESSIONS},
+use {
+    super::*,
+    crate::{
+        catalog::THEMES,
+        panels::{JOBS, SESSIONS},
+    },
 };
 
 #[derive(Clone, Copy)]

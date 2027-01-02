@@ -150,7 +150,7 @@ class Selection(unittest.TestCase):
 
     def test_audits_are_scoped(self):
         shared = plan(["deny.toml"])
-        self.assertEqual(set(shared["audits"]), {"framework", "providers"})
+        self.assertEqual(set(shared["audits"]), {"framework", "providers", "standalone"})
         self.assertFalse(shared["products"] or shared["build"])
         self.assertEqual(plan(["Cargo.lock"])["audits"], ["framework"])
         self.assertEqual(plan(["app/providers/system/Cargo.lock"])["audits"], ["providers"])
@@ -260,6 +260,8 @@ class Selection(unittest.TestCase):
             self.assertNotIn(product.main, consumers())
             self.assertFalse(any(plan([f"apps/{app}/docs/preview.png"]).values()))
             self.assertEqual(selected(f"apps/{app}/Cargo.lock"), {app})
+            for file in ("Cargo.toml", "Cargo.lock"):
+                self.assertEqual(plan([f"apps/{app}/{file}"])["audits"], ["standalone"])
 
     def test_main_crates(self):
         for app, product in PRODUCTS.items():

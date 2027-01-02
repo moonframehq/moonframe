@@ -1,12 +1,14 @@
 //! Read-only session scrollback. Only the reader worker touches the source.
-use ratatui::crossterm::event::KeyCode;
-use std::{
-    collections::VecDeque,
-    fs::File,
-    io::{self, Cursor},
-    path::PathBuf,
-    sync::mpsc::{self, Sender, SyncSender},
-    thread,
+use {
+    ratatui::crossterm::event::KeyCode,
+    std::{
+        collections::VecDeque,
+        fs::File,
+        io::{self, Cursor},
+        path::PathBuf,
+        sync::mpsc::{self, Sender, SyncSender},
+        thread,
+    },
 };
 
 use crate::{Message, panels::SESSIONS};
@@ -43,6 +45,7 @@ pub(super) struct History {
     worker: Option<Sender<Request>>,
     generation: u64,
     busy: bool,
+    size: (usize, usize),
     pending: VecDeque<Request>,
 }
 
@@ -123,11 +126,19 @@ impl History {
             self.pending.push_back(request);
             return;
         }
+        if self.size == (request.width, request.height)
+            && let Some(Ok(page)) = &self.page
+            && ((page.start && matches!(key, Home | Up | PageUp))
+                || (page.end && matches!(key, End | Down | PageDown)))
+        {
+            return;
+        }
         self.dispatch(request);
     }
 
     fn dispatch(&mut self, req: Request) {
         if let Some(worker) = &self.worker {
+            self.size = (req.width, req.height);
             self.busy = worker.send(req).is_ok();
         }
     }
@@ -178,6 +189,35 @@ fn source(file: Option<PathBuf>, session: usize) -> io::Result<Box<dyn Input>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boundary_keys_leave_a_complete_page_idle_but_resize_reloads() {
+        let (worker, requests) = mpsc::channel();
+        let mut history = History {
+            worker: Some(worker),
+            open: true,
+            size: (76, 17),
+            page: Some(Ok(Page {
+                lines: vec!["one".into()],
+                start: true,
+                end: true,
+            })),
+            ..Default::default()
+        };
+        for key in [
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::PageUp,
+            KeyCode::PageDown,
+            KeyCode::Home,
+            KeyCode::End,
+        ] {
+            history.navigate(key, (80, 20));
+        }
+        assert!(requests.try_recv().is_err());
+        history.navigate(KeyCode::End, (81, 20));
+        assert_eq!(requests.try_recv().unwrap().width, 77);
+    }
 
     #[test]
     fn bursts_keep_direction_changes_and_discard_old_results() {

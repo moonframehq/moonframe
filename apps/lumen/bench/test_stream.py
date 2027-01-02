@@ -3,6 +3,7 @@
 from pathlib import Path
 import tempfile
 import json
+import os
 import select
 import socket
 import subprocess
@@ -10,6 +11,11 @@ import sys
 import unittest
 
 import stream
+
+
+def setUpModule():
+    if path := os.environ.get("LM_TEST_BIN_DIR"):
+        stream.MOCK = Path(path).resolve() / "lm-mock"
 
 
 class Streaming(unittest.TestCase):

@@ -64,7 +64,11 @@ class Native(unittest.TestCase):
         for kind, target in [("write", path), ("read", path + ".other"), ("read", path)]:
             request = event("permission.requested", requestId="read",
                             permissionRequest=dict(kind=kind, path=target))
-            proc = transcript(dict(id=2, result=dict(messageId="turn")), request, event("session.idle"))
+            proc = transcript(dict(id=2, result=dict(messageId="turn")), request,
+                              event("tool.execution_start", toolName="view", toolCallId="call_1",
+                                    arguments={"path": "sample-001.txt"}),
+                              event("tool.execution_complete", toolCallId="call_1", success=True),
+                              event("session.idle"))
             events = native.copilot_turn(proc, "fake", 1, "test", path)
             if target == path and kind == "read":
                 self.assertEqual(list(events), [])
@@ -73,6 +77,28 @@ class Native(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     list(events)
                 self.assertNotIn(b"approve-once", proc.stdin.getvalue())
+
+    def test_lumen_requires_exactly_one_successful_read_of_the_requested_file(self):
+        tool = dict(type="tool", name="read_file", path="sample-001.txt", success=True)
+        for calls in ([], [tool, tool], [dict(tool, path="other")], [dict(tool, success=False)], [tool]):
+            frames = calls + [dict(type="delta", text="hi"), dict(type="done", text="hi")]
+            binary = b"".join(json.dumps(event).encode() + b"\n" for event in frames)
+            proc = SimpleNamespace(stdout=BytesIO(binary), stdin=BytesIO())
+            turn = native.lumen_turn(proc, "test", "/root/sample-001.txt")
+            if calls == [tool]:
+                self.assertEqual(list(turn), ["hi"])
+            else:
+                with self.assertRaises(ValueError):
+                    list(turn)
+
+    def test_unmatched_or_repeated_completion_is_invalid(self):
+        read = native.Read("/tmp/sample-001.txt")
+        read.start("id", "sample-001.txt")
+        with self.assertRaises(ValueError):
+            read.finish("wrong", True)
+        read.finish("id", True)
+        with self.assertRaises(ValueError):
+            read.finish("id", True)
 
     def test_pi_checks_termination(self):
         for reason in ("stop", "error"):

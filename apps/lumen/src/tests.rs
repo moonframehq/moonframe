@@ -1,5 +1,7 @@
-use super::*;
-use ratatui::{Terminal, backend::TestBackend};
+use {
+    super::*,
+    ratatui::{Terminal, backend::TestBackend},
+};
 
 fn press(app: &mut Preview, code: KeyCode) {
     app.key(KeyEvent::new(code, KeyModifiers::NONE));
@@ -322,4 +324,31 @@ fn ignored_pastes_leave_history_and_read_only_panels_untouched() {
         2
     );
     assert_eq!(app.draft.len(), 2048);
+}
+
+#[cfg(feature = "headless")]
+#[test]
+fn live_paste_is_atomic_and_retains_whitespace() {
+    let (tx, _) = std::sync::mpsc::sync_channel(1);
+    let mut app = Preview {
+        live: Some(live::Chat::start(
+            backend::Config {
+                base: "http://127.0.0.1:1".into(),
+                model: "local".into(),
+                workspace: None,
+                create: false,
+            },
+            tx,
+        )),
+        ..Default::default()
+    };
+    let input = format!("first\nsecond\t{}\nkeep me", "x".repeat(2100));
+    assert!(app.edit(Some(&input)));
+    assert_eq!(app.draft, input);
+    assert!(app.edit(Some(&"x".repeat(65536))));
+    assert_eq!(app.draft, input);
+    assert!(!app.edit(Some("")));
+    assert!(app.live.as_ref().unwrap().notice.is_some());
+    assert!(app.edit(None));
+    assert!(app.live.as_ref().unwrap().notice.is_none());
 }

@@ -1,6 +1,5 @@
 //! A borderless transcript with terminal-native colors and an inline command list.
-use super::*;
-use crate::panels::SESSIONS;
+use {super::*, crate::panels::SESSIONS};
 
 impl Screen<'_> {
     pub(super) fn bare(&mut self, app: &Preview, height: u16) {

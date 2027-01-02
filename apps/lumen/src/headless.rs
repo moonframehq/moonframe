@@ -1,11 +1,12 @@
 //! Parse the direct CLI modes and drive one-shot or JSON Lines sessions.
-use crate::backend::{Config, OPENAI, Result, Session};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::{
-    env,
-    io::{self, BufRead, IsTerminal, Read, Write},
-    sync::Mutex,
+use {
+    crate::backend::{Config, OPENAI, Result, Session},
+    serde::{Deserialize, Serialize},
+    serde_json::json,
+    std::{
+        env,
+        io::{self, BufRead, IsTerminal, Read, Write},
+    },
 };
 
 pub(super) const HELP: &str = "Options: --model ID (OPENAI_MODEL), --base-url URL (OPENAI_BASE_URL)
@@ -15,10 +16,16 @@ Default endpoint uses OPENAI_API_KEY. Custom endpoints use LM_API_KEY.
 
 const LIMIT: u64 = 4 << 20;
 
+enum Mode {
+    // keep-sorted start
+    Chat,
+    Print { json: bool, prompt: Option<String> },
+    Session,
+    // keep-sorted end
+}
+
 struct Options {
-    session: bool,
-    json: bool,
-    prompt: Option<String>,
+    mode: Mode,
     config: Config,
 }
 
@@ -27,27 +34,35 @@ impl Options {
         let mut args = env::args_os()
             .skip(1)
             .map(|arg| arg.into_string().map_err(|_| "expected UTF-8 arguments"));
-        let mode = args.next().transpose()?.ok_or(HELP)?;
-        let session = mode == "--headless";
-        let single = mode == "-p";
+        let mut mode = match args.next().transpose()?.as_deref() {
+            Some("--chat") => Mode::Chat,
+            Some("--headless") => Mode::Session,
+            Some("-p") => Mode::Print {
+                json: false,
+                prompt: None,
+            },
+            _ => return Err(HELP.into()),
+        };
         let mut workspace = None;
         let mut create = false;
-        let mut json = session;
-        let mut prompt = None;
         let mut model = None;
         let mut base = None;
         while let Some(arg) = args.next() {
             let arg = arg?;
-            match arg.as_str() {
-                "--json" if single => json = true,
-                "--workspace" => workspace = Some(args.next().ok_or("missing workspace")??.into()),
-                "--allow-create" => create = true,
-                "--model" => model = Some(args.next().ok_or("missing model")??),
-                "--base-url" => base = Some(args.next().ok_or("missing base URL")??),
-                "--" if single && prompt.is_none() => {
-                    prompt = Some(args.next().ok_or("missing prompt")??)
+            match (arg.as_str(), &mut mode) {
+                ("--json", Mode::Print { json, .. }) => *json = true,
+                ("--workspace", _) => {
+                    workspace = Some(args.next().ok_or("missing workspace")??.into())
                 },
-                s if single && prompt.is_none() && !s.starts_with('-') => prompt = Some(arg),
+                ("--allow-create", _) => create = true,
+                ("--model", _) => model = Some(args.next().ok_or("missing model")??),
+                ("--base-url", _) => base = Some(args.next().ok_or("missing base URL")??),
+                ("--", Mode::Print { prompt, .. }) if prompt.is_none() => {
+                    *prompt = Some(args.next().ok_or("missing prompt")??)
+                },
+                (s, Mode::Print { prompt, .. }) if prompt.is_none() && !s.starts_with('-') => {
+                    *prompt = Some(arg)
+                },
                 _ => return Err(HELP.into()),
             }
         }
@@ -66,9 +81,7 @@ impl Options {
             return Err("--allow-create requires --workspace DIR".into());
         }
         Ok(Self {
-            session,
-            json,
-            prompt,
+            mode,
             config: Config {
                 base,
                 model,
@@ -77,10 +90,6 @@ impl Options {
             },
         })
     }
-}
-
-pub(super) fn chat_config() -> Result<Config> {
-    Ok(Options::parse()?.config)
 }
 
 fn emit(event: impl Serialize) -> io::Result<()> {
@@ -96,38 +105,24 @@ struct Request {
     prompt: String,
 }
 
-fn read_prompt(
-    input: &mut impl BufRead,
-    initial: Option<String>,
-    session: bool,
-) -> Result<Option<String>> {
-    let mut data = String::new();
-    let mut bounded = input.take(LIMIT + 1);
-    if session {
-        if bounded.read_line(&mut data)? == 0 {
-            return Ok(None);
-        }
-    } else {
-        bounded.read_to_string(&mut data)?;
+fn one_shot(initial: Option<String>) -> Result<String> {
+    let mut input = io::stdin().lock();
+    if input.is_terminal() {
+        return Ok(initial.unwrap_or_default());
     }
+    let mut data = String::new();
+    input.by_ref().take(LIMIT + 1).read_to_string(&mut data)?;
     if data.len() as u64 > LIMIT {
         return Err("input exceeds 4 MiB".into());
     }
-    let prompt = if session {
-        serde_json::from_str::<Request>(&data)?.prompt
-    } else if let Some(mut prompt) = initial {
-        if !data.is_empty() {
-            prompt.push_str("\n\n");
-            prompt.push_str(&data);
-        }
-        prompt
-    } else {
-        data
+    let Some(mut prompt) = initial else {
+        return Ok(data);
     };
-    if prompt.trim().is_empty() {
-        return Err("empty prompt".into());
+    if !data.is_empty() {
+        prompt.push_str("\n\n");
+        prompt.push_str(&data);
     }
-    Ok(Some(prompt))
+    Ok(prompt)
 }
 
 fn plain_answer(mut text: String, terminal: bool) -> String {
@@ -138,46 +133,53 @@ fn plain_answer(mut text: String, terminal: bool) -> String {
     text
 }
 
-pub(super) fn run() -> Result<()> {
-    let mut options = Options::parse()?;
+pub(super) fn run() -> Result<Option<Config>> {
+    let Options { mode, config } = Options::parse()?;
+    if matches!(mode, Mode::Chat) {
+        return Ok(Some(config));
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let mut session = Session::open(options.config)?;
-    let mut input = io::stdin().lock();
-    if options.session {
-        emit(json!({"type":"ready"}))?;
-    }
-    loop {
-        let initial = options.prompt.take();
-        let request = if !options.session && input.is_terminal() {
-            read_prompt(&mut io::empty(), initial, false)?
-        } else {
-            read_prompt(&mut input, initial, options.session)?
-        };
-        let Some(prompt) = request else {
-            return Ok(());
-        };
-        let output = Mutex::new(Ok(()));
-        let text = runtime.block_on(session.turn(prompt, |event| {
-            if options.json {
-                let mut guard = output.lock().unwrap();
-                if guard.is_ok() {
-                    *guard = emit(event);
-                }
-            }
-        }))?;
-        output.into_inner().unwrap()?;
-        if options.json {
+    let mut session = Session::open(config)?;
+    let mut turn = |prompt: String, json: bool| -> Result<()> {
+        if prompt.trim().is_empty() {
+            return Err("empty prompt".into());
+        }
+        let text = runtime.block_on(session.turn(
+            prompt,
+            tokio_util::sync::CancellationToken::new(),
+            |event| {
+                std::future::ready(if json {
+                    emit(event)
+                } else {
+                    Ok(())
+                })
+            },
+        ))?;
+        if json {
             emit(json!({"type":"done","text":text}))?;
         } else {
             let mut out = io::stdout().lock();
             writeln!(out, "{}", plain_answer(text, out.is_terminal()))?;
         }
-        if !options.session {
-            return Ok(());
-        }
+        Ok(())
+    };
+    if let Mode::Print { prompt, json } = mode {
+        turn(one_shot(prompt)?, json)?;
+        return Ok(None);
     }
+    emit(json!({"type":"ready"}))?;
+    let mut input = io::stdin().lock();
+    let mut line = String::new();
+    while input.by_ref().take(LIMIT + 1).read_line(&mut line)? != 0 {
+        if line.len() as u64 > LIMIT {
+            return Err("input exceeds 4 MiB".into());
+        }
+        turn(serde_json::from_str::<Request>(&line)?.prompt, true)?;
+        line.clear();
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

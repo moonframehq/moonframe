@@ -1203,6 +1203,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "cap-std",
+ "getrandom 0.4.4",
  "moonkit-harness",
  "moonkit-llm",
  "moonkit-providers",
@@ -1213,6 +1214,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "unicode-segmentation",
  "unicode-width",
  "url",
@@ -2356,6 +2358,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",
@@ -2391,6 +2394,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "pin-project-lite",
  "tokio",
 ]

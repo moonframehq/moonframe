@@ -26,6 +26,28 @@ of the reply and counts bytes for 250 ms. The pinned page should emit zero
 bytes. End must then reveal the final paragraph. The draft keeps the input
 hint from changing on completion.
 
+## Live resize
+
+Build both revisions with the same options as the [direct comparison](DIRECT.md)
+and save the older binary before rebuilding. Pass one or more binaries to
+run them consecutively on the same host.
+
+```sh
+python3 -B bench/reflow.py /tmp/lm-before target/release/lm target/release/lm /tmp/lm-before
+```
+
+Each run streams 8,100 lines of 190 ASCII characters from a local Responses
+server into a 40-row PTY. After the final marker arrives, the driver alternates
+between 200 and 201 columns twelve times and measures from the resize syscall
+to the first terminal escape sequence. This excludes terminal painting.
+
+| Linux run order | Median ms | Max ms |
+| --- | ---: | ---: |
+| e43262f51 | 22.116 | 24.547 |
+| Cached wrap offsets | 0.731 | 3.380 |
+| Cached wrap offsets | 0.169 | 0.751 |
+| e43262f51 | 22.409 | 26.706 |
+
 ## Input and startup
 
 ```sh
@@ -237,7 +259,10 @@ were freshly generated and likely in cache. Only lm ran this workload.
 | 10,000 lines | 770 | 1.386 | 0.150 | 0.240 | 1.191 | 3.04 |
 | 1,000,000 lines | 76,924 | 1.926 | 0.155 | 0.253 | 3.226 | 3.04 |
 
-All frames matched. The default shorter run samples the ends of each file.
+All frames matched. The table includes a redundant Home at the start of each
+file. The current driver skips that key because the reader now suppresses
+unchanged frames. A fresh full traversal verified 769 and 76,923 frames.
+The default shorter run samples the ends of each file.
 The Rust suite separately exercises long lines, Unicode, resizes, empty files,
 control characters, cache evictions, short reads and burst navigation.
 

@@ -12,12 +12,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::{
-    event::{PollFd, PollFlags, poll},
-    time::{ClockId, Timespec, clock_gettime},
+use {
+    rustix::{
+        event::{PollFd, PollFlags, poll},
+        time::{ClockId, Timespec, clock_gettime},
+    },
+    serde::{Deserialize, de::IgnoredAny},
+    serde_json::{Value, json},
 };
-use serde::{Deserialize, de::IgnoredAny};
-use serde_json::{Value, json};
 
 use script::{MODEL, Turn};
 
@@ -38,6 +40,8 @@ struct Request {
 
 #[derive(Deserialize)]
 struct Message {
+    #[serde(default, rename = "type")]
+    kind: String,
     #[serde(default)]
     role: String,
     #[serde(default)]
@@ -49,6 +53,29 @@ struct Message {
 }
 
 impl Request {
+    fn verify_read(&self, n: usize) -> io::Result<()> {
+        let id = format!("call_{n}");
+        let marker = format!("LUMEN_FILE_{n:03}_VERIFIED");
+        let mut outputs = self
+            .input
+            .iter()
+            .filter(|m| m.kind == "function_call_output" && m.call_id == id);
+        let valid = outputs.next().is_some_and(|m| match &m.output {
+            Value::String(text) => text.contains(&marker),
+            Value::Array(parts) => parts.iter().any(|part| {
+                part["type"] == "input_text"
+                    && part["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains(&marker))
+            }),
+            _ => false,
+        });
+        if !valid || outputs.next().is_some() {
+            return Err(io::Error::other("missing or mismatched file read result"));
+        }
+        Ok(())
+    }
+
     fn validate(&self, turns: &[Turn], index: usize, codex: bool) -> io::Result<bool> {
         if self.model != MODEL || !self.stream {
             return Err(io::Error::other("wrong model or non-streaming request"));
@@ -200,6 +227,7 @@ struct Stats {
     tail_ns: u64,
     size: usize,
     tools: usize,
+    reads: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -257,19 +285,12 @@ impl Server {
             socket.write_all(&self.title.first)?;
             return socket.write_all(&self.title.tail);
         }
+        stats.reads = 0;
         let mut first_request = (arrived, 0, 0);
         if let Some(call) = self.calls.get(stats.index) {
             if let Some(first) = self.pending.take() {
-                let n = stats.index + 1;
-                let id = format!("call_{n}");
-                let marker = format!("LUMEN_FILE_{n:03}_VERIFIED");
-                if !req
-                    .input
-                    .iter()
-                    .any(|m| m.call_id == id && m.output.to_string().contains(&marker))
-                {
-                    return Err(io::Error::other("missing or mismatched file read result"));
-                }
+                req.verify_read(stats.index + 1)?;
+                stats.reads = 1;
                 first_request = first;
             } else {
                 socket.write_all(call)?;
@@ -320,7 +341,7 @@ impl Server {
         println!(
             "{}",
             json!({"turn":s.index,"titles":s.titles,"arrived":s.arrived,"bytes":s.size,
-            "tools":s.tools,"reads":usize::from(!self.calls.is_empty()),"first_ns":s.first_ns,"tail_ns":s.tail_ns,"span_ns":s.span_ns,"send_ns":s.send_ns})
+            "tools":s.tools,"reads":s.reads,"first_ns":s.first_ns,"tail_ns":s.tail_ns,"span_ns":s.span_ns,"send_ns":s.send_ns})
         );
         Ok(true)
     }
