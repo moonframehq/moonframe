@@ -13,16 +13,23 @@ use {
 };
 
 #[test]
-fn workflow_cli() {
+fn workflow_cli() -> std::io::Result<()> {
     if std::env::var_os("MOONFRAME_WORKFLOW_PEER").is_some() {
-        return serve();
+        serve();
+        return Ok(());
     }
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in("/tmp")?;
     let path = dir.path();
-    let exe = std::env::var_os("CARGO_BIN_EXE_moonframe-workflow").unwrap();
+    // A dash-based compiler wrapper can drop hyphenated variables. Prefer
+    // Cargo's runtime path and keep its build-time path for direct test runs.
+    let exe = std::env::var_os("CARGO_BIN_EXE_moonframe-workflow")
+        .or_else(|| option_env!("CARGO_BIN_EXE_moonframe-workflow").map(Into::into))
+        .ok_or_else(|| {
+            std::io::Error::other("Run this test with cargo test -p moonframe-chat --test workflow")
+        })?;
     let runner = path.join("runner");
     if fs::hard_link(&exe, &runner).is_err() {
-        fs::copy(exe, &runner).unwrap();
+        fs::copy(exe, &runner)?;
     }
     let helper = path.join("sheprd-acp");
     fs::write(
@@ -66,6 +73,7 @@ fn workflow_cli() {
     let result = run(&["--param", "topic=work", "--agent", "goose"]);
     assert_eq!(result["output"]["summary"], "ready", "{result}");
     assert_eq!(result["agent"], "goose");
+    Ok(())
 }
 
 fn serve() {

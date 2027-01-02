@@ -103,6 +103,23 @@ fn branch_restores_background_before_first_send_and_bounds_long_unicode_quotes()
 }
 
 #[test]
+fn file_only_turn_does_not_hide_earlier_branch_context() {
+    let messages = [
+        Said::user("Review this chart".into()),
+        Said {
+            files: 1,
+            ..Said::user(format!("{}private.png", herdr_chat_protocol::ATTACHED))
+        },
+        Said::agent("The total rose".into()),
+    ];
+    let context = crate::history::branch::context(&messages);
+    assert_eq!(context.lines().skip(1).collect::<Vec<_>>(), [
+        r#"["user","Review this chart"]"#,
+        r#"["assistant","The total rose"]"#
+    ]);
+}
+
+#[test]
 fn branch_rejects_a_native_session_and_a_caller_supplied_folder() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::open(dir.path(), SETTINGS);

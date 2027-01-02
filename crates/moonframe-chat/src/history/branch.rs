@@ -128,6 +128,10 @@ pub(super) fn context(messages: &[Said]) -> String {
             "assistant"
         };
         let words = said_with_files(&message.text, message.files).0;
+        if words.is_empty() {
+            // A file-only turn takes no space in the text sent to the new agent.
+            continue;
+        }
         let encode = |text: &str| {
             serde_json::json!([role, text])
                 .to_string()
