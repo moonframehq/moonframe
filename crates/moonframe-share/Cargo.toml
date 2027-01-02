@@ -21,6 +21,7 @@ editing = [
   "dep:serde",
   "dep:serde_json",
   "dep:sheprd-tunnel",
+  "dep:ureq",
 ]
 
 [dependencies]
@@ -41,6 +42,7 @@ sheprd-tunnel                 = { features = ["tokio"], optional = true, workspa
 tempfile.workspace            = true
 thiserror.workspace           = true
 tokio                         = { features = ["io-util", "macros", "rt", "sync", "time"], workspace = true }
+ureq                          = { optional = true, workspace = true }
 
 [dev-dependencies]
 sheprd-relay = { features = ["server"], workspace = true }

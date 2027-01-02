@@ -32,6 +32,9 @@ pub enum Input {
 pub struct Person {
     pub id: u32,
     pub name: String,
+    /// On GitHub, once the host checked it. A typed name has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
     pub caret: Option<usize>,
 }
 
@@ -68,13 +71,14 @@ pub(super) struct Room {
 }
 
 impl Room {
-    pub fn enter(&mut self, id: u32, name: String) -> Result<(), Error> {
+    pub fn enter(&mut self, id: u32, name: String, login: Option<String>) -> Result<(), Error> {
         if !valid_name(&name) || self.people.len() >= MAX_PEOPLE || self.people.contains_key(&id) {
             return Err(Error::Protocol);
         }
         self.people.insert(id, Person {
             id,
             name,
+            login,
             caret: None,
         });
         Ok(())
