@@ -139,6 +139,8 @@ TOOLING_GLOBS = (
     "scripts/screenshot.sh",
     "scripts/sealed_luau.py",
     "scripts/sealed_plan.py",
+    "scripts/signed-app.sh",
+    "scripts/signing-env.sh",
     "scripts/startbench.py",
     "scripts/tabbench.py",
     "scripts/test_check_invariants.py",
@@ -274,9 +276,9 @@ def plan(files=None, *, nightly=False, release=False):
             flags.update(["ui", "catalogue"])
         elif top == ".claude" and base.endswith(".md"):
             continue
-        elif top == "website" or path == "netlify.toml":
+        elif top == "website":
             flags.add("site")
-            if path in {"website/tools/apps.py", "website/tools/downloads.py"}:
+            if path in {"website/tools/apps.py", "website/tools/cloudflare.py", "website/tools/downloads.py"}:
                 flags.add("planner")  # scripts/ci/test_downloads.py runs them.
             if "wasm-guide" in path or "wasm-providers" in path:
                 flags.add("guide")

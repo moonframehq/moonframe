@@ -55,7 +55,7 @@ local SETTINGS: { { id: string?, mod: string, open: string?, label: string, word
 	{ mod = "settings-models", label = "Models", words = "settings lumen moltis providers endpoint API key" },
 	{ mod = "settings-connections", open = "settings/connections", label = "Connections", words = "settings accounts tools mcp servers" },
 	{ mod = "settings-environment", label = "Environment", words = "settings variables" },
-	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar layout stacked beside" },
+	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar sidebar layout open chats stacked beside" },
 	{ mod = "settings-plugins", label = "Plugins", words = "settings agent skill extensions" },
 	{ mod = "settings-security", label = "Security", words = "settings ssh gpg keys commit signing hosts" },
 }
@@ -78,7 +78,7 @@ local function chats_of(app: any, rows: { any }?, shown: string?): { Entry }
 		listed[id] = true
 		local chat = live[id]
 		local view = chat and chat.view
-		title = (view and view.title) or title
+		title = (chat and chat.name) or (view and view.title) or title
 		table.insert(out, {
 			id = `chat:{id}`, label = title, tag = "Chat", icon = "message-circle",
 			chat = id, said = row and row.reply, time = row and row.time, words = row and row.folder_name,

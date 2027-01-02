@@ -374,7 +374,13 @@ impl Store<'_> {
                 self.put(
                     "inbox",
                     &delivery,
-                    &json!({"title":p["title"],"time":timestamp(self.now),"result":result}),
+                    &json!({
+                        "delivery_id": delivery,
+                        "job_id": run["job_id"],
+                        "title": p["title"],
+                        "time": timestamp(self.now),
+                        "result": result,
+                    }),
                     Some(self.now + RETAIN),
                 )?;
             }

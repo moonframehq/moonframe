@@ -1,10 +1,13 @@
 use {
-    super::{Shared, doc_id, names},
+    super::{Edit, Shared, doc_id, names},
     moonframe_providers::{Event, Handle, Native, from_json, to_json},
     serde_json::{Value, json},
     std::{
         path::Path,
-        sync::{Arc, Mutex},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicU64, Ordering},
+        },
         time::{Duration, Instant},
     },
 };
@@ -70,28 +73,28 @@ impl Rig {
         })
     }
 
-    /// The newest publish once the provider is quiet.
+    /// What is published once all that was sent before is done. The sync
+    /// thread works in order, so the publish with a mark sent now has it all,
+    /// however slow the machine is.
     fn settled(&self) -> Result<Value, Box<dyn std::error::Error>> {
-        let mut last = self.published()?;
-        while let Ok(next) = self.wait_briefly() {
-            last = next;
-        }
-        Ok(last)
-    }
-
-    fn wait_briefly(&self) -> Result<Value, Box<dyn std::error::Error>> {
-        std::thread::sleep(Duration::from_millis(50));
-        let mut seen = self.seen.lock().map_err(|_| "poisoned")?;
-        let at = seen
-            .iter()
-            .rposition(|event| matches!(event, Event::Published { .. }))
-            .ok_or("none")?;
-        let Event::Published { data, .. } = &seen[at] else {
-            return Err("none".into());
-        };
-        let data = to_json(data);
-        seen.drain(..=at);
-        Ok(data)
+        static MARKS: AtomicU64 = AtomicU64::new(1);
+        let mark = MARKS.fetch_add(1, Ordering::Relaxed);
+        let edit = Edit::read(&from_json(
+            &json!({ "doc": "mark", "set": ["n"], "value": mark }),
+        )?)?;
+        let syncer = self.shared.syncer.as_ref().ok_or("not started")?;
+        syncer.edit(doc_id("settled", "mark")?, move |document| {
+            if let Ok(document) = document {
+                let _ = edit.apply(document);
+            }
+        })?;
+        self.wait(|event| {
+            let Event::Published { data, .. } = event else {
+                return None;
+            };
+            let data = to_json(data);
+            (data["settled"]["mark"]["n"] == mark).then_some(data)
+        })
     }
 
     fn reply(&self, id: &str) -> Result<Value, Box<dyn std::error::Error>> {

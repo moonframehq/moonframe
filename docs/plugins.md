@@ -424,6 +424,12 @@ it. A plugin gets `app.<name>` as `{ private = true }`, hears nothing on
 plugin reads conversations either, `chats.read` or not. The app's own mods and
 yours, in `~/.config/moonframe`, see it all.
 
+An app built on the library can guard its own providers the same way and let
+you decide, plugin by plugin: see [An app's own permissions](library.md#an-apps-own-permissions).
+Such a permission is listed, asked about and taken back as those below. Until
+you allow it, the plugin gets `{ private = true }`, and a message it may not
+send is its mod's error.
+
 ## Your chats
 
 In an app with chats, such as Simple, a plugin sees the list of them: titles,

@@ -116,6 +116,7 @@ mod placement;
 mod plugin_icon;
 mod plugin_index;
 mod plugin_tests;
+mod plugins_page;
 mod plugins_window;
 #[cfg_attr(
     not(any(feature = "acp", feature = "chat")),
@@ -129,6 +130,8 @@ mod question;
 mod render;
 #[cfg(feature = "capture")]
 mod render_entry;
+#[cfg(all(feature = "replay", target_os = "macos"))]
+mod replay;
 #[cfg(all(
     test,
     feature = "studio",
@@ -209,14 +212,15 @@ pub use moonframe_speech::{Cancel as SpeechCancel, SpeechEngine};
 #[cfg(feature = "capture")]
 pub use render_entry::{ElementBounds, RenderedEntry, render_entry};
 pub use {
-    app::open_main_window,
+    app::{MainWindowOptions, open_main_window, open_main_window_with},
     browser::{WebDocumentPages, WebDocumentSlot, WebDocumentView},
     gpui_kit,
     host_menus::refresh_menus,
     hosted::{HostView, Messenger, ViewInit},
     launch::{AppOptions, EmbeddedEntries, LogLayer, Moonframe, OptionTakes, app_options},
     moonframe_core::{
-        self, Data, ListSource, SCHEMA_VERSION, Schema, SharedList, ViewDiagnostic, ViewLevel,
+        self, Data, HostPermission, HostPermissions, ListSource, Needs, SCHEMA_VERSION, Schema,
+        SharedList, ViewDiagnostic, ViewLevel,
         entries::{
             BuildPolicy, CheckOptions, Diagnostic, Entries, Entry, EntryFiles, EntryKind,
             EntryState, EntryStatus, RootPolicy, Severity, ViewSnapshot,
@@ -228,6 +232,7 @@ pub use {
         check_entry, to_json,
         window_agent::{AgentClient, EditPermission, WindowAgent},
     },
+    plugins_page::PluginsPage,
     rust_embed,
 };
 

@@ -49,6 +49,18 @@ capture = ["dep:gpui-apple-capture", "dep:gpui-capture", "dep:gpui-platform-capt
 chat = ["dep:moonframe-chat", "dep:moonframe-scheduler", "moonframe-providers/passes"]
 # Test builds only: scripted ACP sessions for native recordings.
 chat-recording = ["chat", "moonframe-chat/chat-recording"]
+# A prototype for developers: records what the window is drawn from, and draws
+# it again offscreen as a film (plans/simple-replay.md).
+replay = [
+  # keep-sorted start
+  "agent-map",
+  "capture",
+  "chat",
+  "dep:chrono",
+  "dep:moonframe-replay",
+  "moonframe-chat/replay",
+  # keep-sorted end
+]
 # Umbrella opt-in for chat UI components and icons (Slack/Discord/Teams style).
 # Off by default; the starter turns it on.
 chat-ui = [
@@ -176,6 +188,8 @@ parakeet = ["dep:moonframe-speech", "moonframe-speech/parakeet"]
 # The `past` native provider: the chats the user had with coding agents in
 # other apps, for an app that offers to carry one on (apps/simple).
 past = ["dep:moonframe-past"]
+# Film Lab’s optional JPEG and PNG development worker.
+photo = ["dep:moonframe-photo"]
 # The `mcp` native provider: the user's own MCP servers, which Sheprd's gateway
 # gives every chat, listed and changed by an app (apps/simple).
 mcp-servers = ["dep:moonframe-mcp-servers", "dep:ureq"]
@@ -423,6 +437,7 @@ anstream.workspace = true
 anstyle.workspace  = true
 base64.workspace   = true
 # Enable export on the same GPUI version as gpui-kit, without its test harness.
+chrono                        = { optional = true, workspace = true }
 futures.workspace             = true
 gpui-capture                  = { features = ["test-support"], optional = true, workspace = true }
 gpui-kit.workspace            = true
@@ -471,11 +486,13 @@ moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
 moonframe-packages            = { default-features = false, path = "../moonframe-packages" }
 moonframe-past                = { optional = true, workspace = true }
+moonframe-photo               = { optional = true, workspace = true }
 moonframe-pi                  = { optional = true, workspace = true }
 moonframe-planner             = { optional = true, workspace = true }
 moonframe-procs               = { optional = true, workspace = true }
 moonframe-projects            = { optional = true, workspace = true }
 moonframe-providers.workspace = true
+moonframe-replay              = { optional = true, workspace = true }
 moonframe-runs                = { optional = true, workspace = true }
 moonframe-shell               = { optional = true, workspace = true }
 moonframe-speech              = { optional = true, workspace = true }

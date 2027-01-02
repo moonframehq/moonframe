@@ -264,6 +264,8 @@ impl MoonframeApp {
     }
 
     fn finish_reload(&mut self, scope: ReloadScope<'_>, cx: &mut Context<Self>) {
+        #[cfg(all(feature = "replay", target_os = "macos"))]
+        crate::replay::reloaded();
         self.forward_requests("reload", Some(scope), cx);
         #[cfg(any(feature = "acp", feature = "chat"))]
         self.sweep_agents();

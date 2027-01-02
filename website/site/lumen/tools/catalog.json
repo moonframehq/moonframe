@@ -1,0 +1,129 @@
+{
+  "lumen": {
+    "turn": 1,
+    "names": [
+      "cancel_spawn",
+      "edit_file",
+      "glob",
+      "grep",
+      "list_files",
+      "mcp__sheprd-rail__rail_list",
+      "mcp__sheprd-rail__rail_remove",
+      "mcp__sheprd-rail__rail_tab_write",
+      "mcp__sheprd-rail__rail_upsert",
+      "mcp__sheprd-rail__request_pull_request_merge",
+      "mcp__sheprd-rail__show",
+      "mcp__sheprd-thread__thread_read",
+      "mcp__sheprd-thread__thread_search",
+      "multi_edit",
+      "read_file",
+      "run_command",
+      "search",
+      "spawn_agent",
+      "spawn_background",
+      "spawn_list",
+      "spawn_result",
+      "spawn_status",
+      "write_file"
+    ],
+    "schema_bytes": 27774
+  },
+  "pi": {
+    "turn": 1,
+    "names": [
+      "read",
+      "bash",
+      "edit",
+      "write"
+    ],
+    "schema_bytes": 2789
+  },
+  "pi-bolt": {
+    "turn": 1,
+    "names": [
+      "read",
+      "bash",
+      "edit",
+      "write",
+      "grep",
+      "find"
+    ],
+    "schema_bytes": 4539
+  },
+  "codex": {
+    "turn": 1,
+    "names": [
+      "exec_command",
+      "write_stdin",
+      "list_mcp_resources",
+      "list_mcp_resource_templates",
+      "read_mcp_resource",
+      "message_user",
+      "view_image",
+      "list_agent_models",
+      "multi_agent_v1",
+      "mcp__sheprd_rail",
+      "mcp__sheprd_thread",
+      "goals",
+      "web_search"
+    ],
+    "schema_bytes": 29637
+  },
+  "claude": {
+    "turn": 1,
+    "names": [
+      "Agent",
+      "AskUserQuestion",
+      "Bash",
+      "Edit",
+      "ListAgents",
+      "Read",
+      "ReportFindings",
+      "ScheduleWakeup",
+      "Skill",
+      "ToolSearch",
+      "Workflow",
+      "DeferredToolPlaceholder",
+      "Write"
+    ],
+    "schema_bytes": 51560
+  },
+  "opencode": {
+    "turn": 1,
+    "names": [
+      "glob",
+      "grep",
+      "patch",
+      "question",
+      "read",
+      "shell",
+      "skill",
+      "subagent",
+      "websearch",
+      "execute"
+    ],
+    "schema_bytes": 12579
+  },
+  "fx": {
+    "turn": 1,
+    "names": [
+      "read_file",
+      "glob_files",
+      "grep_files",
+      "edit_file",
+      "write_file",
+      "shell",
+      "subagent",
+      "toolbox",
+      "web_fetch",
+      "read_tool_result",
+      "mcp_sheprd-rail_show",
+      "mcp_sheprd-rail_rail_tab_write",
+      "mcp_sheprd-rail_request_pull_request_merge",
+      "mcp_sheprd-rail_rail_upsert",
+      "mcp_sheprd-rail_rail_remove",
+      "mcp_sheprd-rail_rail_list"
+    ],
+    "schema_bytes": 30594
+  }
+}

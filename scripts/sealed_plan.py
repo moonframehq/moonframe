@@ -9,7 +9,7 @@ import tomllib
 from sealed_luau import references
 
 NATIVES = {"accounts": "accounts", "acp": "acp", "agent_skill": "agent-skill", "audio": "audio", "boards": "boards", "calendars": "calendars", "chat": "chat", "collections": "collections", "connections": "connections", "diagrams": "diagram", "diskmap": "diskmap", "docs": "docs", "edit": "tracks", "env": "env", "feeds": "feeds", "folders": "fs", "git": "git",
-           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "location": "location", "mcp": "mcp-servers", "media": "media", "memories": "memories", "metrics": "metrics", "msgvault": "msgvault", "notes": "notes", "past": "past", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "runs": "runs", "shared": "shared", "shell": "shell", "speech": "speech", "tailscale": "tailscale", "terminals": "terminals", "torrent": "torrent", "usage": "usage", "voice": "voice", "words": "words"}
+           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "location": "location", "mcp": "mcp-servers", "media": "media", "memories": "memories", "metrics": "metrics", "msgvault": "msgvault", "notes": "notes", "past": "past", "photo": "photo", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "runs": "runs", "shared": "shared", "shell": "shell", "speech": "speech", "tailscale": "tailscale", "terminals": "terminals", "torrent": "torrent", "usage": "usage", "voice": "voice", "words": "words"}
 # Native providers every build has, behind no feature.
 ALWAYS = {"about", "clock", "data_sources", "launcher_apps"}
 FEATURES = set(NATIVES.values()) | {

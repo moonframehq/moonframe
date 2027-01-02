@@ -258,7 +258,7 @@ local function importer(state: State): any
 		class = "env-editor",
 		gap = "small",
 		ui.text { "Paste a .env file. Each NAME=value line is kept as a secret, given everywhere; one of a name already there is replaced.", size = "small", tone = "muted", wrap = true },
-		ui.input { id = "env-import", value = typed.import, multiline = true, rows = 6, mono = true, placeholder = "GITHUB_TOKEN=ghp_…", change = { field = "import" } },
+		ui.input { id = "env-import", private = true, value = typed.import, multiline = true, rows = 6, mono = true, placeholder = "GITHUB_TOKEN=ghp_…", change = { field = "import" } },
 		state.problem and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
 		state.asks and ui.text {
 			`A program may run what some of these say: {table.concat(state.asks, ", ")}. Keep them only if you know who wrote this file.`,
@@ -469,7 +469,7 @@ return component {
 				id = "in-file",
 				tone = "warning",
 				title = "This development build can't use the Keychain",
-				text = "Secrets you add here are kept in a file that any program you run can read. Use a released version of Simple.",
+				text = "Secrets you add here are kept in a file that any program you run can read. Use a released version of Simple, or build one with `just signed-app`.",
 			},
 			trouble and ui.row {
 				gap = "small",

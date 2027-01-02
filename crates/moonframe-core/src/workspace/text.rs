@@ -51,7 +51,7 @@ impl Workspace {
     /// Whether the module `asker` may have text the user selected or picked
     /// in what `owner` draws, as [`Self::drawn_text_for`] decides.
     pub fn may_read_text(&self, asker: &str, owner: &str) -> bool {
-        if self.list_only(asker) && !self.list_only(owner) {
+        if !self.cut_of(owner).covers(self.cut_of(asker)) {
             return false;
         }
         let Some(guarded) = self.guarded_source(owner) else {
