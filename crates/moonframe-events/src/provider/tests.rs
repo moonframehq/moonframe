@@ -238,6 +238,28 @@ fn the_app_s_page_sees_every_event_and_what_comes_while_it_shows() {
 }
 
 #[test]
+fn a_page_is_not_told_the_same_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut rig = Rig::new(folder.path());
+    let once = json!({ "publish": "reading", "key": "monday", "id": 1 });
+    rig.say("weather", once.clone());
+    rig.hear("weather");
+    for asked in [json!({}), json!({ "flow": 7 })] {
+        rig.show(asked);
+        rig.log(|_| true);
+        // Longer than the second the flow says it was read at.
+        thread::sleep(Duration::from_millis(1100));
+        rig.say("weather", once.clone());
+        rig.hear("weather");
+        thread::sleep(Duration::from_millis(600));
+        let told = |said| matches!(said, Said::Sent { to, .. } if to == "log");
+        assert!(!rig.heard.try_iter().any(told), "told the same again");
+    }
+    rig.say("weather", json!({ "publish": "reading" }));
+    rig.log(|_| true);
+}
+
+#[test]
 fn the_most_there_can_be_is_told() {
     let folder = tempfile::tempdir().unwrap();
     let mut rig = Rig::new(folder.path());

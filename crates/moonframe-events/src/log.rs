@@ -6,6 +6,7 @@ use {
     moonframe_providers::{Handle, Origin, from_json},
     serde_json::{Value, json},
     std::{
+        hash::{DefaultHasher, Hash, Hasher},
         path::PathBuf,
         sync::mpsc::{self, RecvTimeoutError},
         thread,
@@ -42,6 +43,9 @@ pub(crate) struct Page {
     query: Query,
     /// To be told again.
     due: bool,
+    /// What it was told last, by its hash: the same again would only have it
+    /// draw again.
+    told: Option<u64>,
 }
 
 /// The thread that reads for the pages.
@@ -55,7 +59,9 @@ impl Log {
     pub(crate) fn start(host: &Handle, file: PathBuf, mut pages: Vec<Page>) -> Option<Self> {
         let (looks, inbox) = mpsc::channel();
         let host = host.clone();
-        pages.iter_mut().for_each(|page| page.due = true);
+        for page in &mut pages {
+            (page.due, page.told) = (true, None);
+        }
         if !pages.is_empty() {
             // So that it does not wait to be asked.
             let _ = looks.send(Look::News);
@@ -120,8 +126,13 @@ fn run(
         }
         for page in pages.iter_mut().filter(|page| page.due) {
             page.due = false;
-            let log = json!({ "log": read(&mut store, file, &page.query) });
-            let told = shown(log);
+            let log = read(&mut store, file, &page.query);
+            let hash = Some(hash(&log));
+            if page.told == hash {
+                continue;
+            }
+            page.told = hash;
+            let told = shown(json!({ "log": log }));
             match from_json(&told) {
                 Ok(told) => host.send_to_origin(page.origin, &page.to, told),
                 Err(problem) => {
@@ -134,6 +145,26 @@ fn run(
             }
         }
     }
+}
+
+/// Of what `log` shows: when it was read, and the days up to then, is no news.
+fn hash(log: &Value) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for (key, value) in log.as_object().into_iter().flatten() {
+        key.hash(&mut hasher);
+        // JSON of its own, for the map that draws it.
+        let flow = value.as_str().filter(|_| key == "flow");
+        let flow = flow.and_then(|flow| serde_json::from_str::<Value>(flow).ok());
+        let Some(mut flow) = flow else {
+            value.hash(&mut hasher);
+            continue;
+        };
+        for time in ["at", "from"] {
+            flow[time].take();
+        }
+        flow.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// `message` for the page alone: the app hands it on only while that is still
@@ -166,6 +197,7 @@ fn heard(pages: &mut Vec<Page>, look: Look) {
         to,
         query,
         due: true,
+        told: None,
     });
 }
 
