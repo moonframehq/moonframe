@@ -284,7 +284,7 @@ moonframe-usage       = { path = "crates/moonframe-usage" }
 moonframe-voice-core  = { path = "crates/moonframe-voice-core" }
 # The interface index a Riptide search is bound to (moonframe-torrent), and
 # which program connected to a socket (moonframe-env).
-nix                        = { default-features = false, features = ["net"], version = "0.31" }
+nix                        = { default-features = false, features = ["net"], version = "0.32" }
 notify                     = "9"
 objc2                      = "0.6"
 objc2-app-kit              = { default-features = false, features = ["NSApplication", "NSImage", "NSResponder", "std"], version = "0.3" }
