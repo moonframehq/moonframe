@@ -1,0 +1,24 @@
+[package]
+name = "lumen-tui-preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Keep the terminal prototype buildable without the desktop workspace.
+[workspace]
+
+[[bin]]
+name = "lm"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
+ratatui-braille-bar = "0.3"
+unicode-segmentation = "1"
+unicode-width = "0.2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
