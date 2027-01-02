@@ -14,6 +14,7 @@ agents, their defaults, and their sign-ins intact.
 ## Integration prerequisites
 
 Choose the consumer first. These snapshots use different worker versions.
+The table identifies source checkouts. A released helper may lack Lumen.
 For either desktop app, build the helper from the listed Sheprd revision
 with `cargo build --locked -p sheprd-acp --features lumen`. On Unix, use
 `--features lumen-local` for local inference.
@@ -21,8 +22,24 @@ with `cargo build --locked -p sheprd-acp --features lumen`. On Unix, use
 | Consumer and checkout | Moonkit revision | Setup |
 | --- | --- | --- |
 | Simple in [Moonframe #974](https://github.com/moonframehq/moonframe/blob/b973a8075a81866e9ce5e37d0385f7691e20cc5a/Cargo.toml) | `b7705d54` via [Sheprd `a8bed7188`](https://github.com/sheprd-labs/sheprd/blob/a8bed7188e08e8df20232374c8edc20204060f48/Cargo.toml) | Use this helper for the original Simple tests. Open Settings → Models. |
-| [Sheprd #2981 at `56c80519`](https://github.com/sheprd-labs/sheprd/blob/56c80519c2112f4ae0beb4dc4186a2f751c26840/Cargo.toml) | `032a011d` with `moonkit-lumen` | Enable [Settings → Labs → Lumen](https://github.com/sheprd-labs/sheprd/blob/56c80519c2112f4ae0beb4dc4186a2f751c26840/crates/sheprd-acp/README.md#L41-L45) before opening Models or starting a desktop chat. It defaults to off. |
+| [Sheprd combined snapshot `56c80519`](https://github.com/sheprd-labs/sheprd/blob/56c80519c2112f4ae0beb4dc4186a2f751c26840/Cargo.toml) | `032a011d` with `moonkit-lumen` | Enable [Settings → Labs → Lumen](https://github.com/sheprd-labs/sheprd/blob/56c80519c2112f4ae0beb4dc4186a2f751c26840/crates/sheprd-acp/README.md#L41-L45) before opening Models or starting a desktop chat. It defaults to off. |
 | [Moltis #1434 at `fdbc4d5`](https://github.com/moltis-org/moltis/blob/fdbc4d5915c42464aae85832d781d640c2579ea7/Cargo.lock) | `b7705d54` | Run the gateway fixture with and without `moonkit-runner`. No Sheprd helper required. |
+| [Standalone preview `d1e3c241`](https://github.com/moonframehq/moonframe/blob/d1e3c241c614655a4e3f01d7f5a8e4486b8e098f/apps/lumen/Cargo.toml) | `4aa36172` with `headless` | The text client calls the harness directly. It does not exercise the ACP worker or desktop profiles. |
+
+Sheprd closed [the combined draft](https://github.com/sheprd-labs/sheprd/pull/2981)
+without merging it. Use the combined snapshot above to reproduce the full
+set of Sheprd checks below. For development, start with
+[core chat and manual setup](https://github.com/sheprd-labs/sheprd/pull/3011)
+and select the draft containing the behavior under test.
+
+| Sheprd check | Additional draft |
+| --- | --- |
+| Provider management and `sheprd-client` SSH fixture | [Local and SSH client](https://github.com/sheprd-labs/sheprd/pull/3012) |
+| Desktop Models page | [Settings](https://github.com/sheprd-labs/sheprd/pull/3013), based on the provider client |
+| Child progress and token counts | [Chat activity](https://github.com/sheprd-labs/sheprd/pull/3014) |
+| Drafts, backend round trip and reboot script | [Recovery](https://github.com/sheprd-labs/sheprd/pull/3015) |
+| Extended headless tests, provider scripts and backpressure | [Integration tests](https://github.com/sheprd-labs/sheprd/pull/3016) |
+| ACP comparison and memory scripts | [Benchmarks](https://github.com/sheprd-labs/sheprd/pull/3017) |
 
 Run Simple's SSH and packaging checks from a Moonframe checkout containing
 [the Simple integration](https://github.com/moonframehq/moonframe/pull/974).
@@ -85,8 +102,11 @@ a final parity review, including features already implemented in part.
   check for effects before repeating an action. An idle Simple chat can
   refresh its model list on a compatible local helper. A removed model
   requires reselection.
-- Sheprd's `remote_moltis` test uses private OpenSSH keys, a disposable
-  sshd and two loopback providers with the same model ID. The management
+- On Linux, set `SHEPRD_TEST_REMOTE_ACP` to the absolute path of the
+  matching Sheprd helper. From the Sheprd checkout run
+  `cargo test --locked -p sheprd-client --test remote_moltis -- --ignored`.
+  The test uses private OpenSSH keys, a disposable sshd and two loopback
+  providers with the same model ID. The management
   channel pins the host key and suppresses local environment and agent
   forwarding. Ordinary chats use the host's configured SSH behavior.
   A failed management transport invalidates every copy of the grant.
@@ -152,7 +172,7 @@ a final parity review, including features already implemented in part.
   mean an accepted request. Stop even if no text was visible yet.
   A context error in an accepted stream means an incomplete reply. Only
   a clear rejection before generation allows automatic context recovery.
-  Run Moonkit's `cargo test -p moonkit-providers --all-features --test http
+  Run Moonkit's `cargo test --locked -p moonkit-providers --all-features --test http
   replay::` to exercise the runner and transports against loopback servers.
 - Background delegation requires a separate grant for one task on the active
   model. The job receives no tools or parent history. Stored status and
@@ -236,10 +256,21 @@ in 250 ms windows. The journal retains up to 4 MiB of partial text per
 segment. A process restart can recover written bytes while the first sync
 is pending. A power cut can lose even the first visible fragment.
 
-Test process termination and VM power loss separately, both before and
-after the first successful sync. Gate the flush explicitly in the fixture.
-Check the recovered suffix against the last durable checkpoint and verify
-that recovery never resends the prompt or repeats an action.
+At Moonkit `032a011d`, run `cargo test --locked -p moonkit-lumen --features
+worker --lib first_text_is_readable_while_its_flush_is_pending` to verify
+readability before sync. For the proposed recovery tests, start from a
+durable session and wait for the first visible fragment. Gate the journal
+flush explicitly and hold the stream open to prevent a final checkpoint
+from masking the result.
+
+| Interruption | Before the first journal sync | After the first successful file and directory sync |
+| --- | --- | --- |
+| Kill only the worker | Recover the written first fragment | Recover the synced fragment |
+| Cut VM power | Allow loss of the unsynced suffix | Recover the synced fragment from the saved session |
+
+Check the native session and the daemon index separately. In every case
+preserve the last durable checkpoint and verify that recovery never
+resends the prompt or repeats an action.
 
 Sheprd desktop saves up to 64 drafts of up to 32 KiB each locally, with
 500 ms coalescing. These private files contain plaintext. Simple keeps
@@ -247,16 +278,17 @@ its composer local. If delivery is uncertain, Simple offers Restore draft
 or Dismiss. Restoring does not send. File references still need their
 original files.
 
-In Sheprd, run `cargo test -p sheprd-acp --features lumen --test
+In Sheprd, run `cargo test --locked -p sheprd-acp --features lumen --test
 sheprd_backend_e2e` for the client round trip and the binary's
 `daemon::tests::reboot::moltis` tests for recovery policy. On Linux,
 `python3 scripts/test-moltis-reboot.py target/debug/sheprd-acp` kills
 isolated processes and changes the private database's boot identity.
 Add `--provider-first` to close the stream before the worker exits.
 
-The daemon uses SQLite WAL with `synchronous=NORMAL` to batch syncs at
-checkpoints and reduce disk activity. Sudden power loss can lose recent
-chat records and command receipts. In a KVM power cut, the daemon lost
+The daemon uses SQLite WAL with `synchronous=NORMAL`. It requests a passive
+checkpoint when creating a Lumen chat and when entering an approval wait.
+Sudden power loss can lose recent chat records and command receipts.
+In a KVM power cut, the daemon lost
 both newly created chat records. The worker's separate recovery journal
 keeps its own sync policy.
 
@@ -306,10 +338,16 @@ Existing builds without the flag can still ship an older helper.
 
 The Phase 5 Linux development archive passed checksum and startup checks
 after relocation. Simple ran the embedded worker for both SSE and Responses
-WebSocket. The same helper passed 50 headless tests, both OpenSSH fixtures
+WebSocket. The same helper passed the headless suite, both OpenSSH fixtures
 on loopback and the disposable Linux keyring checks. Sheprd launched a tab
 through an isolated daemon. Both apps preserved drafts on reconnect and
 kept external agents available with an older helper.
+
+For a new archive, set `SHEPRD_ACP_TEST_HELPER` to the absolute path of
+the relocated helper and run `cargo test --locked -p sheprd-acp --features
+lumen --test moltis` from the matching Sheprd checkout. Record the source
+revisions, helper checksum, command and skipped cases. Verify streaming,
+denial, cancellation and restart individually before claiming coverage.
 
 On resume, clients must return the exact option ID offered for each
 approval. A delayed answer from a previous worker cannot authorize a new

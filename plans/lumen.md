@@ -11,6 +11,11 @@ review tool calls, interrupt work and come back after a restart. A standalone
 install works on a clean machine without either desktop app, an existing
 agent installation or a running daemon.
 
+The [preview at `d1e3c241`](https://github.com/moonframehq/moonframe/tree/d1e3c241c614655a4e3f01d7f5a8e4486b8e098f/apps/lumen)
+builds `lm`. Its terminal uses fixtures. The optional `headless` feature
+can send text to a Responses endpoint and keep history in memory until
+EOF. Login, tool approval and persistent resume below are release goals.
+
 ## The first ten minutes
 
 ```sh
@@ -61,8 +66,9 @@ coverage. Check the actual pinned revisions before claiming a capability.
   [ACP entry point](https://github.com/moonframehq/moonkit/blob/032a011d24b55bec0dabdabdefff7decfa2d3d3e/crates/moonkit-lumen/src/worker.rs#L58-L98)
   owns process stdin and stdout. Expose a session driver that accepts typed
   commands and emits events. Keep framing and stdio in the ACP adapter.
-- **Sheprd** supplies the runtime and implements `moonkit_lumen::Platform`
-  in [its helper](https://github.com/sheprd-labs/sheprd/blob/56c80519c2112f4ae0beb4dc4186a2f751c26840/crates/sheprd-acp/src/lumen.rs).
+- **Sheprd's [core draft](https://github.com/sheprd-labs/sheprd/pull/3011)**
+  supplies the runtime and implements `moonkit_lumen::Platform`
+  in [its helper](https://github.com/sheprd-labs/sheprd/blob/dc08f57904f94f95ea21fd5adfaec0d5d0d3c875/crates/sheprd-acp/src/lumen.rs).
   Preserve the existing ACP behavior and feature defaults. Simple talks
   to its bundled helper. Check the [integration revisions](moltis-harness.md#integration-prerequisites)
   before choosing a reference build.
@@ -91,13 +97,16 @@ fixtures and tests together. Update this plan through the integration owner
 so parallel branches do not append to the same checklist.
 
 Host paths below are relative to `crates/moonkit-lumen/src/` in Moonkit.
+Start the CLI work from the preview's nested Cargo workspace. The
+`cli/`, `output/`, `terminal/` and `acp/` directories are proposed additions
+under `apps/lumen/src/`.
 
 | ID | Owner and write scope | Start | Needs |
 | --- | --- | --- | --- |
 | A | Integration, manifests and `apps/lumen/src/main.rs` | Scaffold both command names, freeze interfaces and provide fakes | Existing Moonkit pins |
 | B | Host `worker.rs`, `worker/host.rs` and `worker/output.rs` | Replay ACP traces and separate the session driver from transport | A |
-| C | CLI, `apps/lumen/src/cli/` and `output/` | Arguments, pipes, JSON schema and golden transcripts | A, B |
-| D | Terminal, `apps/lumen/src/terminal/` | PTY simulator, composer, scrolling and rendering | A, B |
+| C | CLI, `apps/lumen/src/headless.rs`, then `cli/` and `output/` | Capture current print and JSON transcripts before changing the wire format | A, B |
+| D | Terminal, `apps/lumen/src/view.rs`, `view/`, `history.rs` and `history/`, then `terminal/` | PTY simulator, composer, scrolling and rendering | A, B |
 | E | Host `providers/` and Moonframe `apps/lumen/src/platform.rs` | CLI platform, profile isolation, login and discovery | A, B |
 | F | Host `worker/session.rs`, `worker/session/` and `worker/journal.rs` | Storage migrations, crash and concurrency fixtures | A, B |
 | G | Host `worker/tools.rs`, `worker/tools/` and `worker/effects.rs` | Workspace, approval and sandbox conformance cases | A, B |
@@ -127,10 +136,12 @@ patches and personal configuration out of published manifests.
 
 - [ ] Agree on one versioned session handle scoped to profile, canonical
   workspace and session ID. Use distinct read-only and writable handles.
-  Rotate the writer generation at handoff and test that queued writes and
-  approval answers from the old generation fail. Model attach, resume, fork
-  and new session as distinct commands. A missing or incompatible checkpoint
-  must leave the original session untouched.
+  Rotate the writer generation at handoff. Pause a queued write and an
+  approval answer, transfer ownership, then release both. Assert that the
+  old generation changes neither the file nor the checkpoint and that the
+  new writer can proceed. Model attach, resume, fork and new session as
+  distinct commands. A missing or incompatible checkpoint must leave the
+  original session untouched.
 - [ ] Define typed commands for prompt, steer, queue, cancel, answer approval,
   choose model, compact, detach and close. Correlate commands, turns, tool
   calls, child jobs and approval IDs. Reject stale answers after reconnect.
@@ -154,6 +165,12 @@ one file read, finish, exit and resume via `lumen -c`. Verify exactly one
 read, paired tool history, no repeated prompt and identical session identity.
 
 ## C and D · Command and terminal experience
+
+The [preview protocol](https://github.com/moonframehq/moonframe/tree/d1e3c241c614655a4e3f01d7f5a8e4486b8e098f/apps/lumen#run-without-acp)
+prints the final answer in plain mode. In JSON mode it sends deltas and
+repeats the full answer in `done.text`. Version the new stream before
+removing that field. Replay both formats with a consumer that checks the
+answer appears exactly once after reconstruction.
 
 | Interface | Behavior to test |
 | --- | --- |
