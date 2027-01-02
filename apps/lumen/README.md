@@ -221,7 +221,7 @@ In live chat you can also ask for a draft, or choose **Ask** under `/report`.
 **Ask** sends a visible message to your model, like any other prompt. The model
 writes the draft with its `draft_report` tool. Nothing opens by itself: type `/report` to review it.
 A draft can quote the chat, so check it for private details first. The tool
-adds about 0.7 KB to every request. `LM_PANE=0` leaves it out together with
+adds about 0.6 KB to every request. `LM_PANE=0` leaves it out together with
 the side pane, and `-p` and `--headless` never send it.
 
 ![Asking for a draft, the finished draft, its review and the link shown over SSH](docs/report.png)
