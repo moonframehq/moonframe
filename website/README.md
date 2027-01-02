@@ -35,10 +35,15 @@ cd website/site && python3 -m http.server 8000
 ```
 
 The [Lumen benchmarks](site/lumen/) link to an offline [interactive study](site/lumen/study/).
-The replay ZIP includes the raw observations, pinned evaluator patch, checksums
-and instructions. The Sheprd evaluator generates the study HTML, CSV and JSON.
-Refresh these files and the ZIP together from one verified journal. Update the
-homepage table and copy to match. Keep the earlier five-round tmpfs test separate.
+The replay ZIP includes the raw observations, functional checks, evaluator patch,
+checksums and instructions. Apply the patch before running the Sheprd evaluator.
+It gives Pi and Pi-Bolt distinct entries while using the same Pi RPC bridge.
+Only the selected executable is mounted for each chat.
+
+Refresh the study HTML, CSV, JSON and ZIP together from one verified journal.
+Run all harnesses in every round, including when adding a new harness. Update
+the homepage table, copy and `evals.md` to match. Keep the earlier five-round
+tmpfs test separate.
 From `website/site/lumen/`, `python3 replay.py --summary runs.csv` still reports
 the earlier numbers.
 

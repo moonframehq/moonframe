@@ -44,7 +44,7 @@
       <p class="deck">A coding agent built into Sheprd and <a href="/simple/">Simple</a>. Choose a model, see replies as they arrive and approve edits before they land.</p>
       <div class="actions">
         <a class="button" href="#benchmarks">Compare agents ↓</a>
-        <a href="#pi-bolt">Pi-Bolt results ↓</a>
+        <a href="#session-log">Session storage ↓</a>
         <a href="#fit">Is it for me? ↓</a>
       </div>
     </div>
@@ -54,9 +54,10 @@
   <section id="benchmarks" aria-labelledby="benchmark-title">
     <div class="intro">
       <p class="label">Offline benchmark · Linux VM</p>
-      <h2 id="benchmark-title">Six agents. <br><i>100 turns.</i></h2>
-      <p>All 600 chats completed. Each started a fresh process and received the same 100 scripted replies.</p>
-      <p>Lumen took <strong>740 ms</strong> and Pi took <strong>838 ms</strong> including startup. Pi finished the turns faster once running. Lumen used the least idle RAM, ranging from <strong>30 to 31 MiB</strong> across 100 runs.</p>
+      <h2 id="benchmark-title">Seven agents. <br><i>100 turns.</i></h2>
+      <p>All 700 chats completed. Each started a fresh process and received the same 100 scripted replies.</p>
+      <p>Pi-Bolt had the lowest median time including startup at <strong>946 ms</strong>, followed by Lumen at <strong>973 ms</strong>.
+        Pi finished the turns fastest once running. Lumen used the least idle RAM at <strong>30.5 MiB</strong>.</p>
       <div class="actions"><a class="button" href="study/">Explore time and memory →</a></div>
     </div>
     <div class="comparison">
@@ -73,34 +74,38 @@
           <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">Lumen</th><td>740</td><td>728</td><td>210</td><td>30.6</td></tr>
-          <tr><th scope="row">Pi</th><td>838</td><td>551</td><td>900</td><td>156.3</td></tr>
-          <tr><th scope="row">Claude Code</th><td>1112</td><td>1048</td><td>940</td><td>176.4</td></tr>
-          <tr><th scope="row">fx</th><td>2049</td><td>2036</td><td>370</td><td>47.8</td></tr>
-          <tr><th scope="row">Codex</th><td>2793</td><td>2696</td><td>3160</td><td>214.8</td></tr>
-          <tr><th scope="row">OpenCode</th><td>3830</td><td>3113</td><td>6500</td><td>531.8</td></tr>
+          <tr id="pi-bolt"><th scope="row">Pi-Bolt</th><td>946</td><td>907</td><td>280</td><td>75.9</td></tr>
+          <tr><th scope="row">Lumen</th><td>973</td><td>962</td><td>310</td><td>30.5</td></tr>
+          <tr><th scope="row">Pi</th><td>1064</td><td>719</td><td>1150</td><td>155.7</td></tr>
+          <tr><th scope="row">Claude Code</th><td>1497</td><td>1421</td><td>1310</td><td>175.3</td></tr>
+          <tr><th scope="row">fx</th><td>2057</td><td>2040</td><td>470</td><td>47.7</td></tr>
+          <tr><th scope="row">Codex</th><td>3667</td><td>3556</td><td>4070</td><td>214.8</td></tr>
+          <tr><th scope="row">OpenCode</th><td>4893</td><td>4005</td><td>8180</td><td>526.4</td></tr>
         </tbody>
       </table>
       <p class="note" aria-live="polite" aria-atomic="true"></p>
     </div>
     <div class="method">
       <p>This test measures agent overhead. Scripted replies tell us nothing about live model speed, answer quality or token costs.</p>
-      <p class="checks"><strong>24 of 24 checks passed.</strong> In separate tests, every agent streamed a reply, stopped on request, read a file and resumed a chat.</p>
+      <p class="checks"><strong>28 of 28 checks passed.</strong> In separate tests, every agent streamed a reply, stopped on request, read a file and resumed a chat.</p>
       <div class="sources">
-        <a href="study/runs.csv" download>All 600 runs (CSV) ↓</a>
+        <a href="study/runs.csv" download>All 700 runs (CSV) ↓</a>
         <a href="study/replay.zip" download>Raw trials and replay tools (ZIP) ↓</a>
         <a href="evals.md" download>Evaluation report ↓</a>
       </div>
       <details id="replay">
         <summary>Verify or repeat the 100-round study</summary>
         <p>Unzip the replay package and open <code>index.html</code> to explore the timeline offline. The package includes the raw turn data, checksums, evaluator patch, exact revisions and instructions in <code>README.md</code>.</p>
-        <p>Use the <a href="https://github.com/sheprd-labs/sheprd/tree/990e66c62163b7e032d314d23a71dd8109c26bd0/scripts/harness_eval">evaluator at Sheprd 990e66c6</a> or apply the included patch to <a href="https://github.com/sheprd-labs/sheprd/commit/87e4f1afc6d7d87516c94ed686f46f7f4291a80b">87e4f1af</a>. Run this from the scripts directory to recompute the reports without launching agents.</p>
+        <p>Apply <code>evaluator.patch</code> to the <a href="https://github.com/sheprd-labs/sheprd/tree/990e66c62163b7e032d314d23a71dd8109c26bd0/scripts/harness_eval">Sheprd evaluator at 990e66c6</a>.
+          The patch lets the evaluator select Pi and Pi-Bolt by name and record each binary’s results. From the patched <code>scripts</code> directory, run this to verify the reports offline.</p>
         <pre><code>python3 -B -m harness_eval.statistics_report --verify /path/to/results</code></pre>
-        <p>The release helper came from <a href="https://github.com/sheprd-labs/sheprd/commit/a8bed7188e08e8df20232374c8edc20204060f48">Sheprd a8bed718</a> with <a href="https://github.com/moonframehq/moonkit/commit/b7705d5480a6738939e63494b5bb6f7bb53daf81">Moonkit b7705d54</a>. The replay base has identical Rust sources.</p>
+        <p>The release helper came from <a href="https://github.com/sheprd-labs/sheprd/commit/a8bed7188e08e8df20232374c8edc20204060f48">Sheprd a8bed718</a> with <a href="https://github.com/moonframehq/moonkit/commit/b7705d5480a6738939e63494b5bb6f7bb53daf81">Moonkit b7705d54</a>. The replay package lists all seven binary hashes.</p>
       </details>
       <details>
-        <summary>Earlier five-round test in RAM and functional evaluations</summary>
-        <p>This earlier run used temporary storage in RAM and reversed the agent order on alternate rounds. Its times are separate from the disk results above.</p>
+        <summary>Earlier six-agent tests</summary>
+        <p>The <a href="https://github.com/moonframehq/moonframe/blob/2b4519e7f50467528977340829c02f97b8b13c8d/website/site/lumen/study/replay.zip">original disk study</a>
+          covered six agents. We reran every agent when we added Pi-Bolt.</p>
+        <p>The five-round test below used temporary storage in RAM and reversed the agent order on alternate rounds.</p>
         <a href="runs.csv" download>Earlier 30 runs (CSV) ↓</a>
         <a href="replay.py" download>Earlier replay tool (Python) ↓</a>
         <a href="benchmark.md" download>Earlier report ↓</a>
@@ -123,17 +128,19 @@ python3 replay.py --evals</code></pre>
       </details>
       <details>
         <summary>How we measured</summary>
-        <p>We built the release helper and installed all five external agents in an Ubuntu 24.04.5 LTS Sheprd VM with 10 virtual CPUs and 12 GiB RAM. The Ryzen 9 9950X3D host was shared, so timings can vary. The VM had no shared host directories. During measurement, networking was restricted to loopback. Each chat used a fresh home directory on the guest disk. We randomized agent order in balanced blocks and rebooted the VM after round 50. We shortened the planned 1,000 rounds to the first 100, keeping every attempt in that range. With only two boots, the confidence intervals give limited information about other machines or days. The CSV records the first 16 characters of each binary’s SHA-256 digest.</p>
-        <p>A local server streamed identical replies. Lumen, Pi, Codex, OpenCode and fx used OpenAI Responses. Claude Code received the same events through an in-process Anthropic Messages adapter. Request sizes differed. During timing, no tools ran, no model generated text and the server supplied synthetic token counts.</p>
+        <p>We built the release helper and installed all six external agents in an Ubuntu 24.04.5 LTS Sheprd VM with 10 virtual CPUs and 12 GiB RAM. The Ryzen 9 9950X3D host was shared, so timings can vary. The VM had no shared host directories. During measurement, networking was restricted to loopback. Each chat used a fresh home directory on the guest disk. We rotated the launch order in randomized blocks of seven rounds and rebooted the VM after round 50. Each agent ran once in every round. With only two boots, the confidence intervals give limited information about other machines or days. The CSV records the first 16 characters of each binary’s SHA-256 digest.</p>
+        <p>A local server streamed identical replies. Lumen, Pi, Pi-Bolt, Codex, OpenCode and fx used OpenAI Responses. Claude Code received the same events through an in-process Anthropic Messages adapter. Request sizes differed. During timing, no tools ran, no model generated text and the server supplied synthetic token counts.</p>
+        <p>Pi 1.12.0 and <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt 1.7.4</a>
+          used the same Pi RPC bridge. Each sandbox contained only the selected executable. Pi-Bolt ran with JIT off.</p>
         <p>Total time adds startup to 100 prompt-to-idle intervals in each run. Turns only excludes startup. Both exclude sampling pauses and window rendering. CPU time includes startup across the process tree. Idle RAM is proportional set size (PSS) after a 150 ms settling period, with shared memory divided among processes. It excludes the desktop app and model weights.</p>
       </details>
     </div>
   </section>
 
-  <section id="pi-bolt" aria-labelledby="bolt-title">
-    <div class="intro" id="session-log">
+  <section id="session-log" aria-labelledby="log-title">
+    <div class="intro">
       <p class="label">Session storage · 100 turns · Linux VM</p>
-      <h2 id="bolt-title">Lumen and <i>Pi-Bolt</i></h2>
+      <h2 id="log-title">What changes with a <i>session log?</i></h2>
       <p>The original Lumen build saved a full snapshot after each reply. We tested a patch that appends new messages to a log.
         On disk, the patch cut writes by <strong>63%</strong> and total time by <strong>12%</strong>.
         Pi-Bolt wrote the least at 2.10&nbsp;MiB per chat.</p>
@@ -198,7 +205,7 @@ python3 replay.py --evals</code></pre>
           Write counts were identical across boots.</p>
         <p>We built both Lumen versions from the same <a href="https://github.com/moonframehq/moonkit/commit/4aa36172e63e349bf24b50d4c6ab37fdb461e648">Moonkit revision</a>
           and used <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt 1.7.4</a> with JIT off.
-          Each boot used all six launch orders four times per storage setting. The helper changed since the six-agent study,
+          Each boot used all six launch orders four times per storage setting. This experiment used a different helper from the seven-agent study,
           so compare the two Lumen builds within each boot. This test measures overhead with a local scripted server.</p>
         <p>Streaming, cancellation, file reading and resume passed for all three builds on both boots.
           Unzip the replay package and run the following with Python 3.11 or later to check both batches offline.
@@ -206,79 +213,16 @@ python3 replay.py --evals</code></pre>
         <pre><code>python3 -B verify.py</code></pre>
       </details>
     </div>
-    <details id="earlier-pi-bolt">
-      <summary>Earlier comparison with stock Pi and Pi-Bolt</summary>
-      <div class="intro">
-        <p class="label">Earlier test · 144 fresh chats · 14,400 turns</p>
-        <h3>Lumen, Pi-Bolt and Pi</h3>
-        <p>In this earlier test with temporary files in RAM, Lumen finished first in all 24 rounds. On disk, the median times for Pi-Bolt
-          and Lumen were just 1 ms apart. Lumen used about 60% less idle memory than Pi-Bolt in both settings.</p>
-      </div>
-      <div class="comparison">
-        <fieldset hidden>
-          <legend>Compare Pi-Bolt, Lumen and Pi</legend>
-          <label><input type="radio" name="bolt-metric" checked>Total time</label>
-          <label><input type="radio" name="bolt-metric">Turns only</label>
-          <label><input type="radio" name="bolt-metric">CPU</label>
-          <label><input type="radio" name="bolt-metric">RAM</label>
-          <label><input type="radio" name="bolt-metric">Writes</label>
-        </fieldset>
-        <div class="storage">
-          <table data-storage="tmpfs">
-            <caption>RAM-backed storage</caption>
-            <thead>
-              <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Writes<br>MiB</th></tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">Lumen</th><td>269</td><td>257</td><td>220</td><td>30.6</td><td>0.00</td></tr>
-              <tr><th scope="row">Pi-Bolt</th><td>572</td><td>543</td><td>240</td><td>75.8</td><td>0.00</td></tr>
-              <tr><th scope="row">Pi</th><td>750</td><td>411</td><td>1105</td><td>158.9</td><td>0.00</td></tr>
-            </tbody>
-          </table>
-          <table data-storage="disk">
-            <caption>VM disk</caption>
-            <thead>
-              <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Writes<br>MiB</th></tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">Lumen</th><td>923</td><td>912</td><td>300</td><td>30.5</td><td>8.41</td></tr>
-              <tr><th scope="row">Pi-Bolt</th><td>922</td><td>885</td><td>270</td><td>75.5</td><td>2.09</td></tr>
-              <tr><th scope="row">Pi</th><td>1024</td><td>690</td><td>1130</td><td>155.2</td><td>2.09</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="note" aria-live="polite" aria-atomic="true"></p>
-      </div>
-      <div class="method">
-        <p>Medians cover 24 runs per agent and storage setting, separate from the 100-round study above.
-          On disk, Pi-Bolt led on the first VM boot (829 vs 887 ms) and Lumen led on the second (964 vs 996 ms).</p>
-        <p class="checks"><strong>24 of 24 checks passed.</strong> All three agents streamed, cancelled, read a file and resumed a chat.</p>
-        <div class="sources">
-          <a href="pi-bolt/runs.csv" download>All 144 runs (CSV) ↓</a>
-          <a href="pi-bolt/observations.zip" download>Raw trials and write counts (ZIP) ↓</a>
-          <a href="pi-bolt/replay.py" download>Replay tool (Python) ↓</a>
-          <a href="pi-bolt/README.md" download>Instructions (Markdown) ↓</a>
-        </div>
-        <details>
-          <summary>Why did Lumen write four times as much to disk?</summary>
-          <p>Linux charged Lumen 8.41 MiB of writes per chat and Pi-Bolt 2.09 MiB. In a separate test, we moved only each agent’s
-            session directory into RAM. The rest of the process tree still wrote to disk. The totals fell to 1.91 MiB for Lumen and
-            1.92 MiB for Pi-Bolt in each of three repetitions.</p>
-          <p>The tested Lumen build saved a complete copy of the conversation after each answer so it could recover after a crash.
-            Those copies grew from 1,962 bytes after turn 1 to 105,495 bytes after turn 100. Lumen also kept a journal for interrupted replies.
-            Pi-Bolt appended new records to one session log.</p>
-          <p>These are Linux storage counters. File sizes, bytes passed to write calls and physical drive traffic can all differ.</p>
-        </details>
-        <details>
-          <summary>Verify or repeat the Pi-Bolt comparison</summary>
-          <p>We used <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt 1.7.4</a> with JIT off,
-            Pi 1.12.0 and the Lumen binary from the six-agent study. Each chat received 100 scripted replies through the offline Responses fixture.
-            On each boot we used all six agent orders twice per storage setting and alternated which setting ran first.</p>
-          <p>Save the CSV, ZIP and Python file together. Run this in their folder with Python 3.11 or later to check the data offline.</p>
-          <pre><code>python3 -B replay.py</code></pre>
-          <p>The instructions cover a fresh run, the storage controls and the diagnostic traces.</p>
-        </details>
-      </div>
+    <details class="archive">
+      <summary>Earlier storage experiment and write traces</summary>
+      <p>In an earlier test, we ran 144 chats with Lumen, Pi and Pi-Bolt on disk and in RAM.
+        We then ran three more pairs per agent. Moving just the session directory into RAM cut Lumen’s disk writes
+        from 8.41 to 1.91 MiB per chat. The traces show that Lumen rewrote the conversation after every reply,
+        while Pi and Pi-Bolt appended messages.</p>
+      <a href="pi-bolt/runs.csv" download>Storage runs (CSV) ↓</a>
+      <a href="pi-bolt/observations.zip" download>Trials and write traces (ZIP) ↓</a>
+      <a href="pi-bolt/replay.py" download>Replay tool (Python) ↓</a>
+      <a href="pi-bolt/README.md" download>Method and instructions ↓</a>
     </details>
   </section>
 

@@ -18,6 +18,7 @@ LUMEN = SITE / "lumen"
 STUDY = LUMEN / "study"
 BOLT = LUMEN / "pi-bolt"
 LOG = LUMEN / "session-log"
+TASKS = ("stream", "cancel", "tool", "resume")
 BUILD_NAMES = {"new": "Lumen (log)", "old": "Lumen (snapshot)"}
 NAMES = {"claude": "Claude Code", "opencode": "OpenCode", "fx": "fx"}
 CHROME = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")
@@ -26,9 +27,15 @@ CHROME = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.whi
 PROBE = """
 <script>
 window.addEventListener("load", () => {
-  const read = table => Object.fromEntries([...table.tBodies[0].rows].map(row => [
-    row.cells[0].innerText, [...row.querySelectorAll("td:not([hidden])")].map(td => td.innerText)
-  ]));
+  const read = table => {
+    const rows = [...table.tBodies[0].rows];
+    return {
+      values: Object.fromEntries(rows.map(row => [
+        row.cells[0].innerText, [...row.querySelectorAll("td:not([hidden])")].map(td => td.innerText)
+      ])),
+      lowest: rows.filter(row => row.classList.contains("lowest")).map(row => row.cells[0].innerText).sort()
+    };
+  };
   document.querySelectorAll("details").forEach(el => el.open = true);
   const results = {};
   for (const section of document.querySelectorAll(".comparison")) {
@@ -41,7 +48,9 @@ window.addEventListener("load", () => {
     }
   }
   const overflow = document.documentElement.scrollWidth > innerWidth;
-  parent.postMessage({width: innerWidth, overflow, results}, "*");
+  const summary = document.querySelector("#benchmarks .intro").innerText;
+  const checks = document.querySelector("#benchmarks .checks strong").innerText;
+  parent.postMessage({width: innerWidth, overflow, results, summary, checks}, "*");
 });
 </script>
 """
@@ -59,9 +68,10 @@ window.addEventListener("load", () => {
     views.push(read());
   }
   document.querySelectorAll(".tabs button")[1].click();
-  document.querySelector("#ranking button").click();
+  const bolt = [...document.querySelectorAll("#ranking button")].find(b => b.textContent === "Pi-Bolt");
+  bolt.click();
   document.querySelector("#plot").dispatchEvent(new KeyboardEvent("keydown",{key:"End"}));
-  const last = document.querySelector("#ranking td:last-child").textContent;
+  const last = bolt.closest("tr").lastElementChild.textContent;
   const zoomed = document.querySelectorAll("#graph path").length;
   document.querySelector("#reset").click();
   document.querySelector("#switch").click();
@@ -71,7 +81,7 @@ window.addEventListener("load", () => {
   ]);
   const overflow = document.documentElement.scrollWidth > innerWidth;
   parent.postMessage({width: innerWidth, views, overflow, last, zoomed,
-    checkpoints, idle:series.lumen.series.idle_mib}, "*");
+    checkpoints, idle:series["pi-bolt"].series.idle_mib}, "*");
 });
 </script>
 """
@@ -82,18 +92,48 @@ class LumenChart(unittest.TestCase):
         self.assertTrue(CHROME, "Set CHROME to a Chrome or Chromium executable")
         with (STUDY / "runs.csv").open(newline="") as f:
             self.rows = list(csv.DictReader(f))
+        self.config = json.loads((STUDY / "summary.json").read_text())["config"]
         self.groups = {}
         for row in self.rows:
             self.assertEqual(row["eligible"], "True")
             agent = row["agent"]
             self.groups.setdefault(NAMES.get(agent, agent.title()), []).append(row)
+        expected_runs = list(range(1, self.config["rounds"] + 1))
         for group in self.groups.values():
-            self.assertEqual([int(row["run"]) for row in group], list(range(1, 101)))
+            self.assertEqual([int(row["run"]) for row in group], expected_runs)
+
+    def test_shared_rounds(self):
+        agents = set(self.config["agents"])
+        self.assertTrue({"pi", "pi-bolt"} <= agents)
+        hashes = self.config["binary_sha256"]
+        self.assertNotEqual(hashes["pi"], hashes["pi-bolt"])
+        rounds = {}
+        for row in self.rows:
+            self.assertEqual(row["storage"], "disk")
+            self.assertEqual(row["turns"], "100")
+            self.assertEqual(row["version"], hashes[row["agent"]][:16])
+            self.assertEqual(row["helper"], self.config["helper_sha256"][:16])
+            key = (row["boot"], row["run"])
+            rounds.setdefault(key, []).append(row["agent"])
+        for group in rounds.values():
+            self.assertCountEqual(group, agents)
 
     def test_archives(self):
         with ZipFile(STUDY / "replay.zip") as archive:
+            for line in archive.read("SHA256SUMS").decode().splitlines():
+                digest, name = line.split()
+                self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), digest, name)
             for name in ("runs.csv", "summary.json", "index.html"):
                 self.assertEqual(archive.read(name), (STUDY / name).read_bytes())
+            self.assertEqual(archive.read("evals.md"), (LUMEN / "evals.md").read_bytes())
+            checks = json.loads(archive.read("evals.json"))["rows"]
+            self.assertCountEqual(
+                [(r["agent"], r["task"]) for r in checks],
+                [(agent, task) for agent in self.config["agents"] for task in TASKS],
+            )
+            for row in checks:
+                self.assertEqual(row["status"], "pass")
+                self.assertEqual(row["version"], self.config["binary_sha256"][row["agent"]][:16])
         # The older RAM-backed comparison still has a standalone replay tool.
         result = subprocess.check_output(
             [sys.executable, "replay.py", "--summary", "runs.csv"], cwd=LUMEN, text=True
@@ -174,46 +214,49 @@ class LumenChart(unittest.TestCase):
 
     @staticmethod
     def chart(groups, *, writes=True):
-        metrics = ["total_ms", "elapsed_ms", "cpu_ms", "idle_mib"]
+        metrics = [("total_ms", "ms", 0), ("elapsed_ms", "ms", 0), ("cpu_ms", "ms", 0), ("idle_mib", "MiB", 1)]
         if writes:
-            metrics.append("write_bytes")
+            metrics.append(("write_bytes", "MiB", 2))
         result = []
-        for key in metrics:
-            values = {}
+        for key, unit, digits in metrics:
+            medians = {}
             for name, group in groups.items():
                 value = median(float(row[key]) for row in group)
                 if key == "write_bytes":
-                    values[name] = [f"{value / 1024**2:.2f} MiB"]
-                elif key == "idle_mib":
-                    values[name] = [f"{value:.1f} MiB"]
-                else:
-                    values[name] = [f"{value:,.0f} ms"]
-            result.append(values)
+                    value /= 1024**2
+                # Highlight ties at the precision readers see.
+                medians[name] = round(value, digits)
+            values = {name: [f"{value:,.{digits}f} {unit}"] for name, value in medians.items()}
+            minimum = min(medians.values())
+            lowest = sorted(name for name, value in medians.items() if value == minimum)
+            result.append({"values": values, "lowest": lowest if len(lowest) < len(groups) else []})
         return result
 
     def test_homepage(self):
         charts = {"study": self.chart(self.groups, writes=False)}
-        for folder, prefix in ((BOLT, ""), (LOG, "log-comparison/")):
-            with (folder / "runs.csv").open(newline="") as f:
-                trials = [row for row in csv.DictReader(f) if folder == BOLT or row["boot"] == "2"]
-            for mode in ("tmpfs", "disk"):
-                by_agent = {}
-                for row in trials:
-                    if row["storage"] != mode:
-                        continue
-                    agent = row["agent"]
-                    by_agent.setdefault(BUILD_NAMES.get(agent, agent.title()), []).append(row)
-                charts[prefix + mode] = self.chart(by_agent)
+        with (LOG / "runs.csv").open(newline="") as f:
+            trials = [row for row in csv.DictReader(f) if row["boot"] == "2"]
+        for mode in ("tmpfs", "disk"):
+            by_agent = {}
+            for row in trials:
+                if row["storage"] != mode:
+                    continue
+                agent = row["agent"]
+                by_agent.setdefault(BUILD_NAMES.get(agent, agent.title()), []).append(row)
+            charts["log-comparison/" + mode] = self.chart(by_agent)
         html = (LUMEN / "index.html").read_text()
         html = html.replace('href="/', f'href="{SITE.as_uri()}/').replace('src="/', f'src="{SITE.as_uri()}/')
         html = html.replace("<head>", f'<head><base href="{LUMEN.as_uri()}/">')
         for values in self.probe(html, PROBE):
             self.assertEqual(values["results"], charts)
+            self.assertIn(f"All {len(self.rows)} chats completed", values["summary"])
+            total = len(self.groups) * len(TASKS)
+            self.assertEqual(values["checks"], f"{total} of {total} checks passed.")
 
     def test_study(self):
         keys = ("total_ms", "idle_mib", "peak_mib", "cpu_ms", "write_bytes", "prompt_bytes")
         for values in self.probe((STUDY / "index.html").read_text(), STUDY_PROBE):
-            idle = [float(row["idle_mib"]) for row in self.groups["Lumen"]]
+            idle = [float(row["idle_mib"]) for row in self.groups["Pi-Bolt"]]
             self.assertEqual(values["idle"], idle)
             self.assertEqual(values["last"], f"{idle[-1]:.2f}")
             self.assertEqual(values["zoomed"], 1)
