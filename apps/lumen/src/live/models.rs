@@ -1,7 +1,7 @@
 //! The selected ID is captured with each submitted turn. Searching or
 //! cancelling never modifies the draft, conversation or in-flight request.
 use {
-    super::{Chat, Request, SyncSender, editor::Cursor},
+    super::{Arc, Chat, Request, SyncSender, editor::Cursor},
     ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
 };
 
@@ -27,13 +27,63 @@ impl Picker {
     pub fn cursor(&self) -> usize {
         self.cursor.at(&self.query)
     }
+
+    fn navigate(&mut self, key: KeyCode, page: usize) -> Option<bool> {
+        use KeyCode::*;
+        let last = self.matches.len().saturating_sub(1);
+        let next = match key {
+            Down | Tab => (self.selected + 1).min(last),
+            Up | BackTab => self.selected.saturating_sub(1),
+            PageDown => (self.selected + page).min(last),
+            PageUp => self.selected.saturating_sub(page),
+            Home if self.query.is_empty() => 0,
+            End if self.query.is_empty() => last,
+            _ => return None,
+        };
+        Some(std::mem::replace(&mut self.selected, next) != next)
+    }
 }
 
 pub(crate) struct Models {
-    current: Option<String>,
+    selection: Selection,
     list: Vec<String>,
     status: Status,
     pub picker: Option<Picker>,
+}
+
+// Only initial Codex discovery may pick a default on the user's behalf.
+// A custom API model need not be advertised by the discovery endpoint.
+enum Selection {
+    // keep-sorted start
+    Api(Arc<str>),
+    Codex(Arc<str>),
+    Discovering,
+    Removed,
+    // keep-sorted end
+}
+
+impl Selection {
+    fn id(&self) -> Option<&Arc<str>> {
+        match self {
+            Self::Api(id) | Self::Codex(id) => Some(id),
+            Self::Discovering | Self::Removed => None,
+        }
+    }
+
+    fn refresh(&mut self, ids: &[String]) {
+        match self {
+            Self::Discovering if !ids.is_empty() => *self = Self::Codex(Arc::from(ids[0].as_str())),
+            Self::Codex(id) if !ids.iter().any(|new| new == id.as_ref()) => *self = Self::Removed,
+            _ => {},
+        }
+    }
+
+    fn choose(&mut self, id: &str) {
+        *self = match self {
+            Self::Api(_) => Self::Api(Arc::from(id)),
+            _ => Self::Codex(Arc::from(id)),
+        };
+    }
 }
 
 enum Status {
@@ -46,23 +96,39 @@ enum Status {
 impl Models {
     pub(super) fn new(current: Option<String>) -> Self {
         Self {
-            current,
+            selection: match current {
+                Some(id) => Selection::Api(Arc::from(id)),
+                None => Selection::Discovering,
+            },
             list: vec![],
             status: Status::Unloaded,
             picker: None,
         }
     }
 
-    pub fn catalog_len(&self) -> usize {
-        self.list.len()
+    /// Reserve space for the frame, filter and shortcuts. Input and
+    /// rendering must agree on a page even after a terminal resize.
+    pub fn page_size(&self, height: u16) -> usize {
+        self.list
+            .len()
+            .clamp(3, 8)
+            .min(usize::from(height.saturating_sub(9).max(1)))
+    }
+
+    pub fn needs_selection(&self) -> bool {
+        matches!(self.selection, Selection::Removed)
     }
 
     pub fn loading(&self) -> bool {
         matches!(self.status, Status::Loading)
     }
 
+    pub(super) fn for_turn(&self) -> Option<Arc<str>> {
+        self.selection.id().cloned()
+    }
+
     pub fn current(&self) -> Option<&str> {
-        self.current.as_deref()
+        self.selection.id().map(AsRef::as_ref)
     }
 
     pub fn message(&self) -> Option<&'static str> {
@@ -101,14 +167,15 @@ impl Models {
             .and_then(|p| p.matches.get(p.selected))
             .map(|&i| self.list[i].clone());
         match result {
-            Ok(ids) if !ids.is_empty() => {
-                if self.current.is_none() {
-                    self.current = Some(ids[0].clone());
-                }
+            Ok(ids) => {
+                self.selection.refresh(&ids);
+                self.status = if ids.is_empty() {
+                    Status::Failed("No models available")
+                } else {
+                    Status::Loaded
+                };
                 self.list = ids;
-                self.status = Status::Loaded;
             },
-            Ok(_) => self.status = Status::Failed("No models available"),
             Err(reason) => self.status = Status::Failed(reason),
         }
         self.filter();
@@ -123,20 +190,25 @@ impl Models {
         let Some(picker) = &mut self.picker else {
             return;
         };
+        let current = self.selection.id().map(AsRef::as_ref);
         picker.matches.clear();
-        picker.selected = 0;
-        let query = picker.query.trim().to_ascii_lowercase();
+        let query = picker.query.trim();
+        let folded = query.to_ascii_lowercase();
+        let mut exact = None;
+        let mut fallback = None;
         for (i, id) in self.list.iter().enumerate() {
-            if !query.is_empty() && !id.to_ascii_lowercase().contains(&query) {
+            if !query.is_empty() && !id.to_ascii_lowercase().contains(&folded) {
                 continue;
             }
-            if (query.is_empty() && self.current.as_ref() == Some(id))
-                || id.eq_ignore_ascii_case(&query)
-            {
-                picker.selected = picker.matches.len();
+            // Model IDs are case-sensitive even though filtering is not.
+            if id == query || (query.is_empty() && current == Some(id.as_str())) {
+                exact = Some(picker.matches.len());
+            } else if id.eq_ignore_ascii_case(query) {
+                fallback.get_or_insert(picker.matches.len());
             }
             picker.matches.push(i);
         }
+        picker.selected = exact.or(fallback).unwrap_or_default();
     }
 
     pub fn edit(&mut self, text: Option<&str>) -> bool {
@@ -194,11 +266,26 @@ impl Chat {
         }
     }
 
+    pub fn refresh_models(&mut self) {
+        let cached = matches!(self.models.status, Status::Loaded);
+        self.open_models("");
+        if cached {
+            self.models.load(&self.requests);
+        }
+    }
+
     pub fn model_key(&mut self, key: KeyEvent) -> bool {
         use KeyCode::*;
+        let page = self.models.page_size(self.size.1);
         let Some(picker) = &mut self.models.picker else {
             return false;
         };
+        if matches!(self.models.status, Status::Loaded)
+            && picker.warning.is_none()
+            && let Some(changed) = picker.navigate(key.code, page)
+        {
+            return changed;
+        }
         match key.code {
             Esc => self.models.picker = None,
             Enter if picker.warning.is_some() => return false,
@@ -212,14 +299,9 @@ impl Chat {
                 let Some(&i) = picker.matches.get(picker.selected) else {
                     return false;
                 };
-                self.models.current = Some(self.models.list[i].clone());
+                self.models.selection.choose(&self.models.list[i]);
                 self.models.picker = None;
             },
-            Down | Tab | Up | BackTab if !matches!(self.models.status, Status::Loaded) => {
-                return false;
-            },
-            Down | Tab if picker.selected + 1 < picker.matches.len() => picker.selected += 1,
-            Up | BackTab if picker.selected > 0 => picker.selected -= 1,
             Backspace => return self.models.edit(None),
             Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 return self.models.edit(Some(ch.encode_utf8(&mut [0; 4])));

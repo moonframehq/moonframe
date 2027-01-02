@@ -8,6 +8,73 @@ from test_terminal import TerminalDriver
 
 
 class Streaming(TerminalDriver):
+    def test_waiting_for_first_text_does_not_skip_rows_between_pages(self):
+        release = Event()
+
+        def hold(stream):
+            release.wait(5)
+            stream.write(answer("DONE"))
+
+        with self.chat(hold, width=40, height=13):
+            try:
+                rows = [f"line-{i:02}" for i in range(12)]
+                self.tmux("set-buffer", "\n".join(rows))
+                self.tmux("paste-buffer", "-p")
+                self.keys("Enter")
+                self.expect(*rows[8:], "• • •", "Working")
+                for key, start in [("PPage", 4), ("PPage", 0), ("NPage", 4), ("NPage", 8)]:
+                    self.keys(key)
+                    self.expect(*rows[start:start + 4])
+            finally:
+                release.set()
+            self.expect("DONE", "Ask Lumen")
+
+    def test_escape_after_rejected_paste_protects_the_reply_and_draft(self):
+        release = Event()
+
+        def hold(stream):
+            stream.write(delta("PARTIAL"))
+            release.wait(5)
+            stream.write(answer(" FINISHED", prefix="PARTIAL"))
+
+        with self.chat(hold, answer("FOLLOW_UP"), width=40, height=13) as requests:
+            try:
+                self.keys("go", "Enter")
+                self.expect("PARTIAL")
+                self.keys("drft", "Left", "Left")
+                self.tmux("set-buffer", "bad\x07paste")
+                self.tmux("paste-buffer", "-p")
+                self.expect("Control code")
+                self.keys("Escape")
+                self.expect("Paste ignored", "dr▏ft")
+            finally:
+                release.set()
+            self.expect("PARTIAL FINISHED", "dr▏ft")
+            self.keys("Enter", "a", "Enter")
+            self.expect("FOLLOW_UP")
+            self.assertEqual(requests[1]["input"][-1]["content"][0]["text"], "draft")
+
+    def test_f5_from_model_error_reloads_cached_list_and_preserves_cursor(self):
+        models = ["gpt-demo-fast", "old-model"]
+        with self.chat(404, answer("DONE"), models=models, width=40, height=13) as requests:
+            self.keys("C-k")
+            self.expect("old-model")
+            self.keys("Escape")
+            self.expect("Ask Lumen")
+            self.keys("drft", "Enter")
+            self.expect("Model unavailable", "F5 to refresh")
+            models[:] = ["new-model"]
+            self.keys("C-r", "Left", "Left", "F5")
+            frame = self.expect("new-model", "Choose a model")
+            self.assertNotIn("old-model", frame)
+            self.keys("Enter")
+            self.expect("dr▏ft", "new-model")
+            self.assertEqual(len(requests), 1)
+            self.keys("a", "Enter")
+            self.expect("DONE")
+            self.assertEqual(requests[1]["model"], "new-model")
+            self.assertEqual(requests[1]["input"][-1]["content"][0]["text"], "draft")
+
     def test_fragmented_unicode_arrives_while_resizing_and_editing(self):
         release = Event()
 

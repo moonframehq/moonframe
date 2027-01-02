@@ -84,16 +84,22 @@ since the provider or a tool may already have acted on the request.
 Lumen keeps one recoverable prompt in memory until you restore it, send
 another message or quit. Ctrl+R leaves an existing draft untouched.
 
-Three dots move where the reply will appear until text arrives, and again
-after each tool call. You can draft the next message during streaming. Live drafts accept up to
-64 KiB of UTF-8. Pasted tabs and line breaks appear as symbols in the composer
-and reach the provider unchanged. A paste that exceeds the limit or contains
-other control codes is rejected in full. Edit the draft to clear the warning
-before sending.
+Three dots mark the next reply while Lumen waits for text or a tool result.
+When the transcript fills the screen, the dots move to the divider so every
+line stays reachable with Page Up and Page Down.
+
+You can draft the next message during streaming. Live drafts accept up to
+64 KiB of UTF-8. The composer shows → for tabs and ↵ for each line break
+(CR, LF or CRLF). The transcript displays the lines separately, including
+pastes from tmux. The provider receives the original text. An ellipsis at
+either edge marks text beyond the field. A paste that exceeds the limit or contains
+other control codes is rejected in full. Esc acknowledges the paste warning
+and leaves any running reply alone. Edit the draft before sending.
 
 Press F1 or type `/help` for shortcuts. With an empty draft, type `/` or
 press Ctrl+P to list live commands. Keep typing to filter them. ↑ and ↓ move,
 Tab completes, Enter runs the selected command and Esc clears the command.
+Complete commands such as `/help` accept a pasted trailing newline.
 Use `/theme` and ← or → to preview themes, Enter to apply and Esc to cancel.
 F2 cycles themes directly outside the preview. The `/pane` command stays
 in place as the [side pane](#side-pane) gains or loses content.
@@ -109,12 +115,29 @@ Ctrl+C and Ctrl+Q still quit.
 
 Enter `/model` or press Ctrl+K to choose a model from the current
 provider. Type to filter, use ↑ and ↓ to move, Enter to apply, Esc to cancel
-and F5 to reload. `/model ID` opens the list filtered by ID. The filter uses
-the same editing keys as a draft. Ctrl+U clears the filter. Ctrl+K preserves
-your draft and cursor. Switching affects the next turn and keeps the conversation on
-the same endpoint. Tool calls and results follow the conversation. Lumen
+and F5 to reload. F5 also opens and refreshes the list directly from chat,
+including after a model error. Page Up and Page Down move by one visible page. With
+an empty filter, Home and End jump to the first and last models. Otherwise
+they move within the filter. Ctrl+U clears it.
+
+`/model ID` filters without regard to case and highlights an exact ID
+first. If initial Codex model discovery fails, pressing Enter on a draft
+reopens the picker and retries discovery. The draft stays unsent.
+Ctrl+K preserves your draft and cursor. A shortcut from the unfiltered
+`/` menu closes that menu.
+
+![Paging through a local provider’s model list](docs/live-model-pages.png)
+
+Switching affects the next turn and keeps the conversation on the same
+endpoint. Tool calls and results follow the conversation. Lumen
 removes model-specific private metadata before sending history to another
-model. F5 keeps the highlighted model if it is still listed. For API sessions the configured model remains selected
+model. During a reply the header shows the model answering now and labels
+a pending change **Next**. If the list needs to load, it waits for the
+current reply. Long IDs are shortened in the middle for display.
+
+F5 keeps the highlighted model if it is still listed. If a successful Codex
+refresh removes the active model, choose a replacement before sending.
+Your draft stays in place. For API sessions the configured model remains selected
 until you choose another. The preview’s example accounts and skills stay
 out of live chat. Standalone `/quit` and `/exit` commands close the chat locally,
 even during a reply. No transcript is saved. The display
@@ -144,7 +167,10 @@ The pane appears once it has content, beside the chat at 92 columns and up.
 F3 hides or shows it. On narrower terminals F3 opens it over the chat, above
 the composer. Esc closes this overlay before it can stop a running reply.
 Sending a new message also closes the overlay. ↑ and ↓ scroll a pane
-that is taller than the window.
+that is taller than the window. While the overlay covers chat, Page Up
+and Page Down move through its contents. With an empty draft, Home and End
+jump to the first and last pane rows. Close it to return to the same place
+in the chat.
 
 The tool only changes the display, so it needs no permission and works
 without `--workspace`. Its definition adds about 1 KB to every request. Set

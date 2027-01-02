@@ -42,8 +42,8 @@ class TerminalDriver(unittest.TestCase):
 
     @contextmanager
     def chat(self, *batches, theme="Studio", width=92, height=24, check_exit=False, binary=None,
-             workspace=False, allow_create=False):
-        with tempfile.TemporaryDirectory() as root, replay(*batches) as (url, requests):
+             workspace=False, allow_create=False, models=None):
+        with tempfile.TemporaryDirectory() as root, replay(*batches, models=models) as (url, requests):
             self.home = Path(root)
             self.env = dict(PATH=os.environ["PATH"], HOME=root, XDG_CONFIG_HOME=root, LANG="C.UTF-8")
             layout = self.home / "lumen-tui-preview" / "layout"
@@ -120,6 +120,56 @@ class Terminal(TerminalDriver):
             self.keys("Enter")
             self.expect("Keyboard shortcuts")
 
+    def test_exact_model_id_wins_over_differently_cased_alternatives(self):
+        models = ["vendor/Fast", "vendor/fast", "vendor/Faster"]
+        with self.chat(answer("DONE"), models=models, width=40, height=13) as requests:
+            self.keys("/model vendor/Fast", "Enter")
+            self.expect("›   vendor/Fast", "1 / 3")
+            self.keys("Enter", "go", "Enter")
+            self.expect("DONE")
+            self.assertEqual(requests[0]["model"], "vendor/Fast")
+
+    def test_model_paging_tracks_visible_rows_and_keeps_the_editor(self):
+        models = [f"model-{i:02}" for i in range(21)]
+        with self.chat(answer("DONE"), models=models, width=40, height=13) as requests:
+            self.keys("drft", "Left", "Left", "C-k")
+            self.expect("PgUp/Dn", "1 / 21")
+            self.keys("NPage")
+            self.expect("›   model-04", "5 / 21")
+            self.tmux("resize-window", "-x", "86", "-y", "26")
+            self.expect("model-07", "5 / 21")
+            self.keys("NPage")
+            self.expect("›   model-12", "13 / 21")
+            self.keys("End")
+            self.expect("›   model-20", "21 / 21")
+            self.keys("Home", "NPage", "PPage")
+            self.expect("›   model-00", "1 / 21")
+            self.keys("model-1", "Home")
+            self.expect("▏model-1", "1 / 10")
+            self.keys("End", "NPage")
+            self.expect("model-1▏", "›   model-18")
+            self.keys("Enter", "a", "Enter")
+            self.expect("DONE")
+            self.assertEqual(requests[0]["model"], "model-18")
+            self.assertEqual(requests[0]["input"][-1]["content"][0]["text"], "draft")
+
+    def test_shortcuts_consume_the_command_menu_before_prompt_recovery(self):
+        with self.chat(delta("PARTIAL"), answer("RECOVERED"), width=40, height=13) as requests:
+            self.keys("original", "Enter")
+            self.expect("Ctrl+R restore")
+            self.keys("C-p", "C-k")
+            self.expect("gpt-demo-review")
+            self.keys("Down", "Enter")
+            self.expect("gpt-demo-review", "Ctrl+R restore")
+            self.keys("/pane", "Enter")
+            self.expect("No pane yet")
+            self.keys("C-r")
+            self.expect("original▏", "Enter send")
+            self.assertEqual(len(requests), 1)
+            self.keys("Enter")
+            self.expect("RECOVERED")
+            self.assertEqual(requests[1]["model"], "gpt-demo-review")
+
     def test_edit_model_filter_and_keep_draft_cursor(self):
         with self.chat(answer("DONE"), width=40, height=13) as requests:
             self.keys("drft", "Left", "Left", "C-k", "wrong")
@@ -130,6 +180,66 @@ class Terminal(TerminalDriver):
             self.expect("DONE")
             self.assertEqual(requests[0]["model"], "gpt-demo-review")
             self.assertEqual(requests[0]["input"][-1]["content"][0]["text"], "draft")
+
+    def test_long_models_remain_distinguishable_and_send_full_id(self):
+        prefix = "gateway/team/production/assistant-2026-"
+        models = [prefix + "fast", prefix + "review"]
+        for theme in ["Bare", "Dusk", "Paper", "Studio"]:
+            with self.subTest(theme=theme), self.chat(answer("DONE"), theme=theme, width=40,
+                                                     height=13, models=models) as requests:
+                self.keys("C-k")
+                self.expect("2026-fast", "2026-review", "…")
+                self.keys("Down", "Enter")
+                self.expect("-review", "No files", "Ask Lumen")
+                self.keys("hello", "Enter")
+                self.expect("DONE")
+                self.assertEqual(requests[0]["model"], models[1])
+
+    def test_clipped_draft_marks_both_edges_without_changing_text(self):
+        text = "start " + "abcdefghij" * 8 + " finish"
+        with self.chat(answer("DONE"), width=40, height=13) as requests:
+            self.keys(text, "C-a")
+            self.expect("▏start ", "…")
+            self.keys(*(["Right"] * 45))
+            frame = self.expect("›…", "▏")
+            self.assertEqual(frame.count("…"), 2)
+            self.keys("C-e")
+            self.expect("›…", "finish▏")
+            self.keys("Enter")
+            self.expect("DONE")
+            self.assertEqual(requests[0]["input"][-1]["content"][0]["text"], text)
+
+    def test_model_switch_while_streaming_only_changes_the_next_turn(self):
+        release = Event()
+
+        def hold(stream):
+            stream.write(delta("WORKING"))
+            release.wait(5)
+            stream.write(answer(" DONE", prefix="WORKING"))
+
+        with self.chat(hold, answer("SECOND"), width=40, height=13) as requests:
+            try:
+                self.keys("C-k")
+                self.expect("gpt-demo-review")
+                self.keys("Escape")
+                self.expect("Ask Lumen")
+                self.keys("begin", "Enter")
+                self.expect("WORKING")
+                self.keys("C-k", "Down", "Enter")
+                self.expect("gpt-demo-fast", "Next gpt-demo-review", "WORKING")
+                self.keys("/theme", "Enter", "x")
+                self.expect("No match · Esc close")
+                self.keys("Escape")
+                self.expect("Working · Esc to stop", "Next gpt-demo-review")
+                self.keys("/model missing", "Escape")
+                self.expect("Draft your next message", "Working · Esc to stop")
+            finally:
+                release.set()
+            frame = self.expect("WORKING DONE", "Ask Lumen", "gpt-demo-review")
+            self.assertNotIn("Next ", frame)
+            self.keys("another", "Enter")
+            self.expect("SECOND")
+            self.assertEqual([r["model"] for r in requests], ["gpt-demo-fast", "gpt-demo-review"])
 
     def test_rejected_model_paste_cannot_apply_a_previous_selection(self):
         with self.chat() as requests:
@@ -166,7 +276,7 @@ class Terminal(TerminalDriver):
             self.expect("WORKING")
             try:
                 self.keys("C-k", "review")
-                frame = self.expect("Loading models", "review▏")
+                frame = self.expect("Loading models after this reply", "review▏")
                 self.assertNotIn("F5 retry", frame)
             finally:
                 release.set()
@@ -229,6 +339,54 @@ class Terminal(TerminalDriver):
                 self.keys("Escape")
                 self.expect("unsent▏")
                 self.assertFalse(requests)
+
+    def test_complete_pasted_commands_accept_terminal_line_endings(self):
+        with self.chat(answer("DONE"), width=40, height=13) as requests:
+            for command, marker in [("/help\n", "Keyboard shortcuts"),
+                                    ("/theme\r\n", "Enter Apply"),
+                                    ("/pane\r", "No pane yet")]:
+                self.tmux("set-buffer", command)
+                self.tmux("paste-buffer", "-p", "-r")
+                self.keys("Enter")
+                self.expect(marker)
+                self.keys("Escape")
+                self.expect("Ask Lumen", "Enter send")
+            self.assertFalse(requests)
+            self.tmux("set-buffer", "/q\n")
+            self.tmux("paste-buffer", "-p", "-r")
+            self.keys("Enter")
+            self.expect("DONE")
+            self.assertEqual(requests[0]["input"][-1]["content"][0]["text"], "/q\n")
+
+    def test_pasted_line_endings_are_visible_and_sent_unchanged(self):
+        mixed = "\r\none\r\ntwo\nthree\rfour\r\n"
+        for text, flags, expected in [
+            ("one\ntwo\nthree\nfour", [], "one\rtwo\rthree\rfour"),
+            (mixed, ["-r"], mixed),
+        ]:
+            with self.subTest(flags=flags), self.chat(answer("DONE"), width=52) as requests:
+                self.tmux("set-buffer", text)
+                self.tmux("paste-buffer", "-p", *flags)
+                self.expect("one↵two↵three↵four")
+                self.keys("Enter")
+                frame = self.expect("DONE")
+                self.assertIn("› one\n    two\n    three\n    four", frame)
+                self.assertEqual(requests[0]["input"][-1]["content"][0]["text"], expected)
+
+    def test_cursor_crosses_crlf_as_one_symbol_in_a_clipped_draft(self):
+        with self.chat(answer("DONE"), width=40, height=13) as requests:
+            text = "界" * 30 + "\r\n\tABC" + "界" * 30
+            self.tmux("set-buffer", text)
+            self.tmux("paste-buffer", "-p", "-r")
+            self.keys("C-a", *(["Right"] * 30))
+            frame = self.expect("▏↵→ABC")
+            self.assertEqual(frame.count("…"), 2)
+            self.keys("Right")
+            self.expect("↵▏→ABC")
+            self.keys("Right", "BSpace", "Left", "!", "Enter")
+            self.expect("DONE")
+            self.assertEqual(requests[0]["input"][-1]["content"][0]["text"],
+                             text.replace("\r\n\t", "!\r\n"))
 
     def test_paste_and_edit_unicode(self):
         with self.chat(answer("DONE"), width=40) as requests:
@@ -298,6 +456,60 @@ class Terminal(TerminalDriver):
             self.keys("Enter")
             self.expect("DONE")
             self.assertEqual(requests[1]["input"][-1]["content"][0]["text"], "my draft")
+
+    def test_pane_arrives_after_requesting_it(self):
+        release = Event()
+
+        def delayed(stream):
+            release.wait(5)
+            stream.write(tool("panel", id="task", title="Plan", rows=[dict(kind="text", text="Review")]))
+
+        with self.chat(delayed, answer("FINISHED"), width=52):
+            self.keys("F3")
+            self.expect("No pane yet")
+            self.keys("Escape", "go", "Enter")
+            try:
+                self.expect("Working")
+                self.keys("/pane", "Enter")
+                self.expect("No pane yet")
+            finally:
+                release.set()
+            frame = self.expect("FINISHED", "F3 pane")
+            self.assertNotIn("No pane yet", frame)
+            self.keys("F3")
+            self.expect("Review", "Esc hide pane")
+            self.keys("Escape")
+            self.expect("FINISHED", "F3 pane")
+
+    def test_paging_an_overlay_leaves_chat_in_place(self):
+        tasks = [dict(kind="text", text=f"Task {i:02}") for i in range(24)]
+        panel = tool("panel", id="demo", title="Roadmap", rows=tasks)
+        history = "".join(f"Line {i:02}\n" for i in range(50)) + "END OF REPORT"
+        with self.chat(panel, answer(history), width=80, height=17):
+            self.keys("go", "Enter")
+            self.expect("END OF REPORT", "Ask Lumen")
+            self.keys("F3", "NPage")
+            self.expect("Task 06", "Task 12", "PgUp pane")
+            self.keys("PPage")
+            self.expect("Roadmap", "Task 00")
+            self.keys("End")
+            self.expect("Task 23")
+            self.keys("F3")
+            self.expect("END OF REPORT", "PgUp history")
+            self.keys("F3")
+            self.expect("Task 23")
+            self.keys("Home")
+            self.expect("Roadmap")
+            self.tmux("resize-window", "-x", "96")
+            self.expect("Roadmap", "END OF REPORT")
+            self.keys("F3")
+            self.expect("F3 pane")
+            self.tmux("resize-window", "-x", "52")
+            self.expect("END OF REPORT", "F3 pane", "Enter send")
+            self.keys("Home")
+            self.expect("Line 00", "History")
+            self.keys("F3", "End", "Escape")
+            self.expect("Line 00", "History")
 
     def test_side_pane_and_scrollback(self):
         panel = tool("panel", id="task", title="Plan", rows=[dict(kind="text", text="Review")])

@@ -205,13 +205,13 @@ fn narrow_terminals_open_the_pane_above_the_composer() {
             let rows = screen(&app, size);
             assert!(rows[2].contains("F3 pane") && !rows.concat().contains("a 0"));
             let chat = app.live.as_mut().unwrap();
-            assert!(!chat.scroll_pane(true));
+            assert!(!chat.navigate(KeyCode::Down));
             assert!(chat.toggle_pane());
             let rows = screen(&app, size);
             assert!(rows.concat().contains("a 0") && rows.concat().contains("↑↓ scroll"));
             assert!(rows[usize::from(height) - 4].contains("my draft"));
             let chat = app.live.as_mut().unwrap();
-            while chat.scroll_pane(true) {}
+            while chat.navigate(KeyCode::Down) {}
             assert!(screen(&app, size).concat().contains("a 19"));
             let chat = app.live.as_mut().unwrap();
             chat.receive(Event::Update(Update::Panel(section("a", json!([])))), true);
@@ -240,7 +240,7 @@ fn resizing_keeps_the_pane_usable() {
             if toggle {
                 chat.toggle_pane();
             }
-            chat.scroll_pane(true);
+            chat.navigate(KeyCode::Down);
             screen(&app, size);
         }
     }

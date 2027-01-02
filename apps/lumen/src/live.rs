@@ -1,6 +1,9 @@
 //! The UI keeps display rows and at most one recoverable prompt. The worker owns the provider and private history.
 use std::{
-    sync::mpsc::{self, SyncSender},
+    sync::{
+        Arc,
+        mpsc::{self, SyncSender},
+    },
     thread,
 };
 
@@ -24,7 +27,7 @@ use crate::{
 enum Request {
     Models,
     Turn {
-        model: String,
+        model: Arc<str>,
         prompt: String,
         stop: CancellationToken,
     },
@@ -50,12 +53,33 @@ pub(super) enum Role {
     // keep-sorted end
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Notice {
+    // keep-sorted start
+    Command(&'static str),
+    EditRequired,
+    NoPane,
+    RejectedPaste(&'static str),
+    // keep-sorted end
+}
+
+impl Notice {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::EditRequired => "Paste ignored · edit to send",
+            Self::NoPane => "No pane yet · F3 when available",
+            Self::Command(message) | Self::RejectedPaste(message) => message,
+        }
+    }
+}
+
 enum State {
     // keep-sorted start
     Idle,
     Interrupted(String),
     Opening,
     Running {
+        model: Arc<str>,
         stop: CancellationToken,
         prompt: String,
         retry: Option<Retry>,
@@ -67,7 +91,7 @@ enum State {
 pub(super) struct Chat {
     requests: SyncSender<Request>,
     state: State,
-    pub notice: Option<&'static str>,
+    pub notice: Option<Notice>,
     pub command_index: usize,
     pub help: bool,
     cursor: editor::Cursor,
@@ -144,8 +168,7 @@ fn worker(
                         moonkit_llm::Error::ModelNotFound
                     ))
                 ) {
-                    return "Model unavailable · /model to change · F5 to refresh the list"
-                        .to_owned();
+                    return "Model unavailable · Ctrl+K to choose · F5 to refresh".to_owned();
                 }
                 error.to_string()
             });
@@ -169,7 +192,7 @@ impl Chat {
             .map(|url| url.origin().ascii_serialization())
             .unwrap_or_default();
         Self::connect(
-            Some(clean(&config.model).replace('\n', " ")),
+            Some(clean(config.model.chars()).replace('\n', " ")),
             destination,
             access,
             tx,
@@ -237,6 +260,13 @@ impl Chat {
         matches!(self.state, State::Running { .. })
     }
 
+    pub fn running_model(&self) -> Option<&str> {
+        match &self.state {
+            State::Running { model, .. } => Some(model),
+            _ => None,
+        }
+    }
+
     pub fn ready(&self) -> bool {
         matches!(
             self.state,
@@ -256,18 +286,19 @@ impl Chat {
     }
 
     pub fn at_trimmed_start(&self) -> bool {
-        self.trimmed && self.scroll + self.room() >= self.rows.len()
+        self.trimmed && self.scroll + self.page >= self.rows.len()
     }
 
     /// Recover the original text locally. Never replay a possibly billed
     /// request or overwrite a follow-up drafted while the reply streamed.
     pub fn restore_prompt(&mut self, draft: &mut String) -> bool {
-        if !draft.is_empty() || self.notice.is_some() {
+        if !draft.is_empty() || matches!(self.notice, Some(Notice::RejectedPaste(_))) {
             return false;
         }
         let State::Interrupted(prompt) = &mut self.state else {
             return false;
         };
+        self.notice = None;
         *draft = std::mem::take(prompt);
         self.state = State::Idle;
         self.cursor = editor::Cursor::default();
@@ -284,6 +315,9 @@ impl Chat {
     }
 
     pub fn navigate(&mut self, code: KeyCode) -> bool {
+        if matches!(code, KeyCode::Up | KeyCode::Down) || self.pane_over_chat() {
+            return self.pane.navigate(code, self.size);
+        }
         let page = self.page;
         let max = self.rows.len().saturating_sub(page);
         let before = self.scroll;
@@ -320,14 +354,17 @@ impl Chat {
         if !matches!(self.state, State::Idle | State::Interrupted(_)) {
             return false;
         }
-        let Some(model) = self.models.current() else {
-            return false;
+        let Some(model) = self.models.for_turn() else {
+            // Initial Codex discovery can fail too. Let the user retry
+            // without clearing or automatically sending the draft.
+            self.open_models("");
+            return true;
         };
         let stop = CancellationToken::new();
         if self
             .requests
             .try_send(Request::Turn {
-                model: model.to_owned(),
+                model: model.clone(),
                 prompt: draft.clone(),
                 stop: stop.clone(),
             })
@@ -341,6 +378,7 @@ impl Chat {
         self.beat = 0;
         self.append(Role::User, draft, true);
         self.state = State::Running {
+            model,
             stop,
             prompt: std::mem::take(draft),
             retry: None,
@@ -397,6 +435,9 @@ impl Chat {
                 let waiting = self.waiting();
                 self.streamed = false;
                 let changed = self.pane.set(section, self.size);
+                if !self.pane.is_empty() && self.notice == Some(Notice::NoPane) {
+                    self.notice = None;
+                }
                 if changed {
                     self.resize(self.size.0, self.size.1);
                 }
@@ -419,9 +460,16 @@ impl Chat {
                 }
             },
             Event::Finished(result) => {
+                if result.is_err() && self.notice == Some(Notice::NoPane) {
+                    self.notice = None;
+                }
                 // A pinned page hides success unless a busy hint is still visible.
                 let status_changed = self.scroll == 0
-                    || (self.busy() && (draft_empty || self.pane_over_chat()))
+                    || (self.busy()
+                        && (draft_empty
+                            || self.pane_over_chat()
+                            || self.models.picker.is_some()
+                            || self.running_model() != self.models.current()))
                     || result.is_err();
                 if let State::Running { prompt, .. } =
                     std::mem::replace(&mut self.state, State::Unavailable)
@@ -455,7 +503,7 @@ impl Chat {
         self.busy() && !self.streamed && self.scroll == 0
     }
 
-    /// Which of the three thinking dots is lit, and the rows to skip first.
+    /// Which dot is lit and the gap before the next reply.
     pub fn dots(&self) -> Option<(u16, u16)> {
         let gap = self.rows.gap(Role::Assistant).into();
         self.waiting().then_some((self.beat % 3, gap))
@@ -474,19 +522,13 @@ impl Chat {
         self.beat = (self.beat + 1) % 3;
     }
 
-    /// The dots and the gap above them borrow the last rows of a full page.
-    fn room(&self) -> usize {
-        let dots = self.dots().map_or(0, |(_, gap)| 1 + usize::from(gap));
-        self.page.saturating_sub(dots)
-    }
-
     pub fn visible_height(&self) -> u16 {
-        self.rows.len().min(self.room()) as u16
+        self.rows.len().min(self.page) as u16
     }
 
     pub fn visible(&self) -> impl Iterator<Item = (Role, &str, bool)> {
         // Walk from the tail on the common follow path.
-        self.rows.iter().rev().skip(self.scroll).take(self.room())
+        self.rows.iter().rev().skip(self.scroll).take(self.page)
     }
 
     pub fn toggle_pane(&mut self) -> bool {
@@ -511,10 +553,6 @@ impl Chat {
             && !self.help
             && self.models.picker.is_none()
             && self.choices(draft).is_empty()
-    }
-
-    pub fn scroll_pane(&mut self, down: bool) -> bool {
-        self.pane.scroll(down, self.size)
     }
 
     pub fn resize(&mut self, columns: u16, height: u16) {
@@ -542,7 +580,11 @@ impl Chat {
 
     fn append(&mut self, role: Role, text: &str, start: bool) -> bool {
         let previous = self.rows.len();
-        let evicted = self.rows.append(role, &clean(text), start, self.width);
+        let display = match role {
+            Role::User => clean(draft_chars(text.trim_matches(['\r', '\n']))),
+            _ => clean(text.chars()),
+        };
+        let evicted = self.rows.append(role, &display, start, self.width);
         self.trimmed |= evicted > 0;
         let pinned = self.scroll != 0;
         if pinned {
@@ -561,8 +603,21 @@ impl Drop for Chat {
     }
 }
 
-fn clean(text: &str) -> String {
-    text.chars()
+/// tmux normally pastes newlines as CR. Treat CR, LF and CRLF alike
+/// for display only, leaving the prompt and editor offsets intact.
+pub(super) fn draft_chars(text: &str) -> impl Iterator<Item = char> {
+    let mut chars = text.chars().peekable();
+    std::iter::from_fn(move || match chars.next()? {
+        '\r' => {
+            chars.next_if_eq(&'\n');
+            Some('\n')
+        },
+        ch => Some(ch),
+    })
+}
+
+fn clean(chars: impl Iterator<Item = char>) -> String {
+    chars
         .map(|ch| {
             if ch == '\t' {
                 ' '
@@ -580,6 +635,7 @@ mod tests {
 
     fn running() -> State {
         State::Running {
+            model: "fixture".into(),
             stop: CancellationToken::new(),
             prompt: "test".into(),
             retry: None,
@@ -699,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn dots_wait_for_text_and_borrow_a_row_only_when_the_page_is_full() {
+    fn waiting_for_text_never_displaces_transcript_rows() {
         let mut chat = chat();
         chat.resize(92, 30);
         chat.append(Role::User, "hello", true);
@@ -720,8 +776,8 @@ mod tests {
         };
         chat.receive(Event::Update(tool), true);
         assert!(chat.animating());
-        assert_eq!(chat.visible_height(), 19);
-        assert_eq!(chat.visible().count(), 19);
+        assert_eq!(chat.visible_height(), 21);
+        assert_eq!(chat.visible().count(), 21);
         assert_eq!(chat.visible().next().unwrap().1, "read_file  notes");
         chat.navigate(KeyCode::PageUp);
         assert!(!chat.animating());
@@ -779,6 +835,7 @@ mod tests {
         assert_eq!(chat.rows.len(), 8192);
         let stop = CancellationToken::new();
         chat.state = State::Running {
+            model: "fixture".into(),
             stop: stop.clone(),
             prompt: "first".into(),
             retry: None,

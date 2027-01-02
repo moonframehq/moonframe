@@ -693,8 +693,9 @@ fn run(
                             },
                             KeyCode::F(2) => preview.key(key),
                             KeyCode::F(3) => chat.toggle_pane(),
-                            KeyCode::Up | KeyCode::Down => {
-                                chat.scroll_pane(key.code == KeyCode::Down)
+                            KeyCode::F(5) => {
+                                chat.refresh_models();
+                                true
                             },
                             KeyCode::Backspace => preview.edit(None),
                             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {

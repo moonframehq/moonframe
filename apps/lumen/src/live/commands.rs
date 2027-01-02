@@ -1,7 +1,7 @@
 //! Completion for the slash commands live chat supports. A draft that matches
 //! none of them, such as a path, is an ordinary message.
 use {
-    super::Chat,
+    super::{Chat, Notice},
     crate::{
         Preview,
         catalog::{QUIT_KEYS, THEMES},
@@ -65,33 +65,43 @@ fn starts(name: &str, prefix: &str) -> bool {
 impl Chat {
     // A command can arrive pasted, with trailing whitespace or without its
     // usual UI (e.g. an empty pane). Keep reserved names out of model input.
-    pub(super) fn local_notice(&self, draft: &str) -> Option<&'static str> {
+    pub(super) fn local_notice(&self, draft: &str) -> Option<Notice> {
         let name = draft.split_whitespace().next()?;
         if !name.starts_with('/') {
             return None;
         }
         if name.eq_ignore_ascii_case("/pane") && self.pane.is_empty() {
-            return Some("No pane yet · F3 when available");
+            return Some(Notice::NoPane);
         }
         if name.eq_ignore_ascii_case("/theme") {
-            return Some("Unknown theme · try /theme");
+            return Some(Notice::Command("No match · Esc close"));
         }
         if name.eq_ignore_ascii_case("/logout") {
-            return Some("Quit first · use lm --codex --logout");
+            return Some(Notice::Command("Quit first · use lm --codex --logout"));
         }
         if name.eq_ignore_ascii_case("/login") {
-            return Some("Quit first · use lm --codex");
+            return Some(Notice::Command("Quit first · use lm --codex"));
         }
         if COMMANDS
             .iter()
             .any(|cmd| cmd.name.eq_ignore_ascii_case(name))
         {
-            return Some("Check command · F1 for help");
+            return Some(Notice::Command("Check command · F1 for help"));
         }
         crate::catalog::COMMANDS
             .iter()
             .any(|cmd| cmd.name.eq_ignore_ascii_case(name))
-            .then_some("Preview only · F1 for live keys")
+            .then_some(Notice::Command("Preview only · F1 for live keys"))
+    }
+
+    pub fn command_hint(&self, draft: &str) -> Option<&'static str> {
+        if !draft.starts_with('/') {
+            return None;
+        }
+        if draft.trim().eq_ignore_ascii_case("/shortcuts") {
+            return Some("Enter for shortcuts · Esc close");
+        }
+        self.local_notice(draft).map(Notice::message)
     }
 
     /// The open menu's rows. Empty when there is no menu.
@@ -112,9 +122,12 @@ impl Chat {
                 .map(|(i, theme)| choice(theme.name, theme.source, theme.detail, Action::Theme(i)))
                 .collect();
         }
+        // A trailing newline from a paste is harmless on a complete
+        // command. Never turn a padded abbreviation into an action.
+        let trimmed = draft.trim_end();
         COMMANDS
             .iter()
-            .filter(|command| starts(command.name, draft))
+            .filter(|command| starts(command.name, draft) || command.name.eq_ignore_ascii_case(trimmed))
             // Removing a row during streaming could move the highlight
             // from Help to Quit just as the user presses Enter.
             .map(|c| {
@@ -158,6 +171,24 @@ impl Preview {
         if chat.models.picker.is_some() {
             return None;
         }
+        // A shortcut chosen from the unfiltered command menu consumes
+        // its slash, just as Enter on the corresponding row would.
+        let from_menu = self.draft == "/"
+            && chat.notice.is_none()
+            && (matches!(key.code, F(1..=3) | F(5))
+                || (key.code == Char('k') && key.modifiers.contains(KeyModifiers::CONTROL)));
+        if from_menu {
+            self.draft.clear();
+            chat.cursor = Default::default();
+            chat.command_index = 0;
+        }
+        if key.code == F(3) && chat.pane.is_empty() && self.draft.is_empty() {
+            if chat.notice.is_some() || chat.interrupted() {
+                return Some(from_menu);
+            }
+            chat.notice = Some(Notice::NoPane);
+            return Some(true);
+        }
         if key.code == F(1) {
             chat.help = true;
             return Some(true);
@@ -178,9 +209,18 @@ impl Preview {
             self.fill(String::new());
             return Some(true);
         }
+        // A rejected paste owns the first Esc. Keep Enter blocked until
+        // an edit, including when the existing draft is a quit command.
+        if key.code == Esc && matches!(chat.notice, Some(Notice::RejectedPaste(_))) {
+            chat.notice = (!self.draft.is_empty()).then_some(Notice::EditRequired);
+            return Some(true);
+        }
+        // A typo can leave a local command with no matching row. Esc
+        // still dismisses the command before it can cancel a running turn.
         if key.code == Esc
-            && chat.notice.is_some()
-            && (self.draft.is_empty() || chat.local_notice(&self.draft).is_some())
+            && ((chat.notice.is_some() && self.draft.is_empty())
+                || super::model_query(&self.draft).is_some()
+                || chat.local_notice(&self.draft).is_some())
         {
             chat.notice = None;
             self.fill(String::new());
@@ -204,6 +244,7 @@ impl Preview {
             return Some(true);
         }
         match key.code {
+            PageUp | PageDown => return Some(false),
             Up | BackTab => {
                 chat.command_index = (selected + count - 1) % count;
                 return Some(count > 1);
@@ -227,7 +268,7 @@ impl Preview {
                     Action::Model => chat.open_models(""),
                     Action::Pane => {
                         if !chat.toggle_pane() {
-                            chat.notice = Some("No pane yet · F3 when available");
+                            chat.notice = Some(Notice::NoPane);
                         }
                     },
                     Action::Quit => return None, // The event loop closes the chat.

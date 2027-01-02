@@ -2,6 +2,7 @@
 //! them, so the UI thread only stores finished rows. Agents send content and
 //! never colors, positions or escape codes.
 use {
+    ratatui::crossterm::event::KeyCode,
     serde::Deserialize,
     serde_json::{Value, json},
     unicode_segmentation::UnicodeSegmentation,
@@ -396,13 +397,18 @@ impl Pane {
         }
         if self.is_empty() {
             self.over = false;
+            self.scroll = 0;
         }
         self.clamp(size);
         place != Place::Hidden || empty != self.is_empty()
     }
 
     pub fn clamp(&mut self, size: (u16, u16)) {
-        self.scroll = self.scroll.min(self.len().saturating_sub(self.page(size)));
+        // A hidden overlay has no viewport. Clamping to the full height
+        // here would move the reader up by the height of the composer.
+        if self.place(size.0) != Place::Hidden {
+            self.scroll = self.scroll.min(self.len().saturating_sub(self.page(size)));
+        }
     }
 
     pub fn toggle(&mut self, size: (u16, u16)) -> bool {
@@ -411,6 +417,7 @@ impl Pane {
         }
         if size.0 >= BESIDE {
             self.hidden = !self.hidden;
+            self.over = false;
         } else {
             self.over = !self.over;
         }
@@ -418,15 +425,19 @@ impl Pane {
         true
     }
 
-    pub fn scroll(&mut self, down: bool, size: (u16, u16)) -> bool {
+    pub fn navigate(&mut self, code: KeyCode, size: (u16, u16)) -> bool {
         if self.place(size.0) == Place::Hidden {
             return false;
         }
         let before = self.scroll;
-        self.scroll = if down {
-            before + 1
-        } else {
-            before.saturating_sub(1)
+        self.scroll = match code {
+            KeyCode::Down => before + 1,
+            KeyCode::Up => before.saturating_sub(1),
+            KeyCode::PageDown => before + self.page(size),
+            KeyCode::PageUp => before.saturating_sub(self.page(size)),
+            KeyCode::Home => 0,
+            KeyCode::End => self.len(),
+            _ => return false,
         };
         self.clamp(size);
         before != self.scroll

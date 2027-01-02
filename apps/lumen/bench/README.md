@@ -28,22 +28,26 @@ Each walkthrough starts a separate tmux server, disposable home and local
 Responses endpoint. It sends keys and pastes to the real chat, waits for
 visible text and checks the requests that reached the endpoint. Failures
 include the last screen when expected text never appears. Use `-k cancel`
-to replay the cancellation cases or `-k pane` to exercise pane transitions.
+to replay the cancellation cases, `-k pane` for pane transitions, or
+`-k paste` for paste handling. The overlay walkthrough exercises paging,
+hiding and reopening a scrolled panel, and resizing across 92 columns.
 The tool walkthrough checks model changes after panel calls, recovery after
 a rejected switch, and workspace operations in an isolated directory. It
 checks call IDs and results at the provider boundary. For timing-sensitive
 changes, repeat the suite with fresh sessions.
 
 ```sh
-for i in $(seq 1 10); do
-    python3 -B bench/test_terminal.py -q || break
-    python3 -B bench/test_streaming.py -q || break
-    python3 -B bench/test_tool_switch.py -q || break
-done
+(
+    set -e
+    for seed in $(seq 4569 4578); do
+        PYTHONPATH=bench python3 -B -m unittest -q test_terminal test_streaming test_tool_switch
+        python3 -B bench/editing.py --seed "$seed"
+    done
+)
 ```
 
 The product test suite discovers these tests automatically and skips them
-if tmux is missing. For a longer editing stress test, run
+if tmux is missing. To replay just the randomized editor test, run
 `python3 -B bench/editing.py --seed 4569`. Each seed generates 60 prompts
 across the four themes with 3,600 editing keys, changing terminal dimensions
 between prompts. A separate editor tracks the expected text. Replay a failure
@@ -95,6 +99,51 @@ compared `ac8dac3ef` with the edited build (headless release, opt-level 3,
 | --- | ---: | ---: | ---: |
 | Empty | 0.040 → 0.037 | 0.050 → 0.049 | 8.6 → 9.0 |
 | Full | 0.044 → 0.044 | 0.058 → 0.052 | 9.8 → 9.9 |
+
+For the live model and draft indicators, four alternating rounds of
+`bench/pane.py` on the same Linux host compared `882556b22` with the
+updated build using the same compiler options. Both emitted zero idle
+bytes. The changes in median latency varied in direction between runs.
+
+| Pane | Median key ms before → after | P95 ms | RSS MiB |
+| --- | ---: | ---: | ---: |
+| Empty | 0.065 → 0.040 | 0.100 → 0.069 | 8.7 → 8.8 |
+| Full | 0.051 → 0.069 | 0.112 → 0.106 | 9.8 → 10.0 |
+
+To measure typing after a large paste, add `--multiline` to the pane
+benchmark. It pastes 61 KiB containing tabs and CRLF before typing the
+same 300 keys. Four alternating rounds on the same Linux host compared
+the preceding live model build above with the updated editor and overlay
+using the same release options. Both builds emitted zero idle bytes.
+
+| Draft | Pane | Median key ms before → after | P95 ms | RSS MiB |
+| --- | --- | ---: | ---: | ---: |
+| Empty | Empty | 0.040 → 0.040 | 0.061 → 0.049 | 8.7 → 9.2 |
+| Empty | Full | 0.043 → 0.044 | 0.051 → 0.065 | 9.9 → 10.2 |
+| 61 KiB | Empty | 0.159 → 0.040 | 0.221 → 0.080 | 9.0 → 9.2 |
+| 61 KiB | Full | 0.146 → 0.052 | 0.201 → 0.100 | 10.5 → 10.5 |
+
+Use `bench/pane.py --picker --rounds 4` with the same two binary arguments
+to time filtering 1,000 model IDs. Each round types `abcdef` and clears the
+filter 50 times. All IDs match every prefix. The timing covers the 300
+typed keys and excludes Ctrl+U. Four alternating rounds after the tmux
+walkthroughs compared the preceding multiline build with the paged picker
+on the same host and release settings. Neither build wrote idle frames.
+
+| Pane | Median key ms before → after | P95 ms | RSS MiB |
+| --- | ---: | ---: | ---: |
+| Empty | 0.053 → 0.054 | 0.077 → 0.102 | 9.6 → 9.8 |
+| Full | 0.059 → 0.060 | 0.111 → 0.126 | 10.2 → 10.5 |
+
+For the waiting indicator and command recovery changes, four alternating
+rounds of `bench/pane.py` compared the preceding paged picker build with
+the updated release on the same host. Both builds emitted zero idle bytes
+and wrote zero bytes during the pinned reply in `bench/hidden.py`.
+
+| Pane | Median key ms before → after | P95 ms | RSS MiB |
+| --- | ---: | ---: | ---: |
+| Empty | 0.045 → 0.046 | 0.075 → 0.059 | 8.7 → 9.3 |
+| Full | 0.050 → 0.050 | 0.078 → 0.088 | 9.8 → 10.4 |
 
 ## Live resize
 

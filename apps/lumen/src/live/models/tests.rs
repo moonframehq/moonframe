@@ -117,3 +117,35 @@ fn refreshing_keeps_focus_by_id_without_changing_the_active_model() {
     chat.model_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(chat.models.current(), Some("better"));
 }
+
+#[test]
+fn removed_codex_model_requires_a_choice_and_keeps_the_draft() {
+    let mut app = preview();
+    let chat = app.live.as_mut().unwrap();
+    chat.models = Models::new(None);
+    chat.models
+        .received(Ok(vec!["alpha".into(), "beta".into()]));
+    assert_eq!(chat.models.current(), Some("alpha"));
+    chat.open_models("");
+    chat.models.received(Err("Temporary network failure"));
+    assert_eq!(chat.models.current(), Some("alpha"));
+    chat.models.received(Ok(Vec::new()));
+    assert!(chat.models.needs_selection());
+    chat.model_key(KeyCode::Esc.into());
+    chat.models.received(Ok(vec!["beta".into()]));
+    let mut draft = "my prompt".to_owned();
+    assert!(chat.submit(&mut draft));
+    assert_eq!(chat.models.current(), None);
+    assert!(chat.models.picker.is_some());
+    assert!(!chat.busy());
+    chat.model_key(KeyCode::Enter.into());
+    assert_eq!(chat.models.current(), Some("beta"));
+    assert_eq!(draft, "my prompt");
+}
+
+#[test]
+fn configured_api_model_can_be_absent_from_discovery() {
+    let mut models = Models::new(Some("private".into()));
+    models.received(Ok(vec!["public".into()]));
+    assert_eq!(models.current(), Some("private"));
+}

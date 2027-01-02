@@ -35,7 +35,7 @@ def tool(name, *, sequence=1, **args):
 
 
 @contextmanager
-def fixture(*batches):
+def fixture(*batches, models=None):
     requests = []
 
     class Provider(BaseHTTPRequestHandler):
@@ -46,7 +46,8 @@ def fixture(*batches):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"data":[{"id":"gpt-demo-fast"},{"id":"gpt-demo-review"}]}')
+            ids = ("gpt-demo-fast", "gpt-demo-review") if models is None else models
+            self.wfile.write(json.dumps({"data": [{"id": model} for model in ids]}).encode())
 
         def do_POST(self):
             self.connection.settimeout(5)
@@ -80,8 +81,8 @@ def fixture(*batches):
 
 
 @contextmanager
-def replay(*batches):
-    with fixture(*batches) as (server, url, requests):
+def replay(*batches, models=None):
+    with fixture(*batches, models=models) as (server, url, requests):
         thread = Thread(target=server.serve_forever, args=(.02,), daemon=True)
         thread.start()
         try:

@@ -271,9 +271,11 @@ fn codex_chat_selects_a_visible_model_and_preserves_history_across_switches() {
     chat.receive(receive(), true); // Empty catalog
     assert!(chat.models.current().is_none());
     let mut prompt = String::from("hello");
-    assert!(!chat.submit(&mut prompt));
+    // Enter retries discovery in the picker without sending the draft.
+    assert!(chat.submit(&mut prompt));
+    assert!(chat.models.picker.is_some() && chat.models.loading());
+    assert!(!chat.busy());
     assert_eq!(prompt, "hello");
-    assert!(chat.submit(&mut "/model".into()));
     chat.receive(receive(), true);
     assert_eq!(chat.models.current(), Some("first"));
     assert!(chat.models.filtered().eq(["first", "second"]));

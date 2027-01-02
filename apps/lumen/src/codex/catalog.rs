@@ -31,7 +31,6 @@ impl Account {
 }
 
 const UNAVAILABLE: &str = "Could not load Codex models";
-const EMPTY: &str = "No visible Codex models";
 
 #[derive(Deserialize)]
 struct Listing {
@@ -46,12 +45,11 @@ struct Entry {
 }
 
 impl Listing {
-    fn visible(mut self) -> Result<Vec<String>> {
+    fn visible(mut self) -> Vec<String> {
         self.models
             .sort_by_key(|model| model.priority.unwrap_or(i64::MAX));
         let mut seen = HashSet::new();
-        let ids: Vec<_> = self
-            .models
+        self.models
             .iter()
             .filter(|m| m.visibility.as_deref().is_none_or(|v| v == "list"))
             .map(|m| m.slug.as_str())
@@ -63,11 +61,7 @@ impl Listing {
             })
             .filter(|id| seen.insert(*id))
             .map(str::to_owned)
-            .collect();
-        if ids.is_empty() {
-            return Err(EMPTY);
-        }
-        Ok(ids)
+            .collect()
     }
 }
 
@@ -89,8 +83,8 @@ impl Catalog {
         // The catalog can include long instructions for every model.
         decode_bounded::<Listing>(response, 8 << 20)
             .await
-            .map_err(|_| UNAVAILABLE)?
-            .visible()
+            .map(Listing::visible)
+            .map_err(|_| UNAVAILABLE)
     }
 }
 
@@ -109,7 +103,7 @@ mod tests {
             {"slug":"preferred","priority":3}
         ]}))
         .unwrap();
-        assert_eq!(listing.visible().unwrap(), ["preferred", "other"]);
-        assert_eq!(Listing { models: Vec::new() }.visible(), Err(EMPTY));
+        assert_eq!(listing.visible(), ["preferred", "other"]);
+        assert!(Listing { models: Vec::new() }.visible().is_empty());
     }
 }

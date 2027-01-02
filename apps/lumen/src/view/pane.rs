@@ -48,10 +48,10 @@ impl Screen<'_> {
         for (y, row) in (2..).zip(pane.visible(size)) {
             self.pane_row(x, y, row);
         }
-        let footer = if pane.overflows(size) {
-            "↑↓ scroll   F3 hide"
-        } else {
-            "F3  hide pane"
+        let footer = match (pane.overflows(size), place) {
+            (false, _) => "F3  hide pane",
+            (true, Place::Over) => "↑↓ scroll  PgUp/Dn  F3 hide",
+            _ => "↑↓ scroll   F3 hide",
         };
         let inset = if matches!(self.layout, Layout::Dusk) {
             3

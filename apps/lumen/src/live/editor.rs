@@ -1,6 +1,6 @@
 //! Drafts and model filters have independent cursors with identical editing keys.
 use {
-    super::Chat,
+    super::{Chat, Notice},
     ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     unicode_segmentation::{GraphemeCursor, UnicodeSegmentation},
 };
@@ -106,6 +106,7 @@ impl Chat {
                 None
             };
             if let Some(warning) = warning {
+                let warning = Notice::RejectedPaste(warning);
                 return self.notice.replace(warning) != Some(warning);
             }
         }
