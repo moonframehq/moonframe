@@ -28,7 +28,7 @@ use {
     },
     secrecy::{ExposeSecret, SecretString},
     serde::{Serialize, de::DeserializeOwned},
-    sheprd_relay::client,
+    sheprd_relay::{client, wire::Status},
     sheprd_share::{MAX_LIFETIME, gateway::io},
     sheprd_tunnel::{Initiator, Keys, stream},
     std::{collections::BTreeMap, sync::Arc, thread, time::Duration},
@@ -103,6 +103,7 @@ pub enum Event {
     // keep-sorted start
     Ended,
     Frame(Frame),
+    InvalidInvitation,
     Invitation(Invitation),
     InviteFailed,
     RelayFull,
@@ -234,7 +235,11 @@ async fn run_session(
         _ = &mut stopped => return,
         result = timeout(OPEN_TIMEOUT, open) => match result {
             Ok(Ok(connection)) => connection,
-            Ok(Err(Error::Relay(client::Error::Refused(sheprd_relay::wire::Status::TooMany)))) => {
+            Ok(Err(Error::Invitation)) => {
+                notify(Event::InvalidInvitation);
+                return;
+            },
+            Ok(Err(Error::Relay(client::Error::Refused(Status::Busy | Status::Full | Status::TooMany)))) => {
                 notify(Event::RelayFull);
                 return;
             },
@@ -275,7 +280,9 @@ async fn connect(relays: &[Relay], link: &SecretString) -> Result<Connection, Er
         Channel::Note
     };
     let (offer, relay) = Offer::decode_for(link.expose_secret(), relays, channel.prefix())?;
-    let connection = client::reach_pinned(&relay.endpoint, Some(relay.pin)).await?;
+    let connection =
+        crate::editing::retry::connect(|| client::reach_pinned(&relay.endpoint, Some(relay.pin)))
+            .await?;
     Ok(Connection::Guest(
         dial(offer, &connection, channel).await?,
         channel,
@@ -288,7 +295,20 @@ async fn dial(
     channel: Channel,
 ) -> Result<stream::Tunnel, Error> {
     timeout(DEADLINE, async {
-        let (send, recv) = client::dial(connection, offer.route, &offer.dial).await?;
+        // Busy is an explicit refusal before the host accepts our hello.
+        // Never repeat a handshake or retry an ambiguous transport failure.
+        let mut delays = [250, 1000].into_iter();
+        let (send, recv) = loop {
+            match client::dial(connection, offer.route, &offer.dial).await {
+                Err(error @ client::Error::Refused(Status::Busy)) => {
+                    let Some(ms) = delays.next() else {
+                        return Err(error.into());
+                    };
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                },
+                result => break result?,
+            }
+        };
         let (initiator, first) =
             Initiator::session(&offer.guest, &offer.host, offer.route.as_bytes())?;
         let mut tunnel =

@@ -67,7 +67,10 @@ impl Server {
     /// An editing route has no dependency on the relay's browser viewer.
     pub async fn listen(relays: Vec<Relay>) -> Result<Self, Error> {
         let attempts = relays.into_iter().map(|relay| async move {
-            let conn = client::reach_listen(&relay.endpoint, Some(relay.pin), false).await?;
+            let conn = crate::editing::retry::connect(|| {
+                client::reach_listen(&relay.endpoint, Some(relay.pin), false)
+            })
+            .await?;
             Self::start(relay.endpoint, conn).await
         });
         Self::first_available(attempts, OPEN_TIMEOUT).await

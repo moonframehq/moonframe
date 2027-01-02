@@ -20,6 +20,8 @@ use {
     tokio::{sync::mpsc, time::timeout},
 };
 
+mod room;
+
 const PROMPT: Duration = Duration::from_secs(4);
 
 fn edit(base: &str, text: &str) -> Input {
@@ -109,6 +111,10 @@ struct LocalRelay {
 
 impl LocalRelay {
     fn new() -> Self {
+        Self::with_options(sheprd_relay::Options::default())
+    }
+
+    fn with_options(options: sheprd_relay::Options) -> Self {
         let (socket, info) =
             sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
         let addr = socket.local_addr().unwrap();
@@ -116,7 +122,7 @@ impl LocalRelay {
             endpoint: Endpoint::parse("https://example.org").unwrap(),
             pin: decode_pin(&info.pin).unwrap(),
         };
-        let (_, hub) = sheprd_relay::app(&sheprd_relay::Options::default(), Some(info)).unwrap();
+        let (_, hub) = sheprd_relay::app(&options, Some(info)).unwrap();
         let running = tokio::spawn(sheprd_relay::quic::run(socket, hub.clone()));
         Self {
             config,
@@ -221,9 +227,17 @@ impl Panel {
         name: &'static str,
     ) -> (Self, sheprd_relay::wire::Key) {
         let offer = self.offer(&relay.config).await;
+        Self::join(relay, self.channel, offer, name).await
+    }
+
+    async fn join(
+        relay: &LocalRelay,
+        channel: Channel,
+        offer: Offer,
+        name: &'static str,
+    ) -> (Self, sheprd_relay::wire::Key) {
         let key = client::public(&offer.dial);
         let connection = client::connect(relay.addr, relay.config.pin).await.unwrap();
-        let channel = self.channel;
         let tunnel = dial(offer, &connection, channel).await.unwrap();
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
@@ -405,11 +419,18 @@ async fn encrypted_typing_presence_and_cursors_end_with_the_connection() {
 // relay's runtime with a panel would keep pumping QUIC after that panel exits.
 #[tokio::test]
 async fn leaving_and_ending_reach_peers_before_the_idle_timeout() {
+    local_room(Channel::Note, departures).await;
+}
+
+type StartRoom<'a> =
+    &'a dyn Fn(&str, Option<SecretString>, std::sync::mpsc::Sender<Event>) -> Session;
+
+async fn local_room(channel: Channel, exercise: impl FnOnce(StartRoom<'_>) + Send + 'static) {
     let relay = LocalRelay::new();
     let addr = relay.addr;
     let pin = relay.config.pin;
     tokio::task::spawn_blocking(move || {
-        departures(|name, link, events| {
+        exercise(&|name, link, events| {
             Session::spawn(
                 name.into(),
                 move |event| {
@@ -420,13 +441,17 @@ async fn leaving_and_ending_reach_peers_before_the_idle_timeout() {
                     let endpoint = Endpoint::parse("https://example.org").unwrap();
                     if let Some(link) = link {
                         let trusted = [Relay { endpoint, pin }];
-                        let (offer, _) = Offer::decode_for(link.expose_secret(), &trusted, PREFIX)?;
-                        dial(offer, &conn, Channel::Note)
+                        let (offer, _) =
+                            Offer::decode_for(link.expose_secret(), &trusted, channel.prefix())?;
+                        return dial(offer, &conn, channel)
                             .await
-                            .map(|t| Connection::Guest(t, Channel::Note))
-                    } else {
-                        Server::start(endpoint, conn).await.map(Connection::Host)
+                            .map(|t| Connection::Guest(t, channel));
                     }
+                    let server = Server::start(endpoint, conn).await?;
+                    Ok(match channel {
+                        Channel::Note => Connection::Host(server),
+                        Channel::Group => Connection::Group(server),
+                    })
                 },
             )
             .unwrap()
@@ -439,7 +464,7 @@ async fn leaving_and_ending_reach_peers_before_the_idle_timeout() {
 #[test]
 #[ignore = "exchanges synthetic notes through a public Sheprd relay"]
 fn public_note_departure() {
-    departures(|name, link, events| {
+    departures(&|name, link, events| {
         let mut trusted = Relay::public();
         if let Ok(endpoint) = std::env::var("MOONFRAME_TEST_RELAY") {
             trusted.retain(|relay| relay.endpoint.to_string() == endpoint);
@@ -456,9 +481,7 @@ fn public_note_departure() {
     });
 }
 
-fn departures(
-    start: impl Fn(&str, Option<SecretString>, std::sync::mpsc::Sender<Event>) -> Session,
-) {
+fn departures(start: StartRoom<'_>) {
     use std::{sync::mpsc, time::Instant};
     let wait = Duration::from_secs(15);
     let (events, host) = mpsc::channel();
@@ -693,6 +716,95 @@ async fn unanswered_revocation_reports_timeout_before_session_ends() {
     assert!(relay.hub.names_dial_key(offer.route, &key));
 }
 
+#[test]
+fn a_truncated_group_invite_is_rejected_before_contacting_the_relay() {
+    let (tx, events) = std::sync::mpsc::channel();
+    let link = SecretString::from(format!("{}truncated", Channel::Group.prefix()));
+    let session = Session::start(Relay::public(), "Cara".into(), Some(link), move |event| {
+        tx.send(event).unwrap();
+    })
+    .unwrap();
+    assert!(matches!(
+        events.recv_timeout(PROMPT),
+        Ok(Event::InvalidInvitation)
+    ));
+    assert!(matches!(events.recv_timeout(PROMPT), Ok(Event::Ended)));
+    assert!(session.ended());
+}
+
+#[tokio::test]
+async fn a_busy_relay_recovers_without_consuming_the_invite_or_dropping_the_first_guest() {
+    use crate::editing::note::group::{Role, Target};
+    timeout(Duration::from_secs(10), async {
+        let mut options = sheprd_relay::Options::default();
+        options.limits.max_sessions_per_route = 2;
+        let relay = LocalRelay::with_options(options);
+        let mut host = Panel::open(relay.server().await, Channel::Group);
+        host.frame().await;
+        let (mut ben, _) = host.invite(&relay, "Ben").await;
+        host.frame().await;
+        assert_eq!(ben.frame().await.me, 1);
+
+        // Hold the last slot open before the authenticated hello. Release it
+        // only once the relay has actually refused Cara's next dial.
+        let offer = host.offer(&relay.config).await;
+        let conn = client::connect(relay.addr, relay.config.pin).await.unwrap();
+        let held = client::dial(&conn, offer.route, &offer.dial).await.unwrap();
+        ben.input(Input::Post {
+            to: Target::Everyone,
+            text: "Still here".into(),
+        })
+        .await;
+        assert_eq!(ben.frame().await.posted, Some(true));
+        assert_eq!(host.frame().await.people.len(), 2);
+
+        let busy = || {
+            relay
+                .hub
+                .metrics
+                .totals()
+                .dials
+                .into_iter()
+                .find_map(|(k, n)| (k == "busy").then_some(n))
+                .unwrap_or(0)
+        };
+        let release = async {
+            while busy() == 0 {
+                tokio::task::yield_now().await;
+            }
+            drop(held);
+        };
+        let ((mut cara, _), ()) =
+            tokio::join!(Panel::join(&relay, Channel::Group, offer, "Cara"), release);
+        for (panel, id) in [(&mut host, 0), (&mut ben, 1), (&mut cara, 2)] {
+            let frame = panel.frame().await;
+            assert_eq!(frame.me, id);
+            assert_eq!(frame.people.len(), 3);
+            assert_eq!(frame.people[2].role, Some(Role::Chat));
+            let history = frame.messages.unwrap();
+            let message = history.messages().next().unwrap();
+            assert_eq!(message.author, 1);
+            assert_eq!(message.text, "Still here");
+        }
+        // With both slots occupied, stop after the initial dial and two retries.
+        let before = busy();
+        let extra = host.offer(&relay.config).await;
+        assert!(matches!(
+            dial(extra, &conn, Channel::Group).await,
+            Err(Error::Relay(client::Error::Refused(
+                sheprd_relay::wire::Status::Busy
+            )))
+        ));
+        assert_eq!(busy() - before, 3);
+        drop(host.commands);
+        assert!(host.task.await.unwrap().is_err());
+        assert!(ben.task.await.unwrap().is_err());
+        assert!(cara.task.await.unwrap().is_err());
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn group_permissions_follow_the_connection_and_removed_keys_are_revoked() {
     use crate::editing::note::group::{Delivery, Manage, Role, Target};
@@ -804,80 +916,4 @@ fn group_history_is_bounded_and_decisions_are_single_use() {
     let history = room.messages.unwrap();
     assert_eq!(history.messages().count(), 4);
     assert!(history.messages().all(|m| m.delivery == Delivery::Declined));
-}
-
-#[test]
-#[ignore = "exchanges synthetic group messages through a public Sheprd relay"]
-fn public_group_chat() {
-    use {
-        crate::editing::note::group::{Manage, Role, Target},
-        std::sync::mpsc,
-    };
-    let wait = Duration::from_secs(35);
-    let frame = |events: &mpsc::Receiver<Event>| {
-        let Event::Frame(frame) = events.recv_timeout(wait).unwrap() else {
-            panic!("room ended")
-        };
-        frame
-    };
-    let pool = || {
-        let mut trusted = Relay::public();
-        if let Ok(address) = std::env::var("MOONFRAME_TEST_RELAY") {
-            trusted.retain(|relay| relay.endpoint.to_string() == address);
-        }
-        trusted
-    };
-    let (tx, host) = mpsc::channel();
-    let owner = Session::group(pool(), "Host".into(), move |event| {
-        let _ = tx.send(event);
-    })
-    .unwrap();
-    assert_eq!(frame(&host).me, 0);
-    owner.send(Command::Invite).unwrap();
-    let Event::Invitation(invite) = host.recv_timeout(wait).unwrap() else {
-        panic!("missing invite")
-    };
-    let link = invite.link.clone();
-    assert!(invite.finish(true));
-    let (tx, guest) = mpsc::channel();
-    let peer = Session::start(pool(), "Guest".into(), Some(link), move |event| {
-        let _ = tx.send(event);
-    })
-    .unwrap();
-    let id = frame(&guest).me;
-    assert_eq!(frame(&host).people.len(), 2);
-    peer.send(Command::Input(Input::Post {
-        to: Target::Everyone,
-        text: "Group test".into(),
-    }))
-    .unwrap();
-    assert_eq!(frame(&guest).posted, Some(true));
-    assert_eq!(
-        frame(&host)
-            .messages
-            .unwrap()
-            .messages()
-            .next()
-            .unwrap()
-            .text,
-        "Group test"
-    );
-    owner
-        .send(Command::Manage(Manage::SetRole {
-            person: id,
-            role: Role::View,
-        }))
-        .unwrap();
-    assert_eq!(frame(&guest).people[1].role, Some(Role::View));
-    peer.send(Command::Input(Input::Post {
-        to: Target::Everyone,
-        text: "Refused".into(),
-    }))
-    .unwrap();
-    assert_eq!(frame(&guest).posted, Some(false));
-    owner
-        .send(Command::Manage(Manage::Remove { person: id }))
-        .unwrap();
-    assert!(matches!(guest.recv_timeout(wait), Ok(Event::Ended)));
-    owner.stop().recv_timeout(wait).unwrap();
 }

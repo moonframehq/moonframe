@@ -297,6 +297,7 @@ impl Chats {
         let notify = move |event| {
             let mut answer = match event {
                 Event::Frame(frame) => json!({"frame":frame}),
+                Event::InvalidInvitation => json!({"invalid_invite":true}),
                 Event::InviteFailed => json!({"copied":false}),
                 Event::Invitation(invitation) => {
                     let host = host.clone();

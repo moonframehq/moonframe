@@ -29,6 +29,53 @@ fn older_chat_providers_do_not_offer_an_unusable_note() {
 }
 
 #[test]
+fn failed_group_join_explains_how_to_retry_and_ignores_the_previous_attempt() {
+    let (_dir, mut ws) = simple(&Entries::default());
+    enable_notes(&mut ws);
+    ws.send(PANEL, PANEL, "toggle".into());
+    ws.send("provider:chat", PANEL, map([("suggested", "Cara".into())]));
+    ws.take_outbox();
+    let view = |ws: &crate::Workspace| format!("{:?}", ws.slot(PANEL).unwrap().view().unwrap());
+    let event = |generation: &str, field| {
+        map([
+            ("generation", generation.to_owned().into()),
+            (field, true.into()),
+        ])
+    };
+    for (generation, expected) in [
+        ("first", "Paste the complete invite"),
+        ("retry", "Relay at capacity. Retry this invite later."),
+        ("last", "Could not join"),
+    ] {
+        ws.send(
+            PANEL,
+            PANEL,
+            map([("msg", "join".into()), ("value", "truncated".into())]),
+        );
+        assert_eq!(sent(&mut ws, "note").get("note"), Some(&"join".into()));
+        ws.send(
+            "provider:chat",
+            PANEL,
+            map([("opening", generation.to_owned().into())]),
+        );
+        // Late messages from the first attempt must not end a newer one.
+        ws.send("provider:chat", PANEL, event("first", "invalid_invite"));
+        ws.send("provider:chat", PANEL, event("first", "ended"));
+        if generation != "first" {
+            assert!(view(&ws).contains("Connecting securely"));
+            assert!(!view(&ws).contains("Paste the complete invite"));
+            if generation == "retry" {
+                ws.send("provider:chat", PANEL, event(generation, "full"));
+            }
+            ws.send("provider:chat", PANEL, event(generation, "ended"));
+        }
+        assert!(view(&ws).contains(expected));
+        assert!(!view(&ws).contains("truncated"));
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
 fn optimistic_typing_stays_visible_and_conflicts_keep_the_draft() {
     let (_dir, mut ws) = simple(&Entries::default());
     let (to, msg) = ws
@@ -193,6 +240,48 @@ fn group_discussion_is_separate_from_agent_requests_and_controls_use_the_room_ge
     ws.send("provider:chat", PANEL, frame(vec![]));
     assert!(view(&ws).contains("No messages yet"), "{:?}", ws.problems());
     assert!(view(&ws).contains("Remove"));
+
+    // A second invite must still be reachable after a conversation fills a short window.
+    ws.set_window(crate::WindowState {
+        size: Some((808, 516)),
+        ..Default::default()
+    });
+    let messages = (1..=4)
+        .map(|id| {
+            map([
+                ("id", Data::Integer(id)),
+                ("author", Data::Integer(1)),
+                ("name", "Ben".into()),
+                ("text", "Earlier message".into()),
+                ("delivery", "discussion".into()),
+            ])
+        })
+        .collect();
+    ws.send("provider:chat", PANEL, frame(messages));
+    let Some(crate::Node::Popover(popover)) = ws.slot(PANEL).unwrap().view() else {
+        panic!("expected room popover")
+    };
+    let crate::Node::Stack(panel) = popover.content.as_ref() else {
+        panic!("expected room stack")
+    };
+    assert_eq!(panel.frame.scroll, crate::Scroll::Along);
+    assert!(
+        panel
+            .frame
+            .max_height
+            .is_some_and(|h| h > 0.0 && h <= 470.0)
+    );
+    let room = view(&ws);
+    assert!(room.find("Copy one-use invite").unwrap() < room.find("Earlier message").unwrap());
+    ws.send(PANEL, PANEL, map([("invite", "g".into())]));
+    let invitation = sent(&mut ws, "note");
+    assert_eq!(invitation.get("note"), Some(&"invite".into()));
+    assert_eq!(invitation.get("generation"), Some(&"g".into()));
+    ws.send(
+        "provider:chat",
+        PANEL,
+        map([("generation", "g".into()), ("copied", true.into())]),
+    );
     for (raw, target) in [
         ("Hello @agent", "everyone"),
         ("@agent test", "agent"),
