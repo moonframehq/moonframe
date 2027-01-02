@@ -4,6 +4,7 @@
 use {
     super::{App, Chat, Each, Found, Look, files},
     crate::text,
+    serde::Deserialize,
     std::path::Path,
 };
 
@@ -20,6 +21,27 @@ pub(super) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {
             _ => true,
         }
     });
+}
+
+/// The first line.
+#[derive(Deserialize)]
+struct Start {
+    data: About,
+}
+
+#[derive(Deserialize)]
+struct About {
+    context: Context,
+}
+
+#[derive(Deserialize)]
+struct Context {
+    cwd: String,
+}
+
+pub(super) fn cwd(one: &Found) -> Option<String> {
+    let start = text::heads::<Start>(&one.path).ok()?.next()?;
+    Some(start.data.context.cwd)
 }
 
 pub(super) fn read(one: &Found) -> Option<Chat> {

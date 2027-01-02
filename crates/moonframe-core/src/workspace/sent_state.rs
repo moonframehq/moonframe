@@ -5,7 +5,11 @@
 
 use {
     super::*,
-    crate::{WindowStateRequest, entries::RECEIVED, sketch::sketch},
+    crate::{
+        WindowStateRequest,
+        entries::{RECEIVED, TRYOUT},
+        sketch::sketch,
+    },
     std::{
         io::Read as _,
         sync::{
@@ -40,7 +44,6 @@ impl Eq for SentState {}
 impl SentState {
     /// Reads and parses the `state.json` beside `window_dir`, up to [`MOST`].
     pub(crate) fn load(window_dir: &Path) -> Option<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         let mut text = String::new();
         std::fs::File::open(window_dir.parent()?.join(FILE))
             .ok()?
@@ -48,11 +51,16 @@ impl SentState {
             .read_to_string(&mut text)
             .ok()?;
         let raw: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text).ok()?;
-        let parts: BTreeMap<String, serde_json::Value> = raw.into_iter().collect();
-        Some(Self {
+        Some(Self::new(raw))
+    }
+
+    pub(crate) fn new(raw: serde_json::Map<String, serde_json::Value>) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let parts = raw.into_iter().collect();
+        Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             parts: Arc::new(parts),
-        })
+        }
     }
 
     pub(crate) fn get(&self, part: &str) -> Option<Data> {
@@ -137,7 +145,14 @@ impl Workspace {
             .sketch
             .then(|| self.window_sketch(&request.of, request.id.as_deref()))
             .flatten();
-        request.answer(state, sketch)
+        let mut answer = request.answer(state, sketch);
+        if let Some(instance) = &request.instance
+            && let Data::Map(fields) = &mut answer
+        {
+            let present = part_of(&request.of, instance).is_some() && self.slot(instance).is_some();
+            fields.insert("present".to_owned(), Data::Bool(present));
+        }
+        answer
     }
 
     /// What the drawn parts of `name` keep now, by part, and those put back
@@ -287,9 +302,11 @@ impl Workspace {
 
     /// The state the received `module` was sent with, from its preloaded entry.
     pub(super) fn sent_state(&self, module: &str) -> Option<Data> {
-        let id = module.strip_prefix(RECEIVED)?.strip_prefix(':')?;
-        let end = id.find(['#', '/']).unwrap_or(id.len());
-        let (name, part) = module.split_at(RECEIVED.len() + 1 + end);
+        let (namespace, _) = module.split_once(':')?;
+        if !matches!(namespace, RECEIVED | TRYOUT) {
+            return None;
+        }
+        let (name, part) = module.split_at(module.find(['#', '/']).unwrap_or(module.len()));
         self.roots.sent_states().get(name)?.get(part)
     }
 }

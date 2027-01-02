@@ -4,16 +4,17 @@
 use {
     super::folder,
     crate::{
+        MainWindowOptions,
         app::{Hub, Launch, MoonframeApp, main_windows},
         backends::Backends,
         hosted::Registry,
-        open_main_window,
+        open_main_window, open_main_window_with,
     },
-    gpui_kit::{Entity, TestAppContext},
+    gpui_kit::{AnyWindowHandle, Bounds, Entity, Pixels, TestAppContext, point, px, size},
     moonframe_core::{Data, Workspace},
     moonframe_packages::paths::Folders,
     moonframe_providers::{Handle, Native, Natives, native::Factory},
-    std::{sync::Arc, time::Duration},
+    std::{cell::Cell, rc::Rc, sync::Arc, time::Duration},
 };
 
 /// A shell that asks the provider `echo` on `ask` and `publish:<n>`, logs
@@ -35,7 +36,7 @@ return mod {
 "#;
 
 /// Answers `ask` to the mod that sent it, and publishes `n` for
-/// `publish:<n>`.
+/// `publish:<n>`, or in the asking window alone for `publish:own:<n>`.
 struct Echo;
 
 impl Native for Echo {
@@ -49,6 +50,10 @@ impl Native for Echo {
         let Data::String(text) = message else {
             return;
         };
+        if let Some(n) = text.strip_prefix("publish:own:") {
+            let window = host.origin().window().unwrap();
+            return host.publish_to(window, Data::from(n));
+        }
         match text.strip_prefix("publish:") {
             Some(n) => host.publish(Data::from(n)),
             None => host.send(from, Data::map([("reply", Data::from(text))])),
@@ -58,7 +63,9 @@ impl Native for Echo {
 
 /// Two main windows on the shell, sharing the provider `echo`: the one
 /// opened first, then the other.
-fn two_windows(cx: &mut TestAppContext) -> (tempfile::TempDir, [Entity<MoonframeApp>; 2]) {
+pub(super) fn two_windows(
+    cx: &mut TestAppContext,
+) -> (tempfile::TempDir, [Entity<MoonframeApp>; 2]) {
     windows_with_entries(cx, Default::default())
 }
 
@@ -170,6 +177,91 @@ fn a_provider_reply_reaches_only_the_window_that_asked(cx: &mut TestAppContext) 
             shown(cx, other)
         );
     }
+}
+
+#[gpui_kit::test]
+fn what_is_published_to_one_window_reaches_no_other(cx: &mut TestAppContext) {
+    let (_dir, [first, second]) = two_windows(cx);
+    for (app, own) in [(&first, "1"), (&second, "2")] {
+        tell(cx, app, &format!("publish:own:{own}"));
+        wait_until(cx, "its own value", |cx| {
+            shown(cx, app).contains(&format!("echo:{own}"))
+        });
+    }
+    assert!(shown(cx, &first).contains("echo:1"));
+    // Nor does a window that opens later start with another's.
+    cx.update(open_main_window);
+    cx.run_until_parked();
+    let third = cx.update(|cx| {
+        main_windows(cx)
+            .into_iter()
+            .find(|app| *app != first && *app != second)
+            .unwrap()
+    });
+    assert!(shown(cx, &third).contains("echo:nil"));
+}
+
+/// Opens a window like the front one at `bounds`: its number, the window,
+/// and its app.
+fn open_like_front(
+    cx: &mut TestAppContext,
+    bounds: Bounds<Pixels>,
+) -> (u64, AnyWindowHandle, Entity<MoonframeApp>) {
+    let (number, opened) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(None)));
+    let (seen, handle) = (number.clone(), opened.clone());
+    cx.update(|cx| {
+        open_main_window_with(
+            MainWindowOptions {
+                bounds: Some(bounds),
+                like_front: true,
+                ..Default::default()
+            },
+            move |number, _, _| seen.set(Some(number)),
+            move |window, _| handle.set(window),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let window = opened.get().unwrap();
+    let app = cx.update(|cx| {
+        main_windows(cx)
+            .into_iter()
+            .find(|app| app.read(cx).main_window_id() == window.window_id())
+            .unwrap()
+    });
+    (number.get().unwrap(), window, app)
+}
+
+#[gpui_kit::test]
+fn a_window_opens_where_it_is_asked_to_with_the_front_ones_state(cx: &mut TestAppContext) {
+    let (_dir, windows) = two_windows(cx);
+    // Both, so that whichever is in front has it.
+    for app in &windows {
+        tell(cx, app, "ask");
+        wait_until(cx, "the reply", |cx| shown(cx, app).contains("reply=ask"));
+    }
+    let bounds = Bounds::new(point(px(40.), px(60.)), size(px(700.), px(500.)));
+    let (number, window, third) = open_like_front(cx, bounds);
+    assert_eq!(number, 2);
+    let placed = window.update(cx, |_, window, _| window.bounds()).unwrap();
+    assert_eq!(placed, bounds);
+    assert_eq!(shown(cx, &third).matches("reply=ask").count(), 1);
+    // From there on each has its own.
+    tell(cx, &third, "ask");
+    wait_until(cx, "its reply", |cx| {
+        shown(cx, &third).matches("reply=ask").count() == 2
+    });
+    for app in &windows {
+        assert_eq!(shown(cx, app).matches("reply=ask").count(), 1);
+    }
+    // One opened from it, which has states it saved, starts from its newest.
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| main_windows(cx)[0].clone()), third);
+    let (_, _, fourth) = open_like_front(cx, bounds);
+    assert_eq!(shown(cx, &fourth).matches("reply=ask").count(), 2);
 }
 
 #[gpui_kit::test]

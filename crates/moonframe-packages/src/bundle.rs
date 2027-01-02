@@ -422,10 +422,15 @@ fn text(error: io::Error) -> String {
 
 /// The icon at every size Finder and the Dock ask for, with `sips` and
 /// `iconutil`.
-fn icns(png: &[u8], out: &Path) -> Result<(), String> {
-    let work = paths::cache().join("bundle-icon");
-    remove(&work)?;
-    fs::create_dir_all(&work).map_err(text)?;
+pub(crate) fn icns(png: &[u8], out: &Path) -> Result<(), String> {
+    let cache = paths::cache();
+    fs::create_dir_all(&cache).map_err(text)?;
+    // Its own: another icon may be made meanwhile, by this app or another.
+    let work = tempfile::Builder::new()
+        .prefix("bundle-icon-")
+        .tempdir_in(&cache)
+        .map_err(text)?;
+    let work = work.path();
     let source = work.join("icon.png");
     fs::write(&source, png).map_err(text)?;
     let set = work.join("AppIcon.iconset");
@@ -455,7 +460,6 @@ fn icns(png: &[u8], out: &Path) -> Result<(), String> {
         .arg(out)
         .output()
         .map_err(|error| format!("cannot run iconutil: {error}"))?;
-    let _ = fs::remove_dir_all(&work);
     if made.status.success() {
         Ok(())
     } else {
@@ -503,7 +507,7 @@ fn usages(title: &str, folders: &[PathBuf]) -> String {
         .collect()
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -534,6 +538,7 @@ fn info_plist(
     <key>CFBundleVersion</key><string>{version}</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSCameraUsageDescription</key><string>Film Lab imports pictures from a camera you select.</string>
     <key>NSMicrophoneUsageDescription</key><string>{title} listens only while you dictate or talk with a chat.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>{title} turns what you dictate into text on this Mac.</string>{usages}{urls}
 </dict>

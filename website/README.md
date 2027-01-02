@@ -3,17 +3,19 @@
 The project's website: static HTML, no build step.
 
 ```text
-site/                 what Netlify publishes (netlify.toml at the repo root)
+site/                 what is published (tools/cloudflare.py lays it out)
   index.html          moonframe.dev: markup only
   header.css          shared site-wide masthead styles used by every moonframe.dev page
   home.css, home.js   its styles and script (the plates, viewer, install pickers, hero demo)
   vision/             Moonframe v2 vision & five pillars (Monograph layout + interactive plates)
   moondata/             Moondata overview, Studio screenshots and interactive plan comparison
+  lumen/              Lumen preview, offline chat benchmarks and their replay tool
   app-links.js        the #app-<id> links that open an app in the viewer
   film.js             the tour film's player
-  docs/index.html     docs.moonframe.dev (served by a host rewrite in site/_redirects)
+  docs/index.html     docs.moonframe.dev (a Worker of its own)
   docs/docs.css, docs/docs.js   the docs' styles and script, shared with the guides
   docs/guide.css      extra styles for a guide generated from Markdown
+  404.html            shown for a missing page; docs/404.html does it for the docs
   llms.txt            for coding agents: how to start a Moonframe app in the user's project
   components-browser.js, data/components.js   the Components browser on the home page
   img/                thumbnails (WebP, transparent corners) and img/full/ PNGs for the viewer
@@ -32,6 +34,37 @@ Preview locally with any static server, from `site/`:
 ```sh
 cd website/site && python3 -m http.server 8000
 ```
+
+The [Lumen benchmarks](site/lumen/) link to an offline [interactive study](site/lumen/study/).
+The replay ZIP includes the raw observations, functional checks, evaluator patch,
+checksums and instructions. Apply the patch before running the Sheprd evaluator.
+It gives Pi and Pi-Bolt distinct entries while using the same Pi RPC bridge.
+Only the selected executable is mounted for each chat. Build the helper
+separately using the included Moonkit and Sheprd patches.
+
+The [matched-tool study](site/lumen/tools/) runs after each main batch on
+the same boot. Its replay ZIP includes the tool inventory, the six-tool
+build patch, both raw batches and an offline verifier. Run `python3 -B verify.py`
+in the extracted directory. Refresh the inventory and results with the main
+study so the binaries and boot IDs stay aligned. Tool counts are first-request
+observations from separate probes. Timed chats never invoke a tool.
+
+The icons show each harness's main source language, including TypeScript for
+the ahead-of-time compiled Pi-Bolt. The Rust, TypeScript and Zig marks come
+from [Simple Icons 16.38.1](https://github.com/simple-icons/simple-icons/tree/16.38.1/icons)
+(CC0). The homepage tints the SVGs by language. The standalone study embeds
+the same paths and colors them to match each agent's line.
+
+Refresh the study HTML, CSV, JSON and ZIP together from one verified journal.
+Run all harnesses in every round, including when adding a new harness. Update
+the homepage table, copy and `evals.md` to match. Keep the earlier five-round
+tmpfs test separate.
+From `website/site/lumen/`, `python3 replay.py --summary runs.csv` still reports
+the earlier numbers.
+
+Run `python3 website/tools/test-lumen.py` from the root to check the study,
+homepage and interactive charts at phone and desktop widths. Set `CHROME` to
+a Chrome or Chromium executable if neither is on your PATH.
 
 After adding or changing components, refresh the browser's data from the
 repo root:
@@ -131,7 +164,7 @@ sample-data apps and reproduction commands.
 ## Patterns
 
 Patterns are hidden from the site for now: nothing links to them, and
-`site/_redirects` sends `/patterns/` to the docs home. To bring them back,
+`tools/cloudflare.py` sends `/patterns/` to the docs home. To bring them back,
 remove that redirect and restore the links in `site/index.html`,
 `site/docs/index.html` and `site/llms.txt`.
 
@@ -184,25 +217,29 @@ add a scene, what to check, and the chapter times to move with it.
 
 ## Hosting
 
-One Netlify site serves both domains. `netlify.toml` publishes `website/site`
-and skips Netlify's automatic builds. In Netlify, add `moonframe.dev` as the
-primary domain and `docs.moonframe.dev` as a domain
-alias; `_redirects` routes the docs host to `/docs/` and sends
-`moonframe.dev/docs/*` and `www` to their canonical addresses.
+Two Cloudflare Workers hold only static files: `moonframe-dev` serves
+`moonframe.dev` and `moonframe-docs` serves `docs.moonframe.dev`.
+`tools/cloudflare.py` lays out their folders from `site/`, whose `_headers` and
+`_redirects` they use.
 
 The [`Deploy website` workflow](../.github/workflows/site.yml) runs on pushes
-to `main` that change `website/site/`, `netlify.toml`, or the workflow itself.
+to `main` that change `website/site/`, the tools it runs, or the workflow itself.
 It uploads the committed static files without a build step:
 
 ```sh
-netlify deploy --prod --dir=website/site --no-build
+python3 website/tools/cloudflare.py
+wrangler deploy --config website/cloudflare/wrangler.site.jsonc
+wrangler deploy --config website/cloudflare/wrangler.docs.jsonc
 ```
 
 In the GitHub repository's **Settings → Environments → website**, restrict
 deployment branches to `main` and add environment secrets
-`NETLIFY_AUTH_TOKEN` (a Netlify personal access token) and
-`NETLIFY_SITE_ID` (the Moonframe project's ID from Netlify project settings).
-The deploy job uses this environment. Production uploads are serialized.
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The deploy job uses this
+environment, and fails without them. Production uploads are serialized.
 Regenerate and commit any generated pages
 or assets before pushing; changes to source tools or mockups alone do not
 trigger deployment.
+
+These live in the Cloudflare zone, not in this repository: a redirect rule from
+`www.moonframe.dev` to `moonframe.dev`, Always Use HTTPS, and records that say the
+domain neither receives nor sends email.

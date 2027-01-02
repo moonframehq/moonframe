@@ -2,6 +2,7 @@
 
 use {
     super::*,
+    moonframe_core::PickMode,
     std::sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -17,7 +18,7 @@ impl MoonframeApp {
             // not once something else is clicked.
             self.forget_selection();
         } else {
-            if !self.inspector.layout_only && self.inspector.capture_here() {
+            if self.inspector.mode == PickMode::Report && self.inspector.capture_here() {
                 self.workspace.finish_capture_pick(|_| None);
             }
             // Stopped without a pick: the mod that asked hears so.
@@ -29,20 +30,20 @@ impl MoonframeApp {
     /// Starts picking for the mod `from`, which hears the pick (or that
     /// there was none) on `app/inspect` once the card's choice is confirmed.
     pub(super) fn inspect_for(&mut self, from: &str, cx: &mut Context<Self>) {
-        self.begin_inspect(from, false, cx);
+        self.begin_inspect(from, PickMode::Report, cx);
     }
 
     pub(crate) fn inspect_layout_for(&mut self, from: &str, cx: &mut Context<Self>) {
-        self.begin_inspect(from, true, cx);
+        self.begin_inspect(from, PickMode::Layout, cx);
     }
 
-    fn begin_inspect(&mut self, from: &str, layout_only: bool, cx: &mut Context<Self>) {
+    pub(super) fn begin_inspect(&mut self, from: &str, mode: PickMode, cx: &mut Context<Self>) {
         // A preview starts nothing.
         if from.starts_with(moonframe_core::DEMO) {
             return;
         }
         // The Developer tools hear every pick while they are open.
-        if !layout_only && from == moonframe_core::DEVTOOLS {
+        if mode == PickMode::Report && from == moonframe_core::DEVTOOLS {
             if !self.inspector.picking {
                 self.toggle_inspect(cx);
             }
@@ -53,11 +54,11 @@ impl MoonframeApp {
             .inspector
             .asker
             .as_deref()
-            .is_some_and(|asker| asker != from || self.inspector.layout_only != layout_only)
+            .is_some_and(|asker| asker != from || self.inspector.mode != mode)
         {
             self.answer_asker(None);
         }
-        if layout_only {
+        if mode != PickMode::Report {
             // Leave an earlier agent selection on disk entirely alone.
             self.release_agent_pick();
             self.inspector.selected = None;
@@ -65,7 +66,7 @@ impl MoonframeApp {
         } else {
             self.forget_selection();
         }
-        self.inspector.layout_only = layout_only;
+        self.inspector.mode = mode;
         self.inspector.asker = Some(from.to_owned());
         self.inspector.picking = true;
         self.inspector.unhover();
@@ -86,7 +87,8 @@ impl MoonframeApp {
         let Some(asker) = self.inspector.asker.take() else {
             return;
         };
-        if std::mem::take(&mut self.inspector.layout_only) {
+        let mode = std::mem::take(&mut self.inspector.mode);
+        if mode == PickMode::Layout {
             let hit = picked.and_then(|placed| {
                 let action = placed.crumb.picked_action.as_deref()?;
                 let (owner, ..) = inspect::source_of(placed, &self.workspace);
@@ -105,7 +107,17 @@ impl MoonframeApp {
             ("picking".to_owned(), Data::Bool(false)),
             ("picked".to_owned(), Data::Bool(picked.is_some())),
         ]);
-        if let Some(picked) = picked {
+        if let Some(picked) = picked
+            && mode == PickMode::Element
+        {
+            let (owner, at) = inspect::origin(picked, &self.workspace);
+            fields.insert(
+                "element".to_owned(),
+                Data::String(picked.crumb.label.clone()),
+            );
+            fields.insert("mod".to_owned(), Data::String(owner));
+            fields.insert("at".to_owned(), Data::String(at));
+        } else if let Some(picked) = picked {
             let pick = inspect::pick(picked, &self.workspace, Some(&asker));
             fields.insert("element".to_owned(), Data::String(pick.element));
             fields.insert("mod".to_owned(), Data::String(pick.owner));
@@ -139,7 +151,7 @@ impl MoonframeApp {
         if picked.is_none() {
             self.release_agent_pick();
         }
-        if self.inspector.layout_only {
+        if self.inspector.mode != PickMode::Report {
             self.inspector.picking = false;
             self.inspector.unhover();
             self.answer_asker(picked.as_ref());

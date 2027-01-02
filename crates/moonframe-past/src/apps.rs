@@ -72,6 +72,12 @@ macro_rules! apps {
             match one.app { $(App::$app => $module::read(one),)* }
         }
 
+        /// The folder the user had the chat `one` in, or none for a script's
+        /// or a sub-agent's. It keeps nothing of what was said, nor its title.
+        pub(crate) fn cwd(one: &Found) -> Option<String> {
+            match one.app { $(App::$app => $module::cwd(one),)* }
+        }
+
         /// Calls `each` with what was said in the chat `one`, in order, until
         /// it answers false; with `look.lines`, at least all where those are.
         pub(crate) fn said(one: &Found, look: &Look, each: &mut Each<'_>) {

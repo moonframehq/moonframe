@@ -6,6 +6,8 @@ use {
     serde_json::{Value, json},
 };
 
+mod models;
+
 const TALK: &str = "shell/agent-chat#talk-1";
 const SETUP: &str = "shell/agent-chat#talk-1/agent-setup#setup";
 

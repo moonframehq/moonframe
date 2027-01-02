@@ -88,7 +88,7 @@ impl PluginsWindow {
             let _ = this.update(cx, |this, cx| {
                 if this.spaces.asked == asked && this.spaces.by_id != measured {
                     this.spaces.by_id = measured;
-                    cx.notify();
+                    this.notify_visible(cx);
                 }
             });
         })

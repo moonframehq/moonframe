@@ -174,6 +174,34 @@ fn a_pick_saved_by_another_window_since_stays(cx: &mut TestAppContext) {
 const INSPECT_LAYOUT: &str = include_str!("../../../moonframe-core/fixtures/inspect-layout.luau");
 
 #[gpui_kit::test]
+fn change_this_picks_without_taking_the_agent_selection(cx: &mut TestAppContext) {
+    let source = r#"
+return mod {
+    subscribe = { "app/inspect" },
+    init = function() return { log = "" } end,
+    update = function(state, msg)
+        if msg.topic == "app/inspect" and msg.value.picked then
+            state.log = if msg.value.report then "leaked" else msg.value.mod
+        end
+    end,
+    view = function(state)
+        return ui.column {
+            ui.row { class = "arm", command = "pick-element", ui.text("pick") },
+            ui.row { class = "target", ui.text("element") },
+            ui.text("log:" .. state.log),
+        }
+    end,
+}"#;
+    let mut window = open(cx, source);
+    let file = crate::app::selection_file();
+    std::fs::write(&file, "previous selection").unwrap();
+    window.click("arm");
+    window.click("target");
+    assert_eq!(window.log(), "shell");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "previous selection");
+}
+
+#[gpui_kit::test]
 fn layout_only_click_never_writes_a_report_or_consumes_capture(cx: &mut TestAppContext) {
     use moonframe_core::{CaptureGrant, CapturePicker, SHELL};
     let mut window = open(cx, INSPECT_LAYOUT);

@@ -6,10 +6,13 @@ use {crate::Capabilities, moonframe_core::Roots};
 /// (`[settings] builds = true`). `capabilities` are the host's, which the
 /// provider may ask for.
 pub fn agents_build(roots: &Roots, capabilities: &Capabilities) -> bool {
-    crate::discover_with(roots, capabilities)
-        .remove("chat")
-        .and_then(|(_, manifest)| manifest.ok())
-        .is_some_and(|manifest| manifest.settings["builds"] == true)
+    chat_settings(roots, capabilities).is_some_and(|settings| settings["builds"] == true)
+}
+
+/// The `[settings]` of the app's `chat` provider, if it has one that reads.
+pub fn chat_settings(roots: &Roots, capabilities: &Capabilities) -> Option<serde_json::Value> {
+    let (_, manifest) = crate::discover_with(roots, capabilities).remove("chat")?;
+    Some(manifest.ok()?.settings)
 }
 
 #[cfg(test)]

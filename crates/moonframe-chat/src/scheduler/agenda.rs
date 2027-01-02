@@ -118,6 +118,23 @@ fn proposed<Z: TimeZone>(r: &V, now: &DateTime<Z>) -> V {
     job
 }
 
+/// Adds local timestamps to inbox items first, then briefly locks shared chat
+/// state only when any item references a chat to attach its `cwd`.
+fn populate_inbox(items: &mut [V], shared: &Shared) {
+    for item in items.iter_mut() {
+        item["at"] = local(&item["time"]);
+    }
+    if !items.iter().any(|item| item["chat"].is_string()) {
+        return;
+    }
+    let state = lock(shared);
+    for item in items {
+        if let Some(chat) = item["chat"].as_str() {
+            item["cwd"] = json!(state.chat(chat).map(|c| &c.cwd));
+        }
+    }
+}
+
 impl Worker {
     /// Adds each job's plan, last run and times, and the days they fall on.
     pub(super) fn agenda(&mut self, rpc: &mut Rpc, data: &mut V) -> Result<()> {
@@ -154,8 +171,8 @@ impl Worker {
             let run = &mut item["run"];
             run["due"] = local(&run["due_at"]);
         }
-        for item in data["inbox"].as_array_mut().into_iter().flatten() {
-            item["at"] = local(&item["time"]);
+        if let Some(items) = data["inbox"].as_array_mut() {
+            populate_inbox(items, &self.shared);
         }
         Ok(())
     }
@@ -293,5 +310,29 @@ mod tests {
         last["expires_at"] = json!("2026-12-28T13:00:00Z");
         assert_eq!(week(&last, &now).len(), 2);
         Ok(())
+    }
+
+    #[test]
+    fn populate_inbox_sets_local_time_and_cwd_for_live_chats_only() {
+        let mut state = crate::State::default();
+        state.chats.push(crate::Chat::starting(
+            "1-1".into(),
+            "shell".into(),
+            "claude".into(),
+            "/work/live".into(),
+        ));
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(state));
+        let mut items = vec![
+            json!({"delivery_id":"d1","time":"2026-12-28T15:00:00Z","chat":"1-1"}),
+            json!({"delivery_id":"d2","time":"2026-12-28T16:00:00Z","chat":"missing"}),
+            json!({"delivery_id":"d3","time":"2026-12-28T17:00:00Z","title":"Reminder"}),
+        ];
+        populate_inbox(&mut items, &shared);
+        assert!(items[0]["at"].is_object());
+        assert_eq!(items[0]["cwd"], "/work/live");
+        assert!(items[1]["at"].is_object());
+        assert!(items[1]["cwd"].is_null());
+        assert!(items[2]["at"].is_object());
+        assert!(items[2].get("cwd").is_none());
     }
 }

@@ -15,8 +15,9 @@ use {
     },
 };
 
-/// Set by the release workflow alone, where it signs the app afterwards
-/// (`signed` in `.github/workflows/package.yml` and `products.yml`).
+/// Set only where the app is signed afterwards: by the release workflow
+/// (`signed` in `.github/workflows/package.yml` and `products.yml`), and by
+/// `just signed-app` (`scripts/signed-app.sh`).
 pub const SIGNED: bool = match option_env!("MOONFRAME_SIGNED_BUILD") {
     Some(value) => !value.is_empty(),
     None => false,

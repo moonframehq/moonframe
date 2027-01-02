@@ -30,13 +30,13 @@ ui.map { pins = {} }
 ui.video { source = "scan" }
 ui.machine { name = "default" }
 local asked = { { to = "app:awake" }, { to = "app:dock" }, { to = "app:guard" }, { to = "app:restart" },
-  { to = "app:share" }, { to = "app:status-item" }, { to = "app:hotkey" }, { to = "app:pdf" } }
+  { to = "app:share" }, { to = "app:status-item" }, { to = "app:hotkey" }, { to = "app:launcher" }, { to = "app:pdf" } }
 local notice = app.crash
 local shown = app.displays
 local spot = { display = "external" }
 ''', set())
         self.assertEqual(refs.features, {"awake", "browser", "crash", "displays", "dock", "guard", "hotkey",
-                                         "machine", "restart", "share", "status-item", "video"})
+                                         "launchers", "machine", "restart", "share", "status-item", "video"})
 
     def test_escaped_and_long_literal_imports(self):
         refs = references(r'''use "\x63ard"; use [=[badge]=]; use('\099ode')''', set())
@@ -135,7 +135,7 @@ class PlanTests(unittest.TestCase):
         self.assertIn(repo / "examples/plugins/report-issue", packages)
         self.assertIn("report-issue", plan.entries["mods"])
         self.assertIn("about", plan.chosen["providers"])
-        self.assertLessEqual({"agent-map", "calendars", "connections", "mcp-servers", "msgvault", "past", "runs"}, plan.chosen["features"])
+        self.assertLessEqual({"agent-map", "calendars", "connections", "launchers", "mcp-servers", "msgvault", "past", "runs"}, plan.chosen["features"])
         # Recipe suggestions are names in data, so the import scanner
         # can't see the references a generated window will make later.
         catalogue = (repo / "app/components/app-recipes.luau").read_text()
@@ -183,16 +183,16 @@ class PlanTests(unittest.TestCase):
         catalogue = (repo / "app/components/app-recipes.luau").read_text()
         self.assertLessEqual(set(re.findall(r'plugin\s*=\s*"([\w-]+)"', catalogue)), plugins.keys())
         tools = {
-            "agent-desk", "audio-studio", "commonplace", "data-sources", "documents", "downloads",
+            "agent-desk", "audio-studio", "commonplace", "data-sources", "documents", "downloads", "film-lab",
             "launcher", "live-instruments", "planner", "video-studio", "window-manager",
         }
         self.assertTrue(tools.isdisjoint(base.entries["mods"]))
         enabled = Plan(repo / "app", app, [*packages, *(plugins[name] for name in sorted(tools))])
         self.assertLessEqual(tools, enabled.entries["mods"].keys())
-        providers = {"audio", "data_sources", "edit", "launcher_apps", "library", "notes", "planner", "signalbench", "torrent"}
+        providers = {"audio", "data_sources", "edit", "launcher_apps", "library", "notes", "photo", "planner", "signalbench", "torrent"}
         self.assertTrue(providers.isdisjoint(base.chosen["providers"]))
         self.assertLessEqual(providers, enabled.chosen["providers"])
-        self.assertLessEqual({"audio", "documents", "hotkey", "notes", "planner", "torrent", "tracks"}, enabled.chosen["features"])
+        self.assertLessEqual({"audio", "documents", "hotkey", "notes", "photo", "planner", "torrent", "tracks"}, enabled.chosen["features"])
 
     def simple_without(self, plugin):
         repo = Path(__file__).resolve().parent.parent
@@ -227,6 +227,19 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("schedules", plan.entries["mods"])
         self.assertNotIn("schedule-week", plan.chosen["components"])
         self.assertIn("chat", plan.chosen["providers"])
+
+    def test_simple_seals_tailscale_only_when_enabled(self):
+        repo = Path(__file__).resolve().parent.parent
+        app = repo / "apps/simple"
+        packages = local_packages(app)
+        base = Plan(repo / "app", app, packages)
+        plugins = {Path(path).name: (app / path).resolve() for path in base.metadata["plugins"]}
+        self.assertNotIn("tailscale", base.chosen["features"])
+        self.assertNotIn("tailscale", base.chosen["providers"])
+        enabled = Plan(repo / "app", app, [*packages, plugins["tailscale"]])
+        self.assertIn("tailscale", enabled.entries["mods"])
+        self.assertIn("tailscale", enabled.chosen["providers"])
+        self.assertIn("tailscale", enabled.chosen["features"])
 
     def test_simple_can_be_sealed_with_voice_on(self):
         repo = Path(__file__).resolve().parent.parent

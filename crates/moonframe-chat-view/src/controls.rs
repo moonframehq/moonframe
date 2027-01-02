@@ -5,10 +5,36 @@ use {
     crate::{Limits, text, unframe},
     herdr_chat_protocol::{
         ActivityKind, ConfigOption, EntryKind, Modes, OptionCategory, OptionKind, PermissionKind,
-        PlanPriority, PlanStatus, Question, Transcript, Usage,
+        PlanPriority, PlanStatus, Question, ToolKind, Transcript, Usage,
     },
     serde::Serialize,
 };
+
+// Only the first request is actionable. Keep its destination lines together
+// even in a compact projection, without creating unbounded UI children.
+fn approval_text(title: &str, limit: usize, manual: bool) -> (String, Vec<String>, bool) {
+    if !manual {
+        let label = text::called(title);
+        return (text::head(&label, limit), Vec::new(), label.len() > limit);
+    }
+    // Keep manual permission text verbatim, including endpoint and model names.
+    if title.len() <= limit {
+        return (title.to_owned(), Vec::new(), false);
+    }
+    if title.len() <= 96 * 1024
+        && let Some((heading, rest)) = title.split_once('\n')
+        && heading.len() <= limit
+        && rest.split('\n').take(33).count() <= 32
+        && rest.split('\n').all(|line| line.len() <= Limits::FULL.text)
+    {
+        return (
+            heading.to_owned(),
+            rest.split('\n').map(str::to_owned).collect(),
+            false,
+        );
+    }
+    (text::head(title, limit), Vec::new(), true)
+}
 
 /// A question the agent asks before it acts.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -16,12 +42,21 @@ pub struct PermissionView {
     /// Answered with `{ answer = chat, permission = id, option }`.
     pub id: u64,
     pub title: String,
+    /// A disclosure may span several labels, each under the UI text limit.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disclosure: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
     /// The call it is about, and that call's own title.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
     pub options: Vec<PermissionChoice>,
+    /// Its answers also pick the mode the agent goes on in, as those to a plan
+    /// do.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picks_mode: bool,
     /// The question in full, when the agent asked one with choices:
     /// answered with `{ answer = chat, permission = id, answers }`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,27 +219,38 @@ pub(crate) fn permissions(transcript: &Transcript, limits: &Limits) -> Vec<Permi
         .permissions
         .iter()
         .take(limits.permissions)
-        .map(|permission| {
-            let tool = permission.call_id.as_deref().and_then(|call| {
+        .enumerate()
+        .map(|(index, permission)| {
+            let call = permission.call_id.as_deref().and_then(|call| {
                 transcript
                     .entries
                     .iter()
                     .rev()
                     .find_map(|entry| match &entry.kind {
-                        EntryKind::Tool(tool) if tool.call_id == call => {
-                            text::first_line(&text::called(&tool.title), 500)
-                        },
+                        EntryKind::Tool(tool) if tool.call_id == call => Some(tool),
                         _ => None,
                     })
             });
+            // The helper marks explicit confirmations (including Lumen
+            // transfers) as Other so automatic approval cannot accept them.
+            let manual = index == 0
+                && permission
+                    .options
+                    .iter()
+                    .any(|o| o.kind == PermissionKind::Other);
+            let (title, disclosure, truncated) =
+                approval_text(&permission.title, limits.text, manual);
             PermissionView {
                 id: permission.id.0,
-                title: text::head(&text::called(&permission.title), limits.text),
+                title,
+                disclosure,
+                truncated,
                 call_id: permission
                     .call_id
                     .as_deref()
                     .map(|call| text::head(call, 256)),
-                tool,
+                tool: call.and_then(|tool| text::first_line(&text::called(&tool.title), 500)),
+                picks_mode: call.is_some_and(|tool| tool.kind == ToolKind::SwitchMode),
                 options: permission
                     .options
                     .iter()

@@ -12,14 +12,21 @@ Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
 inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats use the last agent you picked under
 the message box on this computer, even after you quit Simple. Switching agents
-during a chat updates that choice too. Before your first pick, or while that
-agent is unavailable, Simple uses Claude or the first installed agent.
+during a chat updates that choice too. Before your first pick, Simple uses the
+agent you had a chat with last on this computer, in any app, which it looks for
+the first time it runs: it looks at when, where and by whom chats were had, keeps
+nothing of what they say, and saves only that agent's name. It can tell for Claude Code, Codex, Copilot, Gemini,
+OpenCode and Pi. If you used none of them, or that agent is unavailable, Simple
+uses Claude or the first installed agent.
 
-Until you have a chat of your own, a new one says what Simple does and shows
-three examples to open: the agent factory, and two that turn to others, one
-every five seconds (`components/simple-welcome`). They hold still under the
-pointer and behind another window. They need no agent. The first window an
-agent builds for you says once that you can ask to change it.
+New chats show up to six example apps above the prompt suggestions. Scroll
+sideways or use the arrows to browse, then open the stack at the end for the
+gallery. The first launch makes room for full previews. Shorter windows show
+thumbnails. Each launch favors examples you haven’t opened. The welcome stays
+after your first chat. Turn off **Show in new chats** in the example gallery
+to hide the previews. Open **Apps → Examples** to turn them back on.
+Examples need no agent. The first window an agent
+builds for you says once that you can ask to change it.
 
 The agents installed on your computer are listed under the message box, to pick
 the one a new chat starts with. With none, **Install an agent** there, or
@@ -104,19 +111,23 @@ the message box. Its built-in server runs as `omp acp`.
   (the gear in Earlier Chats leads there), which
   says how many that deletes before it does. Favorites and chats in folders
   stay either way, unless you turn that off there.
-- The star over a chat makes it a favorite: a click away over each new chat.
+- A favorite chat is a click away over each new chat.
 - The examples (`examples/`) show what a chat can build. Their windows work, and
   no agent runs until you start a chat of your own from one. Four are about
   agents: a factory to follow their work, a mission control, an office, and a
-  page for the morning after. Settings, under Chats, hides them.
+  page for the morning after. Settings → Chats also controls the previews.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
-  few the agent picked for you. At each launch it asks one, in a chat no list
+  few the agent picked for you. As a window opens it asks one, in a chat no list
   shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
   recent chats and what it already knows of you; it uses no tools, and the
-  chat ends once it answered (`components/simple-ideas.luau`).
-- The bookmark over a chat's window saves that UI under a name, and goes back
+  chat ends once it answered, or with its window (`components/simple-ideas.luau`).
+- Click a chat's title to name it, put it in a folder or make it a favorite.
+  A name you type stays, whatever its agent calls the chat later; empty it to
+  have the agent's title again. Enter or a click outside keeps the name, and
+  Escape doesn't (`components/ui-bookmark.luau`, `chat-form.luau`).
+- The same panel saves the chat's window as a UI, under a name, and goes back
   to how the window was: each turn that changed it is kept as a version, named
   by what you asked, with what was ticked in it then. Going back needs no
   confirmation, as the window it replaces is a version too, and **Undo** brings
@@ -133,7 +144,7 @@ the message box. Its built-in server runs as `omp acp`.
   off (`components/window-mender.luau`). A new window's first turn is checked
   before that, by its own agent: see [Automatic window checks](#automatic-window-checks).
 - A saved UI stays as you saved it. When the window changes after that, the
-  bookmark has a dot: update the saved UI, save another, or go back to it.
+  title has a dot: update the saved UI, save another, or go back to it.
 - **Apps**, in the activity bar, has two ways to begin, **Start a new app** and
   **Improve an app**, then your apps and saved UIs, and the examples. An idea
   you pick only fills a message box, a new chat's or that of the chat that made
@@ -152,7 +163,7 @@ the message box. Its built-in server runs as `omp acp`.
   a new chat or show a saved UI across the whole window.
 - Under **Build your home**, describe what you want, such as “My weekly
   training plan with a checklist for race day.” Send it to start a chat.
-  When the window looks right, click the bookmark, name it and check
+  When the window looks right, click the chat's title, then **Save This UI…**, name it and check
   **Make this my home when Simple opens**. Use **Edit in chat** to change
   it later, then **Update Saved UI** to keep those changes. To switch homes,
   use **When Simple opens** in **Saved UIs**. If the saved UI is gone,
@@ -262,7 +273,7 @@ the message box. Its built-in server runs as `omp acp`.
   out. This avoids sending later changes to that board. If an update was
   interrupted, update the saved UI again before sharing. A rename or update
   while the dialog is open requires reopening Saved UIs. **Copy Link** points
-  to your local bookmark. The recipient uses **File → Open a Copy…** and
+  to your saved UI. The recipient uses **File → Open a Copy…** and
   finds the independent, confined copy under **Earlier Chats → Received**.
 - For live discussion, open **Group chat or shared note** in the title bar.
   Check your display name, choose **Start group chat**, and copy one private
@@ -471,6 +482,36 @@ the message box. Its built-in server runs as `omp acp`.
 - **Work on This in a Chat**, on an opened item, puts it in a new chat's box
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
+- **File → Install Configuration Set…** opens a TOML file for review.
+  Start with the [team example](configuration-set.example.toml), replace the
+  addresses, and remove anything you want to leave alone. Send the file
+  or host it at a direct HTTPS URL and share a link like
+  `simple://configure?url=https%3A%2F%2Fconfig.example.org%2Fteam.toml`.
+  Recipients can also copy the HTTPS URL and choose **File → Install
+  Configuration from Copied URL…**. Simple confirms the address before
+  downloading, shows the changes, and waits for **Install**. It fetches the
+  file once without credentials or redirects. For a site that requires login,
+  download the file in a browser and open it locally.
+  Keep credentials out of both the file and the link, including URL paths.
+  Usernames and passwords in HTTPS addresses, query strings, fragments,
+  commands, and secret fields are rejected.
+  - `repositories` adds plugin catalogs over HTTPS or SSH. Open Plugins to
+    fetch them with your own Git credentials and choose which plugins to
+    install. Sealed builds cannot add repositories.
+  - Each `[[mcp]]` names an HTTPS server available to all local chats. Use
+    `auth = "oauth"` (default, optional public `client_id`), `"bearer"`,
+    `"header"` (supply the header name as `header`), or `"none"`. Sign in
+    on your own computer. After installation, Simple opens **Finish
+    connecting** for missing sign-ins. Check the destination beside each
+    form before you enter a key or continue in your browser. Existing
+    sign-ins and disabled servers do not require credentials again.
+  - `[preferences]` accepts `appearance` (system, light, dark), `zoom`
+    (0.8 to 2), `light_theme` and `dark_theme` (installed theme names), and
+    `show_unread_count` (true or false). Listed preferences replace local
+    values. Omitted settings, other repositories and existing sign-ins stay.
+  - Reinstalling keeps identical sources and disabled servers. Resolve a
+    conflicting name locally before trying again. Storage errors can leave
+    earlier sections installed. Fix the error and retry the same file.
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has six pages. They cover how a
   new chat opens from other apps (macOS), what shows on the left
@@ -690,13 +731,22 @@ top bar and status line join it as a frame.
   that app or saved UI. Anyone can make a link, so a link only opens what is
   there: it never starts a chat, sends a prompt or changes a setting, and an
   id that isn't there does nothing.
+- **Install as App…** (macOS, Linux), in a saved UI's menu and the top bar of
+  an app, puts it in the system's list of apps with a name and an icon: a
+  symbol on a color, or a picture of yours (components/install-app). Opening
+  it shows its window alone, without the chats, and closing Simple's own
+  window leaves it open. It is a launcher only: it opens `simple://window/<id>`
+  and holds no copy, so it shows the UI as you last saved it, and it never
+  starts an agent. On Linux it is an app of its own to the desktop; on macOS
+  its window is under Simple's Dock icon. **Uninstall App** takes it away, as
+  deleting the saved UI does.
 
 What is kept, and what you took off, is the same in every window of Simple.
 
 ## The navigation
 
 The activity bar is one way to have the left of the window. **Settings,
-Interface** picks which shows, for every window:
+Interface** picks which shows, for every window, under **Sidebar**:
 
 | Navigation | What shows on the left |
 | --- | --- |
@@ -712,6 +762,29 @@ one yours everywhere only by asking you first (`set_navigation`). One that is no
 longer there, or whose file does not load at launch, gives way to the icons; one
 that breaks while it shows keeps its last view, with the error over it.
 
+## Change this
+
+On a local chat window, **Change this…** starts Moonframe’s element picker.
+Right-click still belongs to the window’s own menus. On unclaimed space it
+offers the picker too. Select an element and describe
+a visual change. Preview sends your request, the source location when known
+and the window’s Luau code to the agent named under the field. The picker leaves
+the inspector’s saved selection alone. The displayed label, instance ID and
+saved state stay local.
+
+Compare **Original** and **Preview**, then choose **Review code…** or **Discard**.
+The review shows removed and added lines. Changes can affect behavior even
+when the preview looks right. Choose **Apply code** only if you trust those changes.
+The preview is a confined copy, so actions requiring outside access may be
+unavailable. Edits made inside the copy are temporary. Apply keeps the live
+window’s data and creates a version. **Undo** reverses the change while it’s
+still current. If another edit lands first, pick again.
+
+Run `simple config change_this false` to remove both the toolbar button and
+the right-click fallback for this profile. Run `simple config change_this true`
+to restore them. The default is on. For a linked app, use
+`moonframe --profile simple config change_this false`.
+
 ## The layout
 
 Simple shows one chat at a time. A plugin can add a layout, which shows several
@@ -724,11 +797,11 @@ you have open together, all of them live:
 | [Beside](../../examples/plugins/beside) | next to each other, as many as fit |
 | another plugin's | where the plugin puts each ([A layout](#a-layout)) |
 
-Turn one on in **Plugins…**, then pick it in **Settings, Interface** for every
-window, or for the chat shown with the layout button at the top right. The chats
-you open then have a tab each at the top: click one, or the chat itself, to make
-it the current one. A tab's × closes the chat there; it stays in Earlier Chats.
-Six are open at most, and four show whole at once.
+Turn one on in **Plugins…**, then pick it in **Settings, Interface**, under
+**Open chats**, for every window, or for the chat shown with the layout button
+at the top right. The chats you open then have a tab each at the top: click one,
+or the chat itself, to make it the current one. A tab's × closes the chat there;
+it stays in Earlier Chats. Six are open at most, and four show whole at once.
 
 - Two chats can have different layouts. The current one's holds: what you picked
   for it, else what its agent asked for, else the one you were in as you clicked

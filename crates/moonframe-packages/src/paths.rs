@@ -476,7 +476,8 @@ impl Folders {
     fn own_roots(&self) -> Roots {
         let (roots, running) = self.layered_roots();
         let manifest = packages::App::read(&running).ok().flatten();
-        roots.loading_on_mount(manifest.map(|app| app.on_mount).unwrap_or_default())
+        packages::permissions::guarded(roots)
+            .loading_on_mount(manifest.map(|app| app.on_mount).unwrap_or_default())
     }
 
     /// The layers, and the folder of the app they run.
@@ -652,6 +653,11 @@ impl Folders {
             asset_prefix,
             target: crate::update::running_target().filter(|_| replaceable),
         })
+    }
+
+    /// Whether the app runs once, as its manifest's `single_instance` says.
+    pub fn single_instance(&self) -> bool {
+        self.manifest().is_some_and(|app| app.single_instance)
     }
 
     /// The URL schemes the app opens: its manifest's `schemes`, and outside

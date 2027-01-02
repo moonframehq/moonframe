@@ -322,6 +322,9 @@ impl Ui {
             Request::Command(command) => {
                 match command {
                     Command::Inspect => self.inspect_for(from),
+                    Command::PickElement => {
+                        self.begin_inspect(from, moonframe_core::PickMode::Element)
+                    },
                     Command::InspectLayout => self.inspect_layout_for(from),
                     _ => self.act(APP, &Action::Command(command), tx),
                 }
@@ -505,6 +508,9 @@ impl Ui {
                 Err(problem) => tracing::error!("cannot start the app again: {problem}"),
             },
             Some(Command::Inspect) => self.inspect_for(from),
+            Some(Command::PickElement) => {
+                self.begin_inspect(from, moonframe_core::PickMode::Element)
+            },
             Some(Command::InspectLayout) => self.inspect_layout_for(from),
             Some(Command::CloseWindow) => tx.close_window(),
             Some(Command::Minimize) => tx.minimize(),

@@ -9,6 +9,11 @@ use {
     std::{cell::RefCell, fs},
 };
 
+thread_local! {
+    /// What the app of the test on this thread declares.
+    pub(super) static DECLARED: RefCell<Option<Arc<HostPermissions>>> = const { RefCell::new(None) };
+}
+
 const MOD: &str = "return mod { view = function() return ui.text 'hi' end }";
 const READS: &str = "[plugin]\npermissions = ['chats.read']\n";
 const BOTH: &str = "[plugin]\npermissions = ['chats.suggest', 'chats.read']\n";
@@ -262,4 +267,48 @@ fn a_plugin_gives_agents_tools_and_words_only_once_allowed() {
     };
     let got = granted(roots.clone(), &own, None);
     assert_eq!(got, roots.granting(&folder, both));
+}
+
+#[test]
+fn a_permission_of_the_app_s_own_is_asked_about_as_moonframe_s() {
+    let named = |name| moonframe_core::HostPermission {
+        name,
+        title: "Read your desk",
+        icon: "eye",
+        what: "Read what is on your desk.",
+    };
+    let host = Arc::new(HostPermissions::new([
+        named("desk.read"),
+        named("desk.open"),
+    ]));
+    DECLARED.set(Some(host.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own");
+    let source = repo(dir.path(), "desk", &[
+        ("mods/desk/main.luau", MOD),
+        (
+            "moonframe.toml",
+            "[plugin]\npermissions = ['desk.read', 'chats.suggest']\n",
+        ),
+    ]);
+    let asked = RefCell::new(Vec::new());
+    install_address(&own, &[], source.to_str().unwrap(), &|asks| {
+        *asked.borrow_mut() = said(&asks);
+        true
+    })
+    .unwrap();
+    assert_eq!(*asked.borrow(), [SUGGEST, "Read what is on your desk."]);
+    assert_eq!(looks("desk.read"), ("Read your desk", "eye"));
+    let folder = own.join("packages/local/desk");
+    let roots = Roots::with_packages("/app".into(), vec![folder.clone()], Some(own.clone()));
+    let allowed = Grants {
+        suggest: true,
+        host: host.granted("desk.read"),
+        ..Grants::default()
+    };
+    let got = granted(roots.clone(), &own, None);
+    assert_eq!(got, roots.clone().granting(&folder, allowed));
+    // All that is loaded is kept to it.
+    assert_ne!(guarded(roots.clone()), roots);
+    DECLARED.set(None);
 }

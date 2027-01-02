@@ -31,6 +31,7 @@ impl MoonframeApp {
             self.devtools_window_closed(cx);
         }
         if closed {
+            self.alone.remove(name);
             #[cfg(feature = "desktop")]
             if let Some(session) = &mut self.desktop {
                 session.unmount_owner(name);
@@ -96,9 +97,9 @@ impl MoonframeApp {
     }
 
     /// Whether `window` is the main window, not a mod's, the components
-    /// browser or the theme picker.
+    /// browser or the theme picker. None is while the app is away from it.
     pub(crate) fn is_main(&self, window: &Window) -> bool {
-        window.window_handle().window_id() == self.main_window
+        self.home == home::Home::Main && window.window_handle().window_id() == self.main_window
     }
 
     /// Shows the component `name` (or the last one, when empty) in the
@@ -326,6 +327,9 @@ impl MoonframeApp {
                 closed,
                 ..
             } => {
+                if closed.is_none() && self.open_settings_in_host(&name, cx) {
+                    return;
+                }
                 // A page of Settings opens there, in a build that has them.
                 #[cfg(feature = "connections")]
                 if closed.is_none()

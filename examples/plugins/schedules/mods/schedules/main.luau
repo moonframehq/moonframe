@@ -199,22 +199,138 @@ local function hold_card(state: any, hold: any): Element
 	}
 end
 
+type InboxItem = {
+	delivery_id: string?,
+	job_id: string?,
+	title: string?,
+	text: string?,
+	time: string?,
+	at: any?,
+	chat: string?,
+	cwd: string?,
+}
+
+type JobIndex = {
+	by_id: { [string]: any },
+	by_title: { [string]: any },
+}
+
+local function nonempty(value: string?): string?
+	return if type(value) == "string" and value ~= "" then value else nil
+end
+
+local function index_jobs(jobs: { any }?): JobIndex
+	local by_id: { [string]: any }, by_title: { [string]: any } = {}, {}
+	if not jobs then
+		return { by_id = by_id, by_title = by_title }
+	end
+	local seen: { [string]: number } = {}
+	for _, job in jobs do
+		by_id[job.job_id] = job
+		local title = nonempty(job.title)
+		if title then
+			local count = (seen[title] or 0) + 1
+			seen[title] = count
+			by_title[title] = if count == 1 then job else nil
+		end
+	end
+	return { by_id = by_id, by_title = by_title }
+end
+
+local function resolve_result_job(index: JobIndex, item: InboxItem): (any, boolean)
+	local job_id = nonempty(item.job_id)
+	if job_id then
+		local job = index.by_id[job_id]
+		return job, job == nil
+	end
+	if nonempty(item.chat) then
+		return nil, false
+	end
+	local title = nonempty(item.title)
+	return if title then index.by_title[title] else nil, false
+end
+
+local function result_detail(parts: any, item: InboxItem, job: any, deleted: boolean, name: string?): Element
+	local rows: { any } = {}
+	if type(item.text) == "string" and item.text ~= "" then
+		table.insert(rows, (parts.quote(item.text)))
+	end
+	local facts: { any } = {}
+	if nonempty(item.chat) then
+		table.insert(facts, (parts.fact("message-circle", "Posted in", name or "A chat that is gone")))
+	else
+		local kind = job and job.plan and job.plan.action and job.plan.action.id
+		local how = if kind and kind ~= "reminder"
+			then "Delivered here — does not wake a chat"
+			else "Reminder here — does not wake a chat"
+		table.insert(facts, (parts.fact("bell", "What it did", how)))
+	end
+	table.insert(rows, ui.column { shrink = false, style = { gap = 9 }, table.unpack(facts) })
+	local buttons: { any } = {}
+	if nonempty(item.chat) and nonempty(item.cwd) then
+		table.insert(buttons, ui.button {
+			"Open chat", small = true, variant = "outline", icon = "message-circle", to = "shell",
+			msg = { open = { chat = item.chat, cwd = item.cwd, title = name or "Chat" } },
+		})
+	end
+	if job then
+		table.insert(buttons, ui.button { "Show schedule", small = true, variant = "outline", icon = "calendar-clock", msg = { show_job = job.job_id } })
+		table.insert(buttons, ui.button { "Edit", small = true, variant = "outline", icon = "pencil", msg = { edit = job.job_id } })
+	elseif deleted then
+		table.insert(rows, note "This schedule was deleted.")
+	end
+	if #buttons > 0 then
+		table.insert(rows, ui.row { shrink = false, align = "center", table.unpack(buttons) })
+	end
+	return ui.column { class = "schedule-result-detail", shrink = false, table.unpack(rows) }
+end
+
+local function result_id(item: InboxItem, used: { [string]: boolean }): string
+	local stamp = nonempty(item.time)
+	local tag = nonempty(item.title) or nonempty(item.chat)
+	local fallback: string = if stamp and tag then `{stamp}-{tag}` else stamp or tag or "item"
+	local raw: string = nonempty(item.delivery_id) or fallback
+	local clean = string.gsub(raw, "[^%w%-_]", "_")
+	local base = if clean ~= "" then string.sub(clean, 1, 48) else "item"
+	local id = base
+	if used[id] then
+		local n = 2
+		while used[`{base}-{n}`] do
+			n += 1
+		end
+		id = `{base}-{n}`
+	end
+	used[id] = true
+	return id
+end
+
 local function results(state: any): Element?
 	local data = state.data
 	if not data.inbox or #data.inbox == 0 then return nil end
 	local parts: any = schedule_parts {}
+	local index = index_jobs(data.jobs)
+	local used: { [string]: boolean } = {}
 	local rows: { any } = {}
-	for index, item in data.inbox do
-		if index > 1 then table.insert(rows, ui.divider()) end
+	for i, item: InboxItem in data.inbox do
+		if i > 1 then table.insert(rows, ui.divider()) end
+		local id = result_id(item, used)
+		local open = state.result == id
+		local job, deleted = resolve_result_job(index, item)
 		local name = item.chat and (state.shell.titles or {})[item.chat]
 		table.insert(rows, ui.column {
-			shrink = false, style = { gap = 3, padding = { 11, 14 } },
+			key = `result-{id}`, shrink = false, style = { gap = 0 },
 			ui.row {
-				shrink = false, align = "center",
-				ui.text { item.title or name or "A chat", weight = "medium", truncate = true }, ui.spacer(),
+				class = "schedule-result", shrink = false, align = "center",
+				msg = { result = id },
+				ui.column {
+					grow = true, style = { gap = 2 },
+					ui.text { nonempty(item.title) or (job and job.title) or name or "A chat", weight = "medium", truncate = true },
+					not open and ui.text { item.text or "", size = "small", tone = "muted", truncate = true },
+				},
 				item.at and ui.text { parts.stamp(item.at, data.days or {}), size = "small", tone = "muted" },
+				ui.icon { name = if open then "chevron-up" else "chevron-down", size = 14, tone = "muted" },
 			},
-			note(item.text),
+			open and result_detail(parts, item, job, deleted, name),
 		})
 	end
 	return ui.column {
@@ -252,6 +368,9 @@ return mod {
 		[".schedule-ideas"] = { width = 440, gap = 6 },
 		[".schedule-idea"] = { padding = { 10, 12 }, gap = 12, radius = 10, border = true, border_color = "border" },
 		[".schedule-idea:hover"] = { background = "list-hover" },
+		[".schedule-result"] = { padding = { 11, 14 }, gap = 12 },
+		[".schedule-result:hover"] = { background = "list-hover" },
+		[".schedule-result-detail"] = { padding = { 4, 14, 14, 14 }, gap = 12 },
 	},
 
 	init = function()
@@ -264,7 +383,7 @@ return mod {
 	update = function(state: any, msg: any, props: any?)
 		local drafts: any = schedule_draft {}
 		if msg == "new" then
-			state.draft, state.failed = drafts.fresh(state.data, state.shell.current), nil
+			state.draft, state.failed, state.reveal = drafts.fresh(state.data, state.shell.current), nil, nil
 		elseif msg == "cancel" then
 			local failed = state.failed
 			state.draft, state.saving, state.failed = nil, nil, nil
@@ -296,6 +415,12 @@ return mod {
 			end
 		elseif msg.elsewhere then
 			state.elsewhere = msg.elsewhere
+			for _, host in (msg.elsewhere and msg.elsewhere.hosts) or {} do
+				if host.state == "review" or host.state == "installing" then
+					state.reveal = nil
+					break
+				end
+			end
 		elseif msg.hosts then
 			-- What only this page shows of the other computers.
 			state.hosts_shown = msg.hosts
@@ -311,7 +436,7 @@ return mod {
 				local there = false
 				for _, job in state.data.jobs do there = there or job.job_id == state.open end
 				if not there then
-					state.open = nil
+					state.open, state.reveal = nil, nil
 				elseif not state.data.detail and state.wanted ~= state.open then
 					-- Open since before a restart: its history is asked for again,
 					-- once, as a scheduler that is down answers without it.
@@ -341,9 +466,10 @@ return mod {
 				return state, { { to = "app:notify", msg = { id = "simple-schedule", title = "Schedules", body = "A new result is ready in Simple." } } }
 			end
 		elseif msg.idea then
-			state.draft, state.failed = drafts.fresh(state.data, state.shell.current), nil
+			state.draft, state.failed, state.reveal = drafts.fresh(state.data, state.shell.current), nil, nil
 			state.draft.title, state.draft.text, state.draft.time = msg.idea.title, msg.idea.message, msg.idea.time
 		elseif msg.edit then
+			state.reveal = nil
 			for _, job in state.data.jobs or {} do
 				if job.job_id == msg.edit then
 					state.draft, state.failed = drafts.of(job, state.data, state.shell.current), nil
@@ -352,11 +478,19 @@ return mod {
 		elseif state.draft and not state.saving and drafts.heard(state.draft, msg) then
 			return state
 		elseif msg.select then
-			state.shows = msg.select
+			state.shows, state.reveal = msg.select, nil
 		elseif msg.open then
 			state.open = if state.open == msg.open then nil else msg.open
-			state.asking, state.wanted = nil, state.open
+			state.asking, state.wanted, state.reveal = nil, state.open, nil
 			return state, send { scheduler = "select", job_id = state.open or false }
+		elseif msg.result then
+			state.result = if state.result == msg.result then nil else msg.result
+		elseif msg.show_job then
+			state.open = msg.show_job
+			state.asking, state.wanted = nil, state.open
+			state.reveal_seq = (state.reveal_seq or 0) + 1
+			state.reveal = { key = `schedule-{msg.show_job}`, seq = state.reveal_seq }
+			return state, send { scheduler = "select", job_id = state.open }
 		elseif msg.ask_delete ~= nil then
 			state.asking = msg.ask_delete or nil
 		elseif msg.details then
@@ -438,7 +572,7 @@ return mod {
 			})
 		end
 		return ui.column {
-			grow = true, scroll = true,
+			grow = true, scroll = true, scroll_to = state.reveal,
 			ui.row { grow = true, shrink = false, justify = "center", align = "stretch", ui.column {
 				class = "schedule-page", grow = true, max_width = if weekly then 1160 else 900,
 				ui.row {

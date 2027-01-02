@@ -386,6 +386,16 @@ impl Moonframe {
         self
     }
 
+    /// Permissions of the app's own for the plugins people install, beside
+    /// Moonframe's (`chats.read`, ...): what each says to the user, whose data
+    /// it lets a plugin read, and what each message to a native provider
+    /// takes. A plugin names them in its `moonframe.toml`, and the user is
+    /// asked as it is installed. The app's own mods need none. Called once.
+    pub fn permissions(self, permissions: moonframe_core::HostPermissions) -> Self {
+        crate::packages::declare_permissions(permissions);
+        self
+    }
+
     /// What the app is connected to beyond Moonframe's own, such as the
     /// accounts its server keeps: Settings lists `service`'s connections and
     /// who may read each, and [`connections::shared`](crate::connections::shared)
@@ -482,6 +492,19 @@ impl Moonframe {
         self
     }
 
+    /// The app shows its plugins in Settings of its own, with a
+    /// [`PluginsPage`](crate::PluginsPage): `open` turns to it, on the list
+    /// or on the settings the plugin's mod of this name draws. **Plugins…**
+    /// and what asks for a plugin's settings then go there, instead of to a
+    /// window of Moonframe's. Called on the thread that runs the app.
+    pub fn plugins_in_settings(
+        self,
+        open: impl Fn(Option<&str>, &mut gpui_kit::App) + 'static,
+    ) -> Self {
+        crate::plugins_page::set(std::rc::Rc::new(open));
+        self
+    }
+
     /// Adds a layer of the app's own to the log, beside Moonframe's output
     /// to stderr: an app that keeps its own log file or crash reports sees
     /// every event, whatever `RUST_LOG` lets through to stderr.
@@ -541,13 +564,14 @@ impl Moonframe {
     }
 }
 
-/// The views every app has: `ui.agent_map`'s, with the `agent-map` feature,
+/// The views every app has: the one an agent's question shows in,
+/// `ui.agent_map`'s, with the `agent-map` feature,
 /// `ui.diagram`'s, with `diagram`,
 /// `ui.web_view`'s, with `web-view`,
 /// `ui.html`'s, with `html`, and `ui.tracks`'s, with `tracks`.
 pub(crate) fn built_in_views() -> Registry {
-    #[allow(unused_mut)]
     let mut views = Registry::default();
+    crate::question::in_chat::register(&mut views);
     #[cfg(feature = "agent-map")]
     crate::agent_map::register(&mut views);
     #[cfg(feature = "diagram")]

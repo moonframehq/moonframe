@@ -15,11 +15,21 @@ const TOLD: &[&str] = &[
     "folders",
     "library",
     "metrics",
+    "photo",
     "planner",
     // keep-sorted end
 ];
 
 impl Hub {
+    /// The app that ran from the window `from` runs from `to` now.
+    pub(in crate::app) fn moved(&mut self, from: gpui::WindowId, to: gpui::WindowId) {
+        for member in &mut self.windows {
+            if member.window == from {
+                member.window = to;
+            }
+        }
+    }
+
     pub(super) fn window_closed(&mut self, id: gpui::WindowId) {
         if let Some(member) = self.windows.iter().find(|member| member.window == id) {
             if member.local_files {
@@ -36,4 +46,9 @@ impl Hub {
         }
         self.windows.retain(|member| member.window != id);
     }
+}
+
+#[test]
+fn window_closure_includes_private_photo_sessions() {
+    assert!(TOLD.contains(&"photo"));
 }

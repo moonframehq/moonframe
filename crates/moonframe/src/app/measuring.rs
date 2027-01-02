@@ -22,11 +22,7 @@ impl MoonframeApp {
     /// Measures with `style` from now on, and saves it.
     pub(crate) fn set_measure(&mut self, style: Measure, cx: &mut Context<Self>) {
         self.inspector.measuring.style = style;
-        if let Some(path) = &self.settings
-            && let Err(problem) = settings::save(path, &[(settings::INSPECT_MEASURE, style.name())])
-        {
-            tracing::warn!("cannot save how Inspect measures: {problem}");
-        }
+        self.save_settings(vec![(settings::INSPECT_MEASURE, style.name())], cx);
         cx.notify();
     }
 

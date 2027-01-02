@@ -145,3 +145,42 @@ return mod {
         assert_eq!(focused["value"], "bc", "{focused}");
     });
 }
+
+/// What a recording keeps of `hunter2` typed in a field with `props`: while it
+/// records, and what one that begins (or goes on) after that is told.
+#[cfg(all(feature = "replay", target_os = "macos"))]
+fn recorded(cx: &mut TestAppContext, props: &str) -> [Vec<String>; 2] {
+    let source = format!(
+        r#"
+return mod {{
+    init = function() return {{ log = "" }} end,
+    update = function(state) return state end,
+    view = function(state)
+        return shell(state, ui.input {{ id = "field", focus = true, change = "typed", {props} }})
+    end,
+}}
+"#
+    );
+    let mut w = open(cx, &source);
+    let window = w.cx.update(|window, _| window.window_handle().window_id());
+    let typed = crate::replay::tests::typed_in(window, || w.typed("hunter2"));
+    let held = crate::replay::tests::typed_in(window, || {
+        w.app.update(w.cx, |app, cx| {
+            app.tell_all(cx);
+            app.workspace.end_witness();
+        });
+    });
+    [typed, held]
+}
+
+#[cfg(all(feature = "replay", target_os = "macos"))]
+#[gpui_kit::test]
+fn a_recording_keeps_no_secret_or_private_field(cx: &mut TestAppContext) {
+    let [typed, held] = recorded(cx, "multiline = true");
+    assert_eq!(typed.last().map(String::as_str), Some("hunter2"));
+    assert_eq!(held, ["hunter2"]);
+    for props in ["secret = true", "private = true, multiline = true"] {
+        let kept = recorded(cx, props).concat();
+        assert_eq!(kept, Vec::<String>::new(), "{props}");
+    }
+}

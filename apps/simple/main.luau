@@ -155,7 +155,7 @@ type State = {
 	stages: any, -- the chats each plugin shows a page beside (components/plugin-stage)
 	-- Which chat works on which item of a list (components/work-chats).
 	work: { any }?,
-	mute_popups: boolean?, popups: any, -- what agents show over it all (components/popup-desk)
+	mute_popups: boolean?, popups: any, welcome: { launch: number, ids: { string }? }?, -- what agents show over it all (components/popup-desk)
 }
 
 -- What the app's window grows to as a chat's window first shows.
@@ -172,7 +172,7 @@ local STATUS = 28
 -- It opens as a launcher, only as high as the field to write in, and grows
 -- to a chat once there is more to show. Over the field, a row of ideas.
 local LAUNCHER = { width = 680, height = 184 }
-local CHAT, WELCOME = { width = 680, height = 480 }, { width = 760, height = 516 }
+local CHAT, WELCOME, SHELF = { width = 680, height = 480 }, { width = 760, height = 516 }, { width = 680, height = 248 }
 
 -- Earlier Chats has its folders beside the list.
 local LIST = { width = 860, height = 560 }
@@ -232,9 +232,9 @@ local function tells(state: State, app: any): any
 end
 
 -- What the user is asked before an agent does one of those that ask.
-local function question(state: State, app: any, command: string, value: string?): string?
-	local chat = current(state)
-	return (simple_question { app = app, state = state, command = command, value = value, versions = ((chat and versions_of(app, chat)) or {}).list } :: any).text
+local function question(state: State, app: any, command: string, value: string?): (string?, string?)
+	local asked: any = simple_question { app = app, state = state, command = command, value = value }
+	return asked.text, asked.yes
 end
 
 -- The launcher gives back the room Earlier Chats or Tools grew it by, once
@@ -465,9 +465,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 		local prompt = state.begin
 		state.begin = nil
 		return state, if prompt then { { to = `agent-chat#talk-{state.last + 1}`, msg = { suggest = prompt } } } else nil
-	elseif msg == "room" or msg == "welcome" then
+	elseif msg == "room" or msg == "welcome" or msg == "welcome-compact" then
 		state.roomy = true
-		return state, { { to = "app:grow", msg = if msg == "room" then CHAT else WELCOME } }
+		return state, { { to = "app:grow", msg = if msg == "room" then CHAT elseif msg == "welcome" then WELCOME else SHELF } }
 	elseif msg == "usual-navigation" then
 		simple_navigation { state = state, toggle = true }
 	elseif msg == "mute-popups" then
@@ -690,8 +690,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.action == "favorite" or msg.action == "close" or msg.action == "start" then
 		state.refused = if msg.ok then nil else msg.error
 		return state, if msg.ok and msg.action == "start" then open(state, { window = 0, chat = msg.chat, title = msg.reply }, false) else nil
-	elseif msg.favorite then
-		return state, { { to = "provider:chat", msg = { favorite = msg.favorite, on = msg.on == true } } }
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
 		local number = look.window_number(msg.cwd)
@@ -828,6 +826,7 @@ return mod<<State>> {
 			if msg.progress_snapshot then state.progress = msg.progress_snapshot; return state end
 			if msg.progress_questions then state.questions = msg.progress_questions; return state end
 			if msg.progress_front ~= nil then state.progress_front = msg.progress_front; return state end
+			if msg.welcome_keep then state.welcome = msg.welcome_keep; return state end
 			local mine, sends = popups.hear(state, msg)
 			if mine then return state, sends end
 			if trails.stopped(state, msg) then return state end
@@ -944,6 +943,8 @@ return mod<<State>> {
 			then app_bar { app = open, trail = trail, back = state.from, chats_button = left_side.id ~= "icons", lights = ui.row { align = "center", lights, swap }, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats, update = app.update }
 			else simple_bar {
 				app = app, trail = trail, back = state.opened and state.from,
+				-- Without the frame, it is beside the sidebar.
+				width = (app.window.width or CHAT.width) - (if framed then 0 else side),
 				left = if framed or not sidebar then ui.row { align = "center", lights, toggle, swap } else swap,
 				favorites = if empty and not state.history then state.favorites else nil,
 				title = if custom then custom.name else title,

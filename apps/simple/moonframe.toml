@@ -2,7 +2,7 @@
 # A small chat for a quick idea, whose agent builds the window it needs: a map
 # for a trip, files and a terminal for a project.
 # `moonframe --profile simple` opens it.
-config = ["show_unread_count"]
+config = ["change_this", "show_unread_count"]
 keep   = []
 name   = "simple"
 # Chat windows, saved windows and Git panes show as instances. Their own
@@ -38,6 +38,7 @@ plugins = [
   "../../examples/plugins/downloads",
   "../../examples/plugins/draw-it",
   "../../examples/plugins/feeds",
+  "../../examples/plugins/film-lab",
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/folder-browser",
   "../../examples/plugins/forum",
@@ -61,6 +62,7 @@ plugins = [
   "../../examples/plugins/schedules",
   "../../examples/plugins/simple-dev",
   "../../examples/plugins/stacked",
+  "../../examples/plugins/tailscale",
   "../../examples/plugins/trip-map",
   "../../examples/plugins/usage",
   "../../examples/plugins/video-studio",
@@ -98,9 +100,13 @@ plugins_on = [
 # app dependency even when Voice was installed before it included the mic.
 requires = ["../../examples/plugins/voice/voice-chat", "../../examples/projects"]
 # Links to Simple (simple://app/<id>, simple://saved/<id>) open that app or
-# saved UI: components/simple-links. They never start an agent.
+# saved UI: components/simple-links; simple://window/<id> the window of one
+# installed as an app (components/install-app). They never start an agent.
 schemes = ["simple"]
-title   = "Simple"
+# Opened again, or by a link or an installed UI's launcher, the one running
+# comes forward: two would each keep the chats' state.
+single_instance = true
+title           = "Simple"
 
 [release]
 cask        = "moonframe-simple"

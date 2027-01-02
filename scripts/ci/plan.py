@@ -123,6 +123,7 @@ TOOLING_GLOBS = (
     "scripts/explorer-bench.py",
     "scripts/explorer/*",
     "scripts/finderbench/*",
+    "scripts/forumbench.py",
     "scripts/idlebench.py",
     "scripts/install-app.sh",
     "scripts/layoutbench.py",
@@ -138,6 +139,8 @@ TOOLING_GLOBS = (
     "scripts/screenshot.sh",
     "scripts/sealed_luau.py",
     "scripts/sealed_plan.py",
+    "scripts/signed-app.sh",
+    "scripts/signing-env.sh",
     "scripts/startbench.py",
     "scripts/tabbench.py",
     "scripts/test_check_invariants.py",
@@ -273,9 +276,9 @@ def plan(files=None, *, nightly=False, release=False):
             flags.update(["ui", "catalogue"])
         elif top == ".claude" and base.endswith(".md"):
             continue
-        elif top == "website" or path == "netlify.toml":
+        elif top == "website":
             flags.add("site")
-            if path in {"website/tools/apps.py", "website/tools/downloads.py"}:
+            if path in {"website/tools/apps.py", "website/tools/cloudflare.py", "website/tools/downloads.py"}:
                 flags.add("planner")  # scripts/ci/test_downloads.py runs them.
             if "wasm-guide" in path or "wasm-providers" in path:
                 flags.add("guide")
@@ -387,9 +390,9 @@ def plan(files=None, *, nightly=False, release=False):
                 packages.update(PACKAGE)
                 package(PRODUCTS)
         elif path.startswith("scripts/release/"):
-            if base in {"apps.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh", "stamp-version.py",
-                        "update-homebrew.sh"}:
-                flags.add("planner")  # scripts/ci/test_release.py runs them.
+            if base in {"apps.py", "check_moltis.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh",
+                        "stamp-version.py", "update-homebrew.sh"}:
+                flags.add("planner")  # Release tests under scripts/ci run them.
             if base == "version.sh":
                 package(PRODUCTS)
             if "dmg" in base:

@@ -2,12 +2,117 @@
 //! all in a long chat would be many times the rest of it.
 
 use {
-    crate::{State, lock},
-    herdr_chat_protocol::Transcript,
-    moonframe_chat_view::{SubagentSteps, subagent_steps},
+    crate::{Chat, Phase, State, lock},
+    herdr_chat_protocol::{ActivityKind, Command, Transcript},
+    moonframe_chat_view::{ChatView, SubagentSteps, SubagentView, subagent_steps},
     serde_json::Value,
     std::sync::Mutex,
 };
+
+/// Never queue an individual stop for the next connection. An approval or
+/// an in-progress tool alone does not confer permission to stop a child.
+pub(super) fn validate_stop(chat: &Chat, command: &Command, waits: bool) -> Result<(), String> {
+    let Command::StopActivity { call_id } = command else {
+        return Ok(());
+    };
+    if chat.agent != "moltis" {
+        return Ok(());
+    }
+    let activity = chat.transcript.as_ref().and_then(|t| t.activity(call_id));
+    if chat.phase != Phase::Live
+        || chat.writer.is_none()
+        || !chat.held.is_empty()
+        || waits
+        || !activity.is_some_and(|a| a.is_running() && a.stoppable)
+    {
+        return Err("This activity can no longer be stopped.".into());
+    }
+    Ok(())
+}
+
+/// The spawn tool may have already returned a launch receipt, or have
+/// scrolled out of the bounded tool list. The live activity owns its status.
+pub(super) fn moltis(chat: &Chat, transcript: &Transcript, view: &mut ChatView, limit: usize) {
+    if chat.agent != "moltis" {
+        return;
+    }
+    let live = chat.phase == Phase::Live;
+    let ended = matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_));
+    if ended {
+        view.activities.clear();
+        view.running_subagents = 0;
+    } else if !live {
+        for activity in &mut view.activities {
+            activity.stoppable = false;
+        }
+    }
+    if limit == 0 {
+        return;
+    }
+    for agent in &mut view.subagents {
+        agent.stoppable &= live && agent.status == "running";
+    }
+    for activity in &transcript.activities {
+        let background = activity.label.starts_with("Background · ");
+        if activity.kind != ActivityKind::Subagent || (!background && !activity.is_running()) {
+            continue;
+        }
+        if let Some(agent) = view
+            .subagents
+            .iter_mut()
+            .find(|a| a.call_id == activity.call_id)
+        {
+            // A background result is a separately approved tool request.
+            // Never present the immediate launch acknowledgement as that result.
+            if background {
+                if !activity.is_running() {
+                    agent.detail = activity.detail.as_deref().map(summary);
+                }
+                if let Some(open) = view.opened.iter_mut().find(|o| o.call_id == agent.call_id) {
+                    open.result = None;
+                }
+            }
+            continue;
+        }
+        if !activity.is_running() || activity.call_id.is_empty() || activity.call_id.len() > 256 {
+            continue;
+        }
+        if view.subagents.len() >= limit {
+            let Some(index) = view.subagents.iter().position(|a| a.status != "running") else {
+                continue;
+            };
+            view.subagents.remove(index);
+        }
+        view.subagents.push(SubagentView {
+            call_id: activity.call_id.clone(),
+            label: summary(&activity.label),
+            detail: activity.detail.as_deref().map(summary),
+            started_ms: Some(activity.started_ms),
+            status: "running",
+            stoppable: live && activity.stoppable,
+            turn: None,
+            prompt: None,
+            took: None,
+            ended_ms: None,
+        });
+    }
+    if ended {
+        for agent in &mut view.subagents {
+            if agent.status == "running" {
+                agent.detail = Some("Interrupted".into());
+            }
+        }
+    }
+}
+
+// Keep the same single-line byte budget as the chat view's sub-agent list.
+fn summary(text: &str) -> String {
+    text[..text.floor_char_boundary(200)]
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
 
 /// The most open at once in a chat, over the windows that show it.
 const MOST: usize = 4;

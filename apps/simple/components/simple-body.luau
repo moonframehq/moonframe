@@ -114,6 +114,7 @@ return component {
 		local chat, copy, example, seed = props.chat, props.copy, props.example, props.seed
 		local service = app.chat
 		local width = (app.window.width or props.roomy.width) - props.taken.width
+		local height = (app.window.height or props.roomy.height) - props.taken.height
 		if pages.shown(state) then
 			local apps_page = use "apps-page"
 			return apps_page {
@@ -125,6 +126,7 @@ return component {
 				kinds = app.kinds,
 				opens = state.start,
 				width = width,
+				height = height,
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
 			}
@@ -179,6 +181,8 @@ return component {
 				started = { started = n },
 				link = "link",
 				doors = if not chat and seat_width >= DOORS.width and seat_height >= DOORS.height then seat_width else nil,
+				height = if app.window.height then seat_height else nil,
+				welcome = state.welcome or {},
 				tools = state.tools == n,
 				ideas = state.ideas,
 				launches = state.launches,
@@ -192,7 +196,7 @@ return component {
 			}
 		end
 		local function stage(taken: any): any
-			return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, staged = props.staged, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
+			return chat_stage { app = app, n = seat, change_chat = chat and chat.chat, room = room, mod = props.mod, talk = talk, there = props.there, staged = props.staged, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
 		end
 		if not columns then
 			return stage(props.taken)

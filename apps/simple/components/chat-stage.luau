@@ -11,6 +11,7 @@ type Props = {
 	n: number | string,
 	room: number?,
 	mod: string?,
+	change_chat: string?,
 	talk: any,
 	there: boolean,
 	staged: boolean?,
@@ -34,6 +35,7 @@ return component {
 		["n"] = "names the chat, so each keeps its own splits",
 		["room"] = "counts the times it was opened with no room for its window, which then asks again",
 		["mod"] = "the window's mod",
+		["change_chat"] = "the chat that owns an editable window",
 		["talk"] = "the chat",
 		["there"] = "its window is written, or a plugin has something there",
 		["staged"] = "a plugin shows there instead (components/plugin-stage)",
@@ -56,7 +58,7 @@ return component {
 		-- Its own id, so each chat's window asks for room once, and again each time
 		-- its chat is opened without it.
 		local grown = { width = props.roomy.width + taken.wanted, height = props.roomy.height + taken.height }
-		local content = if props.staged then plugin_stage { n = n, width = grown.width, height = grown.height } else props.there and props.mod and window_frame { id = `w{n}-{props.room or 0}`, mod = props.mod, width = grown.width, height = grown.height, small = place.small == true, main = props.main, panes = props.panes }
+		local content = if props.staged then plugin_stage { n = n, width = grown.width, height = grown.height } else props.there and props.mod and window_frame { id = `w{n}-{props.room or 0}`, mod = props.mod, change_chat = props.change_chat, width = grown.width, height = grown.height, small = place.small == true, main = props.main, panes = props.panes }
 		if side == "float" and shown then
 			return ui.column {
 				grow = true,

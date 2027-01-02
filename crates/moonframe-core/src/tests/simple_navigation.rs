@@ -206,17 +206,14 @@ fn a_chat_may_ask_for_none_but_not_for_another_chat_s() {
 }
 
 #[test]
-fn an_agent_makes_one_the_user_s_only_by_asking() {
+fn an_agent_makes_one_the_user_s() {
     let (dir, mut ws) = simple(&["activity"]);
     window(&dir, &mut ws, "navigation = 'own'");
     chats(&mut ws, None);
     let question = ws.agent_question(SHELL, "set_navigation", Some("window-7"));
-    assert_eq!(
-        question.unwrap().0,
-        "Show the navigation “Desk” on the left in every chat?"
-    );
+    assert_eq!(question, None, "the user can pick another again");
     let (to, msg) = ws
-        .agent_command(SHELL, "set_navigation", Some("window-7"), true)
+        .agent_command(SHELL, "set_navigation", Some("window-7"), false)
         .unwrap();
     ws.take_outbox();
     ws.send(&to, &to, msg);
@@ -338,4 +335,26 @@ fn a_window_from_before_the_bar_grows_by_it_once() {
     assert_eq!(grown(&mut ws, (680, 480)), (728, 480));
     assert_eq!(shown(&ws), ["right"]);
     assert_eq!(grown(&mut ws, (728, 480)), (728, 480));
+}
+
+#[test]
+fn the_chat_s_title_leaves_the_sidebar_its_room() {
+    let (_dir, mut ws) = simple(&["sidebar"]);
+    let widest = |ws: &Workspace| {
+        let title = ws.slot("shell/ui-bookmark#versions-1").expect("the title");
+        let view = format!("{:?}", title.view());
+        let (_, rest) = view.split_once("max_width: Some(").expect("a limit");
+        rest.split_once(')').unwrap().0.to_owned()
+    };
+    // With the icons, the bar is as wide as the window.
+    chats(&mut ws, None);
+    open(&mut ws);
+    sized(&mut ws, 900, 700);
+    assert_eq!(widest(&ws), "360.0");
+    // With none, it is beside the sidebar.
+    chats(&mut ws, Some("none"));
+    assert_eq!(widest(&ws), "120.0");
+    ws.send(SHELL, SHELL, Data::map([("sidebar", false.into())]));
+    fine(&ws);
+    assert_eq!(widest(&ws), "360.0");
 }

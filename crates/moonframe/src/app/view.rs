@@ -143,6 +143,7 @@ impl Render for MoonframeApp {
         crate::render::list_sync_closed(&open);
         self.inputs.windows_closed(&open);
         self.after_frame(frame, window, cx);
+        crate::question::in_chat::watch(window, cx);
         // A terminal that just appeared (a new tab, or one selected) takes
         // the keyboard, once it is drawn.
         #[cfg(feature = "terminal")]

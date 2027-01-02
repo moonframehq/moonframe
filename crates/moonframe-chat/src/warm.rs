@@ -102,16 +102,8 @@ impl Warm {
 
 /// Ends what an app that did not quit cleanly left, as [`Warm::record`] has it.
 pub(crate) fn end_left(left: &Value) {
-    let pid = left
-        .get("pid")
-        .and_then(Value::as_u64)
-        .and_then(|pid| u32::try_from(pid).ok());
-    // The number may be another process's by now.
-    if let Some(pid) = pid
-        && let Some(running) = program::Process::of(pid)
-        && left.get("born").and_then(Value::as_str) == Some(&running.born)
-    {
-        program::end(pid);
+    if let Some(process) = program::Process::restore(left) {
+        process.end();
     }
     if let Some(folder) = left.get("folder").and_then(Value::as_str) {
         let _ = std::fs::remove_dir(folder);
@@ -150,7 +142,13 @@ impl Chats {
         message: &Value,
     ) -> Result<(), String> {
         let ask = self.ask(message, "warm")?;
-        if self.program.is_none() || ask.host.is_some() || ask.agent == recording::AGENT {
+        // The selected endpoint or its authorization can change while the
+        // user types. Resolve the built-in agent only when they send.
+        if self.program.is_none()
+            || ask.host.is_some()
+            || ask.agent == recording::AGENT
+            || ask.agent == "moltis"
+        {
             return Ok(());
         }
         let stale = {

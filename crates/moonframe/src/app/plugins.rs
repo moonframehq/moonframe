@@ -9,6 +9,8 @@ use {
 #[cfg(feature = "updates")]
 pub(super) mod updates;
 
+#[cfg(feature = "mcp-servers")]
+pub(super) mod configuration_set;
 mod welcome;
 
 pub(crate) use welcome::welcome;
@@ -21,6 +23,22 @@ pub(super) type Opened = crate::settings_window::Opened;
 
 /// The menu's Plugins… and, where something can be connected, Settings….
 pub(super) fn on_actions(cx: &mut App) {
+    #[cfg(feature = "mcp-servers")]
+    cx.on_action(|_: &InstallConfigurationSet, cx| {
+        if let Some(app) = hub::front(cx) {
+            app.update(cx, configuration_set::choose);
+        }
+    });
+    #[cfg(feature = "mcp-servers")]
+    cx.on_action(|_: &InstallConfigurationUrl, cx| {
+        if let Some(app) = hub::front(cx) {
+            let url = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default();
+            app.update(cx, |app, cx| configuration_set::from_url(app, url, cx));
+        }
+    });
     cx.on_action(|_: &ShowPlugins, cx| {
         if let Some(app) = hub::front(cx) {
             app.update(cx, MoonframeApp::show_plugins);
@@ -54,6 +72,9 @@ impl MoonframeApp {
     /// it was opened from. A sealed app keeps what it was built with.
     pub(crate) fn show_plugins(&mut self, cx: &mut Context<Self>) {
         if cfg!(feature = "sealed") {
+            return;
+        }
+        if crate::plugins_page::open_in_host(None, cx) {
             return;
         }
         self.show_plugins_in(packages::plugins::list_file(), cx);
@@ -98,12 +119,30 @@ impl MoonframeApp {
 }
 
 impl MoonframeApp {
+    /// The folders it was opened from.
+    pub(crate) fn folders(&self) -> &Folders {
+        &self.folders
+    }
+
     /// The mod that draws the settings of the installed plugin in `folder`:
     /// its own, of the `settings` region.
     pub(crate) fn plugin_settings(&self, folder: &Path) -> Option<&str> {
         let workspace = &self.workspace;
         (workspace.region("settings").into_iter())
             .find(|name| workspace.package_of(name) == Some(folder))
+    }
+
+    /// Whether the mod `name` draws the settings of an installed plugin.
+    fn is_plugin_settings(&self, name: &str) -> bool {
+        !cfg!(feature = "sealed")
+            && self.workspace.region("settings").contains(&name)
+            && self.workspace.package_of(name).is_some()
+    }
+
+    /// Has the app show the settings the plugin's mod `name` draws in its own
+    /// Settings; false when they are no plugin's, or it has no place for them.
+    pub(super) fn open_settings_in_host(&self, name: &str, cx: &mut App) -> bool {
+        self.is_plugin_settings(name) && crate::plugins_page::open_in_host(Some(name), cx)
     }
 
     /// Whether the installed plugin in `folder` gives agents tools now.
@@ -125,11 +164,8 @@ impl MoonframeApp {
         if self.settings_pages().iter().any(|page| page.name == name) {
             return Some(Page::App(name.to_owned().into()));
         }
-        let workspace = &self.workspace;
-        let plugins = !cfg!(feature = "sealed")
-            && workspace.region("settings").contains(&name)
-            && workspace.package_of(name).is_some();
-        plugins.then(|| Page::PluginSettings(name.to_owned().into()))
+        self.is_plugin_settings(name)
+            .then(|| Page::PluginSettings(name.to_owned().into()))
     }
 
     /// The pages the app brings to Settings: its own mods of the `settings`
@@ -185,6 +221,10 @@ impl MoonframeApp {
         page: crate::settings_window::Page,
         cx: &mut Context<Self>,
     ) {
+        use crate::settings_window::Page;
+        if matches!(page, Page::Plugins) && crate::plugins_page::open_in_host(None, cx) {
+            return;
+        }
         self.show_settings_with(page, packages::plugins::list_file(), cx);
     }
 
