@@ -17,6 +17,7 @@ const USAGE: &str = "\
 moonframe: a window laid out by Luau modules
 
 Usage: moonframe [OPTIONS] [DIR]
+       moonframe workflow <COMMAND>       Simple workflows (Unix chat builds), see workflow help
        moonframe [--user DIR] [--profile NAME] mod <COMMAND>
                                          install and share mods; see `mod help`
        moonframe [--user DIR] app <COMMAND>

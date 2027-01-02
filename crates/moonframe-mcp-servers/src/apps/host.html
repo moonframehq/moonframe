@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src 'none'; connect-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<meta name="referrer" content="no-referrer">
+<style>
+  :root { color-scheme: light dark }
+  body { margin: 0; font: 14px system-ui }
+  iframe:not([hidden]) { width: 100%; height: 100vh; display: block; border: 0 }
+  p { padding: 1rem }
+</style>
+<body>
+<p>Opening interactive result…</p>
+<script type="application/json" id="packet">__MCP_PACKET__</script>
+<script>
+"use strict";
+(() => {
+  // Rust serializes the entire envelope as JSON and escapes every '<'.
+  const packet = JSON.parse(document.getElementById("packet").textContent);
+  const frame = document.createElement("iframe");
+  frame.title = "Sandboxed MCP App";
+  frame.sandbox = "allow-scripts";
+  frame.allow = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; fullscreen 'none'; payment 'none'; usb 'none'; display-capture 'none'";
+  frame.referrerPolicy = "no-referrer";
+  const version = "2026-01-26";
+  let state = "new";
+  const send = (body) => frame.contentWindow.postMessage({ jsonrpc: "2.0", ...body }, "*");
+  const fail = () => {
+    state = "failed";
+    frame.remove();
+    document.querySelector("p").hidden = false;
+    document.querySelector("p").textContent = "This app could not connect. The tool’s text is still in the chat.";
+  };
+  const timer = setTimeout(fail, 10000);
+  window.addEventListener("message", (event) => {
+    // Only this one opaque frame. No handles, messages or frame data go
+    // from this document to native code, the conversation, or a server.
+    if (state === "failed" || event.source !== frame.contentWindow || event.origin !== "null") return;
+    const m = event.data;
+    if (!m || m.jsonrpc !== "2.0" || typeof m.method !== "string") return;
+    if (m.id === undefined) {
+      if (m.method !== "ui/notifications/initialized" || state !== "initializing") return;
+      state = "ready";
+      clearTimeout(timer);
+      document.querySelector("p").hidden = true;
+      frame.hidden = false;
+      send({ method: "ui/notifications/tool-input", params: { arguments: packet.input } });
+      send({ method: "ui/notifications/tool-result", params: packet.result });
+      return;
+    }
+    const id = m.id;
+    if (!Number.isSafeInteger(id) && !(typeof id === "string" && id.length <= 256)) return;
+    if (m.method === "ping") return send({ id, result: {} });
+    if (m.method !== "ui/initialize" || state !== "new") {
+      return send({ id, error: { code: -32601, message: "Unavailable in Simple's sandbox" } });
+    }
+    if (m.params?.protocolVersion !== version) {
+      return send({ id, error: { code: -32602, message: "Unsupported MCP Apps version" } });
+    }
+    state = "initializing";
+    send({ id, result: {
+      protocolVersion: version,
+      hostInfo: { name: "Simple", version: "1" },
+      hostCapabilities: {},
+      hostContext: {
+        theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+        displayMode: "inline", availableDisplayModes: ["inline"], platform: "desktop"
+      }
+    } });
+  });
+  // srcdoc inherits the parent's policy. Check that sandboxing is
+  // supported before ever placing the untrusted HTML into the frame.
+  if (!(frame.sandbox instanceof DOMTokenList)) return fail();
+  frame.hidden = true;
+  frame.srcdoc = packet.html;
+  document.body.append(frame);
+})();
+</script>

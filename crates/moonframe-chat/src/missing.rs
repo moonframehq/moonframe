@@ -60,6 +60,9 @@ fn not_installed(agent: &str, installed: &[Offer]) -> Option<String> {
     if installed.iter().any(|offer| offer.agent == agent) {
         return None;
     }
+    if agent == program::goose::ID {
+        return Some(program::goose::MISSING.into());
+    }
     let agent = name(agent);
     Some(match installed.first() {
         Some(other) => format!(
@@ -98,7 +101,7 @@ fn last_words(log: &str) -> Option<String> {
 fn name(agent: &str) -> &str {
     moonframe_chat_view::agent_id(agent)
         .parse::<Agent>()
-        .map_or(agent, |agent| {
+        .map_or(moonframe_chat_view::agent_label(agent), |agent| {
             moonframe_chat_view::agent_label(agent.display_name())
         })
 }

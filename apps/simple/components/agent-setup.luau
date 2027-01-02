@@ -7,6 +7,7 @@
 -- and a chat's `sign_in`; crates/moonframe-chat/src/setup.rs). It installs
 -- only what it lists as `installable` here; the others are a command to run.
 
+local chat_picks: any = use "chat-picks" {}
 local loading = use "loading"
 local sign_in = use "sign-in"
 
@@ -28,6 +29,7 @@ local AGENTS: { Agent } = {
 	{ id = "claude", name = "Claude", maker = "Anthropic", needs = "Paid Claude plan or API key", command = "curl -fsSL https://claude.ai/install.sh | bash" },
 	{ id = "codex", name = "Codex", maker = "OpenAI", needs = "ChatGPT plan or API key", command = "curl -fsSL https://chatgpt.com/codex/install.sh | sh" },
 	{ id = "antigravity", name = "Antigravity", maker = "Google", needs = "Works with a free Google account", command = "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+	{ id = "goose", name = "Goose", maker = "Open source", needs = "Set up a model with goose configure", command = "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash" },
 	{ id = "opencode", name = "OpenCode", maker = "Open source", needs = "API key of a model provider", command = "curl -fsSL https://opencode.ai/install | bash" },
 	{ id = "copilot", name = "Copilot", maker = "GitHub", needs = "GitHub Copilot plan", command = "curl -fsSL https://gh.io/copilot-install | bash" },
 	{ id = "kimi", name = "Kimi Code", maker = "Moonshot AI", needs = "Kimi account", command = "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash" },
@@ -63,7 +65,7 @@ local function mark(agent: string): Element
 		shrink = false,
 		align = "center",
 		justify = "center",
-		ui.icon { name = `agent-{agent}` :: any },
+		ui.icon { name = chat_picks.agent_icon(agent) },
 	}
 end
 
@@ -76,7 +78,16 @@ local function heading(title: string, about: string): Element
 	}
 end
 
-local function row(agent: Agent, first: boolean, installs: boolean, mine: boolean): Element
+local function row(agent: Agent, first: boolean, installs: boolean, mine: boolean, windows: any): Element
+	local command = agent.command
+	local tooltip = `Install {agent.name} in your user folder`
+	if windows then
+		command = windows[agent.id]
+		tooltip = `Install {agent.name} with npm globally`
+		if agent.id == "goose" then
+			command = [[Invoke-WebRequest -ErrorAction Stop -Uri "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.ps1" -OutFile "download_cli.ps1"; .\download_cli.ps1]]
+		end
+	end
 	return ui.row {
 		key = agent.id,
 		class = "agent-setup-row",
@@ -89,11 +100,11 @@ local function row(agent: Agent, first: boolean, installs: boolean, mine: boolea
 			style = { gap = 2 },
 			ui.text { agent.name, weight = "semibold" },
 			small(`{agent.maker} · {agent.needs}`),
-			mine and ui.text { agent.command, class = "agent-setup-command", wrap = true },
+			mine and ui.text { command, class = "agent-setup-command", wrap = true },
 		},
 		if installs and not mine
-			then ui.button { "Install", small = true, variant = "outline", tooltip = `Install {agent.name} in your user folder`, msg = { install = agent.id } }
-			else ui.button { "Copy command", icon = "copy", small = true, variant = "ghost", tooltip = agent.command, copy = agent.command },
+			then ui.button { "Install", small = true, variant = "outline", tooltip = tooltip, msg = { install = agent.id } }
+			else ui.button { "Copy command", icon = "copy", small = true, variant = "ghost", tooltip = command, copy = command },
 	}
 end
 
@@ -113,8 +124,10 @@ local function list(service: any, state: State): Element
 	local setup = service.setup or {}
 	local installable = setup.installable or {}
 	local rows: { Element } = {}
-	for index, agent in AGENTS do
-		table.insert(rows, row(agent, index == 1, table.find(installable, agent.id) ~= nil, state.mine))
+	local windows = setup.windows_commands
+	for _, agent in AGENTS do
+		if windows and not windows[agent.id] and agent.id ~= "goose" then continue end
+		table.insert(rows, row(agent, #rows == 0, table.find(installable, agent.id) ~= nil, state.mine, windows))
 	end
 	if service.models then
 		table.insert(rows, 1, ui.row {
@@ -131,6 +144,14 @@ local function list(service: any, state: State): Element
 	local title, about = "Choose an agent to start", "Simple needs a coding agent on this computer to answer you."
 	if service.models then
 		title, about = "Connect a model to use Lumen", "Pick a model in Settings, then return here to send your message. You can also install another agent."
+	elseif windows then
+		if setup.looked == "failed" then
+			title, about = "Couldn’t look for agents", "Check that sheprd-acp.exe runs and the x64 Visual C++ runtime is installed, then look again."
+		elseif #installable == 0 then
+			about = "Copy a command into PowerShell, then look again. For npm commands, install Node.js first and reopen Simple."
+		else
+			about = "Install an agent with npm or copy its command into PowerShell. After a manual install, look again."
+		end
 	elseif state.mine then
 		about = "Run a command in a terminal, then come back and look again."
 	elseif setup.looked == "failed" then

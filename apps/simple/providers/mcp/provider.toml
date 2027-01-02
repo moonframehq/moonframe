@@ -11,6 +11,8 @@ interval = 60.0
 kind     = "native"
 
 [settings]
+# Accept interactive results from this app’s gateway, in memory only.
+apps = true
 # Only the shell and its Settings page change the list: the windows agents
 # write can't.
 managers = ["settings-connections", "shell"]

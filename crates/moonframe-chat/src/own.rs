@@ -1,7 +1,7 @@
 //! With `[settings] builds = true`, an agent changes its own window without
 //! asking. Such a chat works in its window's folder (`user:mods/<name>`, see
 //! `place`), and each question about these is answered "allow once":
-//! - an edit whose every file is a `.luau` file in that folder;
+//! - edits of its Luau files and reads or edits of its own APP.md;
 //! - a read of bundled Luau components from the app, packages or toolbox,
 //!   or of a standalone Luau starter directly in the app's templates folder.
 //! - the app's own tools for its agents (`look`, `act`, `run`): they reach only
@@ -85,7 +85,7 @@ pub(crate) fn answers(
         .filter(|asked| {
             call(transcript, asked).is_some_and(|tool| {
                 edits(tool, &window)
-                    || reads(tool, editable)
+                    || reads(tool, editable, &window)
                     || manages(tool)
                     || checks(tool, &editable.check)
             })
@@ -186,10 +186,43 @@ fn call<'a>(transcript: &'a Transcript, asked: &Permission) -> Option<&'a Tool> 
         })
 }
 
-/// Whether `tool` only edits Luau files in `window`, going by its changes
+/// Only the exact local window file. This exception does not extend to
+/// Markdown in components, templates, sibling windows or linked files.
+fn spec(window: &Path, path: &Path) -> bool {
+    if path
+        .file_name()
+        .is_none_or(|n| n != crate::versions::files::SPEC)
+        || !window
+            .ancestors()
+            .nth(2)
+            .is_some_and(|user| crate::words::is_window_cwd(window, user))
+    {
+        return false;
+    }
+    // The app may supply an ordinary drive path while the canonical
+    // directory uses Windows' extended path prefix.
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if !path.is_absolute()
+        || parent.is_symlink()
+        || parent.components().any(|c| c == Component::ParentDir)
+        || parent.canonicalize().as_deref().ok() != Some(window)
+    {
+        return false;
+    }
+    match path.symlink_metadata() {
+        Ok(meta) => crate::versions::files::regular_spec(&meta),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Whether `tool` only edits local window files, going by its changes
 /// and the files it names, both.
 fn edits(tool: &Tool, window: &Path) -> bool {
-    edits_only(tool, |path| holds(window, Path::new(path)))
+    edits_only(tool, |path| {
+        spec(window, Path::new(path)) || holds(window, Path::new(path))
+    })
 }
 
 /// Whether `tool` only edits files that are `own`.
@@ -202,16 +235,19 @@ fn edits_only(tool: &Tool, own: impl Fn(&str) -> bool) -> bool {
         && changed(tool).chain(&tool.locations).all(|path| own(path))
 }
 
-/// Whether `tool` only reads components or starters that came with the app, going by the
+/// Whether `tool` only reads its spec, bundled components or starters, going by the
 /// files it names. They have to be there: a path that leads nowhere asks.
-fn reads(tool: &Tool, editable: &Editable) -> bool {
+fn reads(tool: &Tool, editable: &Editable, window: &Path) -> bool {
     tool.kind == ToolKind::Read
         && tool.content.is_empty()
         && !tool.locations.is_empty()
         && tool.locations.iter().all(|place| {
             let path = Path::new(file(place));
-            path.is_file()
-                && editable
+            if !path.is_file() {
+                return false;
+            }
+            spec(window, path)
+                || editable
                     .layers
                     .iter()
                     .filter(|(role, _)| matches!(role.as_str(), "app" | "package" | "toolbox"))

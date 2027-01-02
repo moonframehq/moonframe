@@ -14,6 +14,13 @@ use {
 /// report). Else the code to exit with, the running app asked to come
 /// forward with the links on the command line.
 pub(crate) fn hand_over_if_running(launch: &mut Moonframe) -> Option<ExitCode> {
+    #[cfg(all(unix, feature = "chat"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "workflow")
+    {
+        return None;
+    }
     if !launch.single_instance || crate::helper::asked() || crate::mcp::asked() {
         return None;
     }

@@ -103,6 +103,7 @@ fn a_windows_folder_goes_without_hidden_files_and_links() {
     std::fs::create_dir_all(window.join("parts")).unwrap();
     std::fs::write(window.join("main.luau"), "return mod {}").unwrap();
     std::fs::write(window.join("parts/row.luau"), "").unwrap();
+    std::fs::write(window.join("APP.md"), "private requirements").unwrap();
     std::fs::write(window.join(".env"), "TOKEN=1").unwrap();
     std::fs::write(dir.path().join("secret"), "s").unwrap();
     std::os::unix::fs::symlink(dir.path(), window.join("up")).unwrap();

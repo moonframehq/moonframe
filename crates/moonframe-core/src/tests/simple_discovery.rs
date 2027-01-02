@@ -77,6 +77,8 @@ fn profile(root: &Path, user: &Path) -> Roots {
 }
 
 fn connect(ws: &mut Workspace) {
+    // The bundled provider is present even when the library stays closed.
+    ws.set_host("agent_skill", Data::map([("available", true.into())]));
     let layers = ["app", "toolbox"]
         .map(|role| Data::map([("role", role.into()), ("path", format!("/{role}").into())]));
     ws.set_host(

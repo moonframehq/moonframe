@@ -367,6 +367,24 @@ fn the_queue_keeps_ids_to_unqueue_without_context_frames() {
     // The id reads back as the provider's `unqueue` reads it.
     let back: CommandId = serde_json::from_value(serde_json::json!(queued.id)).unwrap();
     assert_eq!(back, id);
+    assert!(queued.edit_token.is_none());
+    let token = CommandId::random();
+    chat.queued[0].edit_token = Some(token);
+    assert_eq!(
+        prepare(&chat, &Limits::FULL).queue[0].edit_token,
+        Some(token.0.to_string())
+    );
+    assert!(
+        prepare(&chat, &Limits {
+            text: 3,
+            ..Limits::FULL
+        })
+        .queue[0]
+            .edit_token
+            .is_none()
+    );
+    chat.queued[0].steered = true;
+    assert!(prepare(&chat, &Limits::FULL).queue[0].edit_token.is_none());
 }
 
 #[test]

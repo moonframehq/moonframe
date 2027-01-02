@@ -2,6 +2,7 @@
 -- `options` how a URL signs in. The `mcp` provider writes it to Simple's list;
 -- the key or token itself is typed on the page once it is added.
 
+local checkbox = use "checkbox"
 local segmented = use "segmented"
 
 type Props = { options: boolean? }
@@ -14,6 +15,7 @@ type State = {
 	header: string,
 	client: string,
 	busy: boolean,
+	apps: boolean?,
 	problem: string?,
 }
 
@@ -139,13 +141,17 @@ return component {
 		if msg == "add" or (type(msg) == "table" and msg.msg == "add") then
 			local add = asked(state, props)
 			if add and not state.busy then
+				if add.command and state.apps then add.apps = true end
 				state.busy = true
 				state.problem = nil
 				return state, { { to = "provider:mcp", msg = { add = add, id = "add" } }, { to = "parent", msg = "adding" } }
 			end
+		elseif msg == "apps" then
+			state.apps = not state.apps
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.msg == "target" or msg.msg == "header" or msg.msg == "client" then
+			if msg.msg == "target" and state.target ~= msg.value then state.apps = nil end
 			(state :: any)[msg.msg] = msg.value or ""
 		elseif msg.way then
 			state.auth = msg.way
@@ -153,6 +159,7 @@ return component {
 			state.busy = false
 			if msg.ok then
 				state.target = ""
+				state.apps = nil
 				state.header = ""
 				state.client = ""
 			else
@@ -164,8 +171,9 @@ return component {
 		return state, nil
 	end,
 
-	build = function(props: Props, state: State): any
+	build = function(props: Props, state: State, app: any): any
 		local options = props.options and remote(state.target)
+		local apps = app and app.capabilities and app.capabilities["web-view"] and props.options and not options and trimmed(state.target) ~= ""
 		return ui.column {
 			gap = "small",
 			shrink = false,
@@ -175,6 +183,7 @@ return component {
 				field("target", state.target, "https://… or a command"),
 				ui.button { "Add", small = true, variant = "primary", disabled = state.busy or asked(state, props) == nil, msg = "add" },
 			},
+			apps and checkbox { label = "Read interactive MCP Apps from this command (experimental)", checked = state.apps == true, disabled = state.busy, msg = "apps" },
 			options and ui.row {
 				gap = "small",
 				align = "center",

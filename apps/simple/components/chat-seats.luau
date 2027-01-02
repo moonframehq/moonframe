@@ -34,13 +34,13 @@ local function leave(state: State)
 end
 
 -- The new chat to show is for a question.
-local function ask(state: State)
+local function ask(state: State, workflow: boolean?)
 	leave(state)
 	local seats = seats_of(state)
 	local kept = seats.kept or state.last + 1
 	seats.kept, seats.asking = kept, true
 	state.last = math.max(seats.top, kept)
-	seats.question = state.last + 1
+	seats.question = if workflow then nil else state.last + 1
 end
 
 -- The chat `n` started. Whether it was the question's.
@@ -107,6 +107,6 @@ return component {
 		if not props.data then
 			return ui.text { "Numbers new chats", tone = "muted" }
 		end
-		return { begin = begin, leave = leave, skip = skip, started = started, take = take }
+		return { reserve = function(state: State) ask(state, true) end, begin = begin, leave = leave, skip = skip, started = started, take = take }
 	end,
 }

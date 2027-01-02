@@ -17,6 +17,8 @@
 
 // keep-sorted start
 mod leaving;
+#[cfg(feature = "mcp-servers")]
+mod mcp_app;
 mod page;
 mod store;
 // keep-sorted end
@@ -82,6 +84,8 @@ pub(crate) fn settled(cx: &App) -> Option<LocalBoxFuture<'static, ()>> {
 
 /// Registers the view as `web_view`.
 pub(crate) fn register(registry: &mut Registry) {
+    #[cfg(feature = "mcp-servers")]
+    mcp_app::register(registry);
     registry.insert("web_view", PageView::new);
 }
 

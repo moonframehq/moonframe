@@ -402,9 +402,8 @@ const GATE_KEYS: &[&str] = &[
     // keep-sorted end
 ];
 
-/// The key that names components and the mods that draw them, as
-/// `<mod>/<component>` (location's): listed as the mod, whose name may end
-/// in `*`, and as `components/<component>`.
+/// A trusted component path names the mod and every component it draws
+/// along the way. A package can replace any one of them.
 const COMPONENTS: &str = "components";
 
 /// How [`writers_over`] lists a component the app draws, by name ([`replaced`]). Its mods,
@@ -618,7 +617,11 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
             toml::Value::Array(names) if key == COMPONENTS => names
                 .iter()
                 .filter_map(|name| name.as_str()?.split_once('/'))
-                .flat_map(|(owner, name)| [owner.to_owned(), format!("{COMPONENTS}/{name}")])
+                .flat_map(|(owner, path)| {
+                    std::iter::once(owner.to_owned()).chain(
+                        path.split('/').map(|name| format!("{COMPONENTS}/{name}")),
+                    )
+                })
                 .collect(),
             // A list of mod names, or a table keyed by them (acp's `allow`).
             toml::Value::Array(names) => names

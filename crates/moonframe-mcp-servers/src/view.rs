@@ -218,8 +218,18 @@ pub(crate) fn target(server: &Server) -> String {
     match (&server.url, &server.command) {
         (Some(url), _) => moonframe_providers::mcp::server_origin(url).unwrap_or_default(),
         (None, Some(command)) => {
+            let (command, args) = match server.args.as_slice() {
+                [mcp, apps, child, rest @ ..]
+                    if mcp == "mcp"
+                        && apps == "apps"
+                        && std::env::current_exe().is_ok_and(|exe| exe == Path::new(command)) =>
+                {
+                    (child, rest)
+                },
+                args => (command, args),
+            };
             let program = command.rsplit(['/', '\\']).next().unwrap_or(command);
-            match runs(program, &server.args) {
+            match runs(program, args) {
                 Some(package) => format!("{program} {package}"),
                 None => program.to_owned(),
             }

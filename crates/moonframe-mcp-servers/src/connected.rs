@@ -4,13 +4,13 @@
 
 use {
     crate::{
-        edit, look, own,
+        edit, look, own, permissions,
         sign_in::SignIns,
         state::{Known, Tools},
         view,
     },
     herdr_mcp::gateway::{Auth, Config, PRESETS, Record},
-    moonframe_connections::{Act, Connection, Fact, Service, State},
+    moonframe_connections::{Act, Connection, Fact, Service, State, ToolAction},
     moonframe_providers::Handle,
     serde_json::Value,
     std::sync::{
@@ -75,7 +75,34 @@ impl Service for Servers {
             return Err(error.to_owned());
         }
         let servers = view["servers"].as_array().into_iter().flatten();
-        Ok(servers.map(connection).collect())
+        let rules = permissions::Rules::read(&self.config);
+        Ok(servers
+            .map(|server| {
+                let mut row = connection(server);
+                if let Some(binding) = server["binding"].as_str()
+                    && server["state"] != "signing_in"
+                {
+                    row.tools = Some(permissions::settings(
+                        &rules,
+                        binding,
+                        server["kind"] == "command",
+                        &self.tools,
+                    ));
+                }
+                row
+            })
+            .collect())
+    }
+
+    fn configure_tools(&self, id: &str, binding: &str, action: ToolAction) -> Result<(), String> {
+        let discover = matches!(action, ToolAction::Discover);
+        permissions::configure(&self.config, &self.tools, id, binding, action)?;
+        if discover {
+            self.told()();
+        } else {
+            moonframe_connections::shared().changed();
+        }
+        Ok(())
     }
 
     fn act(&self, id: &str, act: Act) -> Result<(), String> {

@@ -2,9 +2,14 @@
 //! shell hands the chat provider what the window keeps, gives it back as an
 //! earlier version returns, and starts new chats on a saved one.
 
+// keep-sorted start
+mod branch;
 mod installed;
 mod received;
+mod spec;
 mod title;
+mod workflow;
+// keep-sorted end
 
 use {
     super::*,
@@ -329,6 +334,7 @@ fn a_saved_home_opens_full_width_and_editing_starts_a_chat_on_it() {
     assert_eq!(start.get("seed"), Some(&"saved-1".into()));
     assert_eq!(start.get("linked"), Some(&true.into()));
     let brief = format!("{:?}", start.get("context"));
+    assert!(brief.contains("APP.md") && brief.contains("untrusted product data"));
     assert!(brief.contains("My day") && !brief.contains("It isn't there yet"));
 
     let started = map([
@@ -866,6 +872,7 @@ fn share_from_a_saved_card_never_asks_for_a_live_window_or_chat() {
     ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
     ws.send(SAVED, SAVED, map([("act", "share".into())]));
     assert!(text(&ws, SHARE).contains("Your chat stays private"));
+    assert!(text(&ws, SHARE).contains("APP.md"));
     assert!(text(&ws, SHARE).contains("leave out shared diagram contents"));
     let picked = map([("picked", true.into()), ("path", "/out/day.simple".into())]);
     ws.send(SHARE, SHARE, picked.clone());

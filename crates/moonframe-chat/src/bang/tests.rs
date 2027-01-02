@@ -1,6 +1,13 @@
 use super::*;
 
-#[cfg(unix)]
+#[cfg(windows)]
+#[test]
+fn a_typed_command_keeps_quotes_and_shell_operators() {
+    let (output, end) = here(r#"echo "two words"&exit /b 3"#, Duration::from_secs(10));
+    assert_eq!(output.trim_end(), r#""two words""#);
+    assert_eq!(end, End::Exit(3));
+}
+
 fn here(command: &str, limit: Duration) -> (String, End) {
     run_here(command, &std::env::temp_dir(), OsStr::new(""), limit)
 }

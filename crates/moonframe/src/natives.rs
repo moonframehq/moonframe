@@ -246,7 +246,7 @@ fn shared() -> Box<dyn Native> {
 
 #[cfg(feature = "mcp-servers")]
 fn mcp() -> Box<dyn Native> {
-    moonframe_mcp_servers::native()
+    moonframe_mcp_servers::native_with_approval(crate::connection_access::approve_tool)
 }
 
 #[cfg(not(feature = "mcp-servers"))]

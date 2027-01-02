@@ -2,6 +2,7 @@
 -- it says it is from and what is in it, and only then is it kept.
 
 local dialog = use "dialog"
+local attachment: any = use "workflow-attachment" {}
 
 type State = {
 	-- The file picked, and what the `chat` provider says is in it.
@@ -10,13 +11,14 @@ type State = {
 	busy: boolean,
 	waiting_pick: boolean,
 	problem: string?,
+	review: boolean?, imported: boolean?, importing: boolean?,
 }
 
 local function plural(count: number, one: string): string
 	return if count == 1 then `1 {one}` else `{count} {one}s`
 end
 
-return component {
+return component(attachment.private {
 	title = "Open Copy",
 	category = "Simple",
 	icon = "folder-open",
@@ -31,7 +33,19 @@ return component {
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
-		if msg == "pick" then
+		if type(msg) == "table" and msg.workflow_reply == "receive" and state.importing then
+			state.importing, state.problem = nil, msg.error
+			state.imported = msg.data and msg.data.saved
+			return state, nil
+		elseif state.importing then
+			return nil, nil
+		elseif msg == "review" and state.about and state.about.attachment then
+			state.review = not state.review
+			return state, nil
+		elseif msg == "import-workflow" and state.review and not state.imported and state.about and not state.busy then
+			state.importing = true
+			return state, { { to = "provider:chat", msg = { workflow = { op = "receive", text = state.about.attachment } } } }
+		elseif msg == "pick" then
 			state.waiting_pick = true
 			return state, { { to = "app:pick", msg = { kind = "open", types = { "simple" }, prompt = "Open", reply = { picked = true } } } }
 		elseif msg == "cancel" then
@@ -52,6 +66,7 @@ return component {
 			if msg.paths then
 				local path: string = msg.paths[1]
 				state.path = path
+				state.review, state.imported = nil, nil
 				state.about = nil
 				state.problem = nil
 				state.busy = true
@@ -80,7 +95,7 @@ return component {
 		return nil, nil
 	end,
 
-	build = function(_: any, state: State)
+	build = function(_: any, state: State, app: any)
 		local about = state.about
 		local title = if about then `Open “{if about.title == "" then "A chat" else about.title}”?` elseif state.problem then "This copy can't be opened" else "Reading the copy…"
 		return dialog {
@@ -88,7 +103,9 @@ return component {
 			dismiss = "cancel",
 			title = title,
 			size = "small",
-			width = 420,
+			width = if state.review then 560 else 420,
+			height = if state.review then math.clamp(((app and app.window.height) or 560) - 180, 160, 490)
+				elseif about and about.purpose and #about.purpose > 120 then math.clamp(((app and app.window.height) or 560) - 180, 160, 360) else nil,
 			hint = false,
 			plain = true,
 			close = false,
@@ -97,6 +114,7 @@ return component {
 				{ label = if state.problem and not about then "Close" else "Cancel", msg = "cancel", variant = "ghost" },
 				about and { label = "Open", msg = "open", variant = "primary", disabled = state.busy } or nil,
 			},
+			if about and about.purpose then ui.text { `Sender’s description — {about.purpose}`, wrap = true } else nil,
 			about and ui.text { if about.from then `It says it is from {about.from}. Anyone could have written that name.` else "It doesn't say who it is from.", wrap = true },
 			about and ui.text {
 				if about.window and about.messages == 0
@@ -106,7 +124,8 @@ return component {
 				tone = "muted",
 				wrap = true,
 			},
+			if about and about.attachment and not state.busy then attachment.receiver(state, app and app.window.platform ~= "windows") else nil,
 			state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },
 		}
 	end,
-}
+})

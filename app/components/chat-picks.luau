@@ -30,11 +30,13 @@ local AGENTS = {
 
 local function agent_icon(agent: string?): any
 	local name = string.lower(agent or "")
+	if name == "goose" then return "bird" end
 	return if table.find(AGENTS, name) then `agent-{name}` else "bot"
 end
 
 -- Agent keys are also used for saved access grants. Only the label changes.
 local function agent_label(agent: string, name: string?): string
+	if agent == "goose" then return "Goose" end
 	return if agent == "moltis" or agent == "lumen" then "Lumen" else name or agent
 end
 

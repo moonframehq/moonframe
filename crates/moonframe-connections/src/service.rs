@@ -14,6 +14,15 @@ pub trait Service: Send + Sync + 'static {
     fn connections(&self) -> Result<Vec<Connection>, String>;
     /// An error says why not, in words for the user.
     fn act(&self, id: &str, act: Act) -> Result<(), String>;
+    /// Lists tools on request or changes their permissions in native Settings.
+    fn configure_tools(
+        &self,
+        _id: &str,
+        _binding: &str,
+        _action: crate::ToolAction,
+    ) -> Result<(), String> {
+        Err("This connection has no tool settings.".to_owned())
+    }
     /// Whether other apps on this computer have some it could import, which
     /// the app's own page of what can be added lists.
     fn importable(&self) -> bool {
@@ -181,6 +190,18 @@ impl Connections {
         self.service(service)
             .ok_or_else(|| "this connection is not here any more".to_owned())?
             .act(id, act)
+    }
+
+    pub fn configure_tools(
+        &self,
+        service: &str,
+        id: &str,
+        binding: &str,
+        action: crate::ToolAction,
+    ) -> Result<(), String> {
+        self.service(service)
+            .ok_or("This connection is no longer available.")?
+            .configure_tools(id, binding, action)
     }
 
     /// How much disk space the connection `id` of `service` takes, in bytes,

@@ -47,8 +47,11 @@ pub(super) fn is(entry: &Entry) -> bool {
 }
 
 pub(super) fn of(transcript: &Transcript) -> Vec<Said> {
-    transcript
-        .entries
+    from_entries(&transcript.entries)
+}
+
+pub(super) fn from_entries(entries: &[Entry]) -> Vec<Said> {
+    entries
         .iter()
         .filter_map(|entry| match &entry.kind {
             EntryKind::User {

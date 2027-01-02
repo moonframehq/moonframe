@@ -102,6 +102,18 @@ fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
         Some(name) => name.to_owned(),
         None => suggested_name(&server),
     };
+    if fields.get("apps") == Some(&Value::Bool(true)) {
+        let command = server.command.take().ok_or("MCP Apps needs a command")?;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        server.command = Some(
+            exe.into_os_string()
+                .into_string()
+                .map_err(|_| "Invalid app path")?,
+        );
+        server
+            .args
+            .splice(..0, ["mcp".to_owned(), "apps".to_owned(), command]);
+    }
     Ok(server)
 }
 
@@ -215,10 +227,14 @@ pub(crate) fn remove(config: &Config, name: &str) -> Result<(), String> {
         .edit(|settings| {
             let old = settings.find(name)?.clone();
             let mut next = old.clone();
+            if old.key()? != record.key()? {
+                return Err(herdr_mcp::gateway::Error::Changed);
+            }
             next.deleted = true;
             settings.put(Some(&old), next)
         })
         .map_err(|error| told(&error))?;
+    crate::permissions::Rules::removed(config, &record);
     revoke(name, signed_in);
     Ok(())
 }

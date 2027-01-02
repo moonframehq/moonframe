@@ -3,7 +3,7 @@
 
 use {
     crate::sign_in::{SignIns, Stage},
-    herdr_mcp::gateway::{Auth, Config, Record, Settings, probe},
+    herdr_mcp::gateway::{Auth, Config, Error, Record, Settings, probe},
     std::{
         collections::{BTreeMap, BTreeSet},
         sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -62,11 +62,10 @@ fn signed_in(config: &Config, settings: &Settings) -> Result<BTreeSet<String>, S
         .collect()
 }
 
-/// How many tools the servers at an address have, asked of each once. A
-/// command is not asked: that would start a program to draw a number.
+/// A command is only started by an explicit discovery request in Settings.
 #[derive(Clone, Default)]
 pub(crate) struct Tools {
-    counts: Arc<Mutex<BTreeMap<String, usize>>>,
+    inventory: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
     asking: Arc<Mutex<Asking>>,
 }
 
@@ -81,7 +80,29 @@ enum Asking {
 
 impl Tools {
     fn known(&self) -> BTreeMap<String, usize> {
-        lock(&self.counts).clone()
+        lock(&self.inventory)
+            .iter()
+            .map(|(key, names)| (key.clone(), names.len()))
+            .collect()
+    }
+
+    pub(super) fn names(&self, binding: &str) -> Option<Vec<String>> {
+        lock(&self.inventory)
+            .iter()
+            .find(|(key, _)| crate::view::opaque(key) == binding)
+            .map(|(_, names)| names.clone())
+    }
+
+    pub(super) fn discover(&self, config: &Config, record: &Record) -> Result<(), Error> {
+        let found = probe(config, record)?;
+        if found.tools.len() != found.count {
+            return Err(Error::Remote);
+        }
+        let mut names: Vec<_> = found.tools.into_iter().map(|tool| tool.name).collect();
+        names.sort();
+        names.dedup();
+        lock(&self.inventory).insert(record.key()?, names);
+        Ok(())
     }
 
     /// Asks the servers that are on, signed in to and not asked yet, on a
@@ -104,12 +125,9 @@ impl Tools {
             .name("mcp-tools".to_owned())
             .spawn(move || {
                 loop {
-                    for (key, record) in asked {
-                        match probe(&config, &record) {
-                            Ok(found) => {
-                                lock(&tools.counts).insert(key, found.count);
-                                told();
-                            },
+                    for record in asked {
+                        match tools.discover(&config, &record) {
+                            Ok(()) => told(),
                             Err(error) => {
                                 tracing::info!("mcp: the tools of {}: {error}", record.server.name);
                             },
@@ -139,7 +157,7 @@ impl Tools {
     }
 
     /// Those to ask, by their key.
-    fn unasked(&self, config: &Config) -> Vec<(String, Record)> {
+    fn unasked(&self, config: &Config) -> Vec<Record> {
         let Ok(settings) = config.read() else {
             return Vec::new();
         };
@@ -154,7 +172,7 @@ impl Tools {
                 }
                 let ready = record.server.auth == Auth::None
                     || signed_in.as_ref().is_ok_and(|signed| signed.contains(&key));
-                ready.then(|| (key, record.clone()))
+                ready.then(|| record.clone())
             })
             .collect()
     }

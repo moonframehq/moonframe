@@ -34,7 +34,32 @@ local function add_suggested(state: any, suggested: any)
 	state.seq += 1
 end
 
-local all = { composing = composing, needs_room = needs_room, add_suggested = add_suggested }
+-- A local role may prefer an agent and model. Applying it changes only the
+-- new draft, never a running chat or the default for the next one.
+local function library(element: any, agent: string, state: any, chat: any): any
+	if not element or chat or state.host or state.waiting then return nil end
+	local picker = table.clone(element)
+	picker.props = table.clone(element.props or {})
+	picker.props.agent = agent
+	return picker
+end
+
+local function apply(state: any, msg: any)
+	local pref = msg.preference
+	if pref then
+		state.agent = pref.agent
+		if pref.setting then
+			state.picks = state.picks or {}
+			local picks = state.picks[pref.agent] or {}
+			picks.settings = picks.settings or {}
+			picks.settings[pref.setting], picks.implicit = pref.value, nil
+			state.picks[pref.agent] = picks
+		end
+	end
+	add_suggested(state, msg.library_draft)
+end
+
+local all = { library = library, apply = apply, composing = composing, needs_room = needs_room, add_suggested = add_suggested }
 
 return component {
 	title = "Chat Draft",

@@ -16,6 +16,7 @@ type Props = {
 	working: boolean?,
 	accepts: boolean?,
 	usage: any,
+	indicator: any,
 }
 
 -- The tokens in the context and the cost; how full it is, in the tooltip.
@@ -50,6 +51,7 @@ return component {
 		["typed"] = "something is typed: Send is lit",
 		["working"] = "the agent works: the button stops it while nothing is typed",
 		["accepts"] = "false while nothing can be sent",
+		["indicator"] = "an interactive context meter in place of the usage text",
 		["usage"] = "a chat view's `usage`: { text = \"14.1k / 200k\", percent, cost? }",
 	},
 	styles = {
@@ -84,7 +86,7 @@ return component {
 			table.insert(line, props.note)
 		end
 		table.insert(line, ui.spacer())
-		local usage = used(props.usage)
+		local usage = props.indicator or used(props.usage)
 		if usage then
 			table.insert(line, usage)
 		end

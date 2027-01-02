@@ -223,7 +223,10 @@ impl Files {
                 continue;
             };
             let name = format!("{name}/{file}");
-            if file.starts_with('.') || kind.is_symlink() {
+            if file.starts_with('.')
+                || kind.is_symlink()
+                || file.eq_ignore_ascii_case(crate::versions::files::SPEC)
+            {
                 continue;
             }
             if kind.is_dir() {

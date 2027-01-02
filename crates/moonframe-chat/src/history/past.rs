@@ -15,6 +15,11 @@ use {
 pub(crate) struct Past {
     /// The chat is from before the app kept a history.
     pub(crate) old: bool,
+    /// A new session has never seen the local prefix. Even a repeated
+    /// first prompt is a new turn, never a replay of that prefix.
+    pub(crate) branch_prefix: Option<usize>,
+    /// One prompt awaiting an asynchronous state snapshot from its window.
+    pub(crate) checkpoint: Option<(String, Box<crate::versions::branch::Point>)>,
     pub(super) stands: Stands,
     /// What the user calls it, over whatever its agent does.
     pub(crate) name: Option<String>,
@@ -85,6 +90,11 @@ impl Chat {
         }
         let shown = self.past.words.len();
         self.past.whole = true;
+        if self.fresh && self.context.is_none() && self.past.branch_prefix == Some(words.len()) {
+            // Restored before the first send. Rebuild from visible history,
+            // without persisting hidden instructions or pending commands.
+            self.context = Some(super::branch::context(&words));
+        }
         self.past.words = words;
         self.past.fitted = false;
         self.draw();
@@ -127,8 +137,15 @@ impl Chat {
         if told.is_empty() {
             return;
         }
-        let missing = said::missing(&self.past.words, &told);
-        self.past.words.truncate(missing.keep);
+        // ACP can replay only what happened in its own session. Match
+        // the suffix independently even when prompts on both sides repeat.
+        let prefix = self
+            .past
+            .branch_prefix
+            .unwrap_or(0)
+            .min(self.past.words.len());
+        let missing = said::missing(&self.past.words[prefix..], &told);
+        self.past.words.truncate(prefix + missing.keep);
         self.past.after = transcript
             .entries
             .last()
@@ -172,6 +189,9 @@ impl Chat {
     /// is asked: it would start anew, with no word of what was said.
     pub(crate) fn lost(&self) -> Option<String> {
         if !matches!(self.phase, Phase::Ended(_) | Phase::Failed(_)) {
+            return None;
+        }
+        if self.fresh && self.past.branch_prefix.is_some() && self.session.is_none() {
             return None;
         }
         let answered = self.told()?.entries.iter();

@@ -455,3 +455,90 @@ fn simple_streaming_cost() {
         took[ROUNDS * 95 / 100]
     );
 }
+
+#[test]
+fn mcp_app_opens_only_the_selected_result_in_its_own_chat() {
+    const CARD: &str = "shell/agent-chat#talk-1/mcp-app#mcp-1";
+    let (_dir, mut ws) = simple_kept(&[], &["web-view"], None);
+    chats(&mut ws, None);
+    start(&mut ws);
+    let result = |window: &str, id: &str| {
+        let handle = Data::map([("server", "counter".into()), ("id", id.into())]);
+        Data::map([("apps", Data::map([(window, handle)]))])
+    };
+    let card = |ws: &Workspace| format!("{:?}", ws.slot(CARD).unwrap().view());
+    ws.set_host("mcp", result("window-8", "other"));
+    fine(&ws);
+    assert!(ws.slot(CARD).is_none());
+    chats(&mut ws, Some("elsewhere"));
+    ws.set_host("mcp", result("window-7", "first"));
+    fine(&ws);
+    assert!(ws.slot(CARD).is_none());
+    chats(&mut ws, None);
+    fine(&ws);
+    assert!(card(&ws).contains("Open app"));
+    assert!(!card(&ws).contains("first"));
+    ws.send(CARD, CARD, "open".into());
+    fine(&ws);
+    assert!(card(&ws).contains("first"));
+    assert!(card(&ws).contains("Sandboxed"));
+    ws.set_host("mcp", result("window-7", "second"));
+    fine(&ws);
+    assert!(card(&ws).contains("Open app"));
+    assert!(!card(&ws).contains("second"));
+    ws.send(CARD, CARD, "dismiss".into());
+    fine(&ws);
+    assert!(!card(&ws).contains("Open app"));
+}
+
+#[test]
+fn mcp_app_has_a_text_fallback_without_the_sandbox() {
+    let (_dir, mut ws) = chatting();
+    start(&mut ws);
+    let handle = Data::map([("server", "counter".into()), ("id", "result-42".into())]);
+    ws.set_host(
+        "mcp",
+        Data::map([("apps", Data::map([("window-7", handle)]))]),
+    );
+    fine(&ws);
+    let card = ws.slot("shell/agent-chat#talk-1/mcp-app#mcp-1").unwrap();
+    let drawn = format!("{:?}", card.view());
+    assert!(drawn.contains("macOS web view"));
+    assert!(!drawn.contains("Open app"));
+}
+
+#[test]
+fn mcp_app_adapter_opt_in_is_bound_to_the_typed_command() {
+    const FIELD: &str = "settings-connections/connection-catalogue#page/mcp-add#own";
+    for changed in [false, true] {
+        let (_dir, mut ws) = simple_kept(&[], &["web-view"], None);
+        ws.set_host("mcp", Data::map([("available", true.into())]));
+        let target = |text: &str| Data::map([("msg", "target".into()), ("value", text.into())]);
+        ws.send(FIELD, FIELD, target("python3 'my counter.py'"));
+        fine(&ws);
+        let drawn = format!("{:?}", ws.slot(FIELD).unwrap().view());
+        assert!(drawn.contains("Read interactive MCP Apps"));
+        ws.send(FIELD, FIELD, "apps".into());
+        if changed {
+            ws.send(FIELD, FIELD, target("python3 other.py"));
+        }
+        ws.take_outbox();
+        ws.send(FIELD, FIELD, "add".into());
+        fine(&ws);
+        let out = ws.take_outbox();
+        let add = out
+            .iter()
+            .find_map(|(_, _, message)| message.get("add"))
+            .unwrap();
+        assert_eq!(add.get("command"), Some(&"python3".into()));
+        if changed {
+            assert!(add.get("apps").is_none());
+        } else {
+            assert_eq!(add.get("apps"), Some(&true.into()));
+            assert_eq!(
+                add.get("args"),
+                Some(&Data::List(vec!["my counter.py".into()]))
+            );
+        }
+    }
+}

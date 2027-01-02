@@ -123,6 +123,8 @@ class PlanTests(unittest.TestCase):
         self.assertIn(repo / "examples/plugins/memories", packages)
         plan = Plan(repo / "app", repo / "apps/simple", packages)
         self.assertLessEqual({"popup-desk", "agent-popups"}, plan.chosen["components"])
+        self.assertIn("mcp-app", plan.chosen["components"])
+        self.assertIn("web-view", plan.chosen["features"])
         self.assertIn("schedules", plan.entries["mods"])
         self.assertIn("schedule-week", plan.chosen["components"])
         self.assertLessEqual({"subagents-pill", "subagents-panel", "subagent-details", "subagent-row"},

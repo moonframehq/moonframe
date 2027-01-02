@@ -562,6 +562,13 @@ jobs:
           python -c 'import shutil, sys; shutil.unpack_archive(sys.argv[1], sys.argv[2])' \
             "packages/Moonframe-$version-$TARGET.zip" packages
           scripts/release/package-apps.sh dist "packages/Moonframe-$version-$TARGET/moonframe.exe"
+      # Exercise the real Windows helper, named pipe, ZIP and installer.
+      # Keep these experimental packages outside the published artifacts.
+      - name: Check Simple for Windows
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        run: |
+          version=$(scripts/release/version.sh)
+          APPS=simple scripts/release/package-apps.sh target/simple-check "packages/Moonframe-$version-$TARGET/moonframe.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apps-${{ matrix.target }}

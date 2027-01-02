@@ -496,16 +496,20 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`board-threads`](#board-threads) | Data | Inside `diagram-board` only, or a view of your own of a board. |
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
+| [`chat-branch`](#chat-branch) | Data | Inside agent-chat, before opening a new local session. |
 | [`chat-bypass`](#chat-bypass) | Data | Inside `agent-chat` and `chat-waiting` only, or a chat of your own with a card for its agent's questions. |
 | [`chat-colors`](#chat-colors) | Data | In the instructions of an agent whose answers `chat-markdown` (or `agent-chat`) draws: `INSTRUCTIONS .. "\n\n" .. chat_colors {}`. Not where the answer is kept as a file or drawn by `ui.markdown`, which shows the marks as written; `chat_markdown { plain = answer }` takes them out of one you save. |
 | [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
 | [`chat-connect`](#chat-connect) | Data | `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there. |
+| [`chat-context-inspector`](#chat-context-inspector) | Data | Inside agent-chat, shared by both composer layouts. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
 | [`chat-decided`](#chat-decided) | Data | `agent-chat` draws it once `app.chat.deciding` is over; use it in a composer of your own that holds prompts back so. |
+| [`chat-dispatch`](#chat-dispatch) | Data | Inside agent-chat. |
 | [`chat-draft`](#chat-draft) | Data | Inside `agent-chat` only, or a composer of your own that keeps the same state. |
 | [`chat-drops`](#chat-drops) | Data | Inside `agent-chat` only, or a composer of your own whose field takes dropped files (`ui.input`'s `drop`). |
 | [`chat-earlier`](#chat-earlier) | Data | Inside `agent-chat` only, or a transcript of your own look in an instance of its own. |
+| [`chat-edit-queued`](#chat-edit-queued) | Data | Inside chat-waiting for an editable queue entry. |
 | [`chat-empty`](#chat-empty) | Data | `agent-chat` draws it; use it over a composer of your own. |
 | [`chat-files`](#chat-files) | Data | Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it. |
 | [`chat-held`](#chat-held) | Data | Inside `agent-chat` only, or a composer of your own that draws `chat-decided`. |
@@ -518,6 +522,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
+| [`chat-queued-row`](#chat-queued-row) | Data | Inside chat-waiting or the inline queue editor. |
 | [`chat-recipes`](#chat-recipes) | Data | Inside agent-chat when an app can build its own windows. |
 | [`chat-rows`](#chat-rows) | Data | Inside `agent-chat` only, or a transcript of your own look. |
 | [`chat-shell`](#chat-shell) | Data | A `shell` row of a chat view; `agent-chat` draws it already. For a command an agent ran use `tool-group`; for a live terminal `ui.terminal`. |
@@ -2412,6 +2417,7 @@ activity_timeline {
 | `above` | elements right over the message box, in a list, such as what another chat asks |
 | `agent` | the agent a new chat starts (default `app.chat.default`); the composer offers the others |
 | `asks` | false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true) |
+| `branch` | Local window checkpoint and fork options from Simple, with an optional initial draft |
 | `brief` | text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead |
 | `card` | more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found |
 | `chat` | the `app.chat` chat to draw; without it the first prompt starts one, and `started` says which |
@@ -2425,6 +2431,7 @@ activity_timeline {
 | `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
 | `host_modes` | the same for each other computer, by its id; `modes` where one is left out |
 | `id` | the instance's id (one per chat drawn) |
+| `library` | a local library picker for the new chat, adding instructions to its draft |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
@@ -2708,6 +2715,7 @@ board_threads { shows = true }
 | Prop | Meaning |
 | --- | --- |
 | `accepts` | false while nothing can be sent |
+| `indicator` | an interactive context meter in place of the usage text |
 | `usage` | a chat view's `usage`: { text = "14.1k / 200k", percent, cost? } |
 | `working` | the agent works: Stop shows, and Send queues |
 
@@ -2727,6 +2735,7 @@ chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, w
 | --- | --- |
 | `accepts` | false while nothing can be sent |
 | `field` | the `ui.input` to write in |
+| `indicator` | an interactive context meter in place of the usage text |
 | `note` | an element after those, said once about one of them |
 | `settings` | elements at the start of the lower line, such as `chat-controls { compact = true }` |
 | `starting` | the chat is asked for and not there yet: what it starts with is settled |
@@ -2742,6 +2751,25 @@ chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, w
 local chat_box = use "chat-box"
 
 chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" } }
+```
+
+#### `chat-branch`
+
+**Copy Conversation.** Confirm the scope of a local conversation copy.
+
+**When:** Inside agent-chat, before opening a new local session.
+
+| Prop | Meaning |
+| --- | --- |
+| `agent` | Agent |
+| `branch` | Chosen prompt or chat |
+| `brief` | Window instructions |
+| `modes` | Initial modes |
+
+```lua
+local chat_branch = use "chat-branch"
+
+chat_branch { agent = "claude", branch = { before = "e2", chat = "demo" }, brief = "", modes = {  } }
 ```
 
 #### `chat-bypass`
@@ -2808,6 +2836,20 @@ local chat_connect = use "chat-connect"
 chat_connect { setup = { later = true } }
 ```
 
+#### `chat-context-inspector`
+
+**Chat Context Inspector.** A chat’s context meter and a private, on-demand breakdown of loaded history.
+
+**When:** Inside agent-chat, shared by both composer layouts.
+
+**Styles:** `.chat-context-inspector` `.chat-context-inspector:hover` `.chat-context-inspector:selected` `.chat-context-inspector-group` `.chat-context-inspector-group:hover` `.chat-context-inspector-parts`
+
+```lua
+local chat_context_inspector = use "chat-context-inspector"
+
+chat_context_inspector { shows = true }
+```
+
 #### `chat-controls`
 
 **Chat Controls.** What an agent's chat runs with: dropdowns for its mode, model, effort and other settings, and a button for whether it asks before acting. Works on a running chat and on one not started yet.
@@ -2840,6 +2882,7 @@ chat_controls { controls = { effort = { choices = { { id = "auto", name = "Auto"
 | Prop | Meaning |
 | --- | --- |
 | `[children]` | the message, one element, such as a `chat-prompt` or a `chat-markdown` |
+| `branch` | chat offering a fork from this prompt, sent to the parent |
 | `copied` | show the check (the mod sets it from the message it hears) |
 | `key` | the message's key, so it stays in place as others arrive, and the `copied` of what it sends |
 | `mine` | the user's own message: the button goes to the right |
@@ -2872,6 +2915,18 @@ end
 local chat_decided = use "chat-decided"
 
 chat_decided {  }
+```
+
+#### `chat-dispatch`
+
+**Chat Dispatch.** Prepares prompts and handles a chat's first message.
+
+**When:** Inside agent-chat.
+
+```lua
+local chat_dispatch = use "chat-dispatch"
+
+chat_dispatch { shows = true }
 ```
 
 #### `chat-draft`
@@ -2908,6 +2963,23 @@ chat_drops { shows = true }
 local chat_earlier = use "chat-earlier"
 
 chat_earlier { shows = true }
+```
+
+#### `chat-edit-queued`
+
+**Edit Queued Message.** Edit a message while it waits for the current turn to finish.
+
+**When:** Inside chat-waiting for an editable queue entry.
+
+| Prop | Meaning |
+| --- | --- |
+| `chat` | Chat id |
+| `data` | Queue entry and current chat capabilities |
+
+```lua
+local chat_edit_queued = use "chat-edit-queued"
+
+chat_edit_queued { chat = "example", data = { queued = { id = "q1", text = "Try green" } }, id = "example" }
 ```
 
 #### `chat-empty`
@@ -3145,6 +3217,24 @@ local chat_question = use "chat-question"
 chat_question { id = "example", permission = { id = 1, question = { header = "Tab detail", multiple = false, options = { { description = "Shortest; best for many tabs", label = "Title only" }, { description = "Shows which agent runs there", label = "Title and agent" } }, text = "How much should each tab show?" }, title = "How should tabs show?" } }
 ```
 
+#### `chat-queued-row`
+
+**Queued Message.** A queued prompt and its send and take-back actions.
+
+**When:** Inside chat-waiting or the inline queue editor.
+
+| Prop | Meaning |
+| --- | --- |
+| `can_steer` | Supports steering |
+| `queued` | Queue entry |
+| `status` | Chat status |
+
+```lua
+local chat_queued_row = use "chat-queued-row"
+
+chat_queued_row { queued = { id = "q1", text = "Try green" }, status = "working" }
+```
+
 #### `chat-recipes`
 
 **Chat Recipes.** Suggests app layouts to the agent for the first prompt in a local chat.
@@ -3288,6 +3378,7 @@ chat_tools { chat = "a", host = { name = "Studio", tools = { allowed = { "look" 
 | Prop | Meaning |
 | --- | --- |
 | `chat` | the chat's id, which keeps each question's instance its own |
+| `editable` | Allow in-place edits on prompts with an edit token |
 | `plan_open` | the plan is listed item by item rather than folded |
 | `plan_toggle` | message sent when the plan's line is clicked |
 | `view` | the chat's view: its `plan`, `permissions`, `queue`, `status` and `can_steer` |

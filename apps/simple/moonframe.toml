@@ -111,7 +111,7 @@ title           = "Simple"
 [release]
 cask        = "moonframe-simple"
 description = "Small chat whose agent builds the window you need beside it"
-# Chats need a Unix system for now.
+# Keep the experimental x64 bundle out of releases. See windows.md.
 windows = false
 
 # Generated windows import these by name after the build. Include the
@@ -248,7 +248,8 @@ components = [
   "writing-stats",
   # keep-sorted end
 ]
-features = ["messaging"]
+# The sandboxed MCP App uses a native view, outside the ui.web_view scanner.
+features = ["messaging", "web-view"]
 providers = [
   "acp",
   "boards",

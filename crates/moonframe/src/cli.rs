@@ -174,6 +174,13 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     if let Some(code) = moonframe_env::git_signer() {
         return code;
     }
+    #[cfg(all(unix, feature = "chat"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "workflow")
+    {
+        return moonframe_chat::workflow::run(std::env::args().skip(2));
+    }
     // An MCP server speaks on stdout: before anything else can print.
     if let Some(code) = crate::mcp::run_if_asked() {
         return code;

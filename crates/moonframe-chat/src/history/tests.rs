@@ -1,6 +1,7 @@
 //! The history as a mod has it, through the provider's own messages.
 
 // keep-sorted start
+mod branch;
 mod kept;
 mod named;
 mod said;

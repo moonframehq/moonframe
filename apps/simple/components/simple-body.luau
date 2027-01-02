@@ -178,6 +178,7 @@ return component {
 				seat = n,
 				window = chat and chat.window,
 				chat = chat and chat.chat,
+				branch = if chat and state.branch and state.branch.chat == chat.chat then state.branch else nil,
 				started = { started = n },
 				link = "link",
 				doors = if not chat and seat_width >= DOORS.width and seat_height >= DOORS.height then seat_width else nil,
@@ -190,7 +191,7 @@ return component {
 				saved = service and service.saved,
 				folder = if chat then nil else state.folder,
 				aside = if chat then nil else state.aside,
-				seed = seed and { id = seed.id, name = seed.name, linked = props.linked == true } or nil,
+				seed = if not chat and type(state.begin) == "table" then state.begin.seed else seed and { id = seed.id, name = seed.name, linked = props.linked == true } or nil,
 				-- A saved UI a link or a window opened starts no agent before the user sends.
 				warm = not (state.opened and state.from and state.from.asked),
 			}

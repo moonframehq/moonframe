@@ -69,6 +69,7 @@ impl Copy {
         let state = files.remove(STATE).map(|state| json(&state)).transpose()?;
         let copy = Self {
             title: line(&manifest.title),
+            purpose: manifest.purpose,
             from: manifest
                 .from
                 .map(|from| line(&from))
@@ -98,6 +99,21 @@ impl Copy {
             .any(|image| !image.starts_with("images/") || !self.files.contains_key(image));
         let headless =
             !self.has_window() && self.files.keys().any(|name| name.starts_with("window/"));
+        if let Some(text) = &self.purpose
+            && (!self.has_window()
+                || !self.messages.is_empty()
+                || text.chars().count() > 512
+                || text.chars().any(char::is_control))
+        {
+            return Err(BROKEN.into());
+        }
+        if let Some(text) = self.workflow() {
+            if !self.has_window() || !self.messages.is_empty() || text.is_empty() {
+                return Err(BROKEN.into());
+            }
+            #[cfg(unix)]
+            crate::workflow::portable::validate(text)?;
+        }
         if missing || headless {
             return Err(BROKEN.to_owned());
         }

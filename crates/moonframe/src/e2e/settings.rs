@@ -15,6 +15,8 @@ use {
     },
 };
 
+mod tools;
+
 /// Two accounts on a server, as an app with a backend of its own has them.
 #[derive(Clone, Default)]
 struct Server {

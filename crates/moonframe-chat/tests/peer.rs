@@ -83,7 +83,26 @@ fn again(there: bool) {
     }
     .unwrap();
     let folder = dir.path().canonicalize().unwrap();
+    #[cfg(unix)]
     let mut test = Program::new(std::env::current_exe().unwrap());
+    #[cfg(windows)]
+    let mut test = {
+        // Match the ZIP layout. No program setting and no Sheprd on PATH.
+        let bundle = folder.join("Simple test");
+        std::fs::create_dir(&bundle).unwrap();
+        let executable = std::env::current_exe().unwrap();
+        for name in ["Simple.exe", "sheprd-acp.exe"] {
+            let file = bundle.join(name);
+            if std::fs::hard_link(&executable, &file).is_err() {
+                std::fs::copy(&executable, &file).unwrap();
+            }
+        }
+        let mut test = Program::new(bundle.join("Simple.exe"));
+        test.env("USERPROFILE", &folder)
+            .env("APPDATA", folder.join("Roaming"))
+            .env("PATH", folder.join("empty"));
+        test
+    };
     if there {
         test.env(THERE, "1");
     }
@@ -101,6 +120,12 @@ fn again(there: bool) {
 
 /// `sheprd-acp --headless`: one conversation, told whole to whoever connects.
 fn serve(args: &[String]) {
+    #[cfg(windows)]
+    {
+        assert_eq!(std::env::var_os("HOME"), std::env::var_os("USERPROFILE"));
+        let npm = Path::new(&std::env::var_os("APPDATA").unwrap()).join("npm");
+        assert!(std::env::split_paths(&std::env::var_os("PATH").unwrap()).any(|p| p == npm));
+    }
     assert!(args.iter().any(|arg| arg == "claude"), "{args:?}");
     let endpoint: EndpointId = std::env::var(ENDPOINT_ENV).unwrap().parse().unwrap();
     let mut agent = Program::new(std::env::current_exe().unwrap())
@@ -246,7 +271,8 @@ struct App {
 impl App {
     fn open(folder: &Path) -> Self {
         let settings = json!({
-            "scheduler":"schedules","starters": ["shell"], "program": std::env::current_exe().unwrap(),
+            "scheduler":"schedules","starters": ["shell"],
+            "program": cfg!(unix).then(|| std::env::current_exe().unwrap()),
             "cwd": if cfg!(unix){folder.join("mods/window-1")}else{folder.to_owned()}, "store": folder.join("chats.json"), "history": true,
         });
         Self::with(folder, &settings)

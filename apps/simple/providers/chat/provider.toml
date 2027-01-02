@@ -4,6 +4,8 @@ interval = 0.25
 kind     = "native"
 
 [settings]
+# Only the guarded shell library receives private workflow drafts.
+workflows = "shell"
 # Only the guarded Models page may use the private provider setup pipe.
 models = "settings-models"
 # Only this guarded mod can review schedules or enable the local service.
@@ -22,8 +24,8 @@ agent = "recent"
 cwd = "user:mods"
 # Claude asks whatever its own settings say, a resumed chat too.
 asks = true
-# But an agent changes its own window freely: Luau files in its folder, and
-# the command that checks them, and it reads the components that came with the
+# A local agent may read and edit its own window’s APP.md, edit Luau files in its folder, run
+# the command that checks them, and read the components that came with the
 # app, which it builds from. All else it does (other files, commands,
 # searching the web) asks. A window can show a web page, so what the agent
 # knows can reach the web that way: turn this off to see each change first.

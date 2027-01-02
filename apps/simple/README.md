@@ -8,6 +8,17 @@ moonframe app link apps/simple
 moonframe --profile simple
 ```
 
+See [Windows setup](windows.md) for the experimental x64 package.
+
+- Choose [Goose](goose.md) as a local agent or add a
+  [skill or specialist](specialists.md) to a new chat.
+- [Fork a message or duplicate a chat](branching.md) together with its window.
+- [Inspect context](context.md) or compact an idle chat when supported.
+- Keep [app requirements](requirements.md) with the window and its versions.
+- Save [workflows](workflows.md) to run again, schedule, share or use from a script.
+- Choose [MCP tool permissions](mcp-permissions.md) for each connection and
+  try [interactive MCP Apps](mcp-apps.md) on macOS.
+
 Its chats run in Sheprd's `sheprd-acp`, which a released Simple carries
 inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats use the last agent you picked under
@@ -275,6 +286,14 @@ the message box. Its built-in server runs as `omp acp`.
   while the dialog is open requires reopening Saved UIs. **Copy Link** points
   to your saved UI. The recipient uses **File → Open a Copy…** and
   finds the independent, confined copy under **Earlier Chats → Received**.
+- In **Share Saved UI**, optionally describe the app in your own words.
+  The private `APP.md` stays on this computer. Choose **Attach a workflow…**
+  to include one reviewed workflow. Check its defaults, instructions and
+  connection names before selecting **Include this workflow**. Older versions
+  of Simple may reject a file with this attachment.
+  The recipient can **Review workflow…** and **Import workflow** before
+  opening the UI. This saves a separate workflow, with no local app link,
+  accounts, grants or schedule. Opening the UI never starts the workflow.
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is

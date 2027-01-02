@@ -47,6 +47,14 @@ impl Chats {
                 missing::default(prefers, &there).to_owned()
             },
         };
+        if agent == crate::program::goose::ID {
+            if host.is_some() {
+                return Err("Goose is available only on this computer.".into());
+            }
+            if !lock(&self.state).agents.contains(&agent) {
+                return Err(crate::program::goose::MISSING.into());
+            }
+        }
         if agent == recording::AGENT && self.fixture.is_none() {
             return Err(self
                 .fixture_error
@@ -148,6 +156,9 @@ impl Chats {
         owner: &str,
         message: &Value,
     ) -> Result<Value, String> {
+        if message.get("branch_from").is_some() {
+            return self.start_branch(host, owner, message);
+        }
         let seed = Seed::of(&self.state, message)?;
         if seed.is_some() && message.get("host").is_some_and(Value::is_string) {
             return Err("a saved UI is changed on this computer".to_owned());
@@ -168,6 +179,47 @@ impl Chats {
             .map(|seed| seed.plant(&self.state, &chat))
             .transpose()?;
         Ok(json!({ "chat": chat, "cwd": cwd, "state": state.flatten() }))
+    }
+
+    /// A branch always owns a fresh folder, process and native session.
+    /// Validate the source and prepare the copy before registering the chat.
+    fn start_branch(
+        &mut self,
+        host: &Handle,
+        owner: &str,
+        message: &Value,
+    ) -> Result<Value, String> {
+        if owner != "shell"
+            || message["cwd"] != "user:mods/window-*"
+            || ["host", "load", "seed", "quiet"]
+                .iter()
+                .any(|key| message.get(key).is_some())
+        {
+            return Err("Choose a new local Simple window for the copy.".into());
+        }
+        let mut ask = self.ask(message, "start")?;
+        let copy = crate::versions::branch::Copy::read(&self.state, message)?;
+        let mut chat = self.new_chat(owner, &ask)?;
+        let folder = Path::new(&chat.cwd);
+        if let Err(error) = give_servers(folder, &ask).and_then(|()| copy.plant(&self.state, &chat))
+        {
+            // This folder was exclusively allocated above. No agent has run.
+            let _ = std::fs::remove_dir_all(folder);
+            return Err(error);
+        }
+        let response = json!({"chat":chat.id,"cwd":chat.cwd,"state":copy.state,"draft":copy.history.draft,"title":copy.history.title});
+        let mut context = ask.context.take().unwrap_or_default();
+        context.push_str("\n\n");
+        context.push_str(&copy.history.context());
+        ask.context = Some(context);
+        let shared = Arc::clone(&self.state);
+        let (id, cwd) = {
+            let mut state = lock(&shared);
+            copy.history.install(&state, &mut chat);
+            self.list(&mut state, chat, &ask)
+        };
+        self.launch(host, &id, &ask.agent, Path::new(&cwd), None, true);
+        Ok(response)
     }
 
     fn start(

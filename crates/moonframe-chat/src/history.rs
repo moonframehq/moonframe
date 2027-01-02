@@ -33,6 +33,7 @@
 //! One thread has the database, so nothing here waits on a disk but that.
 
 // keep-sorted start
+pub(crate) mod branch;
 mod claude;
 mod day;
 mod db;
@@ -446,7 +447,14 @@ fn keep(state: &mut State, id: &str, when: Option<When>) {
         chat.past.title.clone_from(&title);
     }
     let words = Words {
-        said: when.map_or_else(Vec::new, |_| said::of(transcript)),
+        said: when.map_or_else(Vec::new, |_| {
+            let shown = if chat.past.branch_prefix.is_some() {
+                chat.told().unwrap_or(transcript)
+            } else {
+                transcript
+            };
+            said::of(shown)
+        }),
         record: Record::of(chat),
         title,
         when: when.unwrap_or(When::During),
