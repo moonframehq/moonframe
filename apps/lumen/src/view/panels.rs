@@ -59,3 +59,54 @@ impl Screen<'_> {
         self.put(x, y + 5, row.source, DIM);
     }
 }
+
+impl Screen<'_> {
+    pub(super) fn history(&mut self, app: &Preview, h: u16) {
+        let title = if app.history.external {
+            "Transcript"
+        } else {
+            crate::panels::SESSIONS[app.state.session].name
+        };
+        self.put(2, 0, title, IRIS);
+        self.put(
+            2,
+            h - 1,
+            if self.width >= 61 {
+                "↑↓ line   PgUp/PgDn page   Home/End jump   Esc return"
+            } else {
+                "PgUp/PgDn   Home/End   Esc return"
+            },
+            DIM,
+        );
+        let page = match &app.history.page {
+            Some(Ok(page)) => page,
+            Some(Err(_)) => {
+                self.put(2, 2, "Cannot read UTF-8 transcript", GOLD);
+                return;
+            },
+            None => {
+                self.put(2, 2, "Loading history…", DIM);
+                return;
+            },
+        };
+        let location = match (page.start, page.end) {
+            (true, true) => "Full history",
+            (true, false) => "Start",
+            (false, true) => "Latest",
+            _ => "History",
+        };
+        self.right(0, location, MINT);
+        for (i, line) in page.lines.iter().take((h - 3) as usize).enumerate() {
+            self.put(
+                2,
+                i as u16 + 2,
+                line,
+                if line.starts_with("› ") {
+                    IRIS
+                } else {
+                    TEXT
+                },
+            );
+        }
+    }
+}

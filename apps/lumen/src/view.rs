@@ -447,6 +447,10 @@ pub fn draw(frame: &mut Frame, app: &Preview) {
         screen.put(0, 0, "Need 40×13 · ctrl c quit", TEXT);
         return;
     }
+    if app.history.open {
+        screen.history(app, h);
+        return;
+    }
     let Some(menu) = app.menu else {
         screen.chat(app, h);
         return;

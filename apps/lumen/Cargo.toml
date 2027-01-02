@@ -1,8 +1,8 @@
 [package]
-name = "lumen-tui-preview"
-version = "0.1.0"
 edition = "2024"
+name    = "lumen-tui-preview"
 publish = false
+version = "0.1.0"
 
 # Keep the terminal prototype buildable without the desktop workspace.
 [workspace]
@@ -11,14 +11,18 @@ publish = false
 name = "lm"
 path = "src/main.rs"
 
+[features]
+fixture = ["dep:serde_json"]
+
 [dependencies]
-ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
-ratatui-braille-bar = "0.3"
+ratatui              = { default-features = false, features = ["crossterm_0_29"], version = "0.30" }
+ratatui-braille-bar  = "0.3"
+serde_json           = { optional = true, version = "1" }
 unicode-segmentation = "1"
-unicode-width = "0.2"
+unicode-width        = "0.2"
 
 [profile.release]
-opt-level = "z"
-lto = true
 codegen-units = 1
-strip = true
+lto           = true
+opt-level     = "z"
+strip         = true

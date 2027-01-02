@@ -35,7 +35,7 @@ impl Screen<'_> {
                     5,
                     prompt,
                     if self.width >= 56 {
-                        "Ask anything   @ files   $ skills   / commands"
+                        "Ask   @ files   $ skills   / menu   PgUp history"
                     } else {
                         "Ask anything or type /"
                     },
@@ -44,6 +44,23 @@ impl Screen<'_> {
             } else {
                 self.field(3, prompt, &app.draft, "");
             }
+        }
+        #[cfg(feature = "fixture")]
+        if let Some(client) = &app.fixture {
+            self.put(1, bottom, "Local fixture · gpt-5.4 · Responses", DIM);
+            for (y, (user, line)) in (0..prompt - 2).rev().zip(client.lines()) {
+                self.put(
+                    1,
+                    y,
+                    line,
+                    if user {
+                        IRIS
+                    } else {
+                        TEXT
+                    },
+                );
+            }
+            return;
         }
         self.put(1, bottom - 1, session.source, DIM);
         self.right(bottom - 1, "offline preview", DIM);

@@ -4,11 +4,15 @@ Run `cargo run --manifest-path apps/lumen/Cargo.toml --locked --release` from th
 repository root in a terminal. The nested workspace builds independently of
 Moonframe, Simple and Sheprd. Use Ctrl C or Ctrl Q to exit.
 
-This is an offline interaction study. All conversations, accounts, models,
+The default build is an offline interaction study. All conversations, accounts, models,
 files, metrics, jobs and tools are fixtures. Only the layout is remembered. No
 credentials, network calls, file edits or session storage are connected.
 Do not enter secrets. The draft supports append and backspace on one line.
 Enter in the composer leaves it in place. Long transcript lines can be clipped.
+
+A separate build with the `fixture` feature supports only a scripted local
+streaming benchmark. It accepts numbered test prompts and connects to a
+loopback port supplied by the driver. See the [benchmark instructions](bench/README.md#shared-streaming-test).
 
 ## Compare layouts
 
@@ -60,3 +64,27 @@ run `cargo build --release --locked && python3 measure.py`. The script uses a
 92×30 pseudo-terminal, checks one idle second, then measures 30 warm launches,
 the first model picker output and resident memory for Bare. It measures bytes
 delivered to the PTY. Terminal painting, login and inference are outside the measurement.
+
+## Session scrollback
+
+Press Page Up or Home in a chat to inspect the session, including mock tool
+output. Move by line with ↑ and ↓, by page with Page Up and Page Down, or jump
+with Home and End. Esc restores the composer and its draft. This is an in-app
+history view shared by all layouts.
+
+![Session history in Bare](docs/history.png)
+
+To inspect a saved, plain UTF-8 transcript instead, use `target/release/lm
+--history transcript.txt`. It opens at the last page. The file stays associated
+with the first preview session. This reader assumes a stable regular file.
+Reopen to pick up appends. It does not yet consume Moonkit session events.
+
+The reader thread seeks directly to byte ranges, keeps three 16 KiB chunks
+plus newline lookahead and wrap offsets, and delivers the visible rows to the
+UI. It replaces control characters with spaces and normalizes CRLF. Very
+long lines may have an extra break at a UTF-8 boundary when no newline is
+nearby. A resize rewraps cached content on demand. Older page requests cannot
+replace a newly opened session.
+
+See [terminal benchmarks](bench/README.md) for the cross-app comparison,
+raw data and the complete scrollback stress test.

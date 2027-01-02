@@ -1,4 +1,4 @@
-//! Interactive, offline design preview. Never reads provider config or runs tools.
+//! Offline preview. The optional fixture build can replay local benchmark replies.
 use std::io;
 
 use ratatui::crossterm::{
@@ -14,6 +14,9 @@ use catalog::{Item, Menu};
 
 // keep-sorted start
 mod catalog;
+#[cfg(feature = "fixture")]
+mod fixture;
+mod history;
 mod panels;
 mod preferences;
 #[cfg(test)]
@@ -23,7 +26,10 @@ mod view;
 
 #[derive(Default)]
 struct Preview {
+    #[cfg(feature = "fixture")]
+    fixture: Option<fixture::Client>,
     state: panels::State,
+    history: history::History,
     tools_expanded: bool,
     first_run: bool,
     initial_layout_missing: bool,
@@ -39,6 +45,10 @@ struct Preview {
 
 impl Preview {
     fn restore_layout(&mut self, index: Option<usize>, interacted: bool) -> bool {
+        #[cfg(feature = "fixture")]
+        if self.fixture.is_some() {
+            return false;
+        }
         self.initial_layout_missing = index.is_none();
         if self.layout_changed {
             return false;
@@ -251,12 +261,33 @@ impl Preview {
 }
 
 enum Message {
+    #[cfg(feature = "fixture")]
+    Fixture(io::Result<Option<String>>),
+    History(u64, io::Result<history::Page>),
     Input(io::Result<Event>),
     Layout(Option<usize>),
 }
 
 fn main() -> io::Result<()> {
     use std::{sync::mpsc, thread};
+    let mut args = std::env::args_os().skip(1);
+    #[cfg(feature = "fixture")]
+    let mut port = None;
+    let file = match (args.next(), args.next(), args.next()) {
+        (None, None, None) => None,
+        #[cfg(feature = "fixture")]
+        (Some(flag), Some(value), None) if flag == "--fixture-port" => {
+            port = Some(value.to_string_lossy().parse().map_err(io::Error::other)?);
+            None
+        },
+        (Some(flag), Some(path), None) if flag == "--history" => {
+            Some(std::path::PathBuf::from(path))
+        },
+        _ => {
+            eprintln!("Usage: lm [--history transcript.txt]");
+            return Ok(());
+        },
+    };
     let (tx, rx) = mpsc::sync_channel(16);
     let (save, changes) = mpsc::channel();
     let loaded = tx.clone();
@@ -277,6 +308,10 @@ fn main() -> io::Result<()> {
         Ok(())
     });
     let mut preview = Preview::default();
+    #[cfg(feature = "fixture")]
+    if let Some(port) = port {
+        preview.fixture = Some(fixture::Client::new(port, tx.clone()));
+    }
     let result = ratatui::run(|terminal| {
         execute!(io::stdout(), EnableBracketedPaste)?;
         // Reuse preferences already available before the first frame without
@@ -284,6 +319,7 @@ fn main() -> io::Result<()> {
         if let Ok(Message::Layout(index)) = rx.try_recv() {
             preview.restore_layout(index, false);
         }
+        let sender = tx.clone();
         thread::spawn(move || {
             loop {
                 let input = event::read();
@@ -297,7 +333,7 @@ fn main() -> io::Result<()> {
                 }
             }
         });
-        let result = run(terminal, &mut preview, rx);
+        let result = run(terminal, &mut preview, rx, sender, file);
         execute!(io::stdout(), DisableBracketedPaste)?;
         result
     });
@@ -322,11 +358,33 @@ fn run(
     terminal: &mut ratatui::DefaultTerminal,
     preview: &mut Preview,
     rx: std::sync::mpsc::Receiver<Message>,
+    sender: std::sync::mpsc::SyncSender<Message>,
+    file: Option<std::path::PathBuf>,
 ) -> io::Result<()> {
     let mut interacted = false;
+    let area = terminal.get_frame().area();
+    let mut size = (area.width, area.height);
+    if file.is_some() {
+        preview
+            .history
+            .start(sender.clone(), file.clone(), 0, size, KeyCode::End);
+    }
     terminal.draw(|frame| view::draw(frame, preview))?;
     for message in rx {
         match message {
+            #[cfg(feature = "fixture")]
+            Message::Fixture(delta) => {
+                if let Some(client) = &mut preview.fixture
+                    && !client.receive(delta?)
+                {
+                    continue;
+                }
+            },
+            Message::History(generation, page) => {
+                if !preview.history.accept(generation, page) {
+                    continue;
+                }
+            },
             Message::Layout(index) => {
                 if !preview.restore_layout(index, interacted) {
                     continue;
@@ -338,13 +396,62 @@ fn run(
                         break;
                     }
                     interacted = true;
-                    preview.key(key);
+                    #[cfg(feature = "fixture")]
+                    if let Some(client) = &mut preview.fixture {
+                        match key.code {
+                            KeyCode::Enter => client.submit(&mut preview.draft)?,
+                            KeyCode::Char(c) if c.is_ascii_alphanumeric() || c == ' ' => {
+                                preview.draft.push(c);
+                            },
+                            _ => continue,
+                        }
+                        terminal.draw(|frame| view::draw(frame, preview))?;
+                        continue;
+                    }
+                    if preview.history.open {
+                        match key.code {
+                            KeyCode::Esc => preview.history.close(),
+                            KeyCode::PageUp
+                            | KeyCode::PageDown
+                            | KeyCode::Home
+                            | KeyCode::End
+                            | KeyCode::Up
+                            | KeyCode::Down => {
+                                preview.history.navigate(key.code, size);
+                                continue;
+                            },
+                            _ => continue,
+                        }
+                    } else if preview.menu.is_none()
+                        && matches!(key.code, KeyCode::PageUp | KeyCode::Home)
+                    {
+                        preview.first_run = false;
+                        preview.history.start(
+                            sender.clone(),
+                            if preview.state.session == 0 {
+                                file.clone()
+                            } else {
+                                None
+                            },
+                            preview.state.session,
+                            size,
+                            key.code,
+                        );
+                    } else {
+                        preview.key(key);
+                    }
                 },
-                Event::Paste(text) if preview.menu.is_none() => {
+                Event::Paste(text) if preview.menu.is_none() && !preview.history.open => {
                     interacted = true;
                     preview.edit(Some(&text));
                 },
-                Event::Resize(..) => {},
+                Event::Resize(w, h) => {
+                    size = (w, h);
+                    if preview.history.open {
+                        preview.history.navigate(KeyCode::Null, size);
+                        continue;
+                    }
+                },
                 _ => continue,
             },
         }
