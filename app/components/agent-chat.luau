@@ -1,14 +1,4 @@
--- A whole conversation with a coding agent (Claude, Codex, OpenCode, pi, Gemini…) run
--- through Sheprd's sheprd-acp by the `chat` provider: the transcript with folded tool runs
--- and thoughts, handoffs between agents, what the agent is doing and for how long, its
--- sub-agents and shells (each stoppable), its permission questions and questions with
--- choices, the prompts queued behind the running turn (steered in, sent now or taken back),
--- Stop and Resume, the pull requests it worked on, pickers for the agent (switched
--- mid-conversation), mode, model, effort and more, auto-accept (all of them also before the
--- first prompt), what the agent suggests sending next, with Auto, and a composer that grows
--- with its lines, sends on Enter, recalls earlier prompts with Up, completes `/` commands,
--- runs `!` ones and takes pasted or dropped files.
---
+-- A conversation run through Sheprd's sheprd-acp by the chat provider.
 -- It draws one chat of `app.chat` from the view the provider prepares, so it
 -- parses nothing itself. The mod must be in providers/chat's `starters`.
 
@@ -26,6 +16,7 @@ type Props = {
 	modes: { [string]: string }?, host_modes: { [string]: { [string]: string } }?,
 	compact: boolean?,
 	machines: boolean?,
+	workers: boolean?,
 	remote_brief: string?,
 	room: any?,
 	continued: boolean?,
@@ -56,6 +47,7 @@ type State = {
 	agent: string?,
 	-- The other computer picked for it; none is this one.
 	host: string?,
+	worker: string?,
 	-- What was picked for a new chat, by agent: `chat-controls`' `picks`.
 	picks: { [string]: any }?,
 	servers: any, -- the user's MCP servers picked for it, by `props.tools`
@@ -222,6 +214,7 @@ local function start_of(props: Props, state: State): any
 	local host = host_of(props, state)
 	return {
 		host = host,
+		worker = if host and props.workers then state.worker else nil,
 		prefers = if host then props.agent else nil,
 		modes = if host then chat_picks.modes(props, host) else nil,
 		cwd = props.cwd,
@@ -525,6 +518,7 @@ return component {
 		["asks"] = "false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true)",
 		["warm"] = "starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types",
 		["machines"] = "a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent",
+		["workers"] = "let the shell choose one worker ID for a new remote chat",
 		["remote_brief"] = "the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name",
 		["compact"] = "a small window's look: the field on one line with its buttons, and under it one quiet line with the model, the effort and what the chat used",
 		["placeholder"] = "the composer's grey text",
@@ -760,7 +754,10 @@ end
 			if not id then
 				chat_picks.pick(picks_of(props, state), "setting", msg.toggle_setting, msg.on)
 			end
+		elseif kind == "worker-id" and props.workers and not id and idle and host_of(props, state) then
+			state.worker = if msg.value == "" then nil else msg.value
 		elseif type(msg) == "table" and msg.machine then
+			state.worker = nil
 			state.open = ""
 			state.host = if msg.machine == "" then nil else msg.machine
 			-- One may not have the agent picked for the other.
@@ -805,14 +802,14 @@ end
 					table.insert(sends, { to = "parent", msg = told })
 				end
 				-- Its own controls show what was picked from here on.
-				state.picks, state.host, state.servers = nil, nil, nil
+				state.picks, state.host, state.servers, state.worker = nil, nil, nil, nil
 				local waiting = state.waiting
 				state.waiting = nil
 				if waiting then
 					table.insert(sends, tell(props, chat_picks.prompt(state, props, msg.chat, waiting.agent, waiting)))
 				end
 			else
-				if state.waiting and state.waiting.agent == "moltis" then chat_picks.restore(state) end
+				if state.waiting and (state.worker or state.waiting.agent == "moltis") then chat_picks.restore(state) end
 				state.error, state.waiting = msg.error or "The chat could not start", nil
 			end
 		elseif type(msg) == "table" and (msg.recover or msg.dismiss_draft) then
@@ -948,6 +945,11 @@ end
 			table.insert(bottom, chat_suggested { id = `suggested-{(new and new.n) or state.heard}`, suggestion = new, offer = state.offer, from = state.from, said = state.said, draft = state.draft })
 		end
 		local machine = if chat then nil else machine_of(props, state, service)
+		if chat and chat.host and chat.host.worker then
+			table.insert(bottom, use "chat-worker" { machine = chat.host.name, worker = chat.host.worker, bound = true })
+		elseif props.workers and machine and not id and not state.waiting then
+			table.insert(bottom, use "chat-worker" { machine = machine.name, worker = state.worker })
+		end
 		if machine and machine.error then
 			table.insert(bottom, ui.text { machine.error, size = "small", class = "agent-chat-error", wrap = true })
 		end

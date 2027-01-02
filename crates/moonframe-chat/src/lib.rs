@@ -808,6 +808,12 @@ impl Chats {
             );
             return Some((action, Err(why)));
         }
+        if message.get("worker").is_some() && (action != "start" || owner(from) != "shell") {
+            return Some((
+                action,
+                Err("Only the shell can choose a worker for a new chat.".into()),
+            ));
+        }
         if let Some(chat) = text("focus") {
             {
                 let mut state = lock(&self.state);

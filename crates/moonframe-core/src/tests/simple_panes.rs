@@ -1,11 +1,11 @@
 //! Where a chat's views show in Simple (`components/window-places`): beside
 //! the chat while there is room, else in windows of their own.
-use {
-    super::{
+use crate::{
+    Data, InstanceOf, Node, PaneWindow, Request, SHELL, WindowRequest, Workspace,
+    tests::{
         simple_plugins::{simple, sized},
-        *,
+        write,
     },
-    crate::{Data, InstanceOf, PaneWindow, Request, SHELL, WindowRequest},
 };
 
 const PLACES: &str = "shell/window-places#places";
@@ -69,7 +69,7 @@ fn beside(ws: &Workspace) -> Vec<String> {
             let mut found = None;
             view.mounts(&mut |node| {
                 if let Node::Instance(instance) = node
-                    && instance.of == InstanceOf::Component("window-frame".to_owned())
+                    && matches!(&instance.of, InstanceOf::Component(name) if name == "window-frame")
                 {
                     found = Some(instance.key(SHELL));
                 }
@@ -78,14 +78,27 @@ fn beside(ws: &Workspace) -> Vec<String> {
         })
         .unwrap();
     let mut out = Vec::new();
-    if let Some(view) = frame.and_then(|key| ws.slot(&key)?.view()) {
-        view.mounts(&mut |node| {
-            if let Node::Instance(instance) = node {
-                out.push(instance.id.clone());
-            }
-        });
+    if let Some(frame) = frame {
+        window_copies(ws, &frame, &mut out);
     }
     out
+}
+
+// The editable main view sits inside a component. Follow components in
+// display order, stopping at the window copies whose placement we test.
+fn window_copies(ws: &Workspace, owner: &str, out: &mut Vec<String>) {
+    let Some(view) = ws.slot(owner).and_then(|slot| slot.view()) else {
+        return;
+    };
+    view.mounts(&mut |node| {
+        let Node::Instance(instance) = node else {
+            return;
+        };
+        match &instance.of {
+            InstanceOf::Mod(_) => out.push(instance.id.clone()),
+            InstanceOf::Component(_) => window_copies(ws, &instance.key(owner), out),
+        }
+    });
 }
 
 fn says(ws: &Workspace, copy: &str) -> String {

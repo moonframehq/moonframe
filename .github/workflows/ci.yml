@@ -330,6 +330,11 @@ jobs:
           python=$(command -v python3 || command -v python)
           # Every crate's failures in one run, not only the first's.
           "$python" -B scripts/ci/framework.py test --all-features --no-fail-fast
+      - name: Test Simple Worker with its host
+        if: runner.os != 'Windows'
+        run: |
+          cargo build --locked -p simple-worker -p simple-worker-host
+          python3 -I scripts/test_simple_worker.py
       # Pilot's provider against a real pi and a mock model on a local port:
       # no key, no network past the download. Pinned by version and hash;
       # move both together (SHA256SUMS on pi's release has the hash).

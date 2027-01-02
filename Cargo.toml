@@ -81,6 +81,8 @@ members = [
   "crates/moonframe-transcripts",
   "crates/moonframe-usage",
   "crates/moonframe-voice-core",
+  "crates/simple-worker",
+  "crates/simple-worker-host",
   "examples/host",
   "examples/portable/host",
 ]
@@ -131,6 +133,7 @@ gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gp
 # branch. Update them together with `cargo update -p moonkit-time`.
 moonkit-agent-talk = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-agents     = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-exec       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-host       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-luau       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-memory     = { branch = "main", git = "https://github.com/moonframehq/moonkit" }

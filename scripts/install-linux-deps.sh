@@ -33,4 +33,5 @@ if [[ -n "${GITHUB_ACTIONS:-}" && -d /etc/apt/sources.list.d ]]; then
     fi
 fi
 "${sudo[@]}" apt-get "${apt_opts[@]}" update
-"${sudo[@]}" apt-get "${apt_opts[@]}" install --no-install-recommends -y "${packages[@]}"
+# Unattended upgrades can hold the dpkg lock on self-hosted runners.
+"${sudo[@]}" apt-get "${apt_opts[@]}" -o DPkg::Lock::Timeout=180 install --no-install-recommends -y "${packages[@]}"

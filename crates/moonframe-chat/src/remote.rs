@@ -32,6 +32,7 @@ mod scripts;
 mod shell;
 mod tools;
 mod window;
+mod worker;
 // keep-sorted end
 
 pub(crate) use {
@@ -39,6 +40,7 @@ pub(crate) use {
     ending::{Leaving, go_on},
     run::command,
     scripts::Place,
+    worker::Worker,
 };
 
 #[cfg(unix)]
@@ -67,6 +69,7 @@ const SLEPT: Duration = Duration::from_secs(5);
 pub(crate) struct Host {
     pub(crate) id: String,
     pub(crate) name: String,
+    pub(crate) worker: Option<Worker>,
     /// Why it can't be reached now, for the user.
     pub(crate) away: Option<String>,
     /// It waits for the user before it is tried again.
@@ -96,12 +99,22 @@ impl Host {
     /// the user's own words, kept to one line and out of any quotes.
     pub(crate) fn named(&self, context: &str) -> String {
         let name = self.name.replace(|c: char| c.is_control() || c == '"', " ");
-        context.replace("{machine}", &name)
+        let mut brief = context.replace("{machine}", &name);
+        if let Some(worker) = &self.worker {
+            brief.push_str(&format!(
+                "\nOnly simple-worker's worker_exec runs on worker {}. Your normal tools run on the chat host. If worker_exec fails, report it without retrying or substituting another tool.",
+                worker.id()
+            ));
+        }
+        brief
     }
 
     /// As the chats' records have it.
     pub(crate) fn record(&self) -> Value {
         let mut record = json!({ "id": self.id, "name": self.name });
+        if let Some(worker) = &self.worker {
+            record["worker"] = json!(worker.id());
+        }
         if let Some(tools) = self.tools.record() {
             record["tools"] = tools;
         }
@@ -112,6 +125,10 @@ impl Host {
     pub(crate) fn restore(record: &Value) -> Option<Self> {
         let text = |key: &str| Some(record.get(key)?.as_str()?.to_owned());
         Some(Self {
+            worker: match record.get("worker") {
+                Some(value) => Some(Worker::parse(value.as_str()?).ok()?),
+                None => None,
+            },
             tools: tools::Tools::restore(&record["tools"]),
             ..Self::new(text("id")?, text("name")?)
         })
@@ -121,7 +138,7 @@ impl Host {
     fn shared(&self, working: bool) -> Value {
         json!({
             "id": self.id, "name": self.name, "away": self.away, "mod": self.shown,
-            "tools": self.tools.shared(working),
+            "tools": self.tools.shared(working), "worker": self.worker.as_ref().map(Worker::id),
         })
     }
 }
@@ -270,7 +287,10 @@ impl Chats {
         Ok(Chat {
             cwd,
             endpoint: Some(endpoint),
-            host: Some(Host::new(id.to_owned(), name)),
+            host: Some(Host {
+                worker: ask.worker.clone(),
+                ..Host::new(id.to_owned(), name)
+            }),
             ..chat
         })
     }

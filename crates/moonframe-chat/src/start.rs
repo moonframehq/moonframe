@@ -4,7 +4,7 @@
 use {
     crate::{
         Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, quiet::Tie,
-        recording, versions::Seed,
+        recording, remote::Worker, versions::Seed,
     },
     moonframe_providers::{
         Handle,
@@ -23,6 +23,7 @@ pub(crate) struct Ask {
     pub(crate) cwd: Option<String>,
     /// The other computer to start it on.
     pub(crate) host: Option<String>,
+    pub(crate) worker: Option<Worker>,
     /// The settings picked, encoded.
     pub(crate) settings: Option<offers::Launch>,
     context: Option<String>,
@@ -59,6 +60,18 @@ impl Chats {
         {
             return Err(format!("`{agent}` is not an agent's name"));
         }
+        let worker = match message.get("worker") {
+            None => None,
+            Some(value) => {
+                if host.is_none() || action != "start" || message.get("load").is_some() {
+                    return Err("Choose a worker only for a new chat on another computer.".into());
+                }
+                Worker::supports(&agent)?;
+                Some(Worker::parse(
+                    value.as_str().ok_or("Expected a worker ID.")?,
+                )?)
+            },
+        };
         // Its own mode, now that the agent is known.
         let mut message = Cow::Borrowed(message);
         if message.get("mode").is_none()
@@ -78,6 +91,7 @@ impl Chats {
         Ok(Ask {
             cwd: text("cwd").map(str::to_owned),
             host: host.map(str::to_owned),
+            worker,
             settings,
             context: commands::context_of(&message)?,
             load: text("load").map(str::to_owned),
@@ -277,7 +291,7 @@ fn give_servers(cwd: &Path, ask: &Ask) -> Result<(), String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use {super::picks_of, serde_json::json};
+    use {crate::start::picks_of, serde_json::json};
 
     #[test]
     fn picks_are_servers_by_name_on_or_off() {

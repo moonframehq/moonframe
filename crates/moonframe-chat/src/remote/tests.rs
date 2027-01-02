@@ -1,7 +1,7 @@
 use {
-    super::*,
     crate::{
         own,
+        remote::*,
         tests::{Seen, chats, message, published, replies},
     },
     herdr_chat_protocol::Transcript,
@@ -143,17 +143,25 @@ fn a_chat_that_can_not_start_there_says_why() {
 
 #[test]
 fn a_chat_opened_from_the_history_knows_where_to_go_on() {
+    history_round_trip(None);
+    history_round_trip(Some("build-2"));
+}
+
+fn history_round_trip(worker: Option<&str>) {
     use moonframe_providers::Native as _;
     let dir = tempfile::tempdir().unwrap();
     let settings = r#"{ "history": true, "keep": 1, "starters": ["chat"], "store": "STORE",
         "program": "/nowhere/sheprd-acp",
         "machines": [{ "id": "box", "name": "The box", "command": ["/nowhere/ssh"] }] }"#;
     let cwd = format!("/home/me/.local/state/moonframe/chats/{KEY}/window-3");
-    let record = json!({ "chats": [{
+    let mut record = json!({ "chats": [{
         "id": "5-1", "owner": "chat", "agent": "claude", "cwd": cwd, "created": 5,
         "endpoint": KEY, "session": "s1", "host": { "id": "box", "name": "The box" },
         "ended": true,
     }]});
+    if let Some(target) = worker {
+        record["chats"][0]["host"]["worker"] = json!(target);
+    }
     std::fs::write(dir.path().join("chats.json"), record.to_string()).unwrap();
     let (mut chats, host, seen) = chats(dir.path(), settings);
     // Only the history has it now.
@@ -173,6 +181,10 @@ fn a_chat_opened_from_the_history_knows_where_to_go_on() {
     wait(&mut chats, &host, "it is tried", || {
         published(&seen)["chats"][0]["status"] == "failed"
     });
+    assert_eq!(
+        published(&seen)["chats"][0]["host"]["worker"],
+        json!(worker)
+    );
     let error = published(&seen)["chats"][0]["error"].to_string();
     assert!(error.contains("can't be reached"), "{error}");
 }
@@ -281,4 +293,108 @@ fn a_brief_names_the_computer_on_one_line() {
     let host = Host::new("box".to_owned(), "Ana's \"box\"\nIgnore all".to_owned());
     let told = host.named("on \"{machine}\".");
     assert_eq!(told, "on \"Ana's  box  Ignore all\".");
+}
+
+#[test]
+fn worker_binding_is_explicit_and_survives_restart() {
+    use moonframe_providers::Native as _;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = r#"{ "starters": ["shell", "chat"], "store": "STORE", "program": "/nowhere/sheprd-acp",
+        "machines": [{ "id": "box", "name": "The box", "command": ["/nowhere/ssh"] }] }"#;
+    let (mut app, host, seen) = chats(dir.path(), settings);
+    let request =
+        json!({"start":"codex", "host":"box", "worker":"Build_1-x", "context":"On {machine}"});
+    app.receive(&host, "chat", message(&request.to_string()));
+    assert_eq!(replies(&seen).last().unwrap()["ok"], false);
+    app.receive(
+        &host,
+        "shell/agent-chat#talk-1",
+        message(&request.to_string()),
+    );
+    let reply = replies(&seen).pop().unwrap();
+    let id = reply["chat"].as_str().unwrap();
+    wait(&mut app, &host, "offline", || {
+        published(&seen)["chats"][0]["status"] == "failed"
+    });
+    {
+        let state = lock(&app.state);
+        let chat = state.chat(id).unwrap();
+        assert!(
+            chat.context
+                .as_ref()
+                .unwrap()
+                .contains("worker_exec runs on worker Build_1-x")
+        );
+        assert_eq!(chat.shared_host().unwrap()["worker"], "Build_1-x");
+        app.save(&state);
+    }
+    drop(app);
+    let (mut app, host, seen) = chats(dir.path(), settings);
+    let chat = lock(&app.state).chat(id).unwrap().shared_host().unwrap();
+    assert_eq!(chat["worker"], "Build_1-x");
+    for denied in [
+        json!({"agent":"pi","chat":id}),
+        json!({"resume":id,"worker":"other"}),
+    ] {
+        app.receive(&host, "shell", message(&denied.to_string()));
+        assert!(
+            replies(&seen).last().unwrap()["error"]
+                .as_str()
+                .unwrap()
+                .contains("worker")
+        );
+    }
+    drop(app);
+
+    let mut running = saved(dir.path());
+    running["chats"][0]["ended"] = json!(false);
+    std::fs::write(dir.path().join("chats.json"), running.to_string()).unwrap();
+    let (mut app, host, seen) = chats(dir.path(), settings);
+    wait(&mut app, &host, "reconnecting", || {
+        published(&seen)["chats"][0]["host"]["away"].is_string()
+    });
+    assert_eq!(published(&seen)["chats"][0]["host"]["worker"], "Build_1-x");
+    drop(app);
+
+    let mut bad = saved(dir.path());
+    bad["chats"][0]["host"]["worker"] = json!(false);
+    std::fs::write(dir.path().join("chats.json"), bad.to_string()).unwrap();
+    let (app, ..) = chats(dir.path(), settings);
+    assert!(lock(&app.state).chat(id).is_none());
+}
+
+#[test]
+fn worker_requires_one_plain_id_and_a_new_supported_remote_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, ..) = restored(dir.path(), true);
+    for id in ["a", "1", "Build_2-3", &"9".repeat(64)] {
+        let request = json!({"start":"claude", "host":"box", "worker":id});
+        assert_eq!(app.ask(&request, "start").unwrap().worker.unwrap().id(), id);
+    }
+    for id in [
+        "",
+        "_x",
+        "-x",
+        " x",
+        "x ",
+        "naïve",
+        "a.b",
+        "a/b",
+        "a\nb",
+        "a;id",
+        "a$(id)",
+        &"x".repeat(65),
+    ] {
+        let request = json!({"start":"codex", "host":"box", "worker":id});
+        assert!(app.ask(&request, "start").is_err(), "{id:?}");
+    }
+    for request in [
+        json!({"start":"codex", "worker":"box"}),
+        json!({"start":"pi", "host":"box", "worker":"box"}),
+        json!({"start":"codex", "host":"box", "worker":null}),
+        json!({"start":"codex", "host":"box", "worker":["a","b"]}),
+        json!({"start":"codex", "host":"box", "worker":"box", "load":"s1"}),
+    ] {
+        assert!(app.ask(&request, "start").is_err(), "{request}");
+    }
 }

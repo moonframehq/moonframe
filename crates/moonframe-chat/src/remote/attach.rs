@@ -3,15 +3,19 @@
 //! a drop, for as long as the chat is there.
 
 use {
-    super::{
-        Bell, ending,
-        hosts::Hosts,
-        mux::Lines,
-        scripts::{self, Place, Start},
-        shell::{Fault, Machine},
-        tools, window,
+    crate::{
+        Phase, Shared, State,
+        connection::Line,
+        link, lock,
+        remote::{
+            Bell, ending,
+            hosts::Hosts,
+            mux::Lines,
+            scripts::{self, Place, Start},
+            shell::{Fault, Machine},
+            tools, window,
+        },
     },
-    crate::{Phase, Shared, State, connection::Line, link, lock},
     herdr_chat_protocol::EndpointId,
     moonframe_providers::Handle,
     std::{sync::Arc, thread, time::Duration},
@@ -78,7 +82,7 @@ pub(crate) fn attach(shared: Shared, host: Handle, id: String) {
 
 /// Starts the program of chat `id` there, or finds it running, and attaches.
 pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str>, asks: bool) {
-    let (goal, agent, settings, tools, thread_id) = {
+    let (goal, agent, settings, tools, worker, thread_id) = {
         let mut state = lock(shared);
         let Some(goal) = goal(&state, id) else {
             // Nothing says where it is there, so it would start for ever.
@@ -105,7 +109,15 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
             .filter(|_| load.is_none())
             .map(|s| s.encoded.clone());
         let tools = chat.host.as_ref().is_some_and(|on| on.tools.is_on());
-        (goal, chat.agent.clone(), settings, tools, chat.thread_id)
+        let worker = chat.host.as_ref().and_then(|on| on.worker.clone());
+        (
+            goal,
+            chat.agent.clone(),
+            settings,
+            tools,
+            worker,
+            chat.thread_id,
+        )
     };
     // Not under the lock: it waits on the app's window.
     let plugins = if tools {
@@ -114,6 +126,9 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
         Vec::new()
     };
     let started = goal.hosts.machine(&goal.host).and_then(|machine| {
+        if worker.is_some() {
+            crate::remote::Worker::supports(&agent).map_err(|why| Fault::Failed(why.into()))?;
+        }
         machine.try_anew();
         let script = scripts::start(&Start {
             place: &goal.place,
@@ -124,6 +139,7 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
             settings: settings.as_deref(),
             asks,
             tools,
+            worker: worker.as_ref(),
             own_servers: moonframe_providers::mcp::has_own_servers(),
             plugins,
         });

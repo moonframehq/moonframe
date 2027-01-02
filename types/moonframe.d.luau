@@ -6514,6 +6514,7 @@ type UseAgentChatProps = {
 	read modes: { [string]: string }?, read host_modes: { [string]: { [string]: string } }?,
 	read compact: boolean?,
 	read machines: boolean?,
+	read workers: boolean?,
 	read remote_brief: string?,
 	read room: any?,
 	read continued: boolean?,
@@ -7123,6 +7124,11 @@ type UseChatWaitingProps = {
 	read whole: { [string]: boolean }?,
 }
 type UseChatWarmProps = { read id: string, read agent: string?, read start: any, read to: string? }
+type UseChatWorkerProps = {
+	read machine: string,
+	read worker: string?,
+	read bound: boolean?,
+}
 type UseChatWorkingProps = {
 	read working: boolean?,
 	read waiting: boolean?,
@@ -10415,6 +10421,7 @@ type UseProps = {
 	["chat-tools"]: UseChatToolsProps,
 	["chat-waiting"]: UseChatWaitingProps,
 	["chat-warm"]: UseChatWarmProps,
+	["chat-worker"]: UseChatWorkerProps,
 	["chat-working"]: UseChatWorkingProps,
 	["checkbox"]: UseCheckboxProps,
 	["checks"]: UseChecksProps,

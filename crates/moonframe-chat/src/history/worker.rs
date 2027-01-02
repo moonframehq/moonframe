@@ -2,17 +2,18 @@
 //! mods ask, in the order it was asked.
 
 use {
-    super::{
-        Ask, Job, Wake, claude,
-        db::{Db, Fault, Record, Result, time},
-        pages::{self, Now, Place},
-        past::Stands,
-        retention::Keep,
-        save::Words,
-        span::Span,
-    },
     crate::{
-        Chat, Phase, Shared, keep, lock, now_ms, recording,
+        Chat, Phase, Shared,
+        history::{
+            Ask, Job, Wake, claude,
+            db::{Db, Fault, Record, Result, time},
+            pages::{self, Now, Place},
+            past::Stands,
+            retention::Keep,
+            save::Words,
+            span::Span,
+        },
+        keep, lock, now_ms, recording,
         remote::{self, Host},
         versions, wake,
     },
@@ -588,9 +589,11 @@ impl Worker {
     fn open(&self, id: &str, owner: &str, wake: bool) -> Result<bool> {
         let found = self.db.one(
             "SELECT n, owner, agent, cwd, created, session, favorite, asleep,
-                coalesce(names.was, title), hosts.id, hosts.name, pinned.folder, names.name
+                coalesce(names.was, title), hosts.id, hosts.name, pinned.folder, names.name,
+                chat_workers.target
              FROM chats LEFT JOIN hosts ON hosts.chat = n LEFT JOIN pinned ON pinned.chat = n
                 LEFT JOIN names ON names.chat = n
+                LEFT JOIN chat_workers ON chat_workers.chat = n
              WHERE chats.id = ?",
             [id],
             |row| {
@@ -618,12 +621,20 @@ impl Worker {
                 if chat.host.is_some() {
                     chat.endpoint = remote::Place::of(&chat.cwd).and_then(|place| place.endpoint());
                 }
-                Ok((row.get(0)?, chat))
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    chat,
+                    row.get::<_, Option<String>>(13)?,
+                ))
             },
         )?;
-        let Some((n, mut chat)): Option<(i64, Chat)> = found else {
+        let Some((n, mut chat, worker)) = found else {
             return Ok(false);
         };
+        if let Some(target) = worker {
+            let host = chat.host.as_mut().ok_or("missing worker chat host")?;
+            host.worker = Some(remote::Worker::parse(&target)?);
+        }
         if chat.agent == "moltis"
             && (chat.host.is_some() != remote::Place::of(&chat.cwd).is_some()
                 || chat.host.as_ref().is_some_and(|host| host.id.is_empty()))
