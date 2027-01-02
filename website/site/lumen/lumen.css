@@ -6,7 +6,7 @@ h2 i { color:var(--rust); white-space:nowrap }
 section { border-bottom:1px solid var(--ink) }
 .hero { grid-template-columns:45% 55%; gap:0; padding:clamp(28px,3.4vw,54px) 0 }
 .hero h1 { font-size:clamp(100px,11.8vw,156px); letter-spacing:-.055em; margin:6px 0 14px; line-height:.94 }
-.deck { font-size:clamp(21px,2vw,26px); max-width:34ch; letter-spacing:-.024em }
+.deck { text-wrap:balance; font-size:clamp(21px,2vw,26px); max-width:34ch; letter-spacing:-.024em }
 .hero img { width:100%; height:auto }
 .actions { margin:28px 0 0 }
 
@@ -29,11 +29,16 @@ caption, .note, .method, .availability { font:14px/1.55 var(--sans); color:var(-
 caption { text-align:left; padding:18px 0 6px }
 thead th { font-weight:normal }
 tbody th { width:1%; text-align:left; white-space:nowrap; font:550 15px var(--sans); padding-right:18px }
+.language { display:inline-block; max-width:none; vertical-align:-3px; margin-right:8px }
+.languages { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:14px; font:13px/1.4 var(--sans); color:var(--muted) }
+.languages .language { margin-right:5px }
 tr { border-bottom:1px solid var(--rule) }
 .lowest { color:var(--rust); font-weight:700; --bar:#c6481c }
 .lowest th { font-weight:700 }
 td { height:45px; padding:0 }
 legend, .chart thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.chart tbody tr { background:var(--paper) }
+.chart .lowest { position:relative; z-index:1 }
 .chart td:not([hidden]) { display:flex; align-items:center; justify-content:space-between; white-space:nowrap }
 .chart td::before {
   content:""; width:calc(100% - 108px); height:13px;
@@ -70,6 +75,8 @@ h3 { font-size:clamp(24px,2.26vw,29px); margin:10px 0 12px }
   .availability { margin-top:22px }
 }
 @media (max-width:510px) {
+  .language { width:15px; height:15px; margin-right:6px }
+  .languages { font-size:12px; gap:8px 14px }
   label, caption, .note { font-size:12px }
   tbody th { font-size:13px; padding-right:10px }
   table { font-size:12px }
@@ -99,7 +106,7 @@ h3 { font-size:clamp(24px,2.26vw,29px); margin:10px 0 12px }
 .storage { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 5% }
 .storage caption { color:var(--ink); font:normal 26px var(--display); letter-spacing:-.025em }
 .storage thead th:first-child { text-align:left }
-@media (max-width:800px) {
+@media (max-width:900px) and (scripting:none), (max-width:800px) {
   .storage { display:block }
   .storage caption { font-size:23px }
 }

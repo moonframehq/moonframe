@@ -41,7 +41,7 @@
     <div>
       <p class="label">Coding agent · Developer preview</p>
       <h1>Lumen</h1>
-      <p class="deck">A coding agent built into Sheprd and <a href="/simple/">Simple</a>. Choose a model, see replies as they arrive and approve edits before they land.</p>
+      <p class="deck">A coding agent written in Rust and built into Sheprd and <a href="/simple/">Simple</a>. Choose a model, see replies as they arrive and approve edits before they land.</p>
       <div class="actions">
         <a class="button" href="#benchmarks">Compare agents ↓</a>
         <a href="#session-log">Session storage ↓</a>
@@ -74,16 +74,21 @@
           <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th></tr>
         </thead>
         <tbody>
-          <tr id="pi-bolt"><th scope="row">Pi-Bolt</th><td>946</td><td>907</td><td>280</td><td>75.9</td></tr>
-          <tr><th scope="row">Lumen</th><td>973</td><td>962</td><td>310</td><td>30.5</td></tr>
-          <tr><th scope="row">Pi</th><td>1064</td><td>719</td><td>1150</td><td>155.7</td></tr>
-          <tr><th scope="row">Claude Code</th><td>1497</td><td>1421</td><td>1310</td><td>175.3</td></tr>
-          <tr><th scope="row">fx</th><td>2057</td><td>2040</td><td>470</td><td>47.7</td></tr>
-          <tr><th scope="row">Codex</th><td>3667</td><td>3556</td><td>4070</td><td>214.8</td></tr>
-          <tr><th scope="row">OpenCode</th><td>4893</td><td>4005</td><td>8180</td><td>526.4</td></tr>
+          <tr id="pi-bolt"><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi-Bolt</th><td>946</td><td>907</td><td>280</td><td>75.9</td></tr>
+          <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen</th><td>973</td><td>962</td><td>310</td><td>30.5</td></tr>
+          <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi</th><td>1064</td><td>719</td><td>1150</td><td>155.7</td></tr>
+          <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Claude Code</th><td>1497</td><td>1421</td><td>1310</td><td>175.3</td></tr>
+          <tr><th scope="row"><img class="language" src="zig.svg" width="17" height="17" alt="Zig" title="Zig">fx</th><td>2057</td><td>2040</td><td>470</td><td>47.7</td></tr>
+          <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Codex</th><td>3667</td><td>3556</td><td>4070</td><td>214.8</td></tr>
+          <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">OpenCode</th><td>4893</td><td>4005</td><td>8180</td><td>526.4</td></tr>
         </tbody>
       </table>
       <p class="note" aria-live="polite" aria-atomic="true"></p>
+      <div class="languages">
+        <span><img class="language" src="rust.svg" width="17" height="17" alt="">Rust</span>
+        <span><img class="language" src="typescript.svg" width="17" height="17" alt="">TypeScript</span>
+        <span><img class="language" src="zig.svg" width="17" height="17" alt="">Zig</span>
+      </div>
     </div>
     <div class="method">
       <p>This test measures agent overhead. Scripted replies tell us nothing about live model speed, answer quality or token costs.</p>
@@ -161,9 +166,9 @@ python3 replay.py --evals</code></pre>
             <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Writes<br>MiB</th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row">Lumen (log)</th><td>455</td><td>444</td><td>190</td><td>31.2</td><td>2.81</td></tr>
-            <tr><th scope="row">Lumen (snapshot)</th><td>518</td><td>507</td><td>200</td><td>31.2</td><td>7.63</td></tr>
-            <tr><th scope="row">Pi-Bolt</th><td>1118</td><td>1088</td><td>215</td><td>76.2</td><td>2.10</td></tr>
+            <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen (log)</th><td>455</td><td>444</td><td>190</td><td>31.2</td><td>2.81</td></tr>
+            <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen (snapshot)</th><td>518</td><td>507</td><td>200</td><td>31.2</td><td>7.63</td></tr>
+            <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi-Bolt</th><td>1118</td><td>1088</td><td>215</td><td>76.2</td><td>2.10</td></tr>
           </tbody>
         </table>
         <table data-storage="tmpfs">
@@ -172,9 +177,9 @@ python3 replay.py --evals</code></pre>
             <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Writes<br>MiB</th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row">Lumen (log)</th><td>205</td><td>193</td><td>160</td><td>31.2</td><td>0.00</td></tr>
-            <tr><th scope="row">Lumen (snapshot)</th><td>208</td><td>197</td><td>160</td><td>31.2</td><td>0.00</td></tr>
-            <tr><th scope="row">Pi-Bolt</th><td>822</td><td>800</td><td>180</td><td>75.9</td><td>0.00</td></tr>
+            <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen (log)</th><td>205</td><td>193</td><td>160</td><td>31.2</td><td>0.00</td></tr>
+            <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen (snapshot)</th><td>208</td><td>197</td><td>160</td><td>31.2</td><td>0.00</td></tr>
+            <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi-Bolt</th><td>822</td><td>800</td><td>180</td><td>75.9</td><td>0.00</td></tr>
           </tbody>
         </table>
       </div>

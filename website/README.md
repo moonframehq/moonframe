@@ -40,6 +40,12 @@ checksums and instructions. Apply the patch before running the Sheprd evaluator.
 It gives Pi and Pi-Bolt distinct entries while using the same Pi RPC bridge.
 Only the selected executable is mounted for each chat.
 
+The icons show each harness's main source language, including TypeScript for
+the ahead-of-time compiled Pi-Bolt. The Rust, TypeScript and Zig marks come
+from [Simple Icons 16.38.1](https://github.com/simple-icons/simple-icons/tree/16.38.1/icons)
+(CC0). The homepage tints the SVGs by language. The standalone study embeds
+the same paths and colors them to match each agent's line.
+
 Refresh the study HTML, CSV, JSON and ZIP together from one verified journal.
 Run all harnesses in every round, including when adding a new harness. Update
 the homepage table, copy and `evals.md` to match. Keep the earlier five-round

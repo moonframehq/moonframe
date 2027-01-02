@@ -21,6 +21,15 @@ LOG = LUMEN / "session-log"
 TASKS = ("stream", "cancel", "tool", "resume")
 BUILD_NAMES = {"new": "Lumen (log)", "old": "Lumen (snapshot)"}
 NAMES = {"claude": "Claude Code", "opencode": "OpenCode", "fx": "fx"}
+LANGUAGES = {
+    "Claude Code": "TypeScript",
+    "Codex": "Rust",
+    "Lumen": "Rust",
+    "OpenCode": "TypeScript",
+    "Pi": "TypeScript",
+    "Pi-Bolt": "TypeScript",
+    "fx": "Zig",
+}
 CHROME = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")
 
 # Use a disposable copy so the published page needs no testing hooks.
@@ -30,17 +39,21 @@ window.addEventListener("load", () => {
   const read = table => {
     const rows = [...table.tBodies[0].rows];
     return {
-      values: Object.fromEntries(rows.map(row => [
+      values: rows.map(row => [
         row.cells[0].innerText, [...row.querySelectorAll("td:not([hidden])")].map(td => td.innerText)
-      ])),
+      ]),
       lowest: rows.filter(row => row.classList.contains("lowest")).map(row => row.cells[0].innerText).sort()
     };
   };
   document.querySelectorAll("details").forEach(el => el.open = true);
   const results = {};
+  const main = document.querySelector("#benchmarks tbody");
+  const initialMotion = main.getAnimations({subtree: true}).length;
+  let moved = false;
   for (const section of document.querySelectorAll(".comparison")) {
     for (const radio of section.querySelectorAll("input")) {
       radio.click();
+      if (main.getAnimations({subtree: true}).length) moved = true;
       for (const table of section.querySelectorAll("table")) {
         const key = [section.id, table.dataset.storage].filter(Boolean).join("/") || "study";
         (results[key] ??= []).push(read(table));
@@ -50,7 +63,12 @@ window.addEventListener("load", () => {
   const overflow = document.documentElement.scrollWidth > innerWidth;
   const summary = document.querySelector("#benchmarks .intro").innerText;
   const checks = document.querySelector("#benchmarks .checks strong").innerText;
-  parent.postMessage({width: innerWidth, overflow, results, summary, checks}, "*");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const icons = [...document.querySelectorAll("tbody th")].map(th => {
+    const img = th.querySelector("img");
+    return [th.innerText, img?.naturalWidth && img.alt];
+  });
+  parent.postMessage({width: innerWidth, overflow, results, summary, checks, initialMotion, moved, reduced, icons}, "*");
 });
 </script>
 """
@@ -80,7 +98,11 @@ window.addEventListener("load", () => {
     row.querySelector("small").textContent.trim()
   ]);
   const overflow = document.documentElement.scrollWidth > innerWidth;
-  parent.postMessage({width: innerWidth, views, overflow, last, zoomed,
+  const icons = [...document.querySelectorAll("tbody th")].map(th => {
+    const icon = th.querySelector("svg");
+    return [th.textContent, icon?.getBBox().width && icon.getAttribute("aria-label")];
+  });
+  parent.postMessage({width: innerWidth, views, overflow, last, zoomed, icons,
     checkpoints, idle:series["pi-bolt"].series.idle_mib}, "*");
 });
 </script>
@@ -218,6 +240,7 @@ class LumenChart(unittest.TestCase):
         if writes:
             metrics.append(("write_bytes", "MiB", 2))
         result = []
+        order = list(groups)
         for key, unit, digits in metrics:
             medians = {}
             for name, group in groups.items():
@@ -226,7 +249,8 @@ class LumenChart(unittest.TestCase):
                     value /= 1024**2
                 # Highlight ties at the precision readers see.
                 medians[name] = round(value, digits)
-            values = {name: [f"{value:,.{digits}f} {unit}"] for name, value in medians.items()}
+            order.sort(key=medians.__getitem__)
+            values = [[name, [f"{medians[name]:,.{digits}f} {unit}"]] for name in order]
             minimum = min(medians.values())
             lowest = sorted(name for name, value in medians.items() if value == minimum)
             result.append({"values": values, "lowest": lowest if len(lowest) < len(groups) else []})
@@ -249,6 +273,8 @@ class LumenChart(unittest.TestCase):
         html = html.replace("<head>", f'<head><base href="{LUMEN.as_uri()}/">')
         for values in self.probe(html, PROBE):
             self.assertEqual(values["results"], charts)
+            self.assertEqual(values["initialMotion"], 0)
+            self.assertEqual(values["moved"], not values["reduced"])
             self.assertIn(f"All {len(self.rows)} chats completed", values["summary"])
             total = len(self.groups) * len(TASKS)
             self.assertEqual(values["checks"], f"{total} of {total} checks passed.")
@@ -266,6 +292,8 @@ class LumenChart(unittest.TestCase):
                 self.assertEqual(count, "n=" + str(sum(bool(r["growth_mib"]) for r in self.groups[agent])))
             for key, view in zip(keys, values["views"], strict=True):
                 self.assertEqual(set(view), set(self.groups))
+                displayed = [float(value.replace(",", "")) for value in view.values()]
+                self.assertEqual(displayed, sorted(displayed))
                 for name, group in self.groups.items():
                     value = median(float(row[key]) for row in group)
                     if key.endswith("_bytes"):
@@ -298,6 +326,8 @@ class LumenChart(unittest.TestCase):
                     values, _ = json.JSONDecoder().raw_decode(data)
                     self.assertEqual(values["width"], width)
                     self.assertFalse(values["overflow"])
+                    for name, language in values["icons"]:
+                        self.assertEqual(language, LANGUAGES[name.split(" (")[0]], name)
                     yield values
 
 
