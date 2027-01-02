@@ -328,8 +328,8 @@ Use three separate scorecards. Record failures and skips as well as wins.
    visible text in a PTY, cancellation, sustained streaming, idle CPU,
    wakeups, disk writes and full process-tree memory. Include cold, warm,
    large-history and configured-but-unused MCP cases. Measure `lm` directly.
-2. **Harness comparison** runs Lumen, Pi, Pi-Bolt, Codex, Claude, OpenCode
-   and Vercel Labs fx against the shared scripted provider in a clean Sheprd VM.
+2. **Harness comparison** runs Lumen, Pi, Pi-Bolt, Codex, Claude, OpenCode,
+   GitHub Copilot CLI and Vercel Labs fx against the shared scripted provider in a clean Sheprd VM.
    Download tools inside the guest, verify fingerprints, remove host mounts and account settings,
    and disable external networking during measurement. Use the Sheprd
    runner's `--openai-fixture` mode. Identify Claude's Messages adapter.
@@ -342,22 +342,22 @@ Use three separate scorecards. Record failures and skips as well as wins.
    total cost per success including failed attempts. Unknown stays unknown.
    Synthetic tokens check accounting only.
 
-The [terminal preview study](../website/site/lumen/tui/index.html) compares
-typing, launch and resident memory across six apps. It compares paging through
-the same 10,000 lines and checks Lumen’s scrollback up to one million lines.
-All six clients also ran the same three prompts against a local streaming
-server. The preview uses a test client without tools or a backend. Its
-RSS and warm-cache timings cannot establish the configured agent’s
-PSS or cold-start targets.
+The [shared benchmarks](../website/site/lumen/index.html#benchmarks) cover
+eight agents through Sheprd’s helper and directly in the terminal. The helper
+ran 100-turn scripted chats. The terminal runs measured startup, typing,
+burst and gated delivery, and opening and paging through 10,000 lines.
+Page keys left the fx viewport unchanged, so we report only its opening
+time and memory use. The full million-line traversal
+is a separate Lumen reader test.
 
-The [direct comparison](../website/site/lumen/tui/index.html#direct)
-adds GitHub Copilot CLI and separates terminal output from native headless
-completion. [The live build at `da00fb66`](https://github.com/moonframehq/moonframe/tree/da00fb66cafa394e74a7af9130823cc83b86cb06/apps/lumen#run-without-acp)
+The [native headless comparison](../website/site/lumen/index.html#direct)
+covers Lumen, Pi, Pi-Bolt and GitHub Copilot CLI with verified read drivers.
+[The live build at `da00fb66`](https://github.com/moonframehq/moonframe/tree/da00fb66cafa394e74a7af9130823cc83b86cb06/apps/lumen#run-without-acp)
 runs the same Moonkit turn loop in `lm --chat`, `lm -p` and `lm --headless`.
 All three modes accept a scoped workspace. We measured 3,200 turns with
 one verified file read each and 3,200 with the same tools available but
-unused. The seven-client terminal test includes the live TUI. Per-call
-approval, persistent sessions and standalone coding evaluations remain open.
+unused. Per-call approval, persistent sessions and standalone coding
+evaluations remain open.
 
 **Proposed release targets** for a hosted-model release build on a documented
 Linux reference VM. Use a fresh home on guest disk with normal persistence
