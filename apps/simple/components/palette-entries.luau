@@ -35,6 +35,7 @@ local ITEMS: { [string]: { icon: string, first: boolean?, words: string?, chat: 
 	["Agents"] = { icon = "waypoints", words = "map sessions" },
 	["Apps"] = { icon = "blocks", first = true, words = "ideas examples start improve build" },
 	["Earlier Chats"] = { icon = "history", first = true, words = "past history" },
+	["Event Log"] = { icon = "radio", words = "plugins streams published" },
 	["Minimize"] = { icon = "minus", words = "window" },
 	["Mute Agent Popups"] = { icon = "bell-off", words = "notifications silence" },
 	["New Chat"] = { icon = "square-pen", first = true },
@@ -145,7 +146,7 @@ local function rest_of(app: any, apps: any, shown: string?, mute_popups: boolean
 	for _, list in { apps.kept or {}, apps.recent or {} } do
 		for _, found in list do
 			-- The View menu has those already.
-			if found.id ~= "schedules" and found.id ~= "agents" then
+			if found.id ~= "schedules" and found.id ~= "agents" and found.id ~= "event-log" then
 				table.insert(out, { id = `app:{found.id}`, label = found.title, tag = "App", icon = found.icon, pick = { msg = { activity = found.id } } })
 			end
 		end

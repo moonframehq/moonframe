@@ -7,6 +7,7 @@
 
 // keep-sorted start
 mod filters;
+mod flow;
 mod list;
 mod look;
 mod replay;
@@ -14,7 +15,10 @@ mod sequence;
 // keep-sorted end
 
 use {
-    crate::talk::{self, GROUPS, Group, Rows, Sequence, Shown, Talk},
+    crate::{
+        flow::Flow,
+        talk::{self, GROUPS, Group, Rows, Sequence, Shown, Talk},
+    },
     gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *},
     look::Look,
     moonkit_agent_talk::{Replay, UnixMillis},
@@ -57,10 +61,18 @@ struct Made {
     /// The busiest bar.
     most: usize,
     look: Look,
+    /// Who sends to whom, instead of the list.
+    flow: Option<Arc<Flow>>,
 }
 
 impl Made {
-    fn new(talk: Arc<Talk>, shown: Shown, skip: bool) -> Self {
+    fn new(talk: Arc<Talk>, flow: Option<Arc<Flow>>, shown: Shown, skip: bool) -> Self {
+        // The filters are the list's.
+        let shown = if flow.is_some() {
+            Shown::default()
+        } else {
+            shown
+        };
         let rows = Rows::new(&talk, shown);
         let bars = talk::tally(&talk, &rows, BARS);
         Self {
@@ -69,6 +81,7 @@ impl Made {
             look: Look::new(&talk),
             bars,
             rows,
+            flow,
             talk,
         }
     }
@@ -77,7 +90,10 @@ impl Made {
 pub struct TalkView {
     /// The last it was given, which `made` may not show yet.
     talk: Arc<Talk>,
+    flow: Option<Arc<Flow>>,
     made: Arc<Made>,
+    /// What moves in the flow, and the node picked there.
+    stage: flow::Stage,
     making: Option<Task<()>>,
     /// It was given something to show.
     given: bool,
@@ -115,7 +131,9 @@ impl TalkView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             talk: Arc::default(),
-            made: Arc::new(Made::new(Arc::default(), Shown::default(), true)),
+            flow: None,
+            made: Arc::new(Made::new(Arc::default(), None, Shown::default(), true)),
+            stage: flow::Stage::default(),
             making: None,
             given: false,
             shown: Shown::default(),
@@ -143,6 +161,15 @@ impl TalkView {
     pub fn set_talk(&mut self, talk: Arc<Talk>, cx: &mut Context<Self>) {
         self.given = true;
         self.talk = talk;
+        self.flow = None;
+        self.make(cx);
+    }
+
+    /// Shows `flow` instead of a list. The moment and the pick stay.
+    pub fn set_flow(&mut self, flow: Arc<Flow>, cx: &mut Context<Self>) {
+        self.given = true;
+        self.talk = Arc::clone(&flow.talk);
+        self.flow = Some(flow);
         self.make(cx);
     }
 
@@ -164,6 +191,11 @@ impl TalkView {
 
     pub fn is_playing(&self) -> bool {
         self.playing.is_some()
+    }
+
+    /// Whether a light is on its way in a flow.
+    pub fn is_moving(&self) -> bool {
+        self.stage.lit()
     }
 
     /// Plays from the playhead, or from the start when it is at the end.
@@ -202,13 +234,15 @@ impl TalkView {
     /// Works out what shows, off the UI thread; what is there stays meanwhile.
     fn make(&mut self, cx: &mut Context<Self>) {
         let (talk, shown, skip) = (Arc::clone(&self.talk), self.shown, self.skip);
-        let made = cx.background_spawn(async move { Made::new(talk, shown, skip) });
+        let flow = self.flow.clone();
+        let made = cx.background_spawn(async move { Made::new(talk, flow, shown, skip) });
         // Another one asked for meanwhile drops this task.
         self.making = Some(cx.spawn(async move |view, cx| {
             let made = made.await;
             let _ = view.update(cx, |view, cx| {
                 let reading = view.reading();
                 view.making = None;
+                view.stage.change(&view.made, &made, view.at.is_none(), cx);
                 view.made = Arc::new(made);
                 // Not a day that began before the playhead's.
                 view.at = view.at.map(|at| at.max(view.made.talk.from));
@@ -277,6 +311,13 @@ impl TalkView {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let made = Arc::clone(&self.made);
         let said = made.rows.said(&made.talk, self.moment());
+        if let Some(flow) = &made.flow {
+            if self.playing.is_some() && !cx.reduce_motion() {
+                self.stage.play(flow, self.said..said);
+            }
+            self.said = said;
+            return cx.notify();
+        }
         if self.playing.is_some() && said > self.said && !cx.reduce_motion() {
             self.arrived = Some(Instant::now());
         }
@@ -415,6 +456,7 @@ impl TalkView {
             },
             "home" => self.seek(self.made.talk.from, cx),
             "end" => self.live(cx),
+            "escape" if self.stage.unpick() => cx.notify(),
             "escape" if self.picked.is_some() => {
                 self.picked = None;
                 self.follow(cx);
@@ -438,6 +480,9 @@ impl Render for TalkView {
             self.arrived = None;
         }
         if self.arrived.is_some() {
+            window.request_animation_frame();
+        }
+        if self.stage.moves() {
             window.request_animation_frame();
         }
         let theme = cx.theme();
@@ -472,17 +517,19 @@ impl Render for TalkView {
             .text_color(theme.foreground)
             .on_key_down(cx.listener(Self::key))
             .child(measure)
-            .child(filters::bar(self, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(list::table(self, cx))
-                    .when(wide >= BOTH, |body| {
-                        body.child(sequence::panel(self, window, cx))
-                    }),
-            )
+            .map(|view| match self.made.flow.clone() {
+                Some(flow) => view.child(flow::body(self, &flow, cx)),
+                None => view.child(filters::bar(self, cx)).child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(list::table(self, cx))
+                        .when(wide >= BOTH, |body| {
+                            body.child(sequence::panel(self, window, cx))
+                        }),
+                ),
+            })
             .child(replay::bar(self, cx))
     }
 }

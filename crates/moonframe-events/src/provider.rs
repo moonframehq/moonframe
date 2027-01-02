@@ -4,6 +4,7 @@ use {
     crate::{
         engine::{Engine, Live, Out},
         file,
+        log::{Log, Look, Page},
         packages::Packages,
         store::Store,
     },
@@ -27,15 +28,20 @@ pub fn native() -> Box<dyn Native> {
     Box::new(Events::new(file()))
 }
 
-/// The followers running as a provider stopped, by its file: the app replaces
-/// a provider whose folder changed, and its mods do not follow again.
-static LEFT: Mutex<Vec<(PathBuf, Vec<Live>)>> = Mutex::new(Vec::new());
+/// The followers running and the pages that show the log as a provider stopped,
+/// by its file: the app replaces a provider whose folder changed, and its mods
+/// do not ask again.
+static LEFT: Mutex<Vec<(PathBuf, Left)>> = Mutex::new(Vec::new());
+
+type Left = (Vec<Live>, Vec<Page>);
 
 enum Job {
     /// From whom, of which package, in which window, and what.
     Heard(String, Option<String>, Origin, Value),
     /// Another copy of the app published something.
     Others,
+    /// A page of the app's own, in which window, shows every event, or stops.
+    Show(String, Origin, Value),
     Quit,
 }
 
@@ -71,13 +77,18 @@ impl Events {
         if let Err(problem) = store.sweep(on, now()) {
             tracing::warn!("{problem}");
         }
-        let engine = Engine::new(store, take(&self.file));
+        let (live, pages) = take(&self.file);
+        let engine = Engine::new(store, live);
         let (jobs, inbox) = mpsc::channel();
         let (host, file) = (host.clone(), self.file.clone());
         let others = Others::new(&file, jobs.clone());
         let thread = thread::Builder::new()
             .name("events".to_owned())
-            .spawn(move || run(&host, engine, &inbox, file, others))
+            .spawn(move || {
+                let log = Some(pages).filter(|pages| !pages.is_empty());
+                let log = log.and_then(|pages| Log::start(&host, file.clone(), pages));
+                run(&host, engine, &inbox, file, others, log);
+            })
             .map_err(|error| format!("cannot keep the events: {error}"))?;
         self.jobs = Some(jobs);
         self.thread = Some(thread);
@@ -119,16 +130,33 @@ impl Native for Events {
         let mut message = to_json(&message);
         // The app says whose mod asks, with what it asks.
         let package = message["by"]["package"].as_str().map(str::to_owned);
+        // Whether it is a page of the app's own, only the app says. Any may stop.
+        let show = &message["msg"]["show"];
+        let shows = *show == false || (!show.is_null() && message["by"]["app"] == true);
         let message = if from.is_empty() {
             message
         } else {
             message.get_mut("msg").map(Value::take).unwrap_or_default()
         };
         if let Some(jobs) = &self.jobs {
-            let _ = jobs.send(Job::Heard(from.to_owned(), package, host.origin(), message));
+            let (from, origin) = (from.to_owned(), host.origin());
+            let _ = jobs.send(if shows {
+                Job::Show(from, origin, message)
+            } else {
+                Job::Heard(from, package, origin, message)
+            });
             return;
         }
         if from.is_empty() {
+            return;
+        }
+        if shows {
+            tell(host, Out {
+                origin: host.origin(),
+                to: from.to_owned(),
+                message: json!({ "log": { "error": self.problem } }),
+                package: None,
+            });
             return;
         }
         let mut answer = json!({ "ok": false, "error": self.problem });
@@ -170,12 +198,13 @@ impl Others {
         }
     }
 
-    /// Passes on what `engine` published, and listens once it has a follower.
-    fn meet(&mut self, engine: &mut Engine) {
+    /// Passes on what `engine` published, and listens once it has a follower
+    /// or something is `shown`.
+    fn meet(&mut self, engine: &mut Engine, shown: bool) {
         if engine.take_news() {
             self.bell.ring();
         }
-        if self.listening || !engine.has_followers() {
+        if self.listening || !(shown || engine.has_followers()) {
             return;
         }
         self.listening = true;
@@ -197,10 +226,19 @@ fn run(
     inbox: &mpsc::Receiver<Job>,
     file: PathBuf,
     mut others: Others,
+    mut log: Option<Log>,
 ) {
+    let look = |log: &Option<Log>, look| {
+        if let Some(log) = log {
+            log.look(look);
+        }
+    };
     loop {
-        others.meet(&mut engine);
+        others.meet(&mut engine, log.is_some());
         let (news, next) = engine.due(now());
+        if !news.is_empty() {
+            look(&log, Look::News);
+        }
         for out in news {
             tell(host, out);
         }
@@ -213,26 +251,47 @@ fn run(
         };
         match job {
             Ok(Job::Heard(from, package, origin, message)) => {
+                if from.is_empty() {
+                    let page = message["gone"].as_str().map(str::to_owned);
+                    // One of a package is a follower's: the page is the app's own.
+                    let follower = message["package"].is_string();
+                    if !follower && (page.is_some() || message["closed"] == true) {
+                        look(&log, Look::Gone(origin, page));
+                    }
+                    // And one the app says of a page is no follower's.
+                    if message["app"] == true {
+                        continue;
+                    }
+                }
                 if let Some(answer) =
                     engine.heard(&from, package.as_deref(), origin, &message, now())
                 {
                     tell(host, answer);
                 }
+                look(&log, Look::News);
+            },
+            Ok(Job::Show(from, origin, mut message)) => {
+                if message["show"] != false {
+                    log = log.or_else(|| Log::start(host, file.clone(), Vec::new()));
+                }
+                look(&log, Look::Show(origin, from, message["show"].take()));
             },
             Ok(Job::Others) => {
                 others.told.store(false, Ordering::Release);
                 engine.look_again();
+                look(&log, Look::News);
             },
             Err(RecvTimeoutError::Timeout) => {},
             Ok(Job::Quit) | Err(RecvTimeoutError::Disconnected) => break,
         }
     }
+    let pages = log.map(Log::end).unwrap_or_default();
     let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
     left.retain(|(of, _)| *of != file);
-    left.push((file, engine.into_live()));
+    left.push((file, (engine.into_live(), pages)));
 }
 
-fn take(file: &Path) -> Vec<Live> {
+fn take(file: &Path) -> Left {
     let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
     let at = left.iter().position(|(of, _)| of == file);
     at.map(|at| left.swap_remove(at).1).unwrap_or_default()

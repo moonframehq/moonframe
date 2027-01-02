@@ -679,7 +679,8 @@ no permission for it:
 
 To tell other plugins that something happened, publish an event. It is kept on
 disk, so a plugin that is off or closed hears of it later. In the starter app and
-Simple, with no permission.
+Simple, with no permission. [Events between plugins](events.md) explains how it works,
+with pictures.
 
 A topic is for how things stand: it keeps its last value only. An event is for
 what must not be missed.
@@ -748,6 +749,9 @@ end,
 | All mods of a plugin publish | on 64 streams, 10 events a second, 200 at once |
 | All mods of a plugin keep | 16 MB; past that the oldest events go, but the newest of each stream |
 | All mods of a plugin follow | 256 streams |
+
+To see what your plugin publishes and who heard it, open **View → Event Log** in Simple;
+its **Flow** replays who told whom, and how often.
 
 A plugin that takes the name of one you removed gets neither its events nor its
 place in the streams it followed. What a plugin published stays for 90 days after it

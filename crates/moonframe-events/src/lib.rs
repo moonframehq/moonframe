@@ -27,6 +27,10 @@
 //! (`{ events = "aside", stream, seq, aside }`) and the next comes. `missed` counts
 //! those the stream no longer kept when their turn came.
 //!
+//! `{ show = { find?, stream?, limit?, open? } }` is for a page of the app's own
+//! ([`log`]): it is told `{ log = … }`, the newest events of every stream, now
+//! and as they change, until it sends `{ show = false }`.
+//!
 //! `app.events` is `{ available, error? }`: nothing of what is published, as
 //! every mod reads `app`.
 
@@ -40,6 +44,7 @@ use moonframe_bell::Bell;
 
 // keep-sorted start
 mod engine;
+mod log;
 mod packages;
 mod provider;
 mod store;

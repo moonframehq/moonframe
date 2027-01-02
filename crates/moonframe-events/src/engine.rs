@@ -77,7 +77,8 @@ pub(crate) struct Engine {
     live: Vec<Live>,
     /// By mod, and by package: its name in brackets, as no mod's is.
     rates: BTreeMap<String, Allowance>,
-    /// Something was published since [`Self::take_news`].
+    /// Something was published, or a follower came, went or was done with an
+    /// event, since [`Self::take_news`].
     news: bool,
 }
 
@@ -99,8 +100,8 @@ impl Engine {
         self.live
     }
 
-    /// Whether something was published since this was last asked, which other
-    /// copies of the app are to hear of.
+    /// Whether something changed since this was last asked, which other copies
+    /// of the app are to hear of: they have followers, or show the log.
     pub(crate) fn take_news(&mut self) -> bool {
         std::mem::take(&mut self.news)
     }
@@ -144,6 +145,8 @@ impl Engine {
             Some("unfollow") => self.unfollow(from, package, message),
             _ => Err("the events take `publish`, `follow`, `ack` or `unfollow`".to_owned()),
         };
+        // One published again under its key changed nothing.
+        self.news |= done.is_ok() && action != Some("publish");
         let id = &message["id"];
         // Only who asks to know hears that it went well: an answer runs the
         // mod's `update` and draws it again.

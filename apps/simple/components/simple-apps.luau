@@ -29,7 +29,7 @@ local RECENT = 3
 
 -- Simple's own apps start off the bar: opened from the View menu, each is there
 -- while it shows, and stays if the user keeps it.
-local OWN = { agents = true }
+local OWN = { agents = true, ["event-log"] = true }
 
 return component {
 	title = "Simple Apps",

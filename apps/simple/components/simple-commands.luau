@@ -20,6 +20,7 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Apps", msg = "apps" },
 		{ label = "Agents", msg = { activity = "agents" }, mod = "agents" },
 		{ label = "Schedules", msg = { activity = "schedules" }, mod = "schedules" },
+		{ label = "Event Log", msg = { activity = "event-log" }, mod = "event-log" },
 		{ label = "Mute Agent Popups", msg = "mute-popups", checked = { mute_popups = true } },
 		{ label = "Show Only the Chat", msg = "alone", shortcut = "secondary-\\", checked = { alone = true } },
 		{ label = "Switch to My Usual Navigation and Back", msg = "usual-navigation" },

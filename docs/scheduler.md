@@ -29,7 +29,7 @@ snapshot. The source is available once the feeds provider has published.
 > When the weather plugin reports a new reading, look at it and tell me if I
 > should leave earlier.
 
-A stream of [events](plugins.md#events) a plugin publishes is a
+A stream of [events](events.md) a plugin publishes is a
 source too, `event:<plugin>/<stream>`. `schedule_actions` lists those there are
 in `streams`; one that is not listed can't be proposed. The review names the
 stream and the plugin that owns it.

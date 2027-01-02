@@ -190,6 +190,47 @@ fn a_mod_that_runs_another_package_s_component_does_not_publish() {
     assert_eq!(app.package("weather").as_deref(), Some("weather"));
 }
 
+/// Every event of every plugin is for the app's own page only.
+#[test]
+fn only_a_page_of_the_app_s_own_may_show_every_event() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let page = root.join("examples/plugins/event-log");
+    // What the page asks as it opens, and what it hears if that is refused.
+    let opened = |user: &Path, laid: &dyn Fn(Roots) -> Roots| {
+        let app = crate::AppLayer {
+            path: root.join("apps/simple"),
+            keep: Vec::new(),
+        };
+        let packages = [root.join("examples/projects"), page.clone()];
+        let roots = Roots::profile(root.join("app"), packages, Some(app), None, user.to_owned());
+        let mut ws = Workspace::open(laid(roots), false);
+        assert_eq!(sent(&mut ws, "events"), [], "asked before it is on screen");
+        ws.send(SHELL, SHELL, data(json!({ "activity": "event-log" })));
+        assert!(ws.slot("event-log#shown").is_some());
+        let asked = sent(&mut ws, "events");
+        ws.send(SHELL, SHELL, data(json!({ "activity": false })));
+        (asked, sent(&mut ws, "events"))
+    };
+    let shipped = |roots: Roots| roots.trusting(&page);
+    let user = tempfile::tempdir().unwrap();
+    let (asked, left) = opened(user.path(), &shipped);
+    let [asked] = &asked[..] else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(asked.get("by").unwrap().get("app"), Some(&true.into()));
+    let stop = data(json!({ "show": false }));
+    assert_eq!(left.first().and_then(|left| left.get("msg")), Some(&stop));
+
+    // Installed by the user, it is a plugin as any other.
+    assert_eq!(opened(user.path(), &|roots| roots).0, []);
+    // Nor may what someone put in its place in the user's folder.
+    let mine = "return component { init = function() return {}, {
+        { to = 'provider:events', msg = { show = {} } } } end,
+        build = function() return ui.text 'mine' end }";
+    write(user.path(), "components/event-log-page.luau", mine);
+    assert_eq!(opened(user.path(), &shipped).0, []);
+}
+
 /// A mod of another package may have taken the name, and never ask for events.
 #[test]
 fn an_event_is_told_only_to_the_package_that_follows() {
@@ -221,4 +262,66 @@ fn an_event_is_told_only_to_the_package_that_follows() {
         assert_eq!(told(&app, to).get("told"), Some(&event_told));
         assert_eq!(sent(&mut app.ws, "events"), []);
     }
+}
+
+/// It has every event of every plugin.
+#[test]
+fn the_log_is_told_only_to_a_page_still_the_app_s_own() {
+    let page = ("app/mods/log/main.luau", module("ui.text 'log'"));
+    let takes = |by: &str| (format!("{by}/mods/log/main.luau"), module("ui.text 'mine'"));
+    let log = json!({ "log": { "events": [1] } });
+    let shown = data(json!({ "app": true, "msg": log }));
+    let told = |app: &App| app.ws.slot("log").unwrap().state().unwrap().unwrap();
+
+    let mut app = App::open(&["weather"], std::slice::from_ref(&page));
+    app.ws.send("provider:events", "log", shown.clone());
+    assert_eq!(told(&app).get("told"), Some(&data(log)));
+    assert_eq!(sent(&mut app.ws, "events"), []);
+
+    for by in ["weather", "user"] {
+        let (path, text) = takes(by);
+        let mut app = App::open(&["weather"], &[page.clone(), (&path, text)]);
+        app.ws.send("provider:events", "log", shown.clone());
+        assert_eq!(told(&app).get("told"), None, "{by}");
+        let gone = data(json!({ "gone": "log", "app": true }));
+        assert_eq!(sent(&mut app.ws, "events"), [gone], "{by}");
+    }
+}
+
+/// Its component may be replaced while it is open, and never says it left.
+#[test]
+fn a_page_replaced_while_it_is_open_is_told_nothing_more() {
+    let files = [
+        (
+            "app/mods/log/main.luau",
+            module("use 'log-page' { id = 'p' }"),
+        ),
+        ("app/components/log-page.luau", component()),
+    ];
+    let page = "log/log-page#p";
+    let shown = data(json!({ "app": true, "msg": { "log": 1 } }));
+    let told = |app: &App| {
+        let state = app.ws.slot(page).unwrap().state().unwrap().unwrap();
+        state.get("told").cloned()
+    };
+    let mut app = App::open(&[], &files);
+    app.ws.send("provider:events", page, shown.clone());
+    assert_eq!(told(&app), Some(data(json!({ "log": 1 }))));
+
+    write(
+        app.dir.path(),
+        "user/components/log-page.luau",
+        &component(),
+    );
+    app.ws.reload();
+    app.ws.take_outbox();
+    let before = told(&app);
+    app.ws.send(
+        "provider:events",
+        page,
+        data(json!({ "app": true, "msg": { "log": 2 } })),
+    );
+    assert_eq!(told(&app), before);
+    let gone = data(json!({ "gone": page, "app": true }));
+    assert_eq!(sent(&mut app.ws, "events"), [gone]);
 }

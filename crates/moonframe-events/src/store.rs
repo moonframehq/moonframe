@@ -87,6 +87,11 @@ CREATE TABLE mods (
     // Since when the plugin is gone or off, if it is.
     "ALTER TABLE streams ADD COLUMN gone INTEGER;
      CREATE INDEX of_package ON streams (package);",
+    // Where the follower began: it was never told of what is up to there.
+    // Nobody knows where the ones already there began, so nothing up to their
+    // place is said to have reached them.
+    "ALTER TABLE follows ADD COLUMN start INTEGER NOT NULL DEFAULT 0;
+UPDATE follows SET start = seen;",
 ];
 
 /// How long another copy of the app may hold the file.
@@ -313,7 +318,8 @@ impl Store {
             }
             .map_err(told)?;
             tx.execute(
-                "INSERT INTO follows (follower, stream, owner, seen, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO follows (follower, stream, owner, seen, start, at)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
                 params![follower, stream, owner, seen, now],
             )
             .map_err(told)?;
@@ -688,6 +694,9 @@ fn told(error: rusqlite::Error) -> String {
 
 #[path = "store/limits.rs"]
 mod limits;
+#[path = "store/log.rs"]
+mod log;
+pub(crate) use log::Query;
 
 #[cfg(test)]
 #[path = "store/tests.rs"]

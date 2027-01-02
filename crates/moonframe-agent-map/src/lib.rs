@@ -9,11 +9,13 @@
 //! beside it.
 //!
 //! [`talk`] is the other half: what the agents, their sub-agents and the user
-//! said to each other, as [`view::TalkView`] lists and replays it.
+//! said to each other, as [`view::TalkView`] lists and replays it. [`flow`] is
+//! what that view plays instead when it is given one: events between mods.
 
 // keep-sorted start
 pub mod board;
 pub mod find;
+pub mod flow;
 pub mod layout;
 pub mod summary;
 pub mod talk;
@@ -24,5 +26,6 @@ pub mod view;
 
 pub use {
     board::{Agent, Board, Group},
+    flow::Flow,
     talk::Talk,
 };

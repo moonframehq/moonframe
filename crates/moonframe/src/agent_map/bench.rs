@@ -242,3 +242,95 @@ fn talk_frames() {
         println!("{count:>6} still     {still}\n       scrubbing {scrub}");
     }
 }
+
+/// `count` events of ten publishers on two streams each, all followed by six.
+fn flow(count: usize) -> moonframe_agent_map::Flow {
+    let streams: Vec<_> = (0..20)
+        .map(|n| serde_json::json!({ "name": format!("mod-{}/said-{n}", n / 2), "by": format!("mod-{}", n / 2) }))
+        .collect();
+    let follows: Vec<_> = (0..120)
+        .map(|n| serde_json::json!({ "stream": n / 6, "name": format!("follower-{}", n % 6), "start": 0, "seen": count }))
+        .collect();
+    let events: Vec<_> = (0..count)
+        .map(|n| (n * 7 % 20, n / 20 + 1, 86_400 * n / count))
+        .collect();
+    let written = serde_json::json!({ "from": 0, "at": 86_400, "streams": streams, "follows": follows, "events": events });
+    moonframe_agent_map::Flow::read(&written.to_string()).expect("events")
+}
+
+/// The most a flow draws, and more: a thousand streams of as many publishers,
+/// with as many followers.
+fn crowded(count: usize) -> moonframe_agent_map::Flow {
+    let many = 1000;
+    let streams: Vec<_> = (0..many)
+        .map(|n| serde_json::json!({ "name": format!("mod-{n}/said"), "by": format!("mod-{n}") }))
+        .collect();
+    let follows: Vec<_> = (0..many)
+        .map(|n| serde_json::json!({ "stream": n % 50, "name": format!("follower-{n}"), "start": 0, "seen": count }))
+        .collect();
+    let events: Vec<_> = (0..count)
+        .map(|n| (n * 7 % 60, n / 60 + 1, 86_400 * n / count))
+        .collect();
+    let written = serde_json::json!({ "from": 0, "at": 86_400, "streams": streams, "follows": follows, "events": events });
+    moonframe_agent_map::Flow::read(&written.to_string()).expect("events")
+}
+
+/// What a frame of the flow costs, still, scrubbed, and played with the lights
+/// of what passes:
+///
+///   cargo test --release -p moonframe --features capture,agent-map agent_map::bench::flow_frames -- --ignored --nocapture
+#[test]
+#[ignore = "a benchmark: run it with --ignored in release"]
+fn flow_frames() {
+    use moonframe_agent_map::view::TalkView;
+    let mut cx = HeadlessAppContext::with_platform(
+        crate::render_entry::window::text_system(),
+        Arc::new(crate::assets::Assets::new(None)),
+        gpui_platform_capture::current_headless_renderer,
+    );
+    cx.update(gpui_kit::init);
+    println!("ms a frame, median / 95th of 100, against 8.33");
+    let flows: [(&str, usize, fn(usize) -> moonframe_agent_map::Flow); 3] = [
+        ("", 600, flow),
+        ("", 10_000, flow),
+        (" crowded", 10_000, crowded),
+    ];
+    for (kind, count, made) in flows {
+        let mut view = None;
+        cx.open_window(size(px(1100.0), px(850.0)), |_, cx| {
+            let made = cx.new(TalkView::new);
+            view = Some(made.clone());
+            made
+        })
+        .expect("a headless window");
+        let view = view.expect("the view");
+        let read = Instant::now();
+        let flow = Arc::new(made(count));
+        let read = read.elapsed();
+        cx.update(|cx| view.update(cx, |view, cx| view.set_flow(flow, cx)));
+        cx.run_until_parked();
+        let mut time = |step: &dyn Fn(&mut TalkView, usize, &mut gpui_kit::Context<TalkView>)| {
+            let runs: Vec<(Duration, Duration)> = (0..100)
+                .map(|n| {
+                    let (start, before) = (Instant::now(), worked());
+                    cx.update(|cx| view.update(cx, |view, cx| step(view, n, cx)));
+                    (start.elapsed(), worked() - before)
+                })
+                .collect();
+            let (wall, busy) = runs.into_iter().unzip();
+            format!("{} (cpu {})", told(wall), told(busy))
+        };
+        let still = time(&|_, _, cx| cx.notify());
+        let scrub = time(&|view, n, cx| view.seek(864_000 * n as i64, cx));
+        let play = time(&|view, n, cx| {
+            if n == 0 {
+                view.seek(1, cx);
+                view.play(true, cx);
+            }
+            cx.notify();
+        });
+        println!(
+            "{count:>6}{kind} read      {read:.1?} (off the UI thread)\n       still     {still}\n       scrubbing {scrub}\n       playing   {play}"
+        );
+    }
+}

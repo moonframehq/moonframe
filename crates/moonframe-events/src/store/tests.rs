@@ -392,3 +392,95 @@ fn an_event_is_never_kept_beside_one_of_another_package() {
     let told = one.next("dash", "weather/reading", NOW).unwrap();
     assert_eq!(seq(&told), 3);
 }
+
+#[test]
+fn a_follower_from_before_its_start_was_kept_begins_at_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("events.sqlite");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(MIGRATIONS[0]).unwrap();
+    old.pragma_update(None, "user_version", 1).unwrap();
+    old.execute(
+        "INSERT INTO follows (follower, stream, owner, seen, at)
+         VALUES ('dash', 'weather/reading', 'dash', 5, ?1)",
+        [NOW],
+    )
+    .unwrap();
+    drop(old);
+    let places = |store: &Store| -> (i64, i64) {
+        store
+            .0
+            .query_row("SELECT start, seen FROM follows", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap()
+    };
+    assert_eq!(places(&open(&folder)), (5, 5));
+    // Once only: its place moves on alone.
+    let store = open(&folder);
+    store.0.execute("UPDATE follows SET seen = 7", []).unwrap();
+    drop(store);
+    assert_eq!(places(&open(&folder)), (5, 7));
+}
+
+#[test]
+fn a_long_event_is_cut_to_what_the_page_can_show() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = open(&folder);
+    let mut told = |letter: &str, many: usize| {
+        let seq = say(
+            &mut store,
+            &serde_json::json!(letter.repeat(many)).to_string(),
+            NOW,
+        );
+        let event = log::opened(&store.0, "weather/reading", seq).unwrap();
+        let text = event["text"].as_str().unwrap().to_owned();
+        (text.len(), event["cut"].as_bool().unwrap())
+    };
+    // With its quotes, just what fits.
+    assert_eq!(told("a", 16_382), (16_384, false));
+    assert_eq!(told("a", 20_000), (16_384, true));
+    // In bytes, and never within a letter.
+    assert_eq!(told("é", 10_000), (16_383, true));
+}
+
+/// An element takes 1 MiB of text at most.
+#[test]
+fn a_flow_of_too_many_is_cut_and_says_how_many_are_missing() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = open(&folder);
+    let now = store
+        .0
+        .query_row("SELECT unixepoch()", [], |row| row.get(0))
+        .unwrap();
+    let package = format!("packages/{}", "long/".repeat(200));
+    for n in 0..70 {
+        let stream = format!("mod-{n}/reading");
+        let by = Publisher {
+            owner: &format!("mod-{n}"),
+            package: &format!("{package}{n}"),
+        };
+        store.publish(by, &stream, "1", None, now).unwrap();
+        for who in 0..5 {
+            let follower = format!("mod-{who} ({package}{n})");
+            store
+                .follow(&follower, &follower, &stream, false, true, now)
+                .unwrap();
+        }
+    }
+    let query = Query {
+        flow: Some(1),
+        ..Query::default()
+    };
+    let text = store.log(&query).unwrap()["flow"].take();
+    let text = text.as_str().unwrap();
+    assert!(text.len() < 512 * 1024, "{}", text.len());
+    let flow: serde_json::Value = serde_json::from_str(text).unwrap();
+    let many = |key: &str| flow[key].as_array().unwrap().len();
+    assert_eq!(
+        (many("streams"), many("follows"), many("events")),
+        (60, 120, 60)
+    );
+    // Of the followers, only those of the streams that are there.
+    assert_eq!(flow["left_out"], serde_json::json!([10, 60 * 5 - 120]));
+}

@@ -1,6 +1,6 @@
 ---
 name: simple-plugins
-description: Build, try, fix and publish plugins for Simple, the small desktop chat app (simple://, "Simple.app"). Covers where a plugin shows (status line, a tab of the right panel, a sidebar, an app in the activity bar, a settings page), its Luau, and when it needs a provider in Rust compiled to WebAssembly or a program of its own. Use when the user asks for a plugin, widget, status item, panel, sidebar or app for Simple, or to change one.
+description: Build, try, fix and publish plugins for Simple, the small desktop chat app (simple://, "Simple.app"). Covers where a plugin shows (status line, a tab of the right panel, a sidebar, an app in the activity bar, a settings page), its Luau, events between plugins, work at set times, and when it needs a provider in Rust compiled to WebAssembly or a program of its own. Use when the user asks for a plugin, widget, status item, panel, sidebar or app for Simple, or to change one.
 ---
 
 # Plugins for Simple
@@ -28,6 +28,8 @@ Take the first line that does the job. Most plugins are Luau alone.
 | It needs | Make | Read |
 | --- | --- | --- |
 | A view, clicks, notes or settings of its own, dates, timers, the list of chats | a mod in Luau | [reference/luau.md](reference/luau.md) |
+| To tell other plugins that something happened, act on what they say, or give a chat something to wake for | events, from a mod | [reference/luau.md](reference/luau.md#events-between-plugins) |
+| To do something every hour or at 9:00 | a job, from a mod, with a permission | [reference/luau.md](reference/luau.md) |
 | A web API, kept data, secrets, heavy work on data | a mod and a Wasm provider in Rust, sandboxed | also [reference/wasm.md](reference/wasm.md) |
 | A command line tool or a script on this computer | a mod and a process provider, which runs with the user's access | also [reference/process.md](reference/process.md) |
 

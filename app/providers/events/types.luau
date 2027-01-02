@@ -19,6 +19,21 @@ export type Message =
 	| { read ack: string, read seq: number, read id: (string | number)? }
 	-- Stops, and forgets the place.
 	| { read unfollow: string, read id: (string | number)? }
+	-- For a page of the app's own only: the newest events of every stream, told
+	-- as `{ log = Log }` now and as they change, until `{ show = false }`.
+	| { read show: boolean | LogQuery }
+
+type LogQuery = {
+	-- Each word is in the event's data, its stream's name or its package.
+	read find: string?,
+	read stream: string?,
+	read limit: number?,
+	-- Instead of the list, who published to whom in the last so many days (30
+	-- at most): the `flow` of `ui.agent_map { show = "flow" }`.
+	read flow: number?,
+	-- The one to tell whole.
+	read open: { read stream: string, read seq: number }?,
+}
 
 -- An event, as its follower hears it: `{ event = Event }`. It comes again
 -- until it is acknowledged.
