@@ -35,6 +35,7 @@ const ALL: Grants = Grants {
     poke_chats: false,
     pages: false,
     trail: false,
+    host: crate::Granted::NONE,
 };
 
 /// An app with `BRAIN` as a plugin of the user's, and one in their folder.

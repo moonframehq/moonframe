@@ -5,12 +5,12 @@ local account_asks = use "account-asks"
 local app_pin = use "app-pin"
 local chat_export = use "chat-export"
 local chat_share = use "chat-share"
-local chat_star = use "chat-star"
 local favorite_pills = use "favorite-pills"
 local header_plugins = use "header-plugins"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
 local layout_button = use "layout-button"
+local record_button = use "record-button"
 local shared_note = use "shared-note"
 local simple_trail = use "simple-trail"
 local tabs = use "tabs"
@@ -20,11 +20,12 @@ local window_places = use "window-places"
 
 -- The plugins that come with Simple and have an icon from the start.
 local PINNED = { ["agent-inbox"] = true, memories = true }
--- What the buttons take of the bar beside the open chats.
+-- What the buttons take of the bar beside the open chats, or the title.
 local BUTTONS = 540
 
 type Props = {
 	app: any,
+	width: number,
 	left: any,
 	-- A saved UI opened from an app (components/app-go): the way back to it.
 	back: any?,
@@ -73,7 +74,7 @@ end
 
 -- Nothing until there is a schedule, or one to review or read.
 local function schedules_button(schedules: any): Element
-	local pending = schedules.pending > 0
+	local pending = (schedules.pending or 0) > 0
 	local notify = pending or schedules.unread or schedules.attention
 	local shown = (schedules.count or 0) > 0 or notify
 	return popping("schedules", shown, shown and icon_button {
@@ -130,10 +131,11 @@ return component {
 	title = "Simple Bar",
 	category = "Simple",
 	icon = "panel-top",
-	description = "The title of what shows, and the buttons for its window, its versions, sharing, tools, Earlier Chats, a new chat and the panel.",
-	when = "Simple's shell only: it hears `alone`, `history`, `learn-myself`, `new`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
+	description = "The title of what shows, and the buttons for its window, sharing, tools, Earlier Chats, a new chat and the panel.",
+	when = "Simple's shell only: it hears `alone`, `history`, `learn-myself`, `new`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
 	props = {
 		["app"] = "the shell's `app`",
+		["width"] = "its own, in pixels: what the title and the open chats may take of it",
 		["home"] = "Home is showing",
 		["custom"] = "the saved UI filling Home, to edit beside a chat",
 		["left"] = "what comes before the title: room for the window's buttons, the sidebar's",
@@ -146,7 +148,7 @@ return component {
 		["places"] = "what `window-places` draws: where the chat's views show",
 		["star"] = "the chat to mark as a favorite, and whether it is one",
 		["chat"] = "the chat shown, to send a copy of or export, and whether its window is kept in the activity bar",
-		["versions"] = "the chat's window is kept in versions: what its bookmark shows",
+		["versions"] = "the chat's window is kept in versions: what its title offers to go back to",
 		["listed"] = "Earlier Chats shows, and names itself in place of the title",
 		["apps"] = "or the Apps page, in its place",
 		["muted"] = "the window of the chat shown, once the user muted its popups",
@@ -199,20 +201,34 @@ return component {
 				then ui.button { "Home", icon = "house", asks = false, small = true, variant = "ghost", msg = "home" }
 				else icon_button { icon = "house", asks = false, size = "small", tooltip = "Home", active = props.home, msg = "home" },
 			#pills > 0 and favorite_pills { pills = pills },
-			open and open_chats(open, (app.window and app.window.width) or 0),
+			open and open_chats(open, props.width),
 			ui.spacer(),
 			props.listed and ui.text { if props.apps then "Apps" else "Earlier Chats", size = "small", tone = "muted" },
-			props.title and not props.listed and not open and ui.text { props.title, size = "small", tone = "muted", truncate = true },
+			chat and not props.custom and ui_bookmark {
+				id = `versions-{chat.n}`,
+				hidden = props.listed,
+				compact = open ~= nil,
+				width = math.max(90, props.width - BUTTONS),
+				chat = chat.id,
+				title = chat.title,
+				mod = chat.mod,
+				version = versions and versions.version,
+				busy = versions and versions.busy,
+				icon = versions and versions.icon,
+				favorite = if star and (star.on or kept) then star.on else nil,
+				folders = history and history.folders,
+			},
+			props.title and (not chat or props.custom) and not props.listed and not open and ui.text { props.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
+			-- Before the others, so that none moves as the time is told.
+			app.recording and record_button { id = "record", recording = app.recording },
 			popping("update", app.update ~= nil, update_button { id = "update", update = app.update }),
 			props.custom and ui.button { "Edit in chat", small = true, icon = "pencil", variant = "ghost", msg = { open_ui = props.custom } },
 			props.custom and icon_button { icon = "settings-2", size = "small", tooltip = "Change home", msg = "show-saved" },
 			props.hidden and icon_button { icon = "eye", asks = false, size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
-			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
 			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
-			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
 			service and service.shared_notes == true and shared_note { id = "live" },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.

@@ -36,6 +36,8 @@ local KIND_ICONS: { [string]: string } = {
 local function status_icon(status: string): any
 	if status == "running" or status == "pending" then
 		return ui.icon { name = "loader-circle", size = "small", spin = true, class = "tool-group-running" }
+	elseif status == "stopped" then
+		return ui.icon { name = "circle-stop", size = "small", tone = "muted" }
 	elseif status == "failed" then
 		return ui.icon { name = "circle-x", size = "small", class = "tool-group-failed" }
 	end
@@ -158,7 +160,7 @@ local function shown_diagrams(group: any): { any }
 	local shown: { any } = {}
 	local seen: { [string]: boolean } = {}
 	for _, item in group.items or {} do
-		local id = item.type == "tool" and item.status ~= "failed" and is_diagram_call(item) and named_diagram(item)
+		local id = item.type == "tool" and item.status ~= "failed" and item.status ~= "stopped" and is_diagram_call(item) and named_diagram(item)
 		if id and not seen[id] then
 			seen[id] = true
 			table.insert(shown, { id = id, run = string.match(item.detail, "%[run ([%w_-]+)%]%s*$") })
@@ -199,7 +201,7 @@ local memory_lines = use "memory-lines"
 -- name for it, and went as asked: a failed one stays a line of the group.
 local function is_memory_call(item: any): boolean
 	local title = item.title or ""
-	return item.type == "tool" and item.status ~= "failed" and string.find(title, "moonframe%-memories") ~= nil and string.find(title, "memory_", 1, true) ~= nil
+	return item.type == "tool" and item.status ~= "failed" and item.status ~= "stopped" and string.find(title, "moonframe%-memories") ~= nil and string.find(title, "memory_", 1, true) ~= nil
 end
 
 return component {
@@ -209,7 +211,7 @@ return component {
 	description = "A run of an agent's tool calls folded to one line with its status and changed lines; open, each call with its output's end and its files.",
 	when = "Inside a chat with a coding agent, for each `tools` row of `app.chat`'s view (`agent-chat` draws them). For one agent run's whole progress use `agent-run`; for a plain fold use `collapsible`.",
 	props = {
-		["group"] = "a `ToolGroup` from `app.chat`: { key, title, status (\"running\" \"done\" \"failed\"), count, failed, current?, files = { { path, added?, removed?, new } }, more, diagrams? = { { id, run? } }, items = { { type = \"tool\", id, kind, title, status, detail?, output_key?, files, more_files?, steps } or { type = \"thought\", gist, text } } }",
+		["group"] = "a `ToolGroup` from `app.chat`: { key, title, status (\"running\" \"done\" \"failed\" \"stopped\"), count, failed, stopped?, current?, files = { { path, added?, removed?, new } }, more, diagrams? = { { id, run? } }, items = { { type = \"tool\", id, kind, title, status, detail?, output_key?, files, more_files?, steps } or { type = \"thought\", gist, text } } }",
 		["open"] = "show its calls",
 		["inspect"] = "enable clicking a detail to send { inspect, page, fetch } or { close_output = true }",
 		["output"] = "the expanded detail { key, page, text?, more? }",
@@ -283,7 +285,7 @@ return component {
 				table.insert(items, ui.text { `{group.more} earlier calls`, size = "small", tone = "muted" })
 			end
 			for _, item in group.items or {} do
-				local id = item.type == "tool" and item.status ~= "failed" and is_diagram_call(item) and named_diagram(item)
+				local id = item.type == "tool" and item.status ~= "failed" and item.status ~= "stopped" and is_diagram_call(item) and named_diagram(item)
 				if id and drawn[id] then
 					-- Drawn as its card instead; a failed call, or one whose
 					-- diagram draws elsewhere or not at all, stays a line.
@@ -321,6 +323,7 @@ return component {
 					running and group.current and (group.count or 0) > 1
 						and ui.text { plain(group.current), class = "tool-group-current", truncate = true },
 				},
+				(group.stopped or 0) > 0 and ui.text { `{group.stopped} stopped`, size = "small", tone = "muted" },
 				(group.failed or 0) > 0 and ui.text { `{group.failed} failed`, size = "small", tone = "danger" },
 				(added > 0 or removed > 0) and counts({ added = added, removed = removed }),
 				(group.count or 0) > 1 and ui.text { tostring(group.count), size = "small", tone = "muted" },

@@ -50,9 +50,12 @@ impl Chats {
         let shared = Arc::clone(&self.state);
         let host = host.clone();
         let launched = id;
-        let fresh = {
+        let (fresh, thread_id) = {
             let state = lock(&shared);
-            state.is_warm(id) || state.chat(id).is_some_and(|chat| chat.fresh)
+            (
+                state.is_warm(id) || state.chat(id).is_some_and(|chat| chat.fresh),
+                state.chat(id).and_then(|chat| chat.thread_id),
+            )
         };
         let (id, agent, cwd, path) = (
             id.to_owned(),
@@ -77,7 +80,7 @@ impl Chats {
             Some(_) => None,
             None => lock(&self.state)
                 .chat(&id)
-                .and_then(|chat| chat.settings.clone()),
+                .and_then(|chat| chat.settings.as_ref().map(|s| s.encoded.clone())),
         };
         #[cfg(unix)]
         let scheduler = self
@@ -123,6 +126,7 @@ impl Chats {
                         agent: &agent,
                         cwd: &cwd,
                         load: load.as_deref(),
+                        thread_id,
                         settings: settings.as_deref(),
                         asks,
                         path: &path,
@@ -231,6 +235,7 @@ impl Chats {
     ) -> Result<Option<Value>, String> {
         let (agent, cwd, session, there) = {
             let mut state = lock(&self.state);
+            state.require_moltis_if_local(id)?;
             let keeps = state.history.on();
             let chat = state
                 .chat_mut(id)
@@ -241,6 +246,9 @@ impl Chats {
             }
             if chat.restarts() {
                 return Err("the chat is starting again already".to_owned());
+            }
+            if chat.agent == "moltis" && chat.session.as_deref().is_none_or(str::is_empty) {
+                return Err("No saved Lumen session. Start a new chat to continue.".into());
             }
             if let Some(why) = chat.lost().filter(|_| keeps) {
                 chat.phase = Phase::Failed(why.clone());
@@ -350,6 +358,7 @@ mod tests {
             signing_birth: None,
             endpoint: None,
             session: None,
+            thread_id: None,
             phase: Phase::Starting,
             context: None,
             fresh: true,

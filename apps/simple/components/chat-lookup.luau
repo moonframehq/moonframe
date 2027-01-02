@@ -54,10 +54,11 @@ local function records(app: any): { [string]: any }
 	return by_id
 end
 
--- A chat's name: its session's, as in its record `live`, else how it began.
+-- A chat's name: the user's or its session's, as in its record `live`, else how
+-- it began.
 local function title_of(live: any, chat: any): string
 	local view = live and live.view
-	return (view and view.title) or chat.title or "New chat"
+	return (live and live.name) or (view and view.title) or chat.title or "New chat"
 end
 
 -- What a chat is called until its session has a title.

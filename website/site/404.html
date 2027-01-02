@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- Served for any missing address, at any depth: every path here is absolute. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found · Moonframe</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f6eedc">
+<link rel="icon" href="/img/icon.png">
+<link rel="stylesheet" href="/apps/collection.css">
+<link rel="stylesheet" href="/header.css">
+<style>
+  body { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column }
+  main { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:48px 0 }
+  .lost { display:flex; align-items:center; justify-content:center; gap:.1em; font:normal clamp(120px,25vw,300px)/.8 var(--display); letter-spacing:-.04em }
+  .lost img { width:.74em; margin-right:-.05em; animation:settle 2.4s cubic-bezier(.2,.8,.3,1) both }
+  @keyframes settle { from { transform:rotate(-130deg) } 55% { transform:rotate(24deg) } 78% { transform:rotate(9deg) } to { transform:rotate(14deg) } }
+  @media (prefers-reduced-motion:reduce) { .lost img { animation:none; transform:rotate(14deg) } }
+  main h1 { font-size:clamp(44px,6vw,80px); letter-spacing:-.05em; margin:.75em 0 0 }
+  main h1 i { color:var(--rust) }
+  main p { max-width:38ch; text-wrap:balance; margin-top:16px; font-size:clamp(18px,1.65vw,23px); line-height:1.45 }
+  .actions { justify-content:center; margin:30px 0 0 }
+  .actions .button:hover { color:white; text-decoration:none }
+  footer { width:min(90%,1510px) }
+</style>
+<body>
+<div class="site-head">
+  <header class="site-mast">
+    <span>Open source · MIT</span>
+    <a class="site-brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+    <a class="site-repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
+  </header>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="/vision/">Vision</a>
+    <a href="/#tour">Tour</a>
+    <a class="site-wide" href="/#components">Components</a>
+    <a href="/docs/">Docs</a>
+    <span class="div" aria-hidden="true"></span>
+    <a href="/apps/">Apps</a>
+    <a href="/moonmail/">Moonmail</a>
+    <a href="/moondata/">Moondata</a>
+  </nav>
+</div>
+<main>
+  <div class="lost" aria-hidden="true">4<img src="/apps/seal.svg" alt="">4</div>
+  <h1>Off the <i>map</i></h1>
+  <p>There is no page at this address. It may have moved, or the link has a typo.</p>
+  <div class="actions">
+    <a class="button" href="/">Back to Moonframe</a>
+    <a href="/apps/">Browse the apps →</a>
+    <a href="/docs/">Read the docs →</a>
+  </div>
+</main>
+<footer>
+  <a href="/">Built with Moonframe ↗</a>
+  <a href="/#apps">Browse all examples →</a>
+</footer>
+</body>
+</html>

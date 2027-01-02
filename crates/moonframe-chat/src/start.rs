@@ -25,7 +25,7 @@ pub(crate) struct Ask {
     pub(crate) host: Option<String>,
     pub(crate) worker: Option<Worker>,
     /// The settings picked, encoded.
-    pub(crate) settings: Option<String>,
+    pub(crate) settings: Option<offers::Launch>,
     context: Option<String>,
     load: Option<String>,
     /// The user's MCP servers picked for it.
@@ -38,7 +38,7 @@ impl Chats {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         let host = text("host").filter(|host| !host.is_empty());
         let agent = match (text(action).filter(|agent| !agent.is_empty()), host) {
-            (Some(agent), _) => agent.to_owned(),
+            (Some(agent), _) => moonframe_chat_view::agent_id(agent).to_owned(),
             (None, None) => lock(&self.state).default_agent().to_owned(),
             (None, Some(host)) => {
                 let state = lock(&self.state);

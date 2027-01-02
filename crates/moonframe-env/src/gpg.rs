@@ -78,6 +78,17 @@ impl GpgKey {
         ))
     }
 
+    /// The fingerprint in fours, as `gpg` prints it and Settings shows it.
+    pub(crate) fn shown(&self) -> String {
+        let fours: Vec<_> = self
+            .fingerprint
+            .as_bytes()
+            .chunks(4)
+            .map(String::from_utf8_lossy)
+            .collect();
+        fours.join(" ")
+    }
+
     pub(crate) fn name(&self) -> String {
         format!("gpg {}", self.fingerprint)
     }

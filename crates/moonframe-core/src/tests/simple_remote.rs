@@ -336,3 +336,82 @@ fn an_agent_elsewhere_gets_this_computers_tools_only_from_the_user() {
     }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn implicit_lumen_keeps_the_displayed_host_model_and_recovers_a_failed_start_or_send() {
+    for agents in [json!(["moltis", "pi"]), json!(["moltis"])] {
+        let (_user, initial) = simple(&Entries::default());
+        let roots = initial.roots().clone();
+        drop(initial);
+        let store = Memory::default();
+        let open = || Workspace::open_with(roots.clone(), false, Some(Box::new(store.clone())));
+        let mut ws = open();
+        let hosts = |model: &str| {
+            json!([{
+                "id":"studio", "name":"Studio", "state":"ready", "agents":agents,
+                "controls":{"moltis":{"name":"Lumen", "model":{
+                    "id":"model","kind":"select","send":"setting","current":model,
+                    "current_name":model,"choices":[{"id":"a","name":"A"},{"id":"b","name":"B"}]
+                }}}
+            }])
+        };
+        publish(&mut ws, json!([]), hosts("a"));
+        ws.send(TALK, TALK, data(&json!({"machine":"studio"})));
+        assert!(drawn(&ws, TALK).contains("Lumen"));
+        ws.send(
+            TALK,
+            TALK,
+            data(&json!({"msg":"draft","value":"Private draft"})),
+        );
+        ws.send(
+            TALK,
+            TALK,
+            data(&json!({"drop":true,"paths":["/tmp/note.txt"]})),
+        );
+        publish(&mut ws, json!([]), hosts("b"));
+        for ok in [false, true] {
+            ws.send(TALK, TALK, "send-draft".into());
+            let start = sent(&mut ws, "start").remove(0);
+            assert_eq!(start.get("start"), Some(&"moltis".into()));
+            assert_eq!(
+                start.get("settings").unwrap().get("model"),
+                Some(&"a".into())
+            );
+            assert!(start.get("draft_hosts").is_none());
+            ws.send(
+                "provider:chat",
+                TALK,
+                data(&json!({"reply":"agent-chat-start","ok":ok,"chat":"c1"})),
+            );
+            if !ok {
+                assert!(drawn(&ws, TALK).contains("Private draft"));
+            }
+        }
+        let prompt = sent(&mut ws, "prompt").remove(0);
+        assert_eq!(prompt.get("files"), Some(&data(&json!(["/tmp/note.txt"]))));
+        let Some(Data::String(ticket)) = prompt.get("id") else {
+            panic!()
+        };
+        assert!(ticket.starts_with("prompt-"));
+        ws.flush();
+        drop(ws);
+        let mut ws = open();
+        assert!(sent(&mut ws, "prompt").is_empty());
+        publish(
+            &mut ws,
+            json!([{
+                "id":"c1","owner":"shell","cwd":"/mods/window-1","agent":"moltis",
+                "host":{"id":"studio","name":"Studio"},"status":"live","view":{"status":"idle","rows":[]}
+            }]),
+            hosts("b"),
+        );
+        assert!(drawn(&ws, TALK).contains("Delivery unconfirmed"));
+        ws.send(
+            "provider:chat",
+            TALK,
+            data(&json!({"reply":ticket.to_string(),"ok":false,"error":"disconnected"})),
+        );
+        assert!(drawn(&ws, TALK).contains("Restore draft"));
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    }
+}

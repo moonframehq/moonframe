@@ -1,0 +1,23 @@
+endura.f32, crystal.f32, chrome.f32 and silver.f32
+Adapted for Moonframe Photo by Moonframe contributors, CC BY-SA 4.0.
+See FILM_DATA_LICENSE.txt for attribution and license terms.
+
+Colour film and paper profiles from Spektrafilm, copyright 2026 Andrea Volpato
+https://github.com/andreavolpato/spektrafilm
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Intermediate source data from https://github.com/almonk/bloom/tree/ea8b81e/data
+- profiles/ (v0.3.2 Portra 400, Endura Premier, Crystal Archive Type II,
+  Velvia 100), resampled at 10 nm
+- basis.json (observer, RGB basis, daylight, tungsten and enlarger spectra)
+- bw.json (Kodak F-4017, February 2016, pages 7–8, spectral sensitivity
+  and D-76 density measurements for Tri-X 400)
+https://business.kodakmoments.com/sites/default/files/files/resources/f4017_TriX.pdf
+
+spectral.py and build.py derive packed float coefficients for Moonframe's
+CPU and Metal kernel. Modifications include pre-integrating layer response
+for two illuminants, neutral calibration, print sensitivity weighting,
+10 nm dye densities and observer integration weights, and an assumed
+silver print response. The contrast transfer, halation, push/pull, grain
+and inhibition models are creative approximations. No measured match to a
+particular physical print or scan is claimed.

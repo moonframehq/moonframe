@@ -7,8 +7,9 @@ const MAX_GUIDES: usize = 256;
 
 impl Build for Video {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, ATTACHED, &[
-        "id", "source", "width", "height", "zoom", "center", "filter", "color", "extended",
-        "black", "white", "gain", "gamma", "guides", "panel", "probe", "stats", "probed",
+        "id", "source", "still", "width", "height", "zoom", "center", "filter", "color",
+        "extended", "black", "white", "gain", "gamma", "guides", "panel", "probe", "stats",
+        "probed",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
@@ -35,6 +36,7 @@ impl Build for Video {
                 .get::<BrowserId>("id")?
                 .map_or_else(|| "video".to_owned(), |id| id.0),
             source: fields.need::<Source>("source")?.0,
+            still: fields.get("still")?.unwrap_or(false),
             view: VideoView {
                 zoom: fields.number("zoom", 0.001..=1000.0)?,
                 center: pair("center")?.unwrap_or([0.5, 0.5]),

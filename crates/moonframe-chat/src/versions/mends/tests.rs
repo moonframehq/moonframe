@@ -63,7 +63,7 @@ fn look(app: &App, state: &Value) -> Value {
 }
 
 /// The hidden chat, whose agent said `answer`.
-fn said(app: &App, answer: &str) {
+pub(super) fn said(app: &App, answer: &str) {
     let mut chat = Chat::starting("q".into(), "shell".into(), "claude".into(), "/mends".into());
     let mut whole = serde_json::to_value(transcript("idle", &["Repair it"])).unwrap();
     let mut entries = whole["entries"].as_array().unwrap().clone();
@@ -838,4 +838,100 @@ fn what_a_window_held_is_there_as_it_was() {
             "{before}"
         );
     }
+}
+
+#[test]
+fn change_this_previews_a_copy_and_reverses_only_the_current_change() {
+    let app = app();
+    let entries = moonframe_core::entries::Entries::default();
+    let run = |msg: Value| preview::run(&app.shared, "shell", &msg, Some(entries.clone()));
+    let state = json!({"#shown": {"ticked": 3, "note": "private text"}});
+    lock(&app.shared)
+        .versions
+        .changes
+        .insert((Default::default(), "editor".into()), "q".into());
+    let ask = run(json!({
+        "preview_ui": "a", "source_mod": "window-1", "phase": "prepare", "target": "main.luau:6", "instance": "window-1#shown", "instruction": "Say completed", "base": app.versions()[0]["id"],
+        "state": state,
+    }))
+    .unwrap();
+    let prompt = ask["ask"].as_str().unwrap();
+    assert!(prompt.contains("Say completed") && prompt.contains("===== main.luau"));
+    assert!(!prompt.contains("private text"));
+    let stage = json!({
+        "preview_ui": "a", "source_mod": "window-1", "phase": "stage", "base": ask["base"], "by": "q", "state": state,
+    });
+    said(
+        &app,
+        "EDIT main.luau\n<<<<<<<\n} done\n=======\n} completed\n>>>>>>>",
+    );
+    assert!(preview::run(&app.shared, "window-1", &stage, None).is_err());
+    let mut other = stage.clone();
+    other["source_mod"] = json!("window-2");
+    assert!(run(other).is_err());
+    let draft = run(stage).unwrap();
+    assert!(draft["review"].as_str().unwrap().contains("completed"));
+    assert!(
+        entries
+            .snapshot()
+            .contains_key(draft["preview"].as_str().unwrap())
+    );
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+    assert_eq!(app.versions().len(), 1);
+    let apply = json!({
+        "preview_ui": "a", "source_mod": "window-1", "phase": "apply", "token": draft["token"],
+        "base": ask["base"], "state": state,
+    });
+    assert!(run(apply.clone()).is_err());
+    let mut apply = apply;
+    apply["reviewed"] = json!(true);
+    lock(&app.shared).versions.mends.off = true;
+    let done = run(apply.clone()).unwrap();
+    assert!(entries.snapshot().is_empty());
+    assert_eq!(
+        app.text("window-1/main.luau"),
+        LIST.replace("} done", "} completed")
+    );
+    assert!(run(apply).is_err());
+    let undo = json!({
+        "preview_ui": "a", "source_mod": "window-1", "phase": "undo", "replaced": done["replaced"],
+        "base": done["version"], "state": state,
+    });
+    run(undo.clone()).unwrap();
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+    assert!(run(undo).is_err());
+}
+
+#[test]
+fn change_this_rejects_broken_edits_and_never_overwrites_new_work() {
+    let app = app();
+    let entries = moonframe_core::entries::Entries::default();
+    let run = |msg: Value| preview::run(&app.shared, "shell", &msg, Some(entries.clone()));
+    let base = app.versions()[0]["id"].clone();
+    let stage = json!({
+        "preview_ui": "a", "source_mod": "window-1", "phase": "stage", "base": base, "by": "q", "state": {},
+    });
+    said(
+        &app,
+        "EDIT main.luau\n<<<<<<<\nreturn mod\n=======\nreturn ??\n>>>>>>>",
+    );
+    assert!(run(stage.clone()).is_err());
+    assert!(entries.snapshot().is_empty());
+    said(&app, GOOD);
+    lock(&app.shared)
+        .versions
+        .changes
+        .insert((Default::default(), "editor".into()), "q".into());
+    let draft = run(stage).unwrap();
+    let newer = LIST.replace("done", "finished");
+    app.file("window-1/main.luau", &newer);
+    assert!(
+        run(json!({
+            "preview_ui": "a", "source_mod": "window-1", "phase": "apply", "token": draft["token"], "base": base, "reviewed": true,
+        }))
+        .is_err()
+    );
+    assert_eq!(app.text("window-1/main.luau"), newer);
+    run(json!({"preview_ui": "a", "source_mod": "window-1", "phase": "discard", "token": draft["token"]})).unwrap();
+    assert!(entries.snapshot().is_empty());
 }

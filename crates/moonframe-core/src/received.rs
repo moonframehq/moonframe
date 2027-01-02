@@ -20,7 +20,7 @@
 //! - **send**: only to itself, the components it drew included
 //!   ([`reaches`]), and its controls run no app command.
 
-use crate::entries::RECEIVED;
+use crate::entries::{RECEIVED, TRYOUT};
 
 /// The keys of `app` a received mod sees: the window's size and state, and
 /// the theme. Any other reads as nil, as a key the app does not share.
@@ -59,8 +59,8 @@ pub(crate) fn home(key: &str) -> Option<&str> {
     for part in key.split('/') {
         end += part.len();
         if part
-            .strip_prefix(RECEIVED)
-            .is_some_and(|rest| rest.starts_with(':'))
+            .split_once(':')
+            .is_some_and(|(ns, _)| matches!(ns, RECEIVED | TRYOUT))
         {
             return key.get(..end);
         }

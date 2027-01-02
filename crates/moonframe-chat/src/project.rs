@@ -37,6 +37,10 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "waiting": waiting(chat),
         "view": null,
     });
+    // Also of a chat whose `view`, which has it as its title, is not loaded.
+    if let Some(name) = &chat.past.name {
+        record["name"] = json!(name);
+    }
     // Only while it waits: the list's room is counted in values.
     if let Some(asks) = asks(chat) {
         record["asks"] = json!(asks);
@@ -87,16 +91,30 @@ pub(crate) fn shown(
         return Vec::new();
     };
     let mut view = prepare(whole, limits);
+    if chat.agent == "moltis" && chat.phase != Phase::Live {
+        view.permissions.clear();
+    }
+    let needs_model = chat.agent == "moltis"
+        && crate::models::refresh::session(&mut view)
+        && chat.host.is_none()
+        && chat.phase == Phase::Live;
     chat.ran.place(&mut view.rows, view.hidden);
+    if limits.subagents > 0 {
+        view.opened = chat.opened.steps(whole);
+    }
+    crate::subagents::moltis(chat, whole, &mut view, limits.subagents);
     // Nothing runs once its program ended, whatever was told last.
     if matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
         stop_subagents(&mut view);
     }
-    clock(&mut view, now_ms);
-    if limits.subagents > 0 {
-        view.opened = chat.opened.steps(whole);
+    if let Some(name) = &chat.past.name {
+        view.title = Some(name.clone());
     }
+    clock(&mut view, now_ms);
     let mut fields = vec![("view", serde_json::to_value(view).unwrap_or_default())];
+    if needs_model {
+        fields.push(("needs_model", Value::Bool(true)));
+    }
     if let Some(entries) = raw {
         fields.push(("transcript", transcript(whole, entries)));
     }

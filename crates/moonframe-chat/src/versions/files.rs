@@ -92,6 +92,64 @@ pub(crate) fn write(folder: &Path, files: &Files) -> Result<(), String> {
     Ok(())
 }
 
+/// A visual edit only replaces existing files. Check the full baseline after
+/// staging history, then check each affected file at the point of replacement.
+/// If publication fails, leave independent edits alone when rolling back.
+pub(super) fn replace_edits<T>(
+    folder: &Path,
+    before: &Files,
+    after: &Files,
+    publish: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if before.keys().ne(after.keys()) || read(folder)?.as_ref() != Some(before) {
+        return Err("This window changed while checking it.".into());
+    }
+    let mut replaced = Vec::new();
+    let result = (|| {
+        for (name, new) in after
+            .iter()
+            .filter(|(name, _)| *name != MAIN)
+            .chain(after.get_key_value(MAIN))
+        {
+            let old = before.get(name).ok_or("Missing original file")?;
+            if old == new {
+                continue;
+            }
+            let path = folder.join(name);
+            unlinked(folder, name).map_err(|e| e.to_string())?;
+            if fs::read(&path).as_ref().ok() != Some(old) {
+                return Err(format!("{name} changed during Apply."));
+            }
+            put(&path, new).map_err(|error| format!("{name}: {error}"))?;
+            replaced.push((name, old, new));
+        }
+        if read(folder)?.as_ref() != Some(after) {
+            return Err("The window changed during Apply.".into());
+        }
+        publish()
+    })();
+    let Err(error) = result else {
+        return result;
+    };
+    let mut failures = Vec::new();
+    for (name, old, new) in replaced.into_iter().rev() {
+        let path = folder.join(name);
+        if unlinked(folder, name).is_err()
+            || fs::read(&path).as_ref().ok() != Some(new)
+            || put(&path, old).is_err()
+        {
+            failures.push(name.as_str());
+        }
+    }
+    if failures.is_empty() {
+        return Err(error);
+    }
+    Err(format!(
+        "{error} Could not restore {}. Check version history.",
+        failures.join(", ")
+    ))
+}
+
 /// Fails when `folder`, or one that `name` is in below it, is a link.
 fn unlinked(folder: &Path, name: &str) -> io::Result<()> {
     let within = Path::new(name).parent().unwrap_or(Path::new(""));

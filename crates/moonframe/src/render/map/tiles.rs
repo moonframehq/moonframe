@@ -255,6 +255,8 @@ pub(super) fn prefetch(tile: &Tile, key: Option<&str>) {
 
 /// What went wrong fetching `provider`'s tiles last, if anything.
 pub(super) fn failure(provider: MapProvider) -> Option<String> {
+    // Asking for nothing is no failure.
+    super::offline::check().ok()?;
     shared().failures.get(&fetched_from(provider)).cloned()
 }
 
@@ -419,6 +421,7 @@ fn fetch(
     key: Option<&str>,
     since: Option<SystemTime>,
 ) -> Result<PathBuf, String> {
+    super::offline::check()?;
     let mut request = agent.get(&tile.url(key));
     if let Some(since) = since {
         request = request.header("If-Modified-Since", super::disk::http_date(since));

@@ -124,7 +124,8 @@ pub(super) fn told(what: &str) -> String {
 /// That a plugin asks for `permission`, which no permission here is.
 pub(super) fn unknown(permission: &str) -> String {
     format!(
-        "it needs a newer Moonframe: this one does not know its permission `{}`. {RENEW}",
+        "it needs a newer Moonframe, or another app: this one does not know its permission `{}`. \
+         {RENEW}",
         printable(permission)
     )
 }

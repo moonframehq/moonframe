@@ -98,13 +98,16 @@ impl Writer {
     }
 
     pub(crate) fn flush(&self) {
-        let Some(sender) = &self.sender else {
-            return;
-        };
-        let (done, wait) = mpsc::channel();
-        if sender.send(Write::Flush(done)).is_ok() {
-            let _ = wait.recv();
+        if let Some(written) = self.written() {
+            let _ = written.recv();
         }
+    }
+
+    /// Hears once everything sent so far is written.
+    pub(crate) fn written(&self) -> Option<Receiver<()>> {
+        let (done, wait) = mpsc::channel();
+        let sent = self.sender.as_ref()?.send(Write::Flush(done));
+        sent.is_ok().then_some(wait)
     }
 
     /// Closes the write channel, waits up to `timeout` for queued writes and
