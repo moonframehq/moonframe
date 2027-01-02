@@ -276,7 +276,7 @@ def plan(files=None, *, nightly=False, release=False):
             flags.update(["ui", "catalogue"])
         elif top == ".claude" and base.endswith(".md"):
             continue
-        elif top == "website" or path == "netlify.toml":
+        elif top == "website":
             flags.add("site")
             if path in {"website/tools/apps.py", "website/tools/downloads.py"}:
                 flags.add("planner")  # scripts/ci/test_downloads.py runs them.
