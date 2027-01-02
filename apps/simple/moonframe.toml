@@ -60,6 +60,7 @@ plugins = [
   "../../examples/plugins/prompt-shortcuts",
   "../../examples/plugins/report-issue",
   "../../examples/plugins/schedules",
+  "../../examples/plugins/shift",
   "../../examples/plugins/simple-dev",
   "../../examples/plugins/stacked",
   "../../examples/plugins/tailscale",

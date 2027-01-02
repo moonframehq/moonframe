@@ -1,6 +1,5 @@
-//! `ui.web_view`, through the plugin that shows one, `examples/plugins/
-//! excalidraw`: what it hands its page and hears of it, what an agent reads,
-//! and what it draws in a build without web views.
+//! Exercise `ui.web_view` through Excalidraw and Shift, including page data,
+//! messages, agent visibility and fallback rendering.
 
 use {super::*, std::collections::BTreeMap};
 
@@ -99,4 +98,92 @@ fn the_plugin_keeps_a_drawing_for_each_project() {
     let (ws, _dir) = open(true);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     assert!(ws.slot("excalidraw").is_some(), "its tab is not there");
+}
+
+/// PluginTest exposes fallback text. Inspect the web payload for the selected
+/// station’s excerpt and follow-up eligibility.
+#[test]
+fn shift_only_shows_live_tools_and_honors_terminal_sessions() {
+    use {
+        crate::{
+            AppLayer, Grants, Roots,
+            tests::plugin_packages::{host, tell},
+        },
+        serde_json::json,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let plugin = root.join("examples/plugins/shift");
+    let roots = Roots::profile(
+        root.join("app"),
+        [root.join("examples/projects"), plugin.clone()],
+        Some(AppLayer {
+            path: root.join("apps/simple"),
+            keep: Vec::new(),
+        }),
+        None,
+        dir.path().join("user"),
+    )
+    .granting(&plugin, Grants {
+        read_chats: true,
+        ..Grants::default()
+    });
+    let mut ws = Workspace::open_with_capabilities(
+        roots,
+        false,
+        None,
+        BTreeMap::from([("web-view".to_owned(), true)]),
+    );
+    let floor = "shift#shown";
+    tell(&mut ws, "shell", "shell", json!({"activity": "shift"}));
+    for (phase, live, reason, answer, send) in [
+        ("live", true, "", "Running", true),
+        ("live", false, "", "Answer", true),
+        ("ended", true, "", "Answer", false),
+        ("failed", true, "", "Answer", false),
+        (
+            "ended",
+            true,
+            "the chat ended while the app was closed",
+            "Answer",
+            true,
+        ),
+    ] {
+        host(
+            &mut ws,
+            "chat",
+            json!({"available": true, "chats": [{
+                "owner": "shell", "cwd": "/project", "id": "a", "status": phase,
+                "unread": true, "error": reason,
+                "view": {"status": "working", "rows": [
+                    {"type": "answer", "text": "Answer"},
+                    {"type": "tools", "status": "running", "live": live, "current": "Running"}
+                ]}
+            }]}),
+        );
+        tell(
+            &mut ws,
+            floor,
+            floor,
+            json!({"page":"floor", "data":{"action":"select", "id":"a"}}),
+        );
+        let Some(Node::View(view)) = ws.slot(floor).unwrap().view() else {
+            panic!("missing Shift web view");
+        };
+        let Some(Data::List(desks)) = view.props.get("data").and_then(|data| data.get("desks"))
+        else {
+            panic!("missing Shift stations");
+        };
+        assert_eq!(
+            desks[0].get("answer"),
+            Some(&Data::from(answer)),
+            "{phase}, live={live}"
+        );
+        assert_eq!(
+            desks[0].get("canSend"),
+            Some(&Data::Bool(send)),
+            "{phase}, {reason}"
+        );
+    }
 }

@@ -28,14 +28,17 @@ impl Drop for Server {
     }
 }
 
-fn ended(session: &Session) -> Screen {
+fn ended(session: &Session, mode: &str, stage: &str) -> Screen {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let screen = session.screen();
         if screen.exited || screen.disconnected {
             return screen;
         }
-        assert!(Instant::now() < deadline, "the stream never ended");
+        assert!(
+            Instant::now() < deadline,
+            "{mode}: stream still open after {stage}"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -50,6 +53,22 @@ fn tmux_detach_reconnect_and_shell_exit_have_distinct_outcomes() {
     // and the server exiting. Keep it open to exercise that interval reliably.
     for mode in ["last", "empty", "keeper"] {
         let server = Server(format!("moonframe-end-test-{}-{mode}", std::process::id()));
+        // An interactive shell can flush typeahead while preparing its next
+        // prompt. Use plain reads so input after each reply stays queued.
+        let started = server.command(&[
+            "new-session",
+            "-d",
+            "-s",
+            "test+end",
+            "/bin/sh",
+            "-c",
+            r#"echo ready
+               while read -r line; do
+                   if [ "$line" = exit ]; then exit; fi
+                   echo "received-$line"
+               done"#,
+        ]);
+        assert!(started.status.success(), "{mode}: {started:?}");
         if mode == "keeper" {
             assert!(
                 server
@@ -83,15 +102,16 @@ fn tmux_detach_reconnect_and_shell_exit_have_distinct_outcomes() {
                     .success()
             );
         }
-        first.type_when_ready(b"echo still-$((20 + 2))\r".to_vec());
-        assert!(wait_for(&first, "still-22"));
+        assert!(wait_for(&first, "ready"));
+        first.write(b"first\r");
+        assert!(wait_for(&first, "received-first"));
         assert!(
             server
                 .command(&["detach-client", "-s", "test+end"])
                 .status
                 .success()
         );
-        let screen = ended(&first);
+        let screen = ended(&first, mode, "detach");
         assert!(screen.disconnected);
         assert!(!first.exited());
         assert!(
@@ -104,11 +124,11 @@ fn tmux_detach_reconnect_and_shell_exit_have_distinct_outcomes() {
 
         // Enter uses the same Open/key, recovering the original shell and output.
         let second = start();
-        assert!(wait_for(&second, "still-22"));
-        second.write(b"echo reattached-$((2 + 2))\r");
-        assert!(wait_for(&second, "reattached-4"));
+        assert!(wait_for(&second, "received-first"));
+        second.write(b"second\r");
+        assert!(wait_for(&second, "received-second"));
         second.write(b"exit\r");
-        let screen = ended(&second);
+        let screen = ended(&second, mode, "shell exit");
         assert!(
             second.exited(),
             "mode={mode}, disconnected={}",

@@ -1,11 +1,11 @@
 //! Where a chat's views show in Simple (`components/window-places`): beside
 //! the chat while there is room, else in windows of their own.
-use {
-    super::{
+use crate::{
+    Data, InstanceOf, Node, PaneWindow, Request, SHELL, WindowRequest, Workspace,
+    tests::{
         simple_plugins::{simple, sized},
-        *,
+        write,
     },
-    crate::{Data, InstanceOf, PaneWindow, Request, SHELL, WindowRequest},
 };
 
 const PLACES: &str = "shell/window-places#places";
@@ -60,31 +60,32 @@ fn windows(ws: &mut Workspace) -> (Vec<PaneWindow>, Vec<String>) {
     (opened, closed)
 }
 
-/// What shows beside the chat, by copy.
+/// Count the window copies in layout order, looking through components such
+/// as Change this but stopping at the window mod's own content.
 fn beside(ws: &Workspace) -> Vec<String> {
-    let frame = ws
-        .slot(SHELL)
-        .and_then(|slot| slot.view())
-        .map(|view| {
-            let mut found = None;
-            view.mounts(&mut |node| {
-                if let Node::Instance(instance) = node
-                    && instance.of == InstanceOf::Component("window-frame".to_owned())
+    fn copies(ws: &Workspace, owner: &str, view: &Node, out: &mut Vec<String>) {
+        view.instances(&mut |instance| match &instance.of {
+            InstanceOf::Mod(_) => out.push(instance.id.clone()),
+            InstanceOf::Component(_) => {
+                if let Some((key, slot)) = ws.instance(owner, instance)
+                    && let Some(child) = slot.view()
                 {
-                    found = Some(instance.key(SHELL));
+                    copies(ws, key, child, out);
                 }
-            });
-            found
-        })
-        .unwrap();
-    let mut out = Vec::new();
-    if let Some(view) = frame.and_then(|key| ws.slot(&key)?.view()) {
-        view.mounts(&mut |node| {
-            if let Node::Instance(instance) = node {
-                out.push(instance.id.clone());
-            }
+            },
         });
     }
+
+    let mut out = Vec::new();
+    let shell = ws.slot(SHELL).unwrap().view().unwrap();
+    shell.instances(&mut |instance| {
+        if matches!(&instance.of, InstanceOf::Component(name) if name == "window-frame")
+            && let Some((key, slot)) = ws.instance(SHELL, instance)
+            && let Some(view) = slot.view()
+        {
+            copies(ws, key, view, &mut out);
+        }
+    });
     out
 }
 
