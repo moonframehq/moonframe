@@ -54,11 +54,14 @@ coverage. Check the actual pinned revisions before claiming a capability.
   [crate rules](https://github.com/moonframehq/moonkit#what-belongs-here).
   Keep terminal rendering, process launch, storage and runtime ownership
   outside the shared runner. Extract new rules here when two consumers adopt them.
-- **Sheprd** extracts the non-UI host from `sheprd-acp` into a small Rust
-  library, proposed `crates/sheprd-lumen`. Both the existing ACP worker and
-  the standalone CLI link it. Keep the daemon, desktop, private sockets,
-  profile selection and ACP framing outside the library. No dependency on
-  the `sheprd-acp` binary. Preserve existing package and feature defaults.
+- **Moonkit's `crates/moonkit-lumen`** is the shared non-UI host, extracted
+  from `sheprd-acp` in
+  [Moonkit #19](https://github.com/moonframehq/moonkit/pull/19). It owns the
+  ACP worker, sessions, tools and provider management. Sheprd, Simple and the
+  standalone CLI link it. Keep the daemon, desktop, private sockets and
+  profile selection outside it. No dependency on the `sheprd-acp` binary.
+- **Sheprd** links `moonkit-lumen` and removes its own copy of the worker.
+  Preserve existing package and feature defaults.
 - **Moonframe** hosts the proposed standalone Rust package at `apps/lumen/`.
   It supplies terminal, print, JSON Lines and ACP entry points. Keep it
   buildable independently of GPUI, Luau, Simple and the desktop bundle.
@@ -86,7 +89,7 @@ so parallel branches do not append to the same checklist.
 | ID | Owner and write scope | Start | Needs |
 | --- | --- | --- | --- |
 | A | Integration, manifests and `apps/lumen/src/main.rs` | Scaffold both command names, freeze interfaces and provide fakes | Existing Moonkit pins |
-| B | Shared host, Sheprd `sheprd-lumen` and ACP adapter | Characterize existing turns and extract the session driver | A |
+| B | Shared host, Moonkit `moonkit-lumen` and ACP adapter | Characterize existing turns and extract the session driver | A |
 | C | CLI, `apps/lumen/src/cli/` and `output/` | Arguments, pipes, JSON schema and golden transcripts | A, B |
 | D | Terminal, `apps/lumen/src/terminal/` | PTY simulator, composer, scrolling and rendering | A, B |
 | E | Profiles, shared host `config/` and `providers/` | Settings fixtures, login, discovery and keyring adapters | A, B |
