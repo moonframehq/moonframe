@@ -20,12 +20,28 @@ required-features = ["fixture"]
 [features]
 fixture = ["dep:rustix", "dep:serde", "dep:serde_json"]
 
+headless = [
+  "dep:async-trait",
+  "dep:moonkit-harness",
+  "dep:moonkit-llm",
+  "dep:moonkit-providers",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:tokio",
+]
+
 [dependencies]
+async-trait       = { optional = true, version = "0.1" }
+moonkit-harness   = { git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+moonkit-llm       = { git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+moonkit-providers = { features = ["http"], git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+
 ratatui              = { default-features = false, features = ["crossterm_0_29"], version = "0.30" }
 ratatui-braille-bar  = "0.3"
 rustix               = { features = ["event", "time"], optional = true, version = "1" }
 serde                = { features = ["derive"], optional = true, version = "1" }
 serde_json           = { optional = true, version = "1" }
+tokio                = { features = ["net", "rt", "time"], optional = true, version = "1" }
 unicode-segmentation = "1"
 unicode-width        = "0.2"
 

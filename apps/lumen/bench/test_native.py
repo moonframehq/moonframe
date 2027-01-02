@@ -47,6 +47,18 @@ class Native(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(native.copilot_turn(transcript(*events), "fake", 1, "test"))
 
+    def test_lumen_requires_consistent_final_text(self):
+        for final in ("Hi", "different"):
+            frames = [dict(type="delta", text="Hi"), dict(type="done", text=final)]
+            output = b"".join(json.dumps(frame).encode() + b"\n" for frame in frames)
+            proc = SimpleNamespace(stdout=BytesIO(output), stdin=BytesIO())
+            if final == "Hi":
+                self.assertEqual(list(native.lumen_turn(proc, "test")), ["Hi"])
+                self.assertEqual(json.loads(proc.stdin.getvalue()), {"prompt": "test"})
+            else:
+                with self.assertRaises(ValueError):
+                    list(native.lumen_turn(proc, "test"))
+
     def test_pi_checks_termination(self):
         for reason in ("stop", "error"):
             frames = [dict(type="response", command="prompt", success=True),

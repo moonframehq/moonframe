@@ -41,7 +41,7 @@ def isolate(apps, driver="stream.py"):
             args += ["--ro-bind", str(path), str(path)]
     args += ["--ro-bind", str(MOCK), "/target/release/lm-mock"]
     for app in apps:
-        source = LM if app == "lm" else shutil.which(app)
+        source = LM if app in ("lm", "lumen") else shutil.which(app)
         if not source:
             raise FileNotFoundError(app)
         binary = Path(source).resolve()
@@ -70,6 +70,9 @@ def client(app, root, port):
     cmd, env = profile(app, root)
     base = f"http://127.0.0.1:{port}"
     url = base + "/v1"
+    if app == "lumen":
+        env.update(OPENAI_BASE_URL=url, OPENAI_MODEL=MODEL)
+        return [*cmd, "--headless"], env, None
     if app == "copilot":
         folder = Path(root, ".copilot")
         folder.mkdir()

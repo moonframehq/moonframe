@@ -15,6 +15,39 @@ streaming benchmark. It accepts numbered test prompts and connects to a
 loopback port supplied by the driver. The included [Rust mock server](bench/README.md#rust-mock-server)
 serves the test responses for all six clients. See the [benchmark instructions](bench/README.md#shared-streaming-test).
 
+## Run without ACP
+
+Build the optional text client from the repository root. It calls the same
+Moonkit turn loop and OpenAI Responses provider used by Lumen. The terminal
+preview stays offline even in this build. No desktop, ACP helper or login
+service is required. This host has no tools, filesystem access on behalf of
+the model, or saved sessions. It sends only the supplied input and session
+history. For example, with a local Responses server running on port 8080:
+
+```sh
+cargo build --manifest-path apps/lumen/Cargo.toml --locked --release --features headless --bin lm
+export PATH="$PWD/apps/lumen/target/release:$PATH"
+export OPENAI_BASE_URL=http://127.0.0.1:8080/v1
+export OPENAI_MODEL=local-model
+git diff | lm -p "Review this patch for regressions"
+lm -p --json "What is a race condition?"
+printf '%s\n' '{"prompt":"Name a planet"}' '{"prompt":"Describe it"}' | lm --headless
+```
+
+Use `--model ID` and `--base-url URL` after the mode to override the environment.
+Custom endpoints use `LM_API_KEY` if set. HTTP is limited to loopback. To use
+OpenAI, unset `OPENAI_BASE_URL` and set `OPENAI_API_KEY` and `OPENAI_MODEL`.
+That sends prompts and piped data to OpenAI and can incur charges.
+
+`-p` prints the final answer. Piped UTF-8 input (up to 4 MiB) follows the
+optional prompt after a blank line. With `--json`, stdout is JSON Lines with
+`delta` events and a `done` event containing the complete answer in `text`.
+`--headless` emits `{"type":"ready"}`, then reads one JSON prompt per line
+(up to 4 MiB including the newline). Send the next prompt after `done`.
+EOF discards history. Errors end the process with a nonzero status and
+diagnostics on stderr. See the [direct benchmarks](bench/DIRECT.md) for a
+fully offline replay.
+
 ## Compare layouts
 
 Bare is the default. A first-run hint disappears on input. F2 cycles through

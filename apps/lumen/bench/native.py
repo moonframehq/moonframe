@@ -16,7 +16,7 @@ import psutil
 
 from stream import client, delivery, isolate, mock_server, read_report
 
-APPS = ("copilot", "pi", "pi-bolt")
+APPS = ("copilot", "pi", "pi-bolt", "lumen")
 
 
 def timeout(signum, frame):
@@ -110,6 +110,19 @@ def pi_turn(proc, text):
             raise ValueError(kind)
 
 
+def lumen_turn(proc, text):
+    send(proc, dict(prompt=text))
+    parts = []
+    while True:
+        event = receive(proc)
+        if event["type"] == "done" and event["text"] == "".join(parts):
+            return
+        if event["type"] != "delta":
+            raise ValueError("unexpected Lumen event or mismatched final text")
+        parts.append(event["text"])
+        yield event["text"]
+
+
 def memory(pid):
     root = psutil.Process(pid)
     total = 0
@@ -135,7 +148,7 @@ def run(app, turns, pace):
         copilot = app == "copilot"
         if copilot:
             cmd = [cmd[0], "--headless", "--stdio", "--no-auto-update"]
-        else:
+        elif app != "lumen":
             cmd += ["--mode", "rpc"]
         samples = []
         with subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -144,6 +157,9 @@ def run(app, turns, pace):
                 signal.alarm(15)
                 if copilot:
                     session = copilot_session(proc, env)
+                elif app == "lumen":
+                    if receive(proc) != {"type": "ready"}:
+                        raise ValueError("Lumen failed to initialize")
                 else:
                     send(proc, dict(type="get_state"))
                     while (reply := receive(proc)).get("type") != "response":
@@ -155,7 +171,12 @@ def run(app, turns, pace):
                     parts = []
                     first = None
                     start = time.monotonic_ns()
-                    events = copilot_turn(proc, session, i, text) if copilot else pi_turn(proc, text)
+                    if copilot:
+                        events = copilot_turn(proc, session, i, text)
+                    elif app == "lumen":
+                        events = lumen_turn(proc, text)
+                    else:
+                        events = pi_turn(proc, text)
                     for delta in events:
                         if first is None and delta:
                             first = time.monotonic_ns()

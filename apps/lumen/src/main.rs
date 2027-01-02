@@ -16,6 +16,8 @@ use catalog::{Item, Menu};
 mod catalog;
 #[cfg(feature = "fixture")]
 mod fixture;
+#[cfg(feature = "headless")]
+mod headless;
 mod history;
 mod panels;
 mod preferences;
@@ -270,7 +272,16 @@ enum Message {
 
 fn main() -> io::Result<()> {
     use std::{sync::mpsc, thread};
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "-p" || arg == "--headless")
+    {
+        #[cfg(feature = "headless")]
+        return headless::run().map_err(io::Error::other);
+        #[cfg(not(feature = "headless"))]
+        return Err(io::Error::other("rebuild lm with --features headless"));
+    }
     #[cfg(feature = "fixture")]
     let mut port = None;
     let file = match (args.next(), args.next(), args.next()) {
@@ -285,6 +296,9 @@ fn main() -> io::Result<()> {
         },
         _ => {
             eprintln!("Usage: lm [--history transcript.txt]");
+            eprintln!("With --features headless: lm -p [--json] [PROMPT] | lm --headless");
+            #[cfg(feature = "headless")]
+            eprintln!("{}", headless::HELP);
             return Ok(());
         },
     };
