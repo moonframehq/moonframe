@@ -26,9 +26,52 @@ struct Active {
 #[derive(Default)]
 pub(crate) struct Sharing {
     active: Option<Active>,
+    forwarded: std::collections::HashMap<String, note::Forwarded>,
 }
 
 impl Sharing {
+    pub(crate) fn is_forwarded(&self, id: &str) -> bool {
+        self.forwarded.contains_key(id)
+    }
+
+    pub(crate) fn start_forwarded(&mut self, id: String, cmd: CommandId, text: String) {
+        self.forwarded
+            .insert(id, note::Forwarded::queued(cmd, text));
+    }
+
+    pub(crate) fn observe_forwarded_snapshot(
+        &mut self,
+        id: &str,
+        transcript: &herdr_chat_protocol::Transcript,
+    ) {
+        if let Some(guard) = self.forwarded.get_mut(id)
+            && !guard.keep_snapshot(transcript)
+        {
+            self.forwarded.remove(id);
+        }
+    }
+
+    pub(crate) fn observe_forwarded_change(
+        &mut self,
+        id: &str,
+        change: &herdr_chat_protocol::Change,
+        transcript: Option<&herdr_chat_protocol::Transcript>,
+    ) {
+        if let Some(guard) = self.forwarded.get_mut(id)
+            && !guard.keep_change(change, transcript)
+        {
+            self.forwarded.remove(id);
+        }
+    }
+
+    pub(crate) fn observe_forwarded_ack(&mut self, id: &str, cmd: CommandId, rejected: bool) {
+        if let Some(guard) = self.forwarded.get(id)
+            && !guard.keep_ack(cmd, rejected)
+        {
+            self.forwarded.remove(id);
+        }
+    }
+
     pub(crate) fn status(&self) -> Value {
         let Some(active) = &self.active else {
             return Value::Null;
@@ -429,6 +472,217 @@ mod tests {
         peer.set_timeout(Some(std::time::Duration::from_secs(5)))
             .unwrap();
         peer
+    }
+
+    #[test]
+    fn forwarding_binds_the_local_session_and_quotes_only_the_approved_question() {
+        use moonframe_share::editing::note::group::{Delivery, Message};
+        let chats = provider();
+        let mut peer = connect(&chats);
+        let message = Message {
+            id: 2,
+            author: 7,
+            name: "Anna".into(),
+            text: "/clear".into(),
+            delivery: Delivery::Pending,
+        };
+        let stale = chats.forward_question("c1");
+        lock(&chats.state).chats[0].cursor = Some(Cursor::new_epoch());
+        assert!(!stale(&message));
+        assert!(!chats.forward_question("other")(&message));
+        assert!(chats.forward_question("c1")(&message));
+        assert!(!chats.forward_question("c1")(&message));
+        let Some(ClientMessage::Command {
+            command: Command::Prompt {
+                text, attachments, ..
+            },
+            ..
+        }) = read_frame(&mut peer).unwrap()
+        else {
+            panic!()
+        };
+        assert!(attachments.is_empty());
+        assert!(text.starts_with("I am forwarding"));
+        assert!(text.contains(r#""participant":7"#));
+        assert!(text.contains(r#""question":"/clear""#));
+        assert!(lock(&chats.state).sharing.is_forwarded("c1"));
+    }
+
+    #[test]
+    fn forwarding_refuses_auto_approval_modes_and_auto_chats() {
+        use {
+            herdr_chat_protocol::{Mode, Modes, Permission, PermissionId},
+            moonframe_share::editing::note::group::{Delivery, Message},
+        };
+        let chats = provider();
+        let _peer = connect(&chats);
+        let message = Message {
+            id: 3,
+            author: 2,
+            name: "Ben".into(),
+            text: "Run a shell command".into(),
+            delivery: Delivery::Pending,
+        };
+
+        // Session auto-accept refuses forwarding (including when toggled after binding).
+        let bound = chats.forward_question("c1");
+        lock(&chats.state).chats[0]
+            .transcript
+            .as_mut()
+            .unwrap()
+            .auto_accept = true;
+        assert!(!bound(&message));
+        assert!(!chats.forward_question("c1")(&message));
+        lock(&chats.state).chats[0]
+            .transcript
+            .as_mut()
+            .unwrap()
+            .auto_accept = false;
+
+        // A mode that never asks (e.g. bypassPermissions) refuses forwarding.
+        lock(&chats.state).chats[0]
+            .transcript
+            .as_mut()
+            .unwrap()
+            .modes = Some(Modes {
+            available: vec![
+                Mode {
+                    id: "default".into(),
+                    name: "Default".into(),
+                    description: None,
+                },
+                Mode {
+                    id: "bypassPermissions".into(),
+                    name: "Bypass".into(),
+                    description: None,
+                },
+            ],
+            current: "bypassPermissions".into(),
+        });
+        assert!(!chats.forward_question("c1")(&message));
+        lock(&chats.state).chats[0]
+            .transcript
+            .as_mut()
+            .unwrap()
+            .modes = None;
+
+        // Pending permission prompts refuse forwarding.
+        lock(&chats.state).chats[0]
+            .transcript
+            .as_mut()
+            .unwrap()
+            .permissions
+            .push(Permission {
+                id: PermissionId(1),
+                title: "Edit".into(),
+                call_id: None,
+                options: Vec::new(),
+                question: None,
+                guest: None,
+            });
+        assert!(!chats.forward_question("c1")(&message));
+        lock(&chats.state).chats[0]
+            .transcript
+            .as_mut()
+            .unwrap()
+            .permissions
+            .clear();
+
+        // Auto mode refuses forwarding.
+        chats
+            .set_auto(
+                (Default::default(), "shell".into()),
+                "c1",
+                &json!({ "auto": true }),
+            )
+            .unwrap();
+        assert!(!chats.forward_question("c1")(&message));
+        chats
+            .set_auto(
+                (Default::default(), "shell".into()),
+                "c1",
+                &json!({ "auto": false }),
+            )
+            .unwrap();
+
+        // Once all automatic modes are off, forwarding succeeds and guards the turn.
+        assert!(chats.forward_question("c1")(&message));
+        assert!(lock(&chats.state).sharing.is_forwarded("c1"));
+    }
+
+    #[test]
+    fn forwarded_guard_stays_active_across_turn_and_clears_on_completion_or_rejection() {
+        use {
+            crate::share::note::Forwarded,
+            herdr_chat_protocol::{
+                Change, Entry, EntryId, EntryKind, Permission, PermissionId, Status, Transcript,
+                TurnEnd, TurnSummary,
+            },
+        };
+        let cmd = CommandId::random();
+        let prompt = "I am forwarding...".to_owned();
+        let mut guard = Forwarded::queued(cmd, prompt.clone());
+        assert!(!guard.keep_ack(cmd, true));
+        assert!(guard.keep_ack(cmd, false));
+
+        // Pushing the matching user entry activates the guard even if status is still Idle.
+        let mut transcript = Transcript {
+            status: Status::Idle,
+            ..Default::default()
+        };
+        let user = Change::Push {
+            entry: Entry {
+                id: EntryId(1),
+                kind: EntryKind::User {
+                    text: prompt,
+                    files: 0,
+                    note: None,
+                    guest: None,
+                },
+            },
+        };
+        assert!(guard.keep_change(&user, Some(&transcript)));
+
+        // Still active while working or while permissions are waiting.
+        transcript.status = Status::Working;
+        transcript.permissions.push(Permission {
+            id: PermissionId(9),
+            title: "Run".into(),
+            call_id: None,
+            options: Vec::new(),
+            question: None,
+            guest: None,
+        });
+        let turn_end = Change::Push {
+            entry: Entry {
+                id: EntryId(2),
+                kind: EntryKind::Turn(
+                    serde_json::from_value::<TurnSummary>(json!({
+                        "end": TurnEnd::Done,
+                        "duration_ms": 1000
+                    }))
+                    .unwrap(),
+                ),
+            },
+        };
+        assert!(guard.keep_change(&turn_end, Some(&transcript)));
+
+        // Once permissions drain after turn end, the guard clears.
+        transcript.permissions.clear();
+        transcript.status = Status::Idle;
+        assert!(!guard.keep_change(
+            &Change::Status {
+                status: Status::Idle,
+            },
+            Some(&transcript),
+        ));
+
+        // Snapshot reconnect while busy keeps guarding; idle snapshot clears.
+        let mut reconnect = Forwarded::queued(cmd, "q".into());
+        transcript.status = Status::Working;
+        assert!(reconnect.keep_snapshot(&transcript));
+        transcript.status = Status::Idle;
+        assert!(!reconnect.keep_snapshot(&transcript));
     }
 
     fn notice(peer: &mut impl std::io::Read, on: bool) -> CommandId {

@@ -3,7 +3,10 @@
 //! the next base can be the draft the writer saw, not a global revision.
 
 use {
-    crate::editing::Error,
+    crate::editing::{
+        Error,
+        note::group::{History, Role, Target},
+    },
     serde::{Deserialize, Serialize},
     std::collections::BTreeMap,
 };
@@ -24,6 +27,10 @@ pub enum Input {
         revision: u64,
         caret: Option<usize>,
     },
+    Post {
+        to: Target,
+        text: String,
+    },
     // keep-sorted end
 }
 
@@ -33,6 +40,8 @@ pub struct Person {
     pub id: u32,
     pub name: String,
     pub caret: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -43,6 +52,10 @@ pub struct Frame {
     pub text: Option<String>,
     pub people: Vec<Person>,
     pub reply: Option<Reply>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub messages: Option<History>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub posted: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -63,11 +76,33 @@ pub(super) fn valid_name(name: &str) -> bool {
 #[derive(Default)]
 pub(super) struct Room {
     people: BTreeMap<u32, Person>,
+    pub(super) messages: Option<History>,
     text: String,
     revision: u64,
 }
 
 impl Room {
+    pub(super) fn group() -> Self {
+        Self {
+            messages: Some(History::default()),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn role(&mut self, id: u32, role: Role) -> bool {
+        let (Some(messages), Some(person)) = (&mut self.messages, self.people.get_mut(&id)) else {
+            return false;
+        };
+        if id == 0 || person.role == Some(role) {
+            return false;
+        }
+        person.role = Some(role);
+        if role != Role::Ask {
+            messages.cancel(id);
+        }
+        true
+    }
+
     pub fn enter(&mut self, id: u32, name: String) -> Result<(), Error> {
         if !valid_name(&name) || self.people.len() >= MAX_PEOPLE || self.people.contains_key(&id) {
             return Err(Error::Protocol);
@@ -76,17 +111,29 @@ impl Room {
             id,
             name,
             caret: None,
+            role: self.messages.as_ref().map(|_| {
+                if id == 0 {
+                    Role::Ask
+                } else {
+                    Role::Chat
+                }
+            }),
         });
         Ok(())
     }
 
     pub fn leave(&mut self, id: u32) -> bool {
+        if let Some(messages) = &mut self.messages {
+            messages.cancel(id);
+        }
         self.people.remove(&id).is_some()
     }
 
     pub fn frame(&self, me: u32, include_text: bool, reply: Option<Reply>) -> Frame {
         Frame {
             me,
+            messages: self.messages.clone(),
+            posted: None,
             revision: self.revision,
             text: include_text.then(|| self.text.clone()),
             people: self.people.values().cloned().collect(),
@@ -94,9 +141,20 @@ impl Room {
         }
     }
 
+    pub(super) fn post(&mut self, id: u32, to: Target, text: String) -> bool {
+        let (Some(messages), Some(person)) = (&mut self.messages, self.people.get(&id)) else {
+            return false;
+        };
+        messages.post(person, to, text)
+    }
+
     pub fn apply(&mut self, id: u32, input: Input) -> Result<Option<Reply>, Error> {
         let person = self.people.get_mut(&id).ok_or(Error::Closed)?;
+        if self.messages.is_some() {
+            return Err(Error::Protocol);
+        }
         match input {
+            Input::Post { .. } => Err(Error::Protocol),
             Input::Point { revision, caret } => {
                 if caret
                     .is_none_or(|pos| revision == self.revision && self.text.is_char_boundary(pos))

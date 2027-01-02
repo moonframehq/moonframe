@@ -88,7 +88,7 @@ end
 
 -- A live link can start before the first answer. A favorite needs a reply,
 -- and a copy needs a reply or a failure.
-local function progress(service: any, id: string): (boolean, boolean, boolean, boolean)
+local function progress(service: any, id: string): (boolean, boolean, boolean, boolean, boolean)
 	for _, record in (service and service.chats) or {} do
 		if record.id ~= id then
 			continue
@@ -104,9 +104,11 @@ local function progress(service: any, id: string): (boolean, boolean, boolean, b
 			or (view ~= nil and (view.status == "failed" or view.status == "exited"))
 		-- False there: a link can be made once waiting prompts are gone.
 		local link = if type(service.live_links) == "table" then service.live_links[id] else nil
-		return kept, kept or failed or (view ~= nil and view.ended == true), link == true, link == false
+		local automated = (view ~= nil and (view.auto_accept == true or (view.mode ~= nil and view.mode.free == true)))
+			or (type(service.auto) == "table" and service.auto[id] ~= nil)
+		return kept, kept or failed or (view ~= nil and view.ended == true), link == true, link == false, automated
 	end
-	return false, false, false, false
+	return false, false, false, false, false
 end
 
 -- The open chats by name, while a layout shows them together. Each is as wide
@@ -170,9 +172,9 @@ return component {
 		local config = unread > 0 and app.config
 		local schedules = service and service.scheduler
 		local mac = app.window ~= nil and app.window.platform == "macos"
-		local kept, sendable, live, waiting = false, false, false, false
+		local kept, sendable, live, waiting, automated = false, false, false, false, false
 		if chat then
-			kept, sendable, live, waiting = progress(service, chat.id)
+			kept, sendable, live, waiting, automated = progress(service, chat.id)
 			sendable = sendable or live or waiting or (service and service.sharing and service.sharing.chat == chat.id) == true
 		end
 		-- Once there is a window to keep in the activity bar.
@@ -229,7 +231,7 @@ return component {
 			props.places and window_places(props.places),
 			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
-			service and service.shared_notes == true and shared_note { id = "live" },
+			service and service.shared_notes == true and shared_note { id = "live", window_height = app.window and app.window.height, groups = service.group_chat == true, alternate = service.alternate_relay == true, chat = if live and not automated and chat and not service.sharing then chat.id else nil, blocked = if live and automated and chat and not service.sharing then "Turn off Auto and automatic tool approval in this chat to forward." else nil, title = chat and chat.title },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.
 			chat and popping(

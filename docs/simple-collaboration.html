@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Who hears what? · Simple and Pi Roam</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ee;color:#172c33;font:16px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{width:min(1080px,92%);margin:auto;padding:30px 0 50px}header,nav,.line,.controls,.label,.brand,.pair{display:flex;align-items:center;gap:10px}header,.line{justify-content:space-between}header{padding-bottom:17px;border-bottom:1px solid #c9cfca}header span,.tag,.label,small,.kicker{font:600 11px/1.4 ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase}.brand{font-weight:700;letter-spacing:-.3px}.symbol{width:26px;height:26px;border-radius:50%;border:2px solid #137760;position:relative}.symbol:after{content:"";position:absolute;inset:2px -7px 2px 7px;border-radius:50%;border:2px solid #5548af}h1,h2,h3,p{margin:0}h1{font:500 clamp(45px,7.5vw,86px)/.99 Georgia,serif;letter-spacing:-.055em;margin:30px 0 15px}h1 i{color:#14715b}p{color:#465c61}h2{font:500 32px/1.13 Georgia,serif;letter-spacing:-.035em}h3{font-size:19px;line-height:1.3;letter-spacing:-.4px}.intro{font-size:18px;max-width:700px}nav{margin:27px 0 18px;gap:24px;border-bottom:1px solid #c9cfca}button,input{font:inherit;color:inherit}button{font-weight:600;cursor:pointer;border:1px solid #d3d9d6;background:#fff;border-radius:9px;padding:10px 14px;font-size:14px}button:focus-visible,input:focus-visible{outline:3px solid #e3993d;outline-offset:2px}button:hover{border-color:#78908b}button:disabled{opacity:.45;cursor:default}nav button{color:#59686c;background:none;border:none;border-radius:0;padding:12px 0;border-bottom:3px solid transparent}nav button[aria-pressed=true]{border-color:#172c33;color:#172c33}.controls{flex-wrap:wrap;gap:6px}button[aria-pressed=true]:not(nav button),.primary{background:#16383d;color:white;border-color:#16383d}.board{background:#e6e9e3;padding:16px 19px;border-radius:15px;margin-bottom:14px}.board .line{flex-wrap:wrap}.board p{margin-top:12px;color:#27464b}.pair{align-items:stretch;gap:14px}.pair>*{min-width:0;flex:1}.card{padding:23px;border:1px solid #d8dcd6;border-radius:18px;background:#fff;--ink:#13765c;--wash:#e2f3ea}.pi{--ink:#5845aa;--wash:#efebfc}.tag{display:inline-block;letter-spacing:.04em;background:var(--wash);color:var(--ink);padding:5px 8px;border-radius:5px}.route{display:flex;align-items:center;justify-content:space-between;padding:26px 0 18px}.node{display:grid;justify-items:center;gap:7px;font-size:12px;font-weight:600}.glyph{display:grid;place-items:center;width:45px;aspect-ratio:1;border-radius:14px;background:var(--wash);color:var(--ink)}svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.wire{flex:1;margin:-23px 7px 0;border-top:2px solid var(--ink);position:relative}.wire:after{content:"";width:6px;height:6px;position:absolute;right:0;top:-5px;border-right:2px solid var(--ink);border-top:2px solid var(--ink);transform:rotate(45deg)}.off .wire:last-of-type{border-top:dashed 2px #aebcb8}.off .wire:last-of-type:after{display:none}.off .node:last-child .glyph{background:#f1f2ef;color:#788786}.card p{font-size:15px;margin-top:8px}.rule{border-top:1px solid #e0e4de;margin:18px 0 12px;padding-top:14px;color:var(--ink)}.note{margin:20px 0 0;padding:2px 0 2px 15px;border-left:3px solid #13765c;font-size:15px}.lab{display:grid;gap:18px}.lab input{width:100%;min-width:0;padding:12px;border-radius:9px;border:1px solid #bfcac7;background:white}.lab form{display:flex;gap:8px}.log{display:grid;gap:10px;max-height:360px;overflow:auto}.entry{border-left:3px solid #acbdb7;padding:6px 12px;background:#f5f6f3;overflow-wrap:anywhere}.entry small{display:block;color:#50655e;margin-bottom:5px}.pending{border-color:#c47d29}.submitted{border-color:#14715b}.entry button{margin:9px 5px 2px 0}.hint{font-size:14px;min-height:22px}.dark{background:#17373b;color:#fff}.dark p{color:#d3e5de}.dark .label{color:#a8e0ca;margin-bottom:10px}.dark output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0;font:14px/1.6 ui-monospace,monospace;color:#c5f1de}.rows{display:grid;gap:9px}details{background:#fff;padding:16px 19px;border-radius:13px;border:1px solid #d8dcd6}details p{margin:10px 0 0}summary{cursor:pointer;font-weight:650}summary span{font:13px monospace;color:#16755d;margin-right:9px}footer{margin-top:26px;color:#576e71;font-size:13px}footer details{background:transparent}footer code{overflow-wrap:anywhere}button.reset{border:none;background:transparent;text-decoration:underline;padding:8px}.kicker{color:#176b59}section[hidden]{display:none}
+@media(max-width:720px){main{padding:15px 0 30px;width:92%}header{padding-bottom:12px}header span{font-size:9px}.brand{font-size:14px}h1{margin:21px 0 10px;font-size:clamp(36px,10.6vw,56px)}.intro{font-size:15px}nav{margin:12px 0 14px;gap:16px}nav button{font-size:13px;padding:10px 0}.pair{flex-direction:column;gap:11px}.card{padding:16px}h2{font-size:26px}h3{font-size:17px}.board{padding:13px}.board p,.card p{font-size:14px}.tag{font-size:10px}.controls button{font-size:13px;padding:9px}.route{padding:14px 0 11px}.glyph{width:36px;border-radius:10px}.node{gap:4px}.rule{margin:12px 0 6px;padding-top:10px}.lab form{flex-wrap:wrap}.lab form button{width:100%}input{font-size:16px}.line{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><b class="symbol"></b>Simple × Pi Roam</div><span>Field notes / 31 Dec 2026</span></header>
+<h1>Who hears <i>what?</i></h1>
+<p class="intro">A group is planning a trip. Maya asks about the train. Follow her words from the room to the agent in two different designs.</p>
+<nav aria-label="Briefing"><button data-page="flow" aria-pressed="true">Compare</button><button data-page="try" aria-pressed="false">Try permissions</button><button data-page="next" aria-pressed="false">Roadmap</button></nav>
+<section id="flow">
+<div class="board"><div class="line"><div class="label">Follow a message</div><div class="controls" id="choices"><button data-case="0">Discuss</button><button data-case="1" aria-pressed="true">Ask agent</button><button data-case="2">Edit</button><button data-case="3">Leave</button></div></div><p id="example"></p></div>
+<div class="pair" id="comparison" aria-live="polite"></div>
+<p class="note" id="takeaway"></p>
+</section>
+<section id="try" hidden>
+<div class="pair">
+<div class="card lab">
+<div class="line"><h2>Maya <i>#1</i></h2><button class="reset" id="reset">Reset demo</button></div>
+<div><div class="label">Host sets Maya’s role</div><div id="roles" class="controls" style="margin-top:8px"><button>View</button><button>Chat</button><button>Ask</button><button>Remove</button></div></div>
+<p id="rights"></p>
+<form id="compose"><input id="draft" aria-label="Maya’s message" maxlength="200" value="@agent Which train is fastest?"><button class="primary" id="send">Send</button></form>
+<div class="hint" id="hint" role="status"></div>
+<div class="log" id="log" aria-live="polite"></div>
+</div>
+<div class="card dark"><div class="label">Host’s agent · simulated input</div><h2 id="turns">No turns yet</h2><output id="prompt"></output><p>Try asking a question, then change Maya to View before forwarding. Her pending request is cancelled. An already submitted prompt stays submitted.</p><br><p>Simple sends only the selected quote into the host’s local chat under the host’s normal permissions. The host reviews any answer before sharing it manually.</p><br><p>Offline illustration. No agent, network, or saved messages.</p></div>
+</div>
+</section>
+<section id="next" hidden><div class="board"><b>Next decision</b><p>Give each agent request a stable ID and a separate guest connection before adding automatic approvals. Two people can type the same name.</p></div><div class="rows" id="phases"></div></section>
+<footer>
+<details><summary>Evidence and scope</summary>
+<p>Simple includes the proposed worktree changes. The group room is unreleased. The browser Live Link on main stays read-only. Diagrams show logical message routing, not packet captures. The permission demo assumes an eligible idle chat.</p>
+<p>Moonframe f4baaa6e2 + worktree · <code>crates/moonframe-share/src/editing/note{.rs,/group.rs}</code>, <code>crates/moonframe-chat/src/share/note.rs</code>, <code>apps/simple/components/shared-note.luau</code> and <code>plans/simple-collaboration.md</code>.</p>
+<p>Pi 0bf1039d21 · <code>apps/roam/docs/sessions.md</code> (Chat mode), <code>plugins/sessions/chat.ts</code>, <code>docs/radius-sharing.md</code> and <code>plugins/canvas/README.md</code>.</p>
+</details>
+</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const cases=[
+["Maya writes “Let’s leave Friday” to everyone.",
+["A separate room","The host orders and attributes messages. Up to eight people see the latest 32 posts or 8 KiB. Everyone includes new arrivals.","The agent receives nothing, even on the next question.","Maya","Group","Agent",false],
+["One shared transcript","With another sender, people can choose chat mode on their device. A human entry appears immediately, even during an agent turn.","Pi starts no run. The next agent input can carry up to 100 unheard entries.","Maya","Chat entry","Pi",false],
+"Both avoid a turn for ordinary discussion. Only Pi automatically carries that discussion into the next agent input."],
+["Maya asks “Which train is fastest?” after discussing Friday.",
+["The host reviews one question","With Ask access, Maya posts a request visible to the room. The host can decline or forward it into a selected local chat.","Only the approved question goes through. Replies stay private until the host shares them.","Maya","Host review","Agent",false],
+["A mention starts a turn","A person with Send can mention @Pi in chat mode. Pi receives the question and the recent discussion it has yet to hear.","Friday travels with the question. The digest advances after successful submission.","Maya","Session","Pi",true],
+"To get the same answer in Simple, Maya should include Friday in the question. Try the permission controls to see what changes."],
+["Maya and Lee both edit the itinerary.",
+["A temporary text note","Each person sees local typing immediately. The host merges disjoint changes, orders inserts and surfaces overlaps for review. Presence and cursors expire on departure.","Shared notes and group chat use separate rooms. Structured document editing has a native API.","Maya","Note host","Lee",true],
+["A persistent canvas","Editors draw shapes and text on a shared board. Chord delivers live updates. The board keeps its objects while movement and current cursors are temporary.","An explicit board send gives Pi a picture and items. Enabled agent tools can draw back.","Maya","Board","Lee",true],
+"Simple currently offers text collaboration. For rich windows, the next step is a host-rendered view with individually permitted actions."],
+["The host removes Maya while a request is waiting.",
+["Revoke the connection","The owner drops the participant, cancels pending questions and removes the relay key. A fresh one-use invite starts with a fresh role.","The encrypted link is pinned to one listener. A typed name cannot restore access.","Host","Grant","Maya",false],
+["Revoke a grant","Pi controls access to its objects. When Radius provides remote access, Pi reports the updated users and admissions. Live object access is checked at the host.","Radius handles web identity and HTTP routing. Pi remains authoritative for permissions.","Host","Access","Maya",false],
+"Simple uses a separate encrypted Sheprd tunnel per participant. Pi Roam can run directly or use Radius as a trusted web gateway. Neither can recall data already seen."]]
+const icons=['<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>','<path d="M4 4h16v12H10l-6 4zM8 8h8m-8 4h5"/>','<rect x="3" y="6" width="18" height="14" rx="4"/><path d="M12 6V2M8 12v2m8-2v2"/>']
+function node(label,i){return '<div class="node"><div class="glyph"><svg viewBox="0 0 24 24" aria-hidden="true">'+icons[i]+'</svg></div>'+label+'</div>'}
+function select(group,active){for(const button of group.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button===active))}
+function compare(i){
+ const [example,simple,pi,note]=cases[i]
+ $('example').textContent=example
+ $('takeaway').textContent=note
+ $('comparison').innerHTML=[simple,pi].map(([headline,body,detail,a,b,c,open],p)=>
+ '<article class="card '+(p?'pi':'')+'"><div class="line"><h2>'+(p?'Pi Roam':'Simple')+'</h2><span class="tag">'+(p?'Session':'Native · proposed')+'</span></div><div class="route '+(open?'':'off')+'">'+node(a,0)+'<i class="wire"></i>'+node(b,1)+'<i class="wire"></i>'+node(c,i>1?0:2)+'</div><h3>'+headline+'</h3><p>'+body+'</p><div class="rule label">'+(['Next turn','Agent context','Shared surface','Trust boundary'][i])+'</div><p>'+detail+'</p></article>').join('')
+ select($('choices'),$('choices').children[i])
+}
+for(const button of document.querySelectorAll('nav button'))button.onclick=()=>{for(const section of document.querySelectorAll('main>section'))section.hidden=section.id!==button.dataset.page;select(button.parentNode,button)}
+for(const button of $('choices').children)button.onclick=()=>compare(Number(button.dataset.case))
+compare(1)
+let role,entries,turns,member
+function draw(){
+ const removed=role==='Remove'
+ $('rights').textContent={View:'Maya can read the room. Posting is disabled.',Chat:'Maya can talk to people. Choose Ask to let her request an agent turn.',Ask:'Maya can talk to everyone or use @agent. The host decides each request.',Remove:'Maya is disconnected. A new invitation gives a new ID and resets her role.'}[role]
+ $('send').disabled=$('draft').disabled=removed||role==='View'
+ for(const b of $('roles').children){b.disabled=removed;b.setAttribute('aria-pressed',String(b.textContent===role))}
+ $('turns').textContent=turns.length?turns.length+' submitted':'No turns yet'
+ $('prompt').textContent=turns.length?turns.join('\n\n'):'Waiting for host approval'
+ $('log').replaceChildren()
+ for(const entry of entries){
+ const row=document.createElement('div'),meta=document.createElement('small')
+ row.className='entry '+entry.status;meta.textContent='Maya #'+entry.member+' · '+entry.status
+ row.append(meta,document.createTextNode(entry.text))
+ if(entry.status==='pending')for(const label of ['Forward','Decline']){
+ const b=document.createElement('button');b.textContent=label;b.onclick=()=>{
+ if(entry.status!=='pending'||role!=='Ask')return
+ entry.status=label==='Forward'?'submitted':'declined'
+ if(entry.status==='submitted')turns.push(JSON.stringify({participant:member,display_name:'Maya',question:entry.text},null,2))
+ $('hint').textContent=entry.status==='submitted'?'The host sent one quote. No other messages went along.':'The question stayed in the room.'
+ draw()};row.append(b)}
+ $('log').append(row)}
+}
+for(const b of $('roles').children)b.onclick=()=>{
+ if(role==='Remove')return
+ role=b.textContent
+ if(role!=='Ask')for(const entry of entries)if(entry.status==='pending')entry.status='cancelled'
+ $('hint').textContent=role==='Remove'?'Reset to start over.':'';draw()
+}
+$('compose').onsubmit=e=>{
+ e.preventDefault()
+ if(role==='View'||role==='Remove')return
+ const raw=$('draft').value.trim(),match=raw.match(/^@(agent|claude|everyone)\s+(.+)$/i)
+ if(!raw)return
+ const ask=match&&match[1].toLowerCase()!=='everyone'
+ if(ask&&role!=='Ask'){$('hint').textContent='The host must grant Ask first.';return}
+ if(raw.includes('/share/#')){$('hint').textContent='Remove the invitation link.';return}
+ entries.unshift({member,text:match?match[2]:raw,status:ask?'pending':'everyone'})
+ entries.length=Math.min(32,entries.length)
+ $('hint').textContent=ask?'Choose Forward or Decline below.':'No agent turn started.'
+ $('draft').value='';draw()
+}
+$('reset').onclick=()=>{member=1;role='Ask';turns=[];entries=[{member,text:'Let’s leave Friday.',status:'everyone'}];$('hint').textContent='Demo starts after the host grants Ask.';$('draft').value='@agent Which train is fastest?';draw()}
+$('reset').click()
+const roadmap=[
+['Qualify the room','Run two desktops, both regions and eight participants. Exercise removal, stale approvals, private clipboard failure and room expiry.'],
+['Give ACP each request an ID','Separate guest submissions from owner commands. Make withdrawal, approval, dispatch and reply attribution refer to one grant and one request.'],
+['Persist people chat','Choose a history boundary, add verified names and preview the exact discussion an agent would hear.'],
+['Bring replies into the room','Project only eligible responses to approved turns. Keep scheduled, private and tool activity out.'],
+['Share drawn windows','Ship inert view snapshots and bounded structured edits. Keep code, secrets and deleted history on the host.'],
+['Authorize clicks and undo','Check the participant, current view revision and permitted target before applying each action.'],
+['Join and reconnect in Simple','Add consent on deep links, a sidebar entry, secure resume and an ended state.'],
+['Enable browser collaboration','Negotiate writable features separately. Preserve existing read-only links.'],
+['Support offline work','After storage review, retain encrypted changes with quotas and expiry. Keep agent actions online only.'],
+['Finish portable copies','Check double-click, drop, media and explicit continuation with the recipient’s own agent.'],
+['Gate every release','Measure 8.33 ms frame budgets, idle redraws, slow readers and real revocation. Roll back capabilities separately.']]
+$('phases').innerHTML=roadmap.map(([title,detail],i)=>'<details '+(i===0?'open':'')+'><summary><span>'+String(i+1).padStart(2,'0')+'</span>'+title+'</summary><p>'+detail+'</p></details>').join('')
+</script>
+</body>
+</html>

@@ -275,6 +275,29 @@ the message box. Its built-in server runs as `omp acp`.
   while the dialog is open requires reopening Saved UIs. **Copy Link** points
   to your saved UI. The recipient uses **File → Open a Copy…** and
   finds the independent, confined copy under **Earlier Chats → Received**.
+- For live discussion, open **Group chat or shared note** in the title bar.
+  Check your display name, choose **Start group chat**, and copy one private
+  invitation per person. Each recipient pastes it into the same panel in
+  Simple. The first person to use it sees recent messages and can chat.
+  Choose a different public relay before starting if one has reached its limit.
+- **View** can read, **Chat** can also post, and **Ask** can also request a
+  question for the host's agent. The host changes these roles or removes
+  people by their numbered connection. Names are unverified. Everyone in
+  the room sees all questions. **Everyone** never starts a turn. Start a
+  message with `@agent`, `@claude` or `@everyone` to override the destination
+  just once. Both agent prefixes address the agent selected by the host.
+- The host can decline or explicitly forward one question into a connected,
+  idle local chat that has no Live Link, Auto, or automatic tool approval
+  enabled. This sends a quoted prompt as the host and pauses automatic tool
+  approvals for that turn so every tool call asks the host. Only forward
+  questions you trust. Review and paste any answer you want to share. The
+  private transcript stays separate. Removing someone cancels pending
+  requests, but cannot recall a prompt already sent.
+- Up to eight people can join a room, including the host. Each post fits
+  in 2 KiB. Only the newest 32 posts or 8 KiB of text are retained in
+  memory, whichever limit comes first. Older requests expire with their
+  messages. Closing the panel keeps you connected. Leaving requires a new
+  invite. The room ends after 12 hours or when the host leaves.
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is

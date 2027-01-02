@@ -5,6 +5,7 @@
 // keep-sorted start
 mod link;
 pub mod note;
+mod retry;
 mod server;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -299,7 +300,12 @@ impl Client {
                 },
             }
         }
-        let connection = client::reach_pinned(&relay.endpoint, Some(relay.pin)).await?;
+        let connection = timeout(
+            server::OPEN_TIMEOUT,
+            retry::connect(|| client::reach_pinned(&relay.endpoint, Some(relay.pin))),
+        )
+        .await
+        .map_err(|_| Error::Timeout)??;
         let guest = Guest::dial(offer, &connection).await?;
         self.connected = Some((relay.endpoint.clone(), connection));
         Ok(guest)

@@ -1,5 +1,11 @@
 # Sharing a Simple chat
 
+**Update, 2026-12-31.** See [the implementation plan](simple-collaboration.md)
+for the current boundaries and release gates. The new native group room has
+human messages and per-connection roles. It requires explicit forwarding
+of individual questions. Persistent chat, automatic guest turns, shared
+windows and offline edits below are design targets.
+
 Status (2026-12-29). Step 1 is mostly built, as is the received-window mode
 of step 0. Step 2 has read-only chat links and controls. The shared
 window is still planned. Step 3 has native document editing over
