@@ -2759,17 +2759,18 @@ dependencies = [
 
 [[package]]
 name = "css-inline"
-version = "0.25.0"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6e74c3b82760bba679830a24c099276d77873f55095e2dc047be13cf188546c"
+checksum = "7ff7188e9fe80bf1e37d315758a1399a27c6e7209cd61509206f0037885365f7"
 dependencies = [
  "cssparser 0.38.0",
  "hashbrown 0.17.1",
  "html5ever 0.40.1",
  "memchr",
+ "percent-encoding",
  "precomputed-hash",
  "rustc-hash 2.1.3",
- "selectors 0.43.0",
+ "selectors 0.44.0",
  "smallvec",
  "url",
 ]
@@ -14834,9 +14835,9 @@ dependencies = [
 
 [[package]]
 name = "selectors"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "474a2075f58859e8482495e1a2ae9634754ee383ad09a3c4093b8d9a51910fa3"
+checksum = "d6845295259c08120cd6e56c8f4e1ac45b121c9ea348ab7d437dda0cd9917a4a"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser 0.38.0",
@@ -14846,7 +14847,7 @@ dependencies = [
  "new_debug_unreachable",
  "precomputed-hash",
  "rustc-hash 2.1.3",
- "servo_arc 0.6.0",
+ "servo_arc 0.7.0",
  "smallvec",
 ]
 
@@ -15092,9 +15093,9 @@ dependencies = [
 
 [[package]]
 name = "servo_arc"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f121f129345b5201873a0e253f630413d750b9d799613e2873fb768e592c2a7"
+checksum = "826e62d583cf9fb7bdd724d1ec07db694839b807a20cf343fe3a7fb9b1fdfe82"
 dependencies = [
  "stable_deref_trait",
 ]
