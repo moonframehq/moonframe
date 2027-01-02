@@ -1,9 +1,10 @@
 # Sharing a Simple chat
 
-Status (2026-12-29). Step 1 is mostly built, as is the received-window mode
+Status (2027-01-02). Step 1 is mostly built, as is the received-window mode
 of step 0. Step 2 has read-only chat links and controls. The shared
 window is still planned. Step 3 has native document editing over
-Sheprd relays. The invitation UI and guest views are still to build. See `design/simple-sharing/mockups.luau` for the
+Sheprd relays. Shared notes
+can check guests with GitHub. The guest views of a chat are still to build. See `design/simple-sharing/mockups.luau` for the
 agreed design.
 
 You share a Simple chat with people, live: they read the conversation, use the
@@ -23,6 +24,8 @@ copy, which opens as their own chat.
 | Tool permissions | Only the owner answers them, whatever a guest may ask. |
 | Clicks in the window | Apply at once and show who did it, with Undo. |
 | Names | GitHub (verified), the Mac's account name and picture (in Simple only), or typed. The last two are marked as not verified. |
+| Who an invitation is for | One GitHub account, or anyone with the link. With an account, a forwarded link lets nobody in unless the owner says so. |
+| How a guest shows who they are | A welcome window of its own (variant B of `design/simple-sign-in/mockups.luau`, picked 2027-01-02). GitHub first; a company's own sign-in (OpenID Connect) comes when someone needs it. |
 | Trusting a name that is not verified | Allowed, after a warning that anyone could have typed it. |
 | Map tiles | The owner's Mac fetches them and sends them through the tunnel, so the tile server never sees a guest. |
 | Which relay | Sheprd's two public relays by default; you can add your own. |
@@ -417,6 +420,45 @@ Presence and cursors live only for the connection. Cursor movement sends
 byte offsets without note text. The panel shows named previews and GPUI
 paints inline carets when its draft matches the confirmed text.
 
+**GitHub accounts (2027-01-02).** When `github_client_id` is set in
+`apps/simple/providers/chat/provider.toml`, the host chooses who each
+invitation is for.
+
+- **One GitHub account:** the host types a username. Simple looks up its
+  numeric id and compares that, so a login that was given up and taken by
+  someone else does not pass. The guest goes straight to the GitHub code.
+- **Anyone with the link:** the guest picks GitHub or a typed name. The
+  first to open it gets in, as before.
+- **Another account:** the guest may ask to be let in. The host sees their
+  checked account and whose invitation they used, and answers Let In or
+  Decline. Nothing of the note, nor who is in it, is sent before that.
+- **Remove** takes someone out at once and ends their connection.
+
+The code comes from the host's computer, which asks GitHub whose sign-in it
+was and drops the token. The relay sees none of it. The guest's Simple
+opens a fixed github.com address, never one the host sends. A mark beside a
+name means the host's Simple checked it. Other guests take the host's word,
+and the host's own name is not checked.
+
+These invitations speak `simple/note/2` and start with
+`simple://note/v2/share/#`. An older Simple refuses them. Without a client
+id, invitations stay `v1` and work with older versions. The code is
+`crates/moonframe-share/src/editing/note/door.rs` and `github.rs`.
+
+What remains possible:
+
+- Someone holding a stolen invitation can send its code to the person it is
+  for and have them enter it. The welcome window warns against that, the
+  host sees who came in, and Remove ends it.
+- An invitation is still used once. Whoever opens it first uses it up, even
+  when they are turned away, and the host makes another.
+
+To get a client id, register a **GitHub App** (Settings, Developer settings,
+GitHub Apps) with no permissions, the webhook off, **Enable Device Flow** on
+and installable by any account. Use its client id, no secret. Simple refuses
+a token that carries any OAuth scope. Never reuse the `github` provider's
+app, which reads private repositories.
+
 Run `cargo test -p moonframe-share --features editing --lib` for the loopback
 relay. The ignored tests `public_owner_and_guest_round_trip` and
 `public_relay_edits_round_trip` use synthetic documents on the public pool.
@@ -451,9 +493,10 @@ for a guest and a real Luau window editing the same checklist.
 - **Which controls guests may use:** those whose message goes to the window
   itself. One that sends to a provider or another mod is refused.
 - **Names:**
-  - GitHub: the guest types a code at github.com, and the owner's Mac asks
-    GitHub who that is, then forgets the token. No account server, and the relay
-    learns nothing. It uses a GitHub app that asks for no permissions.
+  - GitHub: built for shared notes (above). A chat's guests go through the
+    same door. Those in a browser need it in Sheprd's viewer too.
+  - Remembering people: offer someone checked before with one click, and
+    suggest the access they had. Trust still ends with each share.
   - The Mac's name and picture: read only in Simple, and only sent once the
     person picks them.
   - Pictures come through the tunnel, not from GitHub's servers.

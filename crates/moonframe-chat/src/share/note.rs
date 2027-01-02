@@ -8,16 +8,30 @@ use {
     },
     herdr_chat_protocol::CommandId,
     moonframe_providers::{Handle, Origin, to_json},
-    moonframe_share::editing::note::{Command, Event, Session},
+    moonframe_share::editing::note::{
+        Command, Event, Session,
+        github::{Accounts, GitHub, Problem, valid_login},
+    },
     secrecy::{ExposeSecret, SecretString},
     serde_json::{Value, json},
     std::{
-        sync::mpsc::{RecvTimeoutError, TryRecvError},
+        sync::{
+            Arc,
+            mpsc::{RecvTimeoutError, TryRecvError},
+        },
         time::Instant,
     },
 };
 
 const PANEL: &str = "shell/shared-note#live";
+
+/// GitHub, when the settings name the app guests sign in to. Its own app,
+/// asking for no permission: the one that reads repositories must never be
+/// used to check a guest.
+pub(crate) fn accounts(settings: &Value) -> Option<Arc<dyn Accounts>> {
+    let github = GitHub::new(settings["github_client_id"].as_str()?)?;
+    Some(Arc::new(github))
+}
 
 pub(crate) struct Active {
     generation: CommandId,
@@ -99,7 +113,36 @@ impl Chats {
                 self.stop_note();
                 return;
             },
-            "invite" => Command::Invite,
+            "invite" => match msg["account"].as_str() {
+                None => Command::Invite,
+                Some(login) if valid_login(login) => Command::InviteAccount(login.to_owned()),
+                Some(_) => {
+                    let why = no_account(Problem::Unknown);
+                    send_to(
+                        host,
+                        origin,
+                        PANEL,
+                        &json!({"generation":active.generation,"copied":false,"why":why}),
+                    );
+                    return;
+                },
+            },
+            "admit" | "remove" => {
+                let Some(id) = msg["id"].as_u64().and_then(|id| u32::try_from(id).ok()) else {
+                    return;
+                };
+                if action == "remove" {
+                    Command::Remove(id)
+                } else {
+                    Command::Admit(id, msg["allow"] == true)
+                }
+            },
+            "door" => {
+                let Ok(ask) = serde_json::from_value(msg["ask"].clone()) else {
+                    return;
+                };
+                Command::Door(ask)
+            },
             "input" => {
                 let Ok(input) = serde_json::from_value(msg["input"].clone()) else {
                     return;
@@ -134,6 +177,7 @@ impl Chats {
         } else {
             None
         };
+        let accounts = accounts(&to_json(host.settings()));
         let name = msg["name"].as_str().unwrap_or_default().trim().to_owned();
         if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
             return Err("Choose a display name up to 64 bytes.");
@@ -142,9 +186,18 @@ impl Chats {
         let generation = CommandId::random();
         let host = host.clone();
         send_to(&host, origin, PANEL, &json!({"opening":generation}));
-        let session = Session::start(relays, name, link, move |event| {
+        let session = Session::start(relays, name, link, accounts, move |event| {
             let mut answer = match event {
+                Event::Door(door) => json!({"door":door}),
                 Event::Frame(frame) => json!({"frame":frame}),
+                Event::Knock {
+                    id,
+                    name,
+                    login,
+                    invited,
+                } => json!({"knock":{"id":id,"name":name,"login":login,"invited":invited}}),
+                Event::KnockEnded(id) => json!({"knock_ended":id}),
+                Event::NoAccount(why) => json!({"copied":false,"why":no_account(why)}),
                 Event::InviteFailed => json!({"copied":false}),
                 Event::Invitation(invitation) => {
                     let host = host.clone();
@@ -184,6 +237,13 @@ impl Chats {
     }
 }
 
+fn no_account(why: Problem) -> &'static str {
+    match why {
+        Problem::Unknown => "No person on GitHub has that username.",
+        _ => "GitHub could not be reached. Try again in a moment.",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use {
@@ -209,7 +269,7 @@ mod tests {
             let (release, gate) = mpsc::channel();
             // No relays: setup ends locally. Hold the final notification so
             // shutdown cannot rely on an already closed command channel.
-            let session = Session::start(Vec::new(), "Anna".into(), None, move |event| {
+            let session = Session::start(Vec::new(), "Anna".into(), None, None, move |event| {
                 assert!(matches!(event, Event::Ended));
                 ending.send(()).unwrap();
                 gate.recv_timeout(wait).unwrap();
@@ -268,6 +328,28 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn guests_are_checked_only_with_an_app_registered_for_it() {
+        for (settings, checks) in [
+            (serde_json::json!({}), false),
+            (serde_json::json!({ "github_client_id": "" }), false),
+            (
+                serde_json::json!({ "github_client_id": "not an id" }),
+                false,
+            ),
+            (
+                serde_json::json!({ "github_client_id": "Iv23liExample0001" }),
+                true,
+            ),
+        ] {
+            assert_eq!(
+                crate::share::note::accounts(&settings).is_some(),
+                checks,
+                "{settings}"
+            );
+        }
     }
 
     #[test]

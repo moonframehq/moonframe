@@ -108,7 +108,9 @@ impl Chats {
             published["scheduler"] = state.scheduler.badge.clone();
         }
         if self.copy_link.is_some() {
-            published["shared_notes"] = Value::Bool(self.starters.allows("shell"));
+            let notes = self.starters.allows("shell");
+            published["shared_notes"] = Value::Bool(notes);
+            published["note_accounts"] = Value::Bool(notes && self.note_accounts);
             let eligible = state
                 .chats
                 .iter()

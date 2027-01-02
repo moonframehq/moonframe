@@ -6,8 +6,10 @@ use {
             Error, Server,
             link::{Offer, signing_key},
             note::{
-                Command, Connection, Event, Frame, Input, Invitation, OPEN_TIMEOUT, PREFIX, Reply,
-                RevocationError, Session, dial, guest,
+                Command, Connection, Event, Frame, HELLO, Input, Invitation, OPEN_TIMEOUT, PREFIX,
+                Reply, RevocationError, Session, dial,
+                github::Accounts,
+                guest,
                 model::{LIMIT, MAX_PEOPLE, Room},
                 owner, read, run_session, write,
             },
@@ -16,9 +18,11 @@ use {
     },
     secrecy::{ExposeSecret, SecretString},
     sheprd_relay::{Endpoint, client, endpoint::decode_pin},
-    std::{net::SocketAddr, time::Duration},
+    std::{net::SocketAddr, sync::Arc, time::Duration},
     tokio::{sync::mpsc, time::timeout},
 };
+
+mod door;
 
 const PROMPT: Duration = Duration::from_secs(4);
 
@@ -33,8 +37,8 @@ fn edit(base: &str, text: &str) -> Input {
 #[test]
 fn simultaneous_typing_preserves_utf8_boundaries_and_refuses_overlaps() {
     let mut room = Room::default();
-    room.enter(0, "Anna".into()).unwrap();
-    room.enter(1, "Ben".into()).unwrap();
+    room.enter(0, "Anna".into(), None).unwrap();
+    room.enter(1, "Ben".into(), None).unwrap();
     let apply = Some(Reply::Applied);
     assert_eq!(room.apply(0, edit("", "café")).unwrap(), apply);
     room.apply(1, Input::Point {
@@ -68,7 +72,7 @@ fn simultaneous_typing_preserves_utf8_boundaries_and_refuses_overlaps() {
         room.apply(1, edit("", "x".repeat(LIMIT + 1).as_str()))
             .is_err()
     );
-    assert!(room.enter(3, "\n".into()).is_err());
+    assert!(room.enter(3, "\n".into(), None).is_err());
     assert!(room.leave(1));
     assert!(room.apply(1, edit("", "gone")).is_err());
 }
@@ -76,8 +80,8 @@ fn simultaneous_typing_preserves_utf8_boundaries_and_refuses_overlaps() {
 #[test]
 fn same_position_follows_host_order_and_cursor_motion_never_changes_text() {
     let mut room = Room::default();
-    room.enter(0, "A".into()).unwrap();
-    room.enter(1, "B".into()).unwrap();
+    room.enter(0, "A".into(), None).unwrap();
+    room.enter(1, "B".into(), None).unwrap();
     room.apply(0, edit("", "α")).unwrap();
     room.apply(1, edit("", "β")).unwrap();
     room.apply(1, Input::Point {
@@ -103,7 +107,7 @@ fn same_position_follows_host_order_and_cursor_motion_never_changes_text() {
 struct LocalRelay {
     config: Relay,
     addr: SocketAddr,
-    hub: std::sync::Arc<sheprd_relay::hub::Hub>,
+    hub: Arc<sheprd_relay::hub::Hub>,
     running: tokio::task::JoinHandle<()>,
 }
 
@@ -162,10 +166,14 @@ struct Panel {
 
 impl Panel {
     fn host(server: Server) -> Self {
+        Self::checking(server, None)
+    }
+
+    fn checking(server: Server, accounts: Option<Arc<dyn Accounts>>) -> Self {
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
         let task = tokio::spawn(async move {
-            let result = owner(&server, "Anna".into(), rx, &|event| {
+            let result = owner(&server, "Anna".into(), accounts, rx, &|event| {
                 tx.try_send(event).unwrap()
             })
             .await;
@@ -216,12 +224,12 @@ impl Panel {
         let offer = self.offer(&relay.config).await;
         let key = client::public(&offer.dial);
         let connection = client::connect(relay.addr, relay.config.pin).await.unwrap();
-        let tunnel = dial(offer, &connection).await.unwrap();
+        let tunnel = dial(offer, &connection, HELLO).await.unwrap();
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
         let task = tokio::spawn(async move {
             let mut tunnel = tunnel;
-            guest(&mut tunnel.io, name.into(), rx, &|event| {
+            guest(&mut tunnel.io, Some(name.into()), rx, &|event| {
                 tx.try_send(event).unwrap()
             })
             .await
@@ -403,6 +411,7 @@ async fn leaving_and_ending_reach_peers_before_the_idle_timeout() {
         departures(|name, link, events| {
             Session::spawn(
                 name.into(),
+                None,
                 move |event| {
                     let _ = events.send(event);
                 },
@@ -412,7 +421,9 @@ async fn leaving_and_ending_reach_peers_before_the_idle_timeout() {
                     if let Some(link) = link {
                         let trusted = [Relay { endpoint, pin }];
                         let (offer, _) = Offer::decode_for(link.expose_secret(), &trusted, PREFIX)?;
-                        dial(offer, &conn).await.map(Connection::Guest)
+                        dial(offer, &conn, HELLO)
+                            .await
+                            .map(|tunnel| Connection::Guest(tunnel, false))
                     } else {
                         Server::start(endpoint, conn).await.map(Connection::Host)
                     }
@@ -438,7 +449,7 @@ fn public_note_departure() {
             let (_, relay) = Offer::decode_for(link.expose_secret(), &trusted, PREFIX).unwrap();
             eprintln!("Joining through {}", relay.endpoint);
         }
-        Session::start(trusted, name.into(), link, move |event| {
+        Session::start(trusted, name.into(), link, None, move |event| {
             let _ = events.send(event);
         })
         .unwrap()
@@ -503,6 +514,7 @@ fn cancelling_discovery_does_not_wait_for_blocking_work() {
     let (send, events) = mpsc::channel();
     let session = Session::spawn(
         "Anna".into(),
+        None,
         move |event| send.send(event).unwrap(),
         async move {
             tokio::task::spawn_blocking(move || {
@@ -533,6 +545,7 @@ async fn opening_has_an_overall_deadline() {
         OPEN_TIMEOUT + DEADLINE,
         run_session(
             "Anna".into(),
+            None,
             rx,
             stopped,
             &|_| panic!("never connected"),
@@ -548,7 +561,9 @@ async fn opening_has_an_overall_deadline() {
 async fn only_the_first_frame_has_a_deadline() {
     let (_commands, rx) = mpsc::channel(1);
     let (mut io, _silent) = tokio::io::duplex(4096);
-    let stalled = guest(&mut io, "Ben".into(), rx, &|_| panic!("unexpected frame"));
+    let stalled = guest(&mut io, Some("Ben".into()), rx, &|_| {
+        panic!("unexpected frame")
+    });
     assert!(matches!(
         timeout(DEADLINE * 2, stalled).await,
         Ok(Err(Error::Timeout))
@@ -556,12 +571,12 @@ async fn only_the_first_frame_has_a_deadline() {
 
     let (mut io, mut host) = tokio::io::duplex(4096);
     let mut room = Room::default();
-    room.enter(0, "Anna".into()).unwrap();
-    room.enter(1, "Ben".into()).unwrap();
+    room.enter(0, "Anna".into(), None).unwrap();
+    room.enter(1, "Ben".into(), None).unwrap();
     let (send, mut frames) = mpsc::channel(1);
     let (_commands, rx) = mpsc::channel(1);
     let notify = |event| send.try_send(event).unwrap();
-    let client = guest(&mut io, "Ben".into(), rx, &notify);
+    let client = guest(&mut io, Some("Ben".into()), rx, &notify);
     let exchange = async {
         assert_eq!(read::<String>(&mut host).await.unwrap(), "Ben");
         write(&mut host, &room.frame(1, true, None)).await.unwrap();
@@ -641,6 +656,7 @@ async fn unanswered_revocation_reports_timeout_before_session_ends() {
     let (send, events) = std::sync::mpsc::channel();
     let session = Session::spawn(
         "Anna".into(),
+        None,
         move |event| match event {
             Event::Frame(_) => {},
             Event::Invitation(invitation) => invited

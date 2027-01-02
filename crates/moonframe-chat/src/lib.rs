@@ -483,6 +483,8 @@ pub(crate) fn send_to(
 #[derive(Default)]
 pub struct Chats {
     note: Option<share::note::Active>,
+    /// Shared notes can check guests with GitHub.
+    note_accounts: bool,
     closing_notes: Vec<std::sync::mpsc::Receiver<()>>,
     copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
@@ -537,6 +539,7 @@ impl Native for Chats {
         self.bridge.bind(host, &self.state);
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
+        self.note_accounts = share::note::accounts(&settings).is_some();
         self.keepers = Mods::from_settings(host.settings(), "keepers");
         self.components = Components::from_settings(host.settings(), "components");
         self.keep = keep::from_settings(&settings);
