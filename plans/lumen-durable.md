@@ -23,7 +23,7 @@ dedicated push, PR and CI tools that can look up what already happened.
 | --- | --- |
 | Who owns the worker? | `moonkit-lumen`. Sheprd, Simple and `lm` use it. |
 | What may a hard reset lose? | The most recent commits, in exchange for speed. Use SQLite WAL with `synchronous=NORMAL` for ordinary state, as the roadmap does, with no disk sync per step. Keep the roadmap's action journal, with one sync per approved edit or external action. A worker crash loses no committed state. After a hard reset, the session waits for review. |
-| Where does execution state live? | SQLite. Do not ship the append log, still uncommitted in the `perf/lumen-session-log` worktree, as a second new format unless its speedup is needed sooner. |
+| Where does execution state live? | SQLite, in a separate optional crate, `moonkit-lumen-durable`. `moonkit-lumen` never links SQLite. Do not ship the append log, still uncommitted in the `perf/lumen-session-log` worktree, as a second new format unless its speedup is needed sooner. |
 | Can a conversation continue while a run waits? | One active run per conversation, parked runs included. New prompts queue or fork. |
 | What ships first? | Crash recovery for new sessions, milestones 0 to 3. Waits, child tasks and migration follow. |
 
@@ -84,14 +84,28 @@ an occurrence and look up its outcome after a restart.
 
 ## Ownership and interfaces
 
-Implement this in Rust. Start with a private durability module in
-`moonkit-lumen`. Extract a `moonkit-lumen-durable` crate if another consumer
-needs the same contracts independently.
+Implement this in Rust, with storage in a separate `moonkit-lumen-durable`
+crate from the start. Moonkit's
+[crate rules](https://github.com/moonframehq/moonkit#what-belongs-here) require
+it, because apps linking different SQLite versions cannot share one program.
+
+- `moonkit-lumen` defines the versioned state, the transitions and a narrow
+  store trait behind its `worker` feature. Each trait call commits one whole
+  transition, so callers cannot save half of one. Recovery policy stays here.
+- `moonkit-lumen-durable` depends on `moonkit-lumen` and implements the trait
+  with SQLite. `moonkit-lumen` never depends on it. An in-memory store serves
+  the prototype and tests, and both stores pass the same conformance tests.
+- Sheprd's helper, which Simple also bundles, and `lm` opt in by linking the
+  crate and passing its store to the worker. Without a store, the worker keeps
+  today's snapshots and recovery flow.
+- Extend `scripts/check-boundaries.sh` in Moonkit to ban `rusqlite` and
+  `libsqlite3-sys` from `moonkit-lumen` with all features enabled.
 
 | Owner | Responsibility |
 | --- | --- |
 | `moonkit-harness` | Expose versioned execution boundaries and the state needed to continue a turn. Keep the runner independent of SQLite, clocks, UI and process launch. |
-| `moonkit-lumen` | Own admitted runs, provider and tool policy, durable state transitions, recovery decisions and a redacted view of progress. |
+| `moonkit-lumen` | Own admitted runs, provider and tool policy, durable state transitions, recovery decisions, the store trait and a redacted view of progress. |
+| `moonkit-lumen-durable` | Own the SQLite schema and migrations, atomic commits, reset marker, action journal and attachment snapshots. Make no provider, tool or recovery decisions. |
 | Sheprd ACP and daemon | Own user commands, drafts, permission UI, worker lifetime and external wake delivery. Reconcile immutable submission IDs with Lumen after reconnect. |
 | Standalone `lm` | Run in process, inspect saved work offline and resume explicitly. Offer unattended execution only when a wake service is available and authorized. |
 | Simple and Sheprd clients | Attach to a view, display status and send explicit commands through the current owner. |
@@ -261,7 +275,8 @@ needs individual results, provider ordering and per-call authorization.
 
 ## Storage and responsiveness
 
-Use a private SQLite database in WAL mode behind one writer per session.
+`moonkit-lumen-durable` keeps a private SQLite database in WAL mode behind one
+writer per session.
 `moonkit-sqlite` enables WAL but leaves `synchronous` alone, so set `NORMAL`
 explicitly. Settle the schema after the runner prototype shows what state a
 resume needs. Use one authoritative commit for each transition. A confirmed
@@ -357,7 +372,7 @@ committed `feat/lumen` revision.
 | Milestone | Exit criterion | Estimate |
 | --- | --- | --- |
 | 0. Runner prototype | Save and restore the loop state and deadline between steps in memory. List what the schema must hold. | 1 week |
-| 1. Storage, admission and lookup | Settle the schema, reset marker and action journal. A lost acknowledgement returns the original run through ACP and headless APIs. | 2–3 weeks |
+| 1. Storage, admission and lookup | Create `moonkit-lumen-durable` and pass the boundary check. Settle the schema, reset marker and action journal. A lost acknowledgement returns the original run through ACP and headless APIs. | 2–3 weeks |
 | 2. Resumable runner | Continue from a committed model response or complete tool batch with original limits and usage. | 2–3 weeks |
 | 3. Individual tools | Pass the three-tool crash test below and review each uncertain effect separately. | 1–2 weeks |
 | 4. Waits and approvals | Pass the CI wake test and reject expired or stale permission answers. | 1–2 weeks |
