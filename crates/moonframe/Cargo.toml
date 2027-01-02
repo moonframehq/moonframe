@@ -522,14 +522,18 @@ regex.workspace = true
 # locked taffy.
 gpui-capture          = { features = ["test-support"], workspace = true }
 gpui-platform-capture = { features = ["test-support"], workspace = true }
-tempfile.workspace    = true
+# A store that refuses a save, for the player's.
+rusqlite.workspace = true
+tempfile.workspace = true
 
 # A benchmark's own time on a core (src/agent_map/bench.rs).
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { features = ["time"], workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# An exported app's wait for a second launch (src/player/activation).
 core-graphics-types = { optional = true, workspace = true }
+rustix              = { features = ["event"], workspace = true }
 # `moonframe.page`: a provider's page render goes to the main thread.
 dispatch2 = { optional = true, workspace = true }
 # `render_entry`'s text, shaped off the main thread, unlike the platform's.

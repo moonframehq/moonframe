@@ -98,7 +98,10 @@ impl MoonframeApp {
                 LauncherAsk::Install(Launcher {
                     icon: LauncherIcon::Picture(path),
                     ..
-                }) => picked(&from, path.into(), &cx).await,
+                })
+                | LauncherAsk::Draw(LauncherIcon::Picture(path)) => {
+                    picked(&from, path.into(), &cx).await
+                },
                 _ => None,
             };
             let answer = cx
@@ -134,32 +137,49 @@ fn change(
     assets: &dyn AssetSource,
     renderer: &SvgRenderer,
 ) -> Result<BTreeMap<String, Data>, String> {
-    let launchers = Launchers::here(folders)?;
+    let launchers = || Launchers::here(folders);
     match ask {
         LauncherAsk::Install(launcher) => {
-            let png = match &launcher.icon {
-                LauncherIcon::Symbol { icon, color } => {
-                    let svg = assets.load(&format!("icons/{}.svg", icon.name()));
-                    let svg = svg.ok().flatten();
-                    let svg = svg.ok_or_else(|| format!("no icon named `{}`", icon.name()))?;
-                    let svg = String::from_utf8_lossy(&svg);
-                    crate::launchers::icon::symbol(&svg, *color, renderer)?
-                },
-                LauncherIcon::Picture(_) => {
-                    let path = picture.ok_or("`picture` is a file the user picked")?;
-                    crate::launchers::icon::picture(&icon::read_icon(&path)?)?
-                },
-            };
-            launchers.install(window(launcher), &launcher.name, shown(launcher), &png)?;
+            let png = drawn(&launcher.icon, picture, assets, renderer)?;
+            launchers()?.install(window(launcher), &launcher.name, shown(launcher), &png)?;
             Ok(BTreeMap::new())
         },
         LauncherAsk::Remove(of) => {
-            launchers.remove(of)?;
+            launchers()?.remove(of)?;
             Ok(BTreeMap::new())
         },
         LauncherAsk::List => {
-            let list: Vec<Data> = launchers.list().into_iter().map(listed).collect();
+            let list: Vec<Data> = launchers()?.list().into_iter().map(listed).collect();
             Ok([("list".to_owned(), Data::from(list))].into())
+        },
+        // A look alone, which needs no launchers here.
+        LauncherAsk::Draw(icon) => {
+            let png = drawn(icon, picture, assets, renderer)?;
+            let path = files::keep_icon(&png)?.display().to_string();
+            Ok([("path".to_owned(), path.into())].into())
+        },
+    }
+}
+
+/// `icon` as the PNG of an app's icon; `picture` is the file the user picked.
+#[cfg(feature = "launchers")]
+fn drawn(
+    icon: &LauncherIcon,
+    picture: Option<PathBuf>,
+    assets: &dyn AssetSource,
+    renderer: &SvgRenderer,
+) -> Result<Vec<u8>, String> {
+    match icon {
+        LauncherIcon::Symbol { icon, color } => {
+            let svg = assets.load(&format!("icons/{}.svg", icon.name()));
+            let svg = svg.ok().flatten();
+            let svg = svg.ok_or_else(|| format!("no icon named `{}`", icon.name()))?;
+            let svg = String::from_utf8_lossy(&svg);
+            crate::launchers::icon::symbol(&svg, *color, renderer)
+        },
+        LauncherIcon::Picture(_) => {
+            let path = picture.ok_or("`picture` is a file the user picked")?;
+            crate::launchers::icon::picture(&icon::read_icon(&path)?)
         },
     }
 }

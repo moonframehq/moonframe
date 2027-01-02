@@ -36,6 +36,9 @@ pub(super) struct Saved {
     pub(super) state: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sketch: Option<Value>,
+    /// The Mac app it is exported as, kept through edits and renames.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) app: Option<super::apps::Exported>,
 }
 
 pub(super) fn list(bookmarks: &[Saved]) -> Value {

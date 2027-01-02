@@ -6,6 +6,7 @@ use {
     super::Module,
     crate::{Data, Error},
     mlua::Value,
+    std::path::Path,
 };
 
 /// Runs `init` on state it kept and answers whether any run used it:
@@ -106,10 +107,28 @@ impl Module {
     /// - for a number or text that `init` takes but makes nothing of: it may
     ///   only accept some (`if previous == "week"`).
     pub(crate) fn forgets(&self, first: &Data) -> Result<bool, Error> {
+        let source = self.capture_source.as_deref().unwrap_or_default();
+        self.forgets_from(first, source)
+    }
+
+    /// The same of what it holds now, for a component too, whose text is in
+    /// `file`. False when that cannot be read.
+    pub(crate) fn forgets_kept(&self, file: Option<&Path>) -> Result<bool, Error> {
+        let Some(source) = file.and_then(|file| crate::disk::read_to_string(file).ok()) else {
+            return Ok(false);
+        };
+        self.forgets_from(&self.state()?, &source)
+    }
+
+    /// Whether messages change its state.
+    pub(crate) fn changes(&self) -> bool {
+        self.definition.update.is_some()
+    }
+
+    fn forgets_from(&self, first: &Data, source: &str) -> Result<bool, Error> {
         let (Some(init), Some(_)) = (&self.definition.init, &self.definition.update) else {
             return Ok(false);
         };
-        let source = self.capture_source.as_deref().unwrap_or_default();
         if *first == Data::Nil || source.contains("rawget") {
             return Ok(false);
         }

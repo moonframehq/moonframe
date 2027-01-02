@@ -279,15 +279,18 @@ pub(crate) fn built_on() -> String {
 }
 
 /// The text under the name in an About panel: what the shell says of the
-/// app, and what draws this build.
+/// app, and what draws this build, unless `renderer` is empty.
 pub(crate) fn credits(about: &moonframe_core::About, renderer: &str) -> String {
-    let backend = backend_line(renderer);
-    [about.description.as_deref(), about.website.as_deref()]
-        .into_iter()
-        .flatten()
-        .chain([backend.as_str()])
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    let backend = (!renderer.is_empty()).then(|| backend_line(renderer));
+    [
+        about.description.as_deref(),
+        about.website.as_deref(),
+        backend.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n\n")
 }
 
 /// What draws the app, as its About says: a build is one or the other.
@@ -310,6 +313,16 @@ pub(crate) fn show_icon(_: &[u8]) -> Result<(), String> {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use {super::icon_size, objc2_foundation::NSSize};
+
+    #[test]
+    fn what_draws_the_app_is_left_out_when_not_given() {
+        let about = moonframe_core::About {
+            description: Some("Notes".to_owned()),
+            ..Default::default()
+        };
+        assert_eq!(super::credits(&about, "GPUI"), "Notes\n\nBackend: GPUI");
+        assert_eq!(super::credits(&about, ""), "Notes");
+    }
 
     #[test]
     fn an_icon_is_no_larger_than_the_dock_draws_it() {

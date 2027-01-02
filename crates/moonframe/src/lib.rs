@@ -113,6 +113,7 @@ mod persist;
 #[path = "persist/sqlite.rs"]
 mod persist;
 mod placement;
+pub mod player;
 mod plugin_icon;
 mod plugin_index;
 mod plugin_tests;

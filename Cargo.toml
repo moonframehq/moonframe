@@ -38,6 +38,7 @@ members = [
   "crates/moonframe-edit",
   "crates/moonframe-edits",
   "crates/moonframe-env",
+  "crates/moonframe-export",
   "crates/moonframe-feeds",
   "crates/moonframe-forge",
   "crates/moonframe-frames",
@@ -61,6 +62,8 @@ members = [
   "crates/moonframe-photo",
   "crates/moonframe-pi",
   "crates/moonframe-planner",
+  "crates/moonframe-player",
+  "crates/moonframe-player-kit",
   "crates/moonframe-procs",
   "crates/moonframe-projects",
   "crates/moonframe-providers",
@@ -236,6 +239,7 @@ moonframe-documents   = { path = "crates/moonframe-documents" }
 moonframe-edit        = { default-features = false, path = "crates/moonframe-edit" }
 moonframe-edits       = { path = "crates/moonframe-edits" }
 moonframe-env         = { default-features = false, path = "crates/moonframe-env" }
+moonframe-export      = { path = "crates/moonframe-export" }
 moonframe-feeds       = { path = "crates/moonframe-feeds" }
 moonframe-forge       = { path = "crates/moonframe-forge" }
 moonframe-frames      = { path = "crates/moonframe-frames" }
@@ -258,6 +262,7 @@ moonframe-past        = { path = "crates/moonframe-past" }
 moonframe-photo       = { path = "crates/moonframe-photo" }
 moonframe-pi          = { path = "crates/moonframe-pi" }
 moonframe-planner     = { path = "crates/moonframe-planner" }
+moonframe-player-kit  = { path = "crates/moonframe-player-kit" }
 moonframe-procs       = { path = "crates/moonframe-procs" }
 # The guest SDK, outside the workspace: provider crates build it alone.
 moonframe-libtorrent  = { path = "crates/moonframe-libtorrent" }

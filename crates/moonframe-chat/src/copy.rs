@@ -20,10 +20,14 @@
 // keep-sorted start
 mod picture;
 mod read;
+mod ui;
 mod write;
 // keep-sorted end
 
-pub use write::Source;
+pub use {
+    ui::{UiCopy, ui_copy},
+    write::Source,
+};
 
 use {
     picture::Picture,
@@ -226,7 +230,7 @@ impl Kind {
 }
 
 /// Makes folders that only the user may open.
-fn private_folder() -> fs::DirBuilder {
+pub(crate) fn private_folder() -> fs::DirBuilder {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut folder = fs::DirBuilder::new();
     #[cfg(unix)]

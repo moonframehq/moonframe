@@ -44,3 +44,35 @@ pub(crate) fn saved_topics(persist: &dyn Persist) -> BTreeMap<String, Data> {
 pub(crate) fn state_key(module: &str) -> String {
     format!("mod:{module}")
 }
+
+/// Where the state of a `part` of `module` is kept, with the part as a sent
+/// window names it: empty for the module itself, else `#shown` or
+/// `#shown/record-views#deals`. `None` when it names no part.
+pub fn part_state_key(module: &str, part: &str) -> Option<String> {
+    let instance =
+        part.starts_with(['#', '/']) && part.split_once('#').is_some_and(|(_, id)| !id.is_empty());
+    (part.is_empty() || instance).then(|| format!("{}{part}", state_key(module)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_is_kept_where_its_instance_is() {
+        for (part, key) in [
+            ("", "mod:received:app"),
+            ("#shown", "mod:received:app#shown"),
+            (
+                "#shown/record-views#deals",
+                "mod:received:app#shown/record-views#deals",
+            ),
+            ("/tally#t", "mod:received:app/tally#t"),
+        ] {
+            assert_eq!(part_state_key("received:app", part).as_deref(), Some(key));
+        }
+        for part in ["#", "/tally", "/tally#", "shown", "mod:x#shown", "2#shown"] {
+            assert_eq!(part_state_key("received:app", part), None, "{part}");
+        }
+    }
+}

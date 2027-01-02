@@ -86,7 +86,8 @@ fn all_apps_are_searchable_and_their_suggested_components_exist() {
     for parent in ["apps", "examples"] {
         for entry in fs::read_dir(root.join(parent)).unwrap() {
             let path = entry.unwrap().path();
-            if !path.is_dir() {
+            // Simple's player is the shell of the apps it exports, no app to recommend.
+            if !path.is_dir() || path.ends_with("simple-player") {
                 continue;
             }
             let manifest = path.join("moonframe.toml");

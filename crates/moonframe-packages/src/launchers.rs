@@ -373,6 +373,37 @@ fn shell_word(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 
+/// Where icons drawn for an app that is no launcher wait to be used.
+fn drawn() -> PathBuf {
+    paths::cache().join("app-icons")
+}
+
+/// Keeps `png`, drawn for an app to export, by what it holds.
+pub fn keep_icon(png: &[u8]) -> Result<PathBuf, String> {
+    use {
+        sha2::{Digest as _, Sha256},
+        std::fmt::Write as _,
+    };
+    let mut name = String::new();
+    for byte in Sha256::digest(png).iter().take(16) {
+        let _ = write!(name, "{byte:02x}");
+    }
+    fs::create_dir_all(drawn()).map_err(text)?;
+    let path = drawn().join(format!("{name}.png"));
+    write(&path, png)?;
+    Ok(path)
+}
+
+/// The icon at `path`, which must be one [`keep_icon`] kept.
+pub fn kept_icon(path: &Path) -> Result<Vec<u8>, String> {
+    let ours = path.parent() == Some(&drawn())
+        && path.symlink_metadata().is_ok_and(|found| found.is_file());
+    if !ours {
+        return Err("Choose the icon again.".to_owned());
+    }
+    fs::read(path).map_err(text)
+}
+
 fn text(error: io::Error) -> String {
     error.to_string()
 }

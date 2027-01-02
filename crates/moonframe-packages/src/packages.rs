@@ -41,7 +41,7 @@ pub use {
     contents::Contents,
     create::git_init,
     install::{install, installed, link, link_shipped},
-    manifest::{App, valid_name, valid_scheme},
+    manifest::{App, valid_name, valid_scheme, valid_title},
     permissions::{declare as declare_permissions, granting_declared},
     replaced::REPLACES_FILE,
     source::beside,
@@ -50,7 +50,6 @@ pub use {
 pub(crate) use {
     create::create,
     install::{Approve, Updated, remove, set_enabled, update},
-    manifest::valid_title,
     replaced::allow as allow_replacing,
 };
 

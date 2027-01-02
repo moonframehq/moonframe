@@ -26,7 +26,7 @@ pub struct MainWindowOptions {
 /// (`stay_open`) comes back instead, as does the one closed while another
 /// window stands alone (`home`).
 pub fn open_main_window(cx: &mut App) {
-    if staying::show(cx) || home::bring_back(cx) {
+    if crate::player::on(cx) || staying::show(cx) || home::bring_back(cx) {
         return;
     }
     open_main_window_with(MainWindowOptions::default(), |_, _, _| {}, |_, _| {}, cx);

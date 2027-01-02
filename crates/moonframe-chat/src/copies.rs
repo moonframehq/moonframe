@@ -391,6 +391,15 @@ struct Sent {
 
 /// Only the file the user picked may be replaced.
 pub(crate) fn picked(from: &str, to: PathBuf) -> Result<(PathBuf, bool), String> {
+    picked_as(from, to, EXTENSION)
+}
+
+/// The same for a file that ends with `.extension`.
+pub(crate) fn picked_as(
+    from: &str,
+    to: PathBuf,
+    extension: &str,
+) -> Result<(PathBuf, bool), String> {
     if !to.is_absolute() {
         return Err("`to` is a whole path".to_owned());
     }
@@ -398,12 +407,12 @@ pub(crate) fn picked(from: &str, to: PathBuf) -> Result<(PathBuf, bool), String>
         return Err(export::NOT_PICKED.to_owned());
     }
     // Without it the file would not open in the app. When we append
-    // `.simple`, the Save dialog did not confirm replacing that
+    // it, the Save dialog did not confirm replacing that
     // different filename, so refuse to overwrite an existing file.
-    if to.extension().is_none_or(|found| found != EXTENSION) {
+    if to.extension().is_none_or(|found| found != extension) {
         let mut name = to.into_os_string();
         name.push(".");
-        name.push(EXTENSION);
+        name.push(extension);
         Ok((PathBuf::from(name), false))
     } else {
         Ok((to, true))

@@ -726,6 +726,7 @@ jobs:
       - name: Test the minimal builds
         if: matrix.shard == 1
         run: |
+          python3 scripts/player_kit.py check
           cargo test --locked -p moonframe --no-default-features
           cargo test --locked -p moonframe-packages --no-default-features
           cargo test --locked -p moonframe-providers

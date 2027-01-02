@@ -11,6 +11,8 @@
 # sheprd-acp (sheprd-acp.sh; bundle-app.sh says where), so its chats need no
 # Sheprd; chats need Unix, so Windows bundles go without.
 #
+# MOONFRAME_PLAYER is bundle-app.sh's, for Simple.
+#
 # APPS names the only ones to package, one per line. BUILT_APP is
 # bundle-app.sh's.
 set -euo pipefail

@@ -717,6 +717,9 @@ top bar and status line join it as a frame.
   starts an agent. On Linux it is an app of its own to the desktop; on macOS
   its window is under Simple's Dock icon. **Uninstall App** takes it away, as
   deleting the saved UI does.
+- **Export Mac App…** (macOS), in a saved UI's menu, makes an app of it that
+  runs without Simple, as a disk image to send
+  ([docs/mac-apps.md](../../docs/mac-apps.md), components/export-app).
 
 What is kept, and what you took off, is the same in every window of Simple.
 

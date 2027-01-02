@@ -165,14 +165,15 @@ impl MoonframeApp {
         let about = self.workspace.about();
         let name = about.name.clone().unwrap_or_else(crate::title);
         let icon = self.folders.icon();
-        if crate::dock::about_panel(&name, &about, icon.as_deref(), "GPUI") {
+        let renderer = crate::player::renderer(cx);
+        if crate::dock::about_panel(&name, &about, icon.as_deref(), renderer) {
             return;
         }
         let text = format!(
             "{name} {} ({}): {}",
             crate::dock::shown_version(&about),
             crate::dock::built_on(),
-            crate::dock::credits(&about, "GPUI").replace("\n\n", " · "),
+            crate::dock::credits(&about, renderer).replace("\n\n", " · "),
         );
         self.show_toast_text(text.into(), cx);
     }

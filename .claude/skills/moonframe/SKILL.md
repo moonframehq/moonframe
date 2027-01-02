@@ -1755,8 +1755,9 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   feature): a mod as an app of its own in the system's list of apps.
   `{ install = "<mod>", id, name, icon, color, props?, size?, reply? }` (or a
   `picture` the user picked in place of `icon` and `color`),
-  `{ remove = "<mod>", reply? }`, `{ list = true, reply? }`; the reply has `ok`,
-  `error` and `list`. Opening it shows the copy `ui.mount { "<mod>", id, props }`
+  `{ remove = "<mod>", reply? }`, `{ list = true, reply? }`, or
+  `{ draw = true, icon, color, reply? }` (or a `picture`) for the icon alone;
+  the reply has `ok`, `error`, `list` and the drawn PNG's `path`. Opening it shows the copy `ui.mount { "<mod>", id, props }`
   draws in the shell, in a window that stays when the main one closes and opens
   without it (`app.window.hidden` is true for the shell meanwhile). The app
   needs `schemes`, and wants `single_instance = true`, in its moonframe.toml.

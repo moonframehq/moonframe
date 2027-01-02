@@ -32,6 +32,7 @@
 //! saved?, changed, list? }`: `changed` once its files are not those it is saved
 //! with, `list` (`{ id, title }`, the newest first) for the one shown last.
 
+pub(crate) mod apps;
 pub(crate) mod files;
 mod keeping;
 pub(crate) mod mends;
@@ -60,6 +61,12 @@ use {
 /// The actions done here.
 pub(crate) const ACTIONS: &[&str] = &[
     // keep-sorted start
+    "app_cancel",
+    "app_export",
+    "app_preview",
+    "app_review",
+    "app_settle",
+    "app_title",
     "delete_ui",
     "keep_state",
     "list_ui",
@@ -107,6 +114,7 @@ pub(crate) struct Versions {
     pub(crate) mends: mends::Mends,
     changes: BTreeMap<(moonframe_providers::Origin, String), String>,
     previews: HashMap<String, Arc<mends::preview::Draft>>,
+    pub(crate) apps: apps::Apps,
 }
 
 #[derive(Clone)]
@@ -493,7 +501,9 @@ fn with_window<T>(
     then: impl FnOnce(&Job, Window, &Files) -> Result<T, String>,
 ) -> Result<T, String> {
     let work = Arc::clone(&lock(shared).versions.work);
-    let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
+    let _work = apps::settled(shared, &work, |versions| {
+        versions.windows.get(&job.window)?.saved.clone()
+    });
     let files = files::read(&job.folder())?.ok_or("this chat has no window yet")?;
     let mut window = {
         let state = lock(shared);
@@ -581,6 +591,9 @@ pub(crate) fn handle(
         },
         "rename_ui" => Box::new(move |shared| rename(shared, &named, name)),
         "delete_ui" => Box::new(move |shared| delete(shared, &named)),
+        _ if apps::ACTIONS.contains(&action) => {
+            apps::work(shared, host, (from, owner), action, message)?
+        },
         _ => {
             let state = lock(shared);
             let chat = state
@@ -812,6 +825,7 @@ fn save(
             missing_board: share::missing_board(now.state.as_ref()),
             state: now.state.clone(),
             sketch: now.sketch.clone(),
+            app: None,
         }
         .add(&job.places.mods, files, kept)?;
         window.save_as(&saved.id);
@@ -876,7 +890,7 @@ fn put(shared: &Shared, saved: &Saved) {
 fn rename(shared: &Shared, id: &str, name: String) -> Result<Value, String> {
     // Read once no update of it is half done, which this would undo.
     let work = Arc::clone(&lock(shared).versions.work);
-    let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
+    let _work = apps::settled(shared, &work, |_| Some(id.to_owned()));
     let (mut saved, places) = one(shared, id)?;
     saved.name = name;
     saved.advance();
@@ -887,7 +901,7 @@ fn rename(shared: &Shared, id: &str, name: String) -> Result<Value, String> {
 
 fn delete(shared: &Shared, id: &str) -> Result<Value, String> {
     let work = Arc::clone(&lock(shared).versions.work);
-    let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
+    let _work = apps::settled(shared, &work, |_| Some(id.to_owned()));
     // Only what is listed: an id is never made into a path otherwise.
     let (saved, places) = one(shared, id)?;
     let folder = saved.folder(&places.mods);
@@ -901,6 +915,8 @@ fn delete(shared: &Shared, id: &str) -> Result<Value, String> {
         }
     }
     state.dirty = true;
+    drop(state);
+    apps::forget(shared, id);
     Ok(json!({ "saved": id }))
 }
 

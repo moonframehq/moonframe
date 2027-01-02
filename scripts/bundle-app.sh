@@ -40,6 +40,10 @@
 # share/<binary> on Linux, which an update replaces whole. Without it such an
 # app finds Sheprd's own, as a linked app does.
 #
+# MOONFRAME_PLAYER=FILE, a built crates/moonframe-player, gives Simple on macOS
+# the kit it exports Mac apps from (scripts/player_kit.py), in
+# Contents/Resources/player. Without it Simple does not offer the export.
+#
 # MOONFRAME_REQUIRE_LUMEN=1 checks Simple's staged chat helper and Models
 # page under a disposable profile. MOONFRAME_REQUIRE_MOLTIS=1 is an alias.
 #
@@ -325,6 +329,9 @@ mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$binary" "$bundle/Contents/MacOS/$exe"
 stage "$bundle/Contents/Resources"
 chat_program "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+if [ "$profile" = simple ] && [ -n "${MOONFRAME_PLAYER:-}" ]; then
+    python3 -B scripts/player_kit.py build "$bundle/Contents/Resources/player" --binary "$MOONFRAME_PLAYER" >/dev/null
+fi
 
 # The icon, at every size Finder and the Dock ask for.
 iconset=$(mktemp -d)/AppIcon.iconset

@@ -9373,6 +9373,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "reqwest 0.12.28",
+ "rusqlite",
  "rust-embed",
  "rustix 1.1.6",
  "secrecy",
@@ -9545,8 +9546,10 @@ dependencies = [
  "moonframe-chat-view",
  "moonframe-core",
  "moonframe-env",
+ "moonframe-export",
  "moonframe-packages",
  "moonframe-past",
+ "moonframe-player-kit",
  "moonframe-providers",
  "moonframe-reach",
  "moonframe-scheduler",
@@ -9725,6 +9728,21 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "sysinfo 0.40.5",
+ "tracing",
+]
+
+[[package]]
+name = "moonframe-export"
+version = "1.11.0"
+dependencies = [
+ "moonframe-packages",
+ "moonframe-player-kit",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -10080,6 +10098,29 @@ dependencies = [
  "moonframe-providers",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "moonframe-player"
+version = "1.11.0"
+dependencies = [
+ "moonframe",
+ "moonframe-player-kit",
+ "moonframe-store",
+ "serde_json",
+]
+
+[[package]]
+name = "moonframe-player-kit"
+version = "1.11.0"
+dependencies = [
+ "roxmltree 0.21.2",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.0+spec-1.1.0",
+ "uuid",
 ]
 
 [[package]]

@@ -98,6 +98,7 @@ impl Chats {
             "menu_bar": state.quick.menu_bar,
             "new_chat_keys": state.quick.keys,
             "versions": versions::shared(&state),
+            "mac_apps": versions::apps::shared(&state.versions),
             "mends": state.versions.mends.on(),
             "mends_full": state.versions.mends.full(now_ms()),
             "busy": state.versions.all_busy(&state.chats),

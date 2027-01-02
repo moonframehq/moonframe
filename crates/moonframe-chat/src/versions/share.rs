@@ -1,7 +1,7 @@
 //! Send the bookmarked snapshot, even if its original chat is gone.
 
 use {
-    super::one,
+    super::{Saved, one},
     crate::{Shared, copy::Source, export, lock, now_ms},
     herdr_chat_protocol::Transcript,
     serde_json::{Value, json},
@@ -47,16 +47,14 @@ fn remove_stale_boards(state: Option<&mut Value>) {
     }
 }
 
-pub(super) fn write(
+/// The saved UI `id` as it was `updated`, and its folder. The files' lock is
+/// held by the caller.
+pub(super) fn revision(
     shared: &Shared,
     id: &str,
     updated: Option<u64>,
-    picked: Option<(PathBuf, bool)>,
-) -> Result<Value, String> {
-    // Serialize with updates and deletion, without holding the chat lock.
-    let work = lock(shared).versions.work.clone();
-    let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
-    let (mut saved, places) = one(shared, id)?;
+) -> Result<(Saved, PathBuf), String> {
+    let (saved, places) = one(shared, id)?;
     // Deleted bookmarks can have their number reused while the picker is open.
     if Some(saved.updated) != updated {
         return Err("This UI changed. Reopen Saved UIs and try again.".to_owned());
@@ -70,6 +68,19 @@ pub(super) fn write(
             "The last update was interrupted. Update this UI again before sharing.".to_owned(),
         );
     }
+    Ok((saved, folder))
+}
+
+pub(super) fn write(
+    shared: &Shared,
+    id: &str,
+    updated: Option<u64>,
+    picked: Option<(PathBuf, bool)>,
+) -> Result<Value, String> {
+    // Serialize with updates and deletion, without holding the chat lock.
+    let work = lock(shared).versions.work.clone();
+    let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
+    let (mut saved, folder) = revision(shared, id, updated)?;
     remove_stale_boards(saved.state.as_mut());
     let home = std::env::home_dir();
     let (to, replace) = picked.unwrap_or_else(|| {

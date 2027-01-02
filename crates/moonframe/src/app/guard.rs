@@ -197,6 +197,10 @@ impl MoonframeApp {
     /// what was waiting already when that outranks it (a relaunch that
     /// waited past the guard's timeout still relaunches).
     fn hold(&mut self, closing: Closing, cx: &mut Context<Self>) -> Option<Closing> {
+        // It closes by itself, once all is saved.
+        if crate::player::closes(cx) {
+            return None;
+        }
         let Some(guard) = &mut self.close_guard else {
             return Some(closing);
         };

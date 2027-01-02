@@ -46,8 +46,8 @@ def folders(app, data):
 
 def parts(app, root=ROOT):
     """The folders of the repository a release of the app in `app` is made of,
-    beside Moonframe: its own, and those of the local packages and plugins it
-    names, and they name."""
+    beside Moonframe: its own, those of the local packages and plugins it
+    names, and they name, and the `player` its [release] ships."""
     found, pending = [], [app.resolve()]
     while pending:
         folder = pending.pop(0)
@@ -55,8 +55,10 @@ def parts(app, root=ROOT):
             continue
         found.append(folder)
         path = folder / "moonframe.toml"
-        data = manifest(path).get("app", {}) if path.is_file() else {}
-        for wanted in [*data.get("requires", []), *data.get("plugins", [])]:
+        whole = manifest(path) if path.is_file() else {}
+        data = whole.get("app", {})
+        player = whole.get("release", {}).get("player")
+        for wanted in [*data.get("requires", []), *data.get("plugins", []), *([player] if player else [])]:
             if wanted.startswith(("./", "../")):
                 pending.append((folder / wanted).resolve())
     return [folder.relative_to(root.resolve()).as_posix() for folder in found]

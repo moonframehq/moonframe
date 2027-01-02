@@ -38,6 +38,9 @@ pub enum LauncherAsk {
     Remove(String),
     /// `{ list = true }`: those installed.
     List,
+    /// `{ draw = true, icon, color }` or `{ draw = true, picture }`: only the
+    /// icon, answered with the `path` of its PNG.
+    Draw(LauncherIcon),
 }
 
 /// A launcher, as it is installed and listed.
@@ -91,7 +94,8 @@ pub fn launcher_color(text: &str) -> Option<u32> {
 pub(super) fn launcher(msg: &Data) -> Result<LauncherRequest, Error> {
     let fail = |problem: &str| Error::new(format!("`{APP}launcher`: {problem}"));
     let usage = "takes { install = \"<mod>\", id, name, icon and color or picture, props, size }, \
-                 { remove = \"<mod>\" } or { list = true }, each with a `reply`";
+                 { remove = \"<mod>\" }, { list = true } or { draw = true, icon and color or picture }, \
+                 each with a `reply`";
     let Data::Map(fields) = msg else {
         return Err(fail(usage));
     };
@@ -102,6 +106,8 @@ pub(super) fn launcher(msg: &Data) -> Result<LauncherRequest, Error> {
         ]
     } else if set("remove").is_some() {
         &["remove", "reply"]
+    } else if set("draw").is_some() {
+        &["draw", "icon", "color", "picture", "reply"]
     } else {
         &["list", "reply"]
     };
@@ -138,6 +144,8 @@ pub(super) fn launcher(msg: &Data) -> Result<LauncherRequest, Error> {
         LauncherAsk::Remove(named("remove")?)
     } else if set("list") == Some(&Data::Bool(true)) {
         LauncherAsk::List
+    } else if set("draw") == Some(&Data::Bool(true)) {
+        LauncherAsk::Draw(icon(set("icon"), set("color"), set("picture")).map_err(fail)?)
     } else {
         return Err(fail(usage));
     };
@@ -232,6 +240,18 @@ mod tests {
             asked(&[("list", true.into())]).unwrap().ask,
             LauncherAsk::List
         );
+    }
+
+    #[test]
+    fn an_icon_is_drawn_alone() {
+        let drawn = asked(&[("draw", true.into()), ("picture", "/p/cat.png".into())]);
+        assert_eq!(
+            drawn.unwrap().ask,
+            LauncherAsk::Draw(LauncherIcon::Picture("/p/cat.png".to_owned()))
+        );
+        assert!(asked(&[("draw", true.into())]).is_err());
+        let named = [("draw", true.into()), ("name", "Runs".into())];
+        assert!(asked(&named).is_err());
     }
 
     #[test]

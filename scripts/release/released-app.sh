@@ -87,6 +87,22 @@ case $file in
         ;;
 esac
 [[ -x $binary && -d $built ]] || { echo "$file does not hold Moonframe" >&2; exit 1; }
+# What Simple makes Mac apps from. A Moonframe from before it has none, and
+# Simple on it does not offer to.
+player=moonframe-player-${tag#v}-universal-apple-darwin
+if [[ $(uname -s) == Darwin && ( $app == simple && $what == package || $what == package-all ) ]]; then
+    assets=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name')
+    if grep -qxF "$player" <<<"$assets"; then
+        gh release download "$tag" --repo "$repo" --dir "$work/download" --pattern "$player"
+        gh attestation verify "$work/download/$player" --repo "$repo" \
+            --signer-workflow "$repo/.github/workflows/release.yml" \
+            --source-ref refs/heads/main --source-digest "$(git rev-parse "$tag^{commit}")" >&2
+        export MOONFRAME_PLAYER=$PWD/$work/download/$player
+    elif [[ $what == package-all ]]; then
+        echo "$tag has no $player" >&2
+        exit 1
+    fi
+fi
 binary=$PWD/$binary
 built=$PWD/$built
 
@@ -116,7 +132,9 @@ if [[ $what == check ]]; then
     # Moonframe would be listed, and refuse to install.
     plugins=$(mktemp -d)
     while read -r path; do
-        [[ $path == "$folder" ]] || "$binary" --user "$plugins" mod link "$path" --yes </dev/null
+        # Nor the shell of the apps Simple makes, which is no plugin.
+        [[ $path == "$folder" || $path == apps/simple-player ]] ||
+            "$binary" --user "$plugins" mod link "$path" --yes </dev/null
     done <<<"$parts"
     exit
 fi

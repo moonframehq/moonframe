@@ -37,7 +37,7 @@ types-apps:
     set -euo pipefail
     just types examples
     folders=$(python3 -B scripts/profiles.py apps)
-    for folder in $folders; do just types "$folder"; done
+    for folder in $folders apps/simple-player; do just types "$folder"; done
 
 # Open the demo gallery (examples/demo): every example app as a picture; a
 # click opens one as a window of its own, any number at once, each with the
@@ -244,6 +244,17 @@ bundle-plan app:
 # Dependency closure, dynamic hints, overrides and resource pruning.
 test-sealed-bundles:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_sealed_bundle.py
+    PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_player_kit.py
+
+# What Simple exports Mac apps from: the player and its components, in OUT,
+# for this Mac (`--universal` for both kinds). MOONFRAME_PLAYER_KIT=OUT gives
+# it to a Simple run from this checkout.
+player-kit out="target/player-kit" *args="":
+    python3 scripts/player_kit.py build "{{out}}" {{args}}
+
+# The player has no mods, no providers, no other feature and no other file.
+check-player-kit:
+    python3 scripts/player_kit.py check
 
 # Build a profile's app and write what its GitHub release carries to DIST:
 # the bundle as <Title>-<version>-<target>.zip (.tar.gz on Linux) and

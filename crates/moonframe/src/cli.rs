@@ -25,7 +25,8 @@ use args::{Command, parse_args, usage};
 pub(crate) use {
     early::hand_over_if_running,
     own_options::OWN_OPTIONS,
-    window::{framed, placed},
+    start::log,
+    window::{Ahead, framed, load, placed, read_ahead},
 };
 
 /// Where Developer Mode's choice is kept, the profile's own.
@@ -197,7 +198,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     };
     #[cfg(any(feature = "acp", feature = "chat"))]
     crate::mcp::offer();
-    start::log(&mut launch);
+    log(&mut launch);
     #[cfg(feature = "tokio")]
     start::use_runtime(&launch);
     let name = &launch.identity.name;
@@ -449,7 +450,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             },
         }
     }
-    let ahead = window::read_ahead(&launch.entries, &launch.providers, &folders);
+    let ahead = read_ahead(&launch.entries, &launch.providers, &folders);
     moonframe_core::perf::startup::mark("gpui_application_new");
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
@@ -510,7 +511,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         .map(|started| (started, folders.clone()));
         window::once_read(ahead, started, cx, move |ahead, started_by, cx| {
             // The shell says what window it wants, so it loads first.
-            let (workspace, found) = window::load(
+            let (workspace, found) = load(
                 ahead,
                 &launch.entries,
                 &launch.providers,

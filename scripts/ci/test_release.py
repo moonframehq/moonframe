@@ -415,6 +415,23 @@ class Workflow(unittest.TestCase):
         self.assertIn('mod link "$path" --yes', check)
         self.assertIn('done <<<"$parts"', check)
 
+    def test_simple_ships_the_player_of_the_moonframe_it_is_on(self):
+        package = (ROOT / ".github/workflows/package.yml").read_text()
+        player = self.job(package, "player")
+        self.assertIn("player_kit.py build target/player-kit --universal", player)
+        self.assertIn("name: package-player\n", player)
+        asset = "moonframe-player-$VERSION-universal-apple-darwin"
+        self.assertIn(f'mv "packages/{asset}" dist/', self.job(self.RELEASE, "attest"))
+        script = (ROOT / "scripts/release/released-app.sh").read_text()
+        self.assertIn("player=moonframe-player-${tag#v}-universal-apple-darwin\n", script)
+        self.assertEqual(script.count("gh attestation verify"), 2)
+        self.assertIn("apps/simple-player", bundled.parts(ROOT / "apps/simple"))
+        # Signed inside out, its kit sealed again in between.
+        signing = (ROOT / "scripts/release/sign-apps.sh").read_text()
+        order = [signing.index(step) for step in ("Resources/player/moonframe-player\"", "player_kit.py seal",
+                                                  '"$app/Contents/MacOS/moonframe"')]
+        self.assertEqual(order, sorted(order))
+
     def test_called_releases_find_the_environments_secrets(self):
         self.assertIn("secrets.MACOS_CERTIFICATE_P12_BASE64", self.PRODUCT)
         self.assertIn("secrets.MACOS_CERTIFICATE_P12_BASE64", self.PUBLISH_APPS)

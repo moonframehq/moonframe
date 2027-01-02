@@ -74,6 +74,11 @@ for app in "$tmp"/bundle/*.app; do
     if [[ -e $app/Contents/MacOS/sheprd-acp ]]; then
         sign --options runtime "$app/Contents/MacOS/sheprd-acp"
     fi
+    # What Simple makes Mac apps from. Its kit names it by its hash.
+    if [[ -e $app/Contents/Resources/player/kit.json ]]; then
+        sign --options runtime "$app/Contents/Resources/player/moonframe-player"
+        python3 -B scripts/player_kit.py seal "$app/Contents/Resources/player"
+    fi
     sign --options runtime --entitlements "$entitlements" "$app/Contents/MacOS/moonframe"
     sign --options runtime --entitlements "$entitlements" "$app"
     codesign --verify --deep --strict --verbose=2 "$app"

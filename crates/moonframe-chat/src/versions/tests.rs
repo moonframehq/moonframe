@@ -41,7 +41,7 @@ impl App {
         app
     }
 
-    fn restored(&self) -> Versions {
+    pub(super) fn restored(&self) -> Versions {
         let editable = Editable {
             layers: vec![("user".to_owned(), self.dir.path().join("user"))],
             ..Editable::default()
