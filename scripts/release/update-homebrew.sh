@@ -5,15 +5,21 @@
 # Refuses to go back to an older version, and to change a version already in
 # the tap. With --newest it leaves such a cask as it is instead: an app also
 # goes out alone, so its release may have overtaken the one of them all.
+# --formula publishes a CLI in Formula/ with the same version and path checks.
 set +x
 set -euo pipefail
 fail() { echo "update-homebrew.sh: $*" >&2; exit 1; }
+folder=Casks
+if [[ ${1:-} == --formula ]]; then
+    folder=Formula
+    shift
+fi
 newest_wins=false
 if [[ ${1:-} == --newest ]]; then
     newest_wins=true
     shift
 fi
-[[ $# -ge 2 ]] || { echo "usage: update-homebrew.sh [--newest] VERSION RENDERED_CASK..." >&2; exit 2; }
+[[ $# -ge 2 ]] || { echo "usage: update-homebrew.sh [--formula] [--newest] VERSION TOKEN.rb..." >&2; exit 2; }
 version=$1
 shift
 [[ $version =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || fail "not a release version: '$version'"
@@ -53,34 +59,34 @@ for attempt in 1 2 3 4 5; do
         git@github.com:moonframehq/homebrew-tap.git "$tmp/tap"
     branch=$(git -C "$tmp/tap" symbolic-ref --short HEAD)
     git check-ref-format "refs/heads/$branch"
-    [[ ! -L $tmp/tap/Casks ]] || fail "refusing a symlinked cask path"
-    mkdir -p "$tmp/tap/Casks"
+    [[ ! -L $tmp/tap/$folder ]] || fail "refusing a symlinked tap path"
+    mkdir -p "$tmp/tap/$folder"
     changed=()
     for cask in "$@"; do
         name=$(basename -- "$cask")
-        target=$tmp/tap/Casks/$name
-        [[ ! -L $target ]] || fail "refusing a symlinked cask path"
+        target=$tmp/tap/$folder/$name
+        [[ ! -L $target ]] || fail "refusing a symlinked tap path"
         if [[ -e $target ]]; then
-            [[ -f $target ]] || fail "Casks/$name is not a regular file"
+            [[ -f $target ]] || fail "$folder/$name is not a regular file"
             # Read only a literal version line; never evaluate the tap's Ruby.
-            line=$(grep -E '^[[:blank:]]*version[[:blank:]]' "$target") || fail "Casks/$name has no version"
+            line=$(grep -E '^[[:blank:]]*version[[:blank:]]' "$target") || fail "$folder/$name has no version"
             [[ $line =~ ^[[:blank:]]*version[[:blank:]]+\"([0-9]+)\.([0-9]+)\.([0-9]+)\"[[:blank:]]*$ ]] \
-                || fail "Casks/$name has a malformed version: $line"
+                || fail "$folder/$name has a malformed version: $line"
             current="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
             newest=$(printf '%s\n%s\n' "$current" "$version" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
             if [[ $newest_wins == true && $newest == "$current" ]]; then
-                echo "Casks/$name is already at $current"
+                echo "$folder/$name is already at $current"
                 continue
             fi
             if [[ $current == "$version" ]]; then
                 cmp -s -- "$cask" "$target" || fail "the tap already has $name $version with other content; release a new version"
-                echo "Casks/$name is already at $version"
+                echo "$folder/$name is already at $version"
                 continue
             fi
             [[ $newest == "$version" ]] || fail "refusing to take $name back from $current to $version"
         fi
         cp -- "$cask" "$target"
-        git -C "$tmp/tap" add -- "Casks/$name"
+        git -C "$tmp/tap" add -- "$folder/$name"
         changed+=("${name%.rb}")
     done
     [[ ${#changed[@]} -gt 0 ]] || exit 0
@@ -90,7 +96,7 @@ for attempt in 1 2 3 4 5; do
     git -C "$tmp/tap" -c core.hooksPath=/dev/null -c commit.gpgSign=false \
         commit --quiet -m "${changed[*]} $version"
     if git -C "$tmp/tap" -c core.hooksPath=/dev/null push --quiet origin "HEAD:refs/heads/$branch"; then
-        echo "Casks now at $version: ${changed[*]}"
+        echo "$folder now at $version: ${changed[*]}"
         exit 0
     fi
     echo "the push failed (attempt $attempt of 5)" >&2

@@ -53,8 +53,9 @@ jobs:
       prefix: ${{ steps.plan.outputs.prefix }}
       binary: ${{ steps.plan.outputs.binary }}
       title: ${{ steps.plan.outputs.title }}
-      macos_signed: ${{ vars.MACOS_SIGNING_IDENTITY != '' }}
-      windows_signed: ${{ vars.WINDOWS_SIGNING_SUBJECT != '' }}
+      # Lumen ships a standalone executable, without a desktop bundle or Windows installer.
+      macos_signed: ${{ inputs.app != 'lumen' && vars.MACOS_SIGNING_IDENTITY != '' }}
+      windows_signed: ${{ inputs.app != 'lumen' && vars.WINDOWS_SIGNING_SUBJECT != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -324,20 +325,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir dist
-          dmg="$PREFIX-$VERSION-universal-apple-darwin.dmg"
-          if [[ "$MACOS_SIGNED" == true ]]; then
-            mv "signed/$dmg" dist/
-          else
-            mv "packages/release-$APP-macos-15/$dmg" dist/
-          fi
           mv "packages/release-$APP-ubuntu-24.04/$PREFIX-$VERSION-x86_64-unknown-linux-gnu.tar.gz" dist/
           mv "packages/release-$APP-ubuntu-24.04-arm/$PREFIX-$VERSION-aarch64-unknown-linux-gnu.tar.gz" dist/
-          zip="$PREFIX-$VERSION-x86_64-pc-windows-msvc.zip"
-          setup="$PREFIX-$VERSION-x86_64-pc-windows-msvc-setup.exe"
-          if [[ "$WINDOWS_SIGNED" == true ]]; then
-            mv "signed/$zip" "signed/$setup" dist/
+          if [[ $APP == lumen ]]; then
+            mv "packages/release-$APP-macos-15/$PREFIX-$VERSION-universal-apple-darwin.tar.gz" dist/
+            mv "packages/release-$APP-ubuntu-24.04/lumen-cli_${VERSION}_amd64.deb" dist/
+            mv "packages/release-$APP-ubuntu-24.04-arm/lumen-cli_${VERSION}_arm64.deb" dist/
           else
-            mv "packages/release-$APP-windows-2025/$zip" "packages/release-$APP-windows-2025/$setup" dist/
+            dmg="$PREFIX-$VERSION-universal-apple-darwin.dmg"
+            if [[ "$MACOS_SIGNED" == true ]]; then
+              mv "signed/$dmg" dist/
+            else
+              mv "packages/release-$APP-macos-15/$dmg" dist/
+            fi
+            zip="$PREFIX-$VERSION-x86_64-pc-windows-msvc.zip"
+            setup="$PREFIX-$VERSION-x86_64-pc-windows-msvc-setup.exe"
+            if [[ "$WINDOWS_SIGNED" == true ]]; then
+              mv "signed/$zip" "signed/$setup" dist/
+            else
+              mv "packages/release-$APP-windows-2025/$zip" "packages/release-$APP-windows-2025/$setup" dist/
+            fi
           fi
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS
@@ -437,3 +444,31 @@ jobs:
             [[ $try != 3 ]] || exit 1
             sleep 10
           done
+
+  homebrew:
+    name: Publish Lumen formula
+    needs: [validate, publish]
+    if: "!cancelled() && inputs.app == 'lumen' && needs.publish.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: homebrew
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets-lumen
+          path: dist
+      - name: Render the formula for the verified release
+        run: python3 -B apps/lumen/scripts/release/formula.py "$VERSION" dist/SHA256SUMS > lumen.rb
+      - name: Commit the formula to the tap
+        env:
+          HOMEBREW_TAP_SSH_KEY: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/update-homebrew.sh --formula "$VERSION" lumen.rb

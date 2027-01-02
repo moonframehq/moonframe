@@ -15,6 +15,9 @@ def run(*args):
 
 
 def package():
+    if app == "lumen":
+        run("bash", "scripts/release/package.sh")
+        return
     binary = "msgvault-moonframe" if app == "msgvault" else app
     if sys.platform == "darwin":
         targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
@@ -109,12 +112,13 @@ if __name__ == "__main__":
     parser.add_argument("extra", nargs="*")
     args = parser.parse_args()
     app, task = args.app, args.task
-    if app in STANDALONE and (args.mode if task == "matrix" else task) != "test":
-        parser.error(f"{app} only supports the test task")
+    mode = args.mode if task == "matrix" else task
+    if app in STANDALONE and mode not in {"test", "package"}:
+        parser.error(f"{app} only supports test and package")
     if not TEST_PRODUCTS[app].released and "package" in (task, args.mode):
         parser.error(f"{app} is not released, so it has no package")
     directory = ROOT / "apps" / app
-    runners = TEST_PRODUCTS[app].runners
+    runners = TEST_PRODUCTS[app].package_runners if mode == "package" else TEST_PRODUCTS[app].runners
     try:
         execute()
     except subprocess.CalledProcessError as error:

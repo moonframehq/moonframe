@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import tomllib
@@ -74,6 +75,7 @@ class ReleasePlan(unittest.TestCase):
             (["scripts/release/make-dmg.sh"], True, [], []),
             # A plugin Simple ships, and Moonframe too.
             (["examples/plugins/weather/main.luau"], True, ["simple"], []),
+            (["apps/lumen/src/main.rs"], False, [], ["lumen"]),
             (["apps/moonmap/crates/moonmap-app/src/main.rs"], False, [], ["moonmap"]),
             (["apps/moonmux/app/main.luau", "apps/simple/main.luau"], False, ["simple"], ["moonmux"]),
             # Checked in CI, but not released.
@@ -212,7 +214,8 @@ class Version(unittest.TestCase):
         members = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["members"]
         manifests = [path.relative_to(ROOT) for member in members for path in ROOT.glob(f"{member}/Cargo.toml")]
         with tempfile.TemporaryDirectory() as directory:
-            for path in [Path("Cargo.toml"), Path("Cargo.lock"), *manifests]:
+            lumen = Path("apps/lumen")
+            for path in [Path("Cargo.toml"), Path("Cargo.lock"), lumen / "Cargo.toml", lumen / "Cargo.lock", *manifests]:
                 (Path(directory) / path).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(ROOT / path, Path(directory) / path)
             stamp_version.stamp(Path(directory), "43")
@@ -225,6 +228,11 @@ class Version(unittest.TestCase):
                 version = package["version"] if isinstance(package["version"], str) else shared
                 self.assertRegex(version, r"^\d+\.\d+\.43$", path)
                 self.assertEqual(locked[package["name"]], version, path)
+            cli = Path(directory) / lumen
+            package = tomllib.loads((cli / "Cargo.toml").read_text())["package"]
+            self.assertTrue(package["version"].endswith(".43"))
+            locked_cli = tomllib.loads((cli / "Cargo.lock").read_text())["package"]
+            self.assertIn((package["name"], package["version"]), [(p["name"], p["version"]) for p in locked_cli])
             # Only versions change.
             for path in [Path("Cargo.toml"), Path("Cargo.lock"), *manifests]:
                 before, after = ((root / path).read_text().splitlines() for root in (ROOT, Path(directory)))
@@ -666,6 +674,24 @@ class Casks(unittest.TestCase):
 
     def tap(self, name):
         return self.git("-C", self.dir / "tap.git", "show", f"main:Casks/{name}.rb")
+
+    def test_lumen_uses_the_verified_archives_in_a_formula(self):
+        render = ROOT / "apps/lumen/scripts/release/formula.py"
+        sums = self.dir / "SHA256SUMS"
+        targets = ("universal-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu")
+        archives = {f"Lumen-0.1.60-{t}.tar.gz": c * 64 for t, c in zip(targets, "abc")}
+        sums.write_text("".join(f"{digest}  {name}\n" for name, digest in archives.items()))
+        cmd = [sys.executable, "-B", render, "0.1.60", sums]
+        formula = subprocess.check_output(cmd, text=True)
+        for name, digest in archives.items():
+            self.assertRegex(formula, rf'/download/lumen-v0.1.60/{re.escape(name)}"\s+sha256 "{digest}"')
+        path = self.dir / "lumen.rb"
+        path.write_text(formula)
+        subprocess.run([ROOT / "scripts/release/update-homebrew.sh", "--formula", "0.1.60", path],
+                       env=self.env, capture_output=True, check=True)
+        self.assertEqual(self.git("-C", self.dir / "tap.git", "show", "main:Formula/lumen.rb"), formula)
+        sums.write_text(sums.read_text().replace("a" * 64, "invalid"))
+        self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
 
     def test_an_app_that_went_out_alone_since_stays(self):
         self.assertEqual(self.update("1.11.60", ("moonframe-simple", "alone")).returncode, 0)

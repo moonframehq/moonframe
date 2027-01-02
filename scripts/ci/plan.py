@@ -22,6 +22,7 @@ class Product(NamedTuple):
     main: str  # the crate with the app's executable
     runners: tuple[str, ...]
     released: bool = True  # False: checked, but never packaged or published
+    package_runners: tuple[str, ...] = DESKTOP
 
 
 # The same registry drives local commands, CI and release packaging.
@@ -36,14 +37,14 @@ PRODUCTS = {
     # keep-sorted end
 }
 # Independent Cargo workspaces use the product test matrix, but have no
-# desktop smoke test, framework dependencies or release jobs.
+# desktop smoke test or framework dependencies.
 STANDALONE = {
     # keep-sorted start
-    "lumen": Product("lumen-tui-preview", (MAC, LINUX), released=False),
+    "lumen": Product("lumen-tui-preview", (MAC, LINUX), package_runners=(MAC, LINUX, "ubuntu-24.04-arm")),
     # keep-sorted end
 }
 TEST_PRODUCTS = PRODUCTS | STANDALONE
-RELEASED = {app for app, product in PRODUCTS.items() if product.released}
+RELEASED = {app for app, product in TEST_PRODUCTS.items() if product.released}
 TYPED = {"moonbase", "mooncast", "moonmux"}
 # Framework crates whose behaviour their products' own tests pin, so a change
 # to one runs those products' full checks rather than a smoke launch
@@ -229,7 +230,7 @@ def plan(files=None, *, nightly=False, release=False):
 
     def package(names, platforms=PACKAGE):
         for app in RELEASED.intersection(names):
-            for runner in PRODUCTS[app].runners:
+            for runner in TEST_PRODUCTS[app].package_runners:
                 family = "macos" if runner == MAC else "windows" if runner.startswith("windows") else "linux"
                 if family in platforms:
                     packaging.add((app, runner))
@@ -242,7 +243,7 @@ def plan(files=None, *, nightly=False, release=False):
     def full():
         flags.update(FLAGS)
         select(TEST_PRODUCTS)
-        package(PRODUCTS)
+        package(RELEASED)
         examples.add("*")
         packages.update(PACKAGE)
         audits.update(["framework", "providers", "standalone"])
@@ -276,7 +277,7 @@ def plan(files=None, *, nightly=False, release=False):
                 elif sub == "products.yml":
                     flags.add("planner")
                     select(TEST_PRODUCTS)
-                    package(PRODUCTS)
+                    package(RELEASED)
                 elif sub == "package.yml":
                     packages.update(PACKAGE)
                 elif sub == "supply-chain.yml":
@@ -303,6 +304,8 @@ def plan(files=None, *, nightly=False, release=False):
             if sub.startswith(("docs/", "design/")) or sub in {"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "NOTICE"}:
                 continue
             if name in STANDALONE:
+                if sub.startswith("scripts/release/"):
+                    package([name])
                 select([name])
                 continue
             if sub.startswith(("scripts/release/", "assets/macos/", "assets/linux/", "assets/windows/")):
@@ -402,13 +405,13 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("planner")  # scripts/ci/test_symbols.py runs them.
             if base == "split-symbols.sh":
                 packages.update(PACKAGE)
-                package(PRODUCTS)
+                package(RELEASED)
         elif path.startswith("scripts/release/"):
             if base in {"apps.py", "check_moltis.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh",
                         "stamp-version.py", "update-homebrew.sh"}:
                 flags.add("planner")  # Release tests under scripts/ci run them.
             if base == "version.sh":
-                package(PRODUCTS)
+                package(RELEASED)
             if "dmg" in base:
                 package(PRODUCTS, {"macos"})
             if "macos" in base or "dmg" in base or "homebrew" in base:

@@ -171,7 +171,7 @@ class Selection(unittest.TestCase):
                 jobs = plan([path])
                 self.assertEqual(jobs["package"], ["macos"])
                 self.assertEqual(jobs["products"],
-                                 [{"app": app, "task": "package", "runner": MAC} for app in sorted(RELEASED)])
+                                 [{"app": app, "task": "package", "runner": MAC} for app in sorted(RELEASED - STANDALONE.keys())])
 
     def pull_request(self, result, *labels):
         """What a pull request with `labels` checks, and whether it asked."""
@@ -248,6 +248,12 @@ class Selection(unittest.TestCase):
             for path in manifests(app, "Cargo.toml"):
                 self.assertNotIn("workspace", tomllib.loads(path.read_text()), path)
                 self.assertIn(app, consumers()[tomllib.loads(path.read_text())["package"]["name"]])
+
+    def test_lumen_packages_use_only_the_supported_runners(self):
+        jobs = plan(["apps/lumen/scripts/release/package.sh"])
+        self.assertEqual({row["runner"] for row in jobs["products"] if row["task"] == "package"},
+                         {MAC, "ubuntu-24.04", "ubuntu-24.04-arm"})
+        self.assertFalse(jobs["package"] or jobs["smoke"])
 
     def test_standalone_workspaces(self):
         self.assertTrue(PRODUCTS.keys().isdisjoint(STANDALONE))

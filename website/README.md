@@ -108,6 +108,12 @@ release's page. `tools/downloads.py` writes those redirects into
 `release.yml` deploys it again after each release. They are not
 committed, so a local server does not have them.
 
+The standalone Lumen CLI uses the newest complete `lumen-v*` release for
+`/download/lumen/{mac,linux-x64,linux-arm64,amd64.deb,arm64.deb,notes}`.
+Until those files are available, `/lumen/install/` shows the Cargo instructions.
+During deployment, `tools/cloudflare.py` enables the package instructions
+in the published copy when the Lumen redirects are present.
+
 The homepage picker takes its names and casks from the same manifests as
 the release workflow.
 

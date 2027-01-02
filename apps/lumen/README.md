@@ -1,5 +1,27 @@
 # Lumen terminal and CLI
 
+## Install the standalone CLI
+
+See the [install guide](https://moonframe.dev/lumen/install/) for current downloads.
+From a checkout, install the live terminal and headless CLI with Rust, a C compiler and CMake.
+
+```sh
+cargo install --locked --path apps/lumen --features headless --bin lm
+lm --version
+lm --codex
+```
+
+Once the first `lumen-v*` release is published, install with
+`brew install moonframehq/tap/lumen` on macOS or Linux. On Debian and Ubuntu,
+download the matching `lumen-cli_<version>_<arch>.deb` and run
+`sudo apt install ./<filename>.deb`. Linux archives also include the standalone
+`lm` executable. Check the file against the release’s `SHA256SUMS`.
+
+Use `lm --codex` to start a chat, `lm --chat` for an API or local model,
+or `lm` to explore the offline preview. Type `/quit` to return to your shell.
+
+## Run the offline preview from source
+
 Run `cargo run --manifest-path apps/lumen/Cargo.toml --locked --release` from the
 repository root in a terminal. The nested workspace builds independently of
 Moonframe, Simple and Sheprd. Type `/quit` or `/exit` and press Enter in

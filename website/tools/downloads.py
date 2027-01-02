@@ -39,10 +39,29 @@ def newest(prefixes, releases):
     return [(tag, version, assets) for _, tag, version, assets in sorted(found, key=lambda item: item[0], reverse=True)]
 
 
+def lumen_redirects(releases):
+    # One complete CLI release. Never mix archives with another tag's checksums.
+    for tag, version, assets in newest(["lumen-v"], releases):
+        files = {
+            "amd64.deb": f"lumen-cli_{version}_amd64.deb",
+            "arm64.deb": f"lumen-cli_{version}_arm64.deb",
+            "linux-x64": f"Lumen-{version}-x86_64-unknown-linux-gnu.tar.gz",
+            "linux-arm64": f"Lumen-{version}-aarch64-unknown-linux-gnu.tar.gz",
+            "mac": f"Lumen-{version}-universal-apple-darwin.tar.gz",
+        }
+        if not {"SHA256SUMS", *files.values()} <= assets:
+            continue
+        yield f"/download/lumen/notes  {RELEASES}/tag/{tag}  302"
+        for path, name in files.items():
+            yield f"/download/lumen/{path}  {RELEASES}/download/{tag}/{name}  302"
+        return
+
+
 def redirects(apps, releases):
     releases = list(releases)
     if not newest(["apps-v"], releases):
         raise SystemExit("No release of the apps is in production")
+    yield from lumen_redirects(releases)
     # Moonframe releases the bundled apps together, and one that changed alone on its own.
     sources = [(app["name"], ["apps-v", f"{app['name']}-v"], app["title"].replace(" ", "-"), app["windows"]) for app in apps]
     sources += [(name, [f"{name}-v"], stem, True) for name, stem in PRODUCTS.items()]

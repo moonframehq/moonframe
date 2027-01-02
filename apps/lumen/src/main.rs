@@ -402,6 +402,10 @@ fn main() -> io::Result<()> {
     let mut port = None;
     let file = match (args.next(), args.next(), args.next()) {
         (None, None, None) => None,
+        (Some(flag), None, None) if flag == "--version" || flag == "-V" => {
+            println!("lm {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        },
         (Some(flag), None, None) if flag == "--codex" => {
             #[cfg(not(feature = "headless"))]
             return Err(io::Error::other(
@@ -443,10 +447,13 @@ fn main() -> io::Result<()> {
             Some(std::path::PathBuf::from(path))
         },
         _ => {
-            eprintln!("Usage: lm [--history transcript.txt]");
+            eprintln!("Usage: lm [--history transcript.txt | --version]");
             eprintln!("Quit with Ctrl+C or Ctrl+Q, or enter /quit or /exit in the composer.");
+            #[cfg(not(feature = "headless"))]
+            eprintln!("Rebuild with --features headless to enable live chat and Codex login.");
+            #[cfg(feature = "headless")]
             eprintln!(
-                "With --features headless: lm -p [--json] [PROMPT] | lm --headless | lm --chat | lm --codex [--temporary | --logout]"
+                "Live: lm --codex [--temporary | --logout] | lm --chat | lm -p [--json] [PROMPT] | lm --headless"
             );
             #[cfg(feature = "headless")]
             eprintln!("{}", headless::HELP);
