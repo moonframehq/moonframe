@@ -2,7 +2,7 @@
 
 import argparse
 import csv
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -13,7 +13,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 from compare import LM, READY, Terminal, profile
@@ -21,6 +20,7 @@ from compare import LM, READY, Terminal, profile
 MODEL = "gpt-5.4"
 APPS = ("lm", "opencode", "pi", "pi-bolt", "codex", "claude")
 PORT = "http://127.0.0.1:1"
+MOCK = LM.with_name("lm-mock")
 
 
 def isolate(apps):
@@ -37,6 +37,7 @@ def isolate(apps):
         path = Path("/etc", name)
         if path.is_file():
             args += ["--ro-bind", str(path), str(path)]
+    args += ["--ro-bind", str(MOCK), "/target/release/lm-mock"]
     for app in apps:
         source = LM if app == "lm" else shutil.which(app)
         if not source:
@@ -80,127 +81,29 @@ def client(app, root, port):
     return cmd, env, marker
 
 
-def script(i):
-    if not i:
-        return "", "Terminal", " study"
-    # Distinct letters across fragments help diff-based renderers write each
-    # marker in one span even where the previous frame already had text.
-    def marker(offset):
-        return "".join(chr(65 + ((i-1)*2 + offset + j*3) % 26) for j in range(8))
-    return (f"Review example {i:03d}", f"{marker(0)} checked. The input is valid.\n\n",
-            f"{marker(1)} confirmed. The review is complete.")
+def read_report(server):
+    if not select.select([server.stdout], [], [], 8)[0]:
+        raise TimeoutError("mock server did not report results")
+    line = server.stdout.readline()
+    if not line:
+        raise RuntimeError("mock server terminated before reporting results")
+    return json.loads(line)
 
 
-def events(i, gate):
-    _, first, tail = script(i)
-    reply = dict(id=f"resp_{i}", model=MODEL, status="in_progress", output=[])
-    item = dict(id=f"msg_{i}", role="assistant", type="message", content=[], status="in_progress")
-    part = dict(type="output_text", text="", annotations=[])
-    ref = dict(output_index=0, item_id=item["id"], content_index=0)
-    yield "response.created", dict(response=reply)
-    yield "response.output_item.added", dict(output_index=0, item=item)
-    yield "response.content_part.added", dict(part=part, **ref)
-    yield "response.output_text.delta", dict(delta=first, **ref)
-    if not gate.wait(6):
-        raise TimeoutError("first fragment did not reach the TUI")
-    yield "response.output_text.delta", dict(delta=tail, **ref)
-    part["text"] = first + tail
-    yield "response.output_text.done", dict(text=part["text"], **ref)
-    yield "response.content_part.done", dict(part=part, **ref)
-    item.update(content=[part], status="completed")
-    yield "response.output_item.done", dict(output_index=0, item=item)
-    reply.update(output=[item], status="completed", usage=dict(
-        input_tokens=100, output_tokens=20, total_tokens=120,
-        input_tokens_details=dict(cached_tokens=0), output_tokens_details=dict(reasoning_tokens=0)))
-    yield "response.completed", dict(response=reply)
-
-
-def messages(stream):
-    """Map the very same event stream onto Claude Code's Messages transport."""
-    for kind, data in stream:
-        if kind == "response.output_item.added":
-            msg = dict(id=data["item"]["id"], type="message", model=MODEL, role="assistant",
-                       content=[], stop_reason=None, stop_sequence=None, usage=dict(input_tokens=100, output_tokens=1))
-            yield "message_start", dict(message=msg)
-            yield "content_block_start", dict(index=0, content_block=dict(type="text", text=""))
-        elif kind == "response.output_text.delta":
-            yield "content_block_delta", dict(index=0, delta=dict(type="text_delta", text=data["delta"]))
-        elif kind == "response.completed":
-            yield "content_block_stop", dict(index=0)
-            yield "message_delta", dict(delta=dict(stop_reason="end_turn", stop_sequence=None),
-                                        usage=dict(output_tokens=20))
-            yield "message_stop", {}
-
-
-def check_history(history, turn):
-    # Ignore per-agent system context. Require each exact user text block
-    # and the entire preceding two-part reply with the correct role, in order.
-    expected = []
-    for i in range(1, turn + 1):
-        prompt, first, tail = script(i)
-        expected.append(("user", prompt))
-        if i < turn:
-            expected.append(("assistant", first + tail))
-    actual = []
-    for message in history:
-        role = message.get("role")
-        if role not in ("user", "assistant"):
-            continue
-        content = message.get("content", [])
-        blocks = [content] if isinstance(content, str) else [block.get("text", "") for block in content]
-        for text in blocks:
-            if text.startswith("Review example ") or re.match(r"^[A-Z]{8} checked", text):
-                actual.append((role, text))
-    if actual != expected:
-        raise ValueError(f"unexpected chat history for turn {turn}: {len(actual)} matched blocks")
-
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def do_POST(self):
-        arrived = time.perf_counter()
-        s = self.server
+@contextmanager
+def provider(app, turns):
+    with subprocess.Popen([MOCK, app, str(turns), "--gated"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as server:
         try:
-            raw = self.rfile.read(int(self.headers["Content-Length"]))
-            body = json.loads(raw)
-            path = self.path.split("?")[0]
-            if s.debug:
-                print(path, body.get("model"), len(raw), len(body.get("tools", [])), file=sys.stderr)
-            expected = "/v1/messages" if s.app == "claude" else "/v1/responses"
-            if path != expected or body.get("model") != MODEL or body.get("stream") is not True:
-                raise ValueError(f"unexpected generation {path} {body.get('model')}")
-            i = len(s.calls) + 1
-            history = body.get("input", body.get("messages"))
-            aux = (s.app == "codex" and not body.get("tools") and "title" in str(history).lower()
-                   and "User prompt:" in str(history))
-            if not aux:
-                check_history(history, i)
-            gate = threading.Event()
-            if aux:
-                gate.set()
-                i = 0
-                s.titles += 1
-            else:
-                s.calls.append((gate, len(raw), len(body.get("tools", [])), arrived))
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.end_headers()
-            stream = events(i, gate)
-            if path == "/v1/messages":
-                stream = messages(stream)
-            for n, (kind, fields) in enumerate(stream):
-                if path == "/v1/responses":
-                    fields["sequence_number"] = n
-                payload = json.dumps(dict(type=kind, **fields))
-                self.wfile.write(f"event: {kind}\ndata: {payload}\n\n".encode())
-                self.wfile.flush()
-            if not aux:
-                s.completed += 1
-        except Exception as exc:
-            s.errors.append(str(exc))
-            self.send_error(400)
+            hello = read_report(server)
+            yield server, hello["port"], hello["script"]
+            server.stdin.write(b"Q")
+            server.stdin.flush()
+            if server.wait(timeout=2):
+                raise RuntimeError("mock server failed")
+        finally:
+            if server.poll() is None:
+                server.kill()
 
 
 def wait(term, marker, seconds=6):
@@ -219,50 +122,47 @@ def wait(term, marker, seconds=6):
         if b"\033[c" in chunk:
             os.write(term.fd, b"\033[?1;2c")
         if marker.encode() in data:
-            return time.perf_counter()
+            return time.monotonic_ns()
     visible = re.sub(rb"\033\[[0-?]*[ -/]*[@-~]", b"", data).decode(errors="replace")
     raise TimeoutError(f"missing {marker!r}, output: {' '.join(visible.split())[-440:]}")
 
 
 def run(app, turns, debug):
-    with tempfile.TemporaryDirectory(dir=Path.home()) as root, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as s:
-        s.titles = 0
-        s.app, s.debug, s.calls, s.errors, s.completed = app, debug, [], [], 0
-        cmd, env, ready = client(app, root, s.server_port)
+    with tempfile.TemporaryDirectory(dir=Path.home()) as root, provider(app, turns) as (server, port, script):
+        cmd, env, ready = client(app, root, port)
         term = Terminal(cmd, env)
-        thread = threading.Thread(target=s.serve_forever, args=(.02,))
-        thread.start()
         rows = []
+        titles = 0
         try:
             wait(term, ready)
             term.read(timeout=.4)
-            for i in range(1, turns+1):
-                prompt, first, tail = script(i)
+            for i, (prompt, first, tail) in enumerate(script, 1):
                 os.write(term.fd, b"\033[200~" + prompt.encode() + b"\033[201~")
                 wait(term, prompt[-3:])
                 term.read(timeout=.08)
-                titles = s.titles
-                start = time.perf_counter()
+                start = time.monotonic_ns()
                 os.write(term.fd, b"\r")
-                shown = wait(term, first.split()[0])
-                gate, size, tools, arrived = s.calls[i-1]
-                gate.set()
-                end = wait(term, tail.split()[0])
+                shown = wait(term, first)
+                server.stdin.write(b"R")
+                server.stdin.flush()
+                end = wait(term, tail)
                 term.read(timeout=.35)
-                if s.completed != i or len(s.calls) != i or s.errors:
-                    raise ValueError("did not complete exactly one generation")
-                rows.append([i, (shown-start)*1000, (end-start)*1000, term.memory(), size, tools,
-                             (arrived-start)*1000, s.titles-titles])
+                server.stdin.write(b"S")
+                server.stdin.flush()
+                stats = read_report(server)
+                if debug:
+                    print(stats, file=sys.stderr)
+                if stats["turn"] != i or not start < stats["arrived"] < shown < end:
+                    raise ValueError("missing, extra or out-of-order generation")
+                rows.append([i, (shown-start)/1e6, (end-start)/1e6, term.memory(),
+                             stats["bytes"], stats["tools"], (stats["arrived"]-start)/1e6,
+                             stats["titles"]-titles, stats["first_ns"]/1000, stats["tail_ns"]/1000])
+                titles = stats["titles"]
+            if len(rows) != turns:
+                raise ValueError("incomplete script")
             return rows
-        except Exception:
-            print(app, s.errors, file=sys.stderr)
-            raise
         finally:
-            for gate, *_ in s.calls:
-                gate.set()
             term.close()
-            s.shutdown()
-            thread.join()
 
 
 if __name__ == "__main__":
@@ -283,7 +183,7 @@ if __name__ == "__main__":
         sys.exit("expected isolated loopback")
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["round", "app", "turn", "first_ms", "tail_ms", "rss_mib", "request_bytes", "tools",
-                  "request_ms", "title_calls"])
+                  "request_ms", "title_calls", "server_first_us", "server_tail_us"])
     for n in range(args.rounds):
         offset = n % len(args.apps)
         for name in args.apps[offset:] + args.apps[:offset]:

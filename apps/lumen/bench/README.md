@@ -49,7 +49,8 @@ establish performance with a real Lumen backend.
 ## Shared streaming test
 
 ```sh
-cargo build --locked --release --features fixture
+cargo build --locked --release --features fixture --bin lm
+cargo rustc --locked --release --features fixture --bin lm-mock -- -C opt-level=3
 python3 -B bench/test_stream.py
 python3 -B bench/stream.py > /tmp/turns.csv
 cargo build --locked --release
@@ -59,6 +60,8 @@ Use Linux with Bubblewrap, a working network namespace and psutil installed
 for `/usr/bin/python3`. Put the native executables on PATH (the driver also
 recognizes the OpenCode npm shim). Run from the preview directory with the
 default Cargo target directory. The last command restores the offline build.
+The speed override applies only to the server. The preview retains its
+size-optimized release settings.
 
 ![Three scripted replies in the opt-in lm benchmark build](../docs/fixture.png)
 
@@ -74,12 +77,12 @@ six additional title calls, answered separately and counted in the CSV.
 
 | Client | First text ms | Tail ms | Request ms | RSS MiB | Tools offered |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| lm test client | 0.73 | 0.88 | 0.47 | 3.00 | 0 |
-| Pi-Bolt | 17.26 | 17.78 | 1.77 | 44.80 | 6 |
-| Pi | 18.73 | 34.39 | 3.09 | 96.62 | 4 |
-| Codex | 24.01 | 33.41 | 12.08 | 196.85 | 11 |
-| OpenCode | 52.15 | 85.33 | 28.73 | 480.39 | 10 |
-| Claude Code | 118.66 | 134.08 | 15.23 | 151.60 | 13 |
+| lm test client | 0.27 | 0.40 | 0.16 | 3.01 | 0 |
+| Pi-Bolt | 16.86 | 17.25 | 1.25 | 44.73 | 6 |
+| Pi | 18.57 | 34.65 | 3.01 | 96.72 | 4 |
+| Codex | 24.20 | 33.68 | 12.24 | 197.36 | 11 |
+| OpenCode | 53.22 | 85.81 | 30.16 | 473.92 | 10 |
+| Claude Code | 117.61 | 133.34 | 14.41 | 151.12 | 13 |
 
 Each value is the median over 18 turns. Times start at Enter. Request ends at
 the server’s request headers, first text and tail at the leading marker of
@@ -89,6 +92,57 @@ The Lumen control measures a small HTTP client and Bare renderer without a
 full agent. System context, tools and session persistence vary across apps.
 Treat these measurements as a short scripted interaction, with no claim
 about live model speed or a production Lumen backend.
+
+## Rust mock server
+
+[`lm-mock`](mock/main.rs) binds an ephemeral IPv4 loopback port. It serves
+one scripted client at a time. Python drives the PTY and signals when to
+release the tail over a pipe. Rust prepares both SSE batches before launch,
+reuses the body buffer, checks the conversation and writes each batch with
+TCP_NODELAY. No thread creation or response serialization occurs per turn.
+
+To inspect the fixture independently, start `target/release/lm-mock lm 1`.
+Copy the printed base URL into `BASE` in another shell and run the following.
+The server exits after one turn. Without the driver it releases both parts
+immediately. It accepts the benchmark protocol, not arbitrary chat prompts.
+
+```sh
+curl -N "$BASE/responses" -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-5.4","stream":true,"input":[{"role":"user","content":"Review example 001"}]}'
+```
+
+For Claude Code use `lm-mock claude 1`, POST to `$BASE/messages` and use
+`messages` instead of `input`. The timed driver uses `--gated` and a fresh
+server per launch. It excludes the server process from client RSS.
+
+**Server cost in the TUI run.** In [stream.csv](stream.csv),
+`server_first_us` measures from just after accept through reading and
+validating the request and writing the first batch. Across the 108 turns
+the median was 68.64 µs and p95 was 160.97 µs. The median per-turn ratio
+to first text ranged from 0.08% to 0.57% across the five full agents and
+was 13.56% for the minimal lm control. This interval excludes connection
+setup and scheduling before accept. `server_tail_us` times the final
+write after release, excluding the deliberate gate wait. Its median was
+12.23 µs. All end-to-end TUI measurements retain these costs.
+
+**Standalone timing.** Run `python3 -B bench/measure_mock.py > /tmp/mock.csv`
+after building the server. This includes a fresh TCP connection, request and
+receipt of the first marker. Full time continues through release and EOF.
+Process startup and prompt construction happen before timing.
+
+[Recorded trials](mock.csv) rotated three implementations over 50 rounds
+on the same host. Each used two three-turn chats per round, one with
+56,000 bytes of padding in the instructions. The padding exercises transfer
+and parsing, without reproducing the structure of a real tool catalogue.
+The Python baseline used the server from `fe056685e` in a separate process,
+with the same pipe gate as the Rust builds. The size build used the normal
+release profile. Both Rust builds ran the same source.
+
+| First marker, median / p95 (µs) | Small | +56,000 bytes |
+| --- | ---: | ---: |
+| Python | 353.16 / 496.18 | 395.07 / 582.04 |
+| Rust, size | 28.15 / 93.35 | 39.32 / 107.95 |
+| Rust, speed | 25.65 / 75.16 | 36.55 / 95.88 |
 
 ## Shared scrollback test
 

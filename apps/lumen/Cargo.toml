@@ -1,8 +1,9 @@
 [package]
-edition = "2024"
-name    = "lumen-tui-preview"
-publish = false
-version = "0.1.0"
+default-run = "lm"
+edition     = "2024"
+name        = "lumen-tui-preview"
+publish     = false
+version     = "0.1.0"
 
 # Keep the terminal prototype buildable without the desktop workspace.
 [workspace]
@@ -11,12 +12,19 @@ version = "0.1.0"
 name = "lm"
 path = "src/main.rs"
 
+[[bin]]
+name              = "lm-mock"
+path              = "bench/mock/main.rs"
+required-features = ["fixture"]
+
 [features]
-fixture = ["dep:serde_json"]
+fixture = ["dep:rustix", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 ratatui              = { default-features = false, features = ["crossterm_0_29"], version = "0.30" }
 ratatui-braille-bar  = "0.3"
+rustix               = { features = ["event", "time"], optional = true, version = "1" }
+serde                = { features = ["derive"], optional = true, version = "1" }
 serde_json           = { optional = true, version = "1" }
 unicode-segmentation = "1"
 unicode-width        = "0.2"

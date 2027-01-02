@@ -12,7 +12,8 @@ Enter in the composer leaves it in place. Long transcript lines can be clipped.
 
 A separate build with the `fixture` feature supports only a scripted local
 streaming benchmark. It accepts numbered test prompts and connects to a
-loopback port supplied by the driver. See the [benchmark instructions](bench/README.md#shared-streaming-test).
+loopback port supplied by the driver. The included [Rust mock server](bench/README.md#rust-mock-server)
+serves the test responses for all six clients. See the [benchmark instructions](bench/README.md#shared-streaming-test).
 
 ## Compare layouts
 
