@@ -61,6 +61,7 @@ pub struct ViewInit {
     props: Data,
     home: Option<Home>,
     messenger: Messenger,
+    window: u64,
 }
 
 impl ViewInit {
@@ -86,6 +87,13 @@ impl ViewInit {
     )]
     pub(crate) fn home(&self) -> Option<&Home> {
         self.home.as_ref()
+    }
+
+    /// The number of the main window whose layout drew it, there or in a
+    /// mod's own window: its `app.window.id`, what `Origin::window` gives a
+    /// native provider for a message from it, and `Handle::publish_to` takes.
+    pub fn window(&self) -> u64 {
+        self.window
     }
 
     /// Sends messages to the mod's `update`; keep it in the view.
@@ -187,6 +195,8 @@ pub(crate) struct Views {
     sender: UnboundedSender<(String, Data)>,
     /// Where the main window draws them.
     layers: Rc<Layers>,
+    /// The main window's number.
+    window: u64,
 }
 
 /// What a `ui.view` shows this frame.
@@ -198,14 +208,20 @@ pub(crate) enum Shown {
 }
 
 impl Views {
-    /// Views made from `registry`, whose messages go to `sender`.
-    pub(crate) fn new(registry: Registry, sender: UnboundedSender<(String, Data)>) -> Self {
+    /// Views made from `registry` for the main window numbered `window`,
+    /// whose messages go to `sender`.
+    pub(crate) fn new(
+        registry: Registry,
+        window: u64,
+        sender: UnboundedSender<(String, Data)>,
+    ) -> Self {
         Self {
             registry,
             placed: BTreeMap::new(),
             requests: Vec::new(),
             sender,
             layers: Rc::default(),
+            window,
         }
     }
 
@@ -305,6 +321,7 @@ impl Views {
                         id,
                         props: props.clone(),
                         home,
+                        window: self.window,
                     };
                     let live = factory(init, window, cx);
                     self.placed.insert(key, Placed { name, props, live });
@@ -346,7 +363,7 @@ mod tests {
         let mut registry = Registry::default();
         registry.insert("chart", |_, _, _| Empty);
         let (sender, receiver) = futures::channel::mpsc::unbounded();
-        (Views::new(registry, sender), receiver)
+        (Views::new(registry, 0, sender), receiver)
     }
 
     #[test]

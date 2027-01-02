@@ -62,7 +62,7 @@ async fn a_board_hears_of_the_file_picked_for_it_and_of_the_text(cx: &mut TestAp
     super::register(&mut registry);
     let flow = "flowchart LR\n a[Cart] --> b[Till]";
     let (page, cx) = cx.add_window_view(|_, _| Page {
-        views: Views::new(registry, sender),
+        views: Views::new(registry, 0, sender),
         props: props(flow, "mermaid", None, 1),
     });
     let mut asked = async |source: &str, format: &str, to: Option<&str>, seq: i64| {

@@ -73,6 +73,20 @@ fn states_under_a_prefix_are_forgotten_and_later_saves_kept() {
 }
 
 #[test]
+fn a_prefix_reader_sees_what_was_saved_before_it_was_made() {
+    let store = Store::in_memory().unwrap();
+    for turn in 0..200 {
+        store.save_state("mod:tally#kept", &Data::Integer(turn));
+        let read = store.prefix_reader();
+        assert_eq!(read("mod:tally")["mod:tally#kept"], Data::Integer(turn));
+    }
+    // One kept past the store neither holds it up nor waits for it.
+    let read = store.prefix_reader();
+    drop(store);
+    read("mod:tally");
+}
+
+#[test]
 fn topics_save_and_list() {
     let store = Store::in_memory().unwrap();
     store.save_topic("tabs/main", &sample());

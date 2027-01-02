@@ -781,6 +781,20 @@ herdr-core or tmux: another starts from each mod's `init`, saves nothing,
 and its terminals are local shells that end with it. The app quits when its
 last window closes.
 
+When each window shows something of its own (another account, another
+project), the host keeps that by the window's number:
+
+- `moonframe::open_main_window_with(options, setup, opened, cx)` opens one at
+  `options.bounds`, its mods starting from the front window's state with
+  `like_front`. `setup` runs in it before it draws, with its number, and
+  `opened` once it is open, or with `None` when it could not open.
+- `ViewInit::window()` is the number of the window a view is made in, and
+  `host.origin().window()` inside `Native::receive` that of the one a message
+  came from.
+- `Handle::publish_json_to(window, value)` shares `app.<name>` in that window
+  alone, so its mods read it as they would any provider's. A window that opens
+  later starts without it: publish to each as it opens.
+
 ## Check, run, ship
 
 ```sh

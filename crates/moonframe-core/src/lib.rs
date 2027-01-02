@@ -133,6 +133,9 @@ pub use {
 /// Jobs and results passed between the host and its interaction replay worker.
 pub use workspace::{InteractionPreview, InteractionReplay};
 
+/// What another window's mods start from.
+pub use workspace::handover::Handover;
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

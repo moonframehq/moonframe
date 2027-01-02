@@ -117,7 +117,7 @@ pub(crate) use {
     home::{Start, start_away},
 };
 
-pub use hub::open_main_window;
+pub use hub::{MainWindowOptions, open_main_window, open_main_window_with};
 pub(crate) use {
     hub::{Hub, Launch, every as main_windows, front as front_app},
     listeners::display_number,
@@ -353,7 +353,7 @@ impl MoonframeApp {
         #[cfg(all(feature = "video", target_os = "macos"))]
         cx.on_release(|this, cx| crate::video::now_playing::close(this.main_window, cx))
             .detach();
-        let views = Views::new(views, messages);
+        let views = Views::new(views, joined.id, messages);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         bind_menu_keys(workspace.menus(), cx);

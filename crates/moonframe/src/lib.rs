@@ -212,7 +212,7 @@ pub use moonframe_speech::{Cancel as SpeechCancel, SpeechEngine};
 #[cfg(feature = "capture")]
 pub use render_entry::{ElementBounds, RenderedEntry, render_entry};
 pub use {
-    app::open_main_window,
+    app::{MainWindowOptions, open_main_window, open_main_window_with},
     browser::{WebDocumentPages, WebDocumentSlot, WebDocumentView},
     gpui_kit,
     host_menus::refresh_menus,

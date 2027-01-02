@@ -21,6 +21,7 @@ mod context;
 mod diagnose;
 mod explain;
 mod gallery;
+pub(crate) mod handover;
 mod history;
 mod incremental;
 mod kept;
