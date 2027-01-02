@@ -27,6 +27,7 @@ READY = {
     "lm": "Membership",
     "opencode": "Ask anything",
     "pi": "(auto)",
+    "pi-bolt": "(auto)",
     # keep-sorted end
 }
 KEYS = "αβγδεζηθικλμνξοπ"
@@ -42,7 +43,7 @@ def profile(app, root):
                OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_DISABLE_MODELS_FETCH="1",
                PI_SKIP_VERSION_CHECK="1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
                DISABLE_AUTOUPDATER="1")
-    if app == "pi":
+    if app in ("pi", "pi-bolt"):
         command += ["--approve"]  # Empty disposable workspace only.
     if app == "opencode":
         command += ["--standalone"]
@@ -151,7 +152,7 @@ def summary(rows):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rounds", type=int, default=10)
+    parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("apps", nargs="*", default=list(READY))
     args = parser.parse_args()
     rows = []

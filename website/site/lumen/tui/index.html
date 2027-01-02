@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lumen in the terminal · Typing, startup and scrollback · Moonframe</title>
-  <meta name="description" content="Compare typing latency, startup and memory across five terminal apps. See how Lumen’s offline preview handles a million lines of scrollback.">
+  <meta name="description" content="Compare typing latency, startup and memory across six terminal apps. See how Lumen’s offline preview handles a million lines of scrollback.">
   <link rel="canonical" href="https://moonframe.dev/lumen/tui/">
   <link rel="icon" href="/img/icon.png">
   <link rel="stylesheet" href="/apps/collection.css">
@@ -35,32 +35,70 @@
     <div>
       <p class="label">Terminal benchmarks · Linux</p>
       <h1 id="title">Lumen in the <i>terminal.</i></h1>
-      <p class="lead">How quickly does a letter come back after you type it? We measured 800 keystrokes across five terminal apps.</p>
-      <p>The <a href="https://github.com/moonframehq/moonframe/pull/989">Lumen preview</a> uses mock data. The full apps load different services and settings. These timings cover terminal input and output only. No prompt went to a model.</p>
+      <p class="lead">How quickly does a letter come back after you type it? We measured 1,152 keystrokes across six terminal apps.</p>
+      <p>Each app received the same keys, with no shared chat. Only the <a href="https://github.com/moonframehq/moonframe/pull/989">Lumen preview</a> ran with mock data. The other apps opened their own start screens. We never submitted a prompt.</p>
       <div class="actions">
-        <a class="button" href="trials.csv" download>All 50 runs (CSV) ↓</a>
-        <a href="#method">How we measured ↓</a>
+        <a class="button" href="trials.csv" download>All 72 runs (CSV) ↓</a>
+        <a href="#sessions">Compare scrollback ↓</a>
       </div>
     </div>
     <div class="comparison">
       <fieldset hidden>
-        <legend>Compare a measurement</legend>
+        <legend>Compare typing and startup</legend>
         <label><input type="radio" name="metric" value="1" checked>Median key</label>
         <label><input type="radio" name="metric" value="2">P95 key</label>
         <label><input type="radio" name="metric" value="3">Startup</label>
         <label><input type="radio" name="metric" value="4">Memory</label>
       </fieldset>
       <table id="typing">
-        <caption>10 launches and 160 keystrokes per app · Lower is better</caption>
+        <caption>12 launches and 192 keystrokes per app · Lower is better</caption>
         <thead>
           <tr><th scope="col">App</th><th scope="col">Median key<br>ms</th><th scope="col">P95 key<br>ms</th><th scope="col">Startup<br>ms</th><th scope="col">RSS<br>MiB</th></tr>
         </thead>
         <tbody>
-          <tr data-app="lm"><th scope="row">Lumen<small>lm preview</small></th><td>0.135</td><td>0.206</td><td>1.66</td><td>2.84</td></tr>
-          <tr data-app="pi"><th scope="row">Pi<small>1.12.0</small></th><td>0.826</td><td>2.722</td><td>245.81</td><td>91.48</td></tr>
-          <tr data-app="claude"><th scope="row">Claude Code<small>2.1.358</small></th><td>1.397</td><td>2.206</td><td>94.36</td><td>133.62</td></tr>
-          <tr data-app="codex"><th scope="row">Codex<small>0.180.0</small></th><td>1.995</td><td>2.426</td><td>360.49</td><td>169.88</td></tr>
-          <tr data-app="opencode"><th scope="row">OpenCode<small>2.7.0</small></th><td>2.951</td><td>9.236</td><td>330.60</td><td>432.59</td></tr>
+          <tr data-app="lm"><th scope="row">Lumen<small>lm preview</small></th><td>0.150</td><td>0.238</td><td>1.60</td><td>2.87</td></tr>
+          <tr data-app="pi-bolt"><th scope="row">Pi-Bolt<small>1.7.4</small></th><td>0.205</td><td>0.443</td><td>11.44</td><td>41.43</td></tr>
+          <tr data-app="pi"><th scope="row">Pi<small>1.12.0</small></th><td>0.855</td><td>2.388</td><td>240.99</td><td>91.89</td></tr>
+          <tr data-app="claude"><th scope="row">Claude Code<small>2.1.358</small></th><td>1.255</td><td>2.309</td><td>88.65</td><td>135.26</td></tr>
+          <tr data-app="codex"><th scope="row">Codex<small>0.180.0</small></th><td>1.924</td><td>2.412</td><td>360.16</td><td>173.77</td></tr>
+          <tr data-app="opencode"><th scope="row">OpenCode<small>2.7.0</small></th><td>2.808</td><td>8.293</td><td>317.03</td><td>434.51</td></tr>
+        </tbody>
+      </table>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+    </div>
+  </section>
+
+  <section class="spread" id="sessions" aria-labelledby="sessions-heading">
+    <div>
+      <p class="label">Scrollback · Six terminal apps</p>
+      <h2 id="sessions-heading">The same <i>10,000 lines.</i></h2>
+      <p>Each app opened the same numbered text at the end of a transcript. We pressed Page Up eight times and Page Down eight times. All 36 runs returned to the last line.</p>
+      <p>Lumen read plain text. The other apps resumed native sessions with 100 saved exchanges. Each app sets its own page size, so one key moves a different distance in each.</p>
+      <div class="actions">
+        <a href="resume.csv" class="button" download>Page timings (CSV) ↓</a>
+        <a href="#method">How we measured ↓</a>
+      </div>
+    </div>
+    <div class="comparison">
+      <fieldset hidden>
+        <legend>Compare session loading and paging</legend>
+        <label><input type="radio" name="page" value="1" checked>Median page</label>
+        <label><input type="radio" name="page" value="2">P95 page</label>
+        <label><input type="radio" name="page" value="3">Open tail</label>
+        <label><input type="radio" name="page" value="4">Memory</label>
+      </fieldset>
+      <table id="paging">
+        <caption>96 page keys per app · Median row shift under each name</caption>
+        <thead>
+          <tr><th scope="col">App</th><th scope="col">Median page<br>ms</th><th scope="col">P95 page<br>ms</th><th scope="col">Open tail<br>ms</th><th scope="col">RSS<br>MiB</th></tr>
+        </thead>
+        <tbody>
+          <tr data-app="lm"><th scope="row">Lumen<small>26 rows</small></th><td>0.204</td><td>0.317</td><td>1.71</td><td>2.88</td></tr>
+          <tr data-app="pi-bolt"><th scope="row">Pi-Bolt<small>20 rows</small></th><td>0.400</td><td>0.744</td><td>26.57</td><td>43.34</td></tr>
+          <tr data-app="claude"><th scope="row">Claude Code<small>12 rows</small></th><td>0.888</td><td>16.461</td><td>88.76</td><td>152.80</td></tr>
+          <tr data-app="opencode"><th scope="row">OpenCode<small>21 rows</small></th><td>1.677</td><td>4.270</td><td>440.00</td><td>451.78</td></tr>
+          <tr data-app="pi"><th scope="row">Pi<small>20 rows</small></th><td>1.832</td><td>4.657</td><td>304.82</td><td>118.38</td></tr>
+          <tr data-app="codex"><th scope="row">Codex<small>22 rows</small></th><td>2.384</td><td>3.221</td><td>381.07</td><td>189.30</td></tr>
         </tbody>
       </table>
       <p class="note" aria-live="polite" aria-atomic="true"></p>
@@ -94,21 +132,30 @@
     <p>We timed the bytes each program wrote to a 92 × 30 Linux pseudo-terminal. The clock stops before the terminal emulator draws those bytes on screen. The OS file cache could be warm. The measurements include all the startup work each app performs. They cannot isolate the cost of a UI library.</p>
     <details>
       <summary>Startup, typing and memory</summary>
-      <p>We rotated launch order over ten rounds. Each app got a fresh home and empty workspace. OpenCode ran with <code>--standalone</code> to include its server. Pi trusted the temporary workspace. Codex and Claude Code used local placeholder endpoints and skipped onboarding.</p>
+      <p>We rotated launch order over twelve rounds. Each app got a fresh home and empty workspace. OpenCode ran with <code>--standalone</code> to include its server. Pi and Pi-Bolt trusted the temporary workspace. Pi-Bolt 1.7.4 bundled Pi 1.12.0 with JIT off. Codex and Claude Code used local placeholder endpoints and skipped onboarding.</p>
       <p>After detecting each app’s prompt and checking that kernel echo was off, the driver typed Ω. Startup includes everything from process launch until the app wrote Ω back. After 500 ms the driver typed 16 more distinct characters at least 50 ms apart. It never pressed Enter.</p>
-      <p>We pooled the 160 key timings per app to find the median and the 95th percentile (the 152nd fastest key). Startup and memory are medians across ten launches. We summed the resident memory of the app and its visible descendants after the typing test. Shared pages can count more than once.</p>
+      <p>We pooled the 192 key timings per app to find the median and the 95th percentile (the 183rd fastest key). Startup and memory are medians across twelve launches. We summed the resident memory of the app and its visible descendants after the typing test. Shared pages can count more than once.</p>
     </details>
     <details>
-      <summary>Scrollback verification and reader overhead</summary>
-      <p>The scrollback run used a later preview build with a fix for rapid navigation. Each page showed 27 lines, with one line of overlap. Timing ended at the frame terminator, before the driver checked the rows. The initial frame and the Home key counted toward verification only. Linux reported peak process RSS via <code>VmHWM</code>, excluding the driver and OS file cache.</p>
+      <summary>Matched text and page timing</summary>
+      <p>We generated 10,000 numbered 62-character lines. Each exchange contains a one-line user message and a 99-line reply. We wrote local fixtures for Pi, Pi-Bolt, Codex and Claude Code, imported a session for OpenCode and passed the same lines to Lumen’s plain-text reader. We excluded fixture preparation and import time. We rotated launch order over six rounds.</p>
+      <p>We waited 500 ms after detecting the final line, sampled process-tree RSS, then sent one page key every 120 ms. After the run, we replayed the terminal output in headless xterm.js. For each key we found the longest consecutive block of matching lines at the end of its window and timed the first output chunk after which that block stayed unchanged.</p>
+      <p>Each block had to contain at least eight matching lines and move in the requested direction. Row shift measures the change in the first line of that block. We pooled page timings across both directions. This checks the end of a saved transcript. Only Lumen ran the separate full traversal.</p>
+    </details>
+    <details>
+      <summary>Full traversal and reader overhead</summary>
+      <p>The full traversal used separate files of 80-column ASCII lines. Each page showed 27 lines, with one line of overlap. Timing ended at the frame terminator, before the driver checked the rows. The initial frame and the Home key counted toward verification only. Linux reported peak process RSS via <code>VmHWM</code>, excluding the driver and OS file cache.</p>
       <p>We repeated both passes while checking the downloadable driver. All frames matched again. For one million lines the median was 0.156 ms, P95 was 0.264 ms and peak RSS was 3.09 MiB. The slowest page took 22.174 ms, so an occasional pause can last much longer than the median suggests.</p>
       <p>In a separate check over 30 warm launches per build, the reader took the release binary from 603.6 to 642.6 KiB. Median RSS rose from 2,888 to 2,960 KiB. Both builds wrote zero idle bytes over one second.</p>
     </details>
     <details>
       <summary>Download the drivers and repeat the tests</summary>
-      <p>Use Linux, Python 3.11 or later with <code>psutil</code>, and the CLI versions above on your path. Save both files under <code>bench/</code> alongside a <code>target/release/lm</code> binary. The second test needs a build with <code>--history</code>. We used local release builds of the preview. The typing test predates the scrollback fix, and the exact binaries are unavailable here.</p>
-      <div class="downloads"><a href="compare.py" download>compare.py ↓</a><a href="scroll.py" download>scroll.py ↓</a><a href="trials.csv" download>trials.csv ↓</a></div>
-      <pre>python3 bench/compare.py --rounds 10 lm opencode pi codex claude &gt; rerun.csv
+      <p>Use Linux, Python 3.11 or later with <code>psutil</code>, and the CLI versions above on your path. Save all three drivers under <code>bench/</code> and put a local preview build with <code>--history</code> at <code>target/release/lm</code>. Install the <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt Linux x64 release</a> as <code>pi-bolt</code> alongside stock <code>pi</code>. The shared scrollback test also requires Node.js and npm.</p>
+      <div class="downloads"><a href="compare.py" download>compare.py ↓</a><a href="resume.py" download>resume.py ↓</a><a href="scroll.py" download>scroll.py ↓</a><a href="trials.csv" download>trials.csv ↓</a></div>
+      <pre>deps=$(mktemp -d)
+npm install --prefix "$deps" --ignore-scripts @xterm/headless@6.0.0
+python3 bench/compare.py --rounds 12 lm opencode pi pi-bolt codex claude &gt; rerun.csv
+NODE_PATH="$deps/node_modules" python3 bench/resume.py &gt; pages.csv
 python3 bench/scroll.py --steps 40000</pre>
       <p>Run in a disposable environment. The driver uses a temporary home and sets local proxy addresses. Those settings do not guarantee network isolation.</p>
     </details>

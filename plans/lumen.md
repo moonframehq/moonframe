@@ -315,8 +315,9 @@ Use three separate scorecards. Record failures and skips as well as wins.
    Synthetic tokens check accounting only.
 
 The [terminal preview study](../website/site/lumen/tui/index.html) compares
-typing, launch and resident memory across five apps and checks Lumen’s
-scrollback up to one million lines. The preview uses offline fixtures.
+typing, launch and resident memory across six apps. It compares paging through
+the same 10,000 lines and checks Lumen’s scrollback up to one million lines.
+The preview uses offline fixtures.
 Its RSS and warm-cache timings cannot establish the configured agent’s
 PSS or cold-start targets.
 
