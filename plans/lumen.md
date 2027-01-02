@@ -43,7 +43,7 @@ coverage. Check the actual pinned revisions before claiming a capability.
 | --- | --- | --- |
 | Moonkit `moonkit-llm`, `moonkit-harness` | Turn loop, streaming, retries, tool contracts, cancellation, compaction, child turns | Bind a headless host, approvals and event delivery |
 | Moonkit providers, setup and local crates | Transports, catalog, OAuth flows, discovery, GGUF and MLX support | Own profiles, key storage, downloads, lifecycle and CLI controls |
-| Sheprd `crates/sheprd-acp/src/moltis/` and `providers/` | Working host, tools, journals, consent, jobs, provider service and stdio MCP | Extract reusable behavior in small steps with parity tests |
+| Moonkit `moonkit-lumen` | ACP worker, tools, journals, consent, jobs, provider service and stdio MCP | Separate the session driver from ACP and supply a standalone platform and profile |
 | Sheprd ACP and Moonframe chat | Interactive permissions, reconnect, desktop drafts, model selection | Keep native integrations and support explicit handoff |
 | Moltis gateway | Upstream behavior and opt-in Moonkit integration | Run compatibility fixtures and keep Moltis identity and policy intact |
 | Sheprd `scripts/eval_harness.py` | Isolated agents, synthetic provider, resource sampling and graded tasks | Add a direct standalone runner, PTY checks and reproducible release comparisons |
@@ -57,16 +57,20 @@ coverage. Check the actual pinned revisions before claiming a capability.
 - **Moonkit's `crates/moonkit-lumen`** is the shared non-UI host, extracted
   from `sheprd-acp` in
   [Moonkit #19](https://github.com/moonframehq/moonkit/pull/19). It owns the
-  ACP worker, sessions, tools and provider management. Sheprd, Simple and the
-  standalone CLI link it. Keep the daemon, desktop, private sockets and
-  profile selection outside it. No dependency on the `sheprd-acp` binary.
-- **Sheprd** links `moonkit-lumen` and removes its own copy of the worker.
-  Preserve existing package and feature defaults.
-- **Moonframe** hosts the proposed standalone Rust package at `apps/lumen/`.
-  It supplies terminal, print, JSON Lines and ACP entry points. Keep it
-  buildable independently of GPUI, Luau, Simple and the desktop bundle.
-  Ship a native executable that calls the host in process. Simple continues
-  using its bundled helper even on machines with no `lm` in PATH.
+  ACP worker, sessions, tools and provider management. Its
+  [ACP entry point](https://github.com/moonframehq/moonkit/blob/032a011d24b55bec0dabdabdefff7decfa2d3d3e/crates/moonkit-lumen/src/worker.rs#L58-L98)
+  owns process stdin and stdout. Expose a session driver that accepts typed
+  commands and emits events. Keep framing and stdio in the ACP adapter.
+- **Sheprd** supplies the runtime and implements `moonkit_lumen::Platform`
+  in [its helper](https://github.com/sheprd-labs/sheprd/blob/56c80519c2112f4ae0beb4dc4186a2f751c26840/crates/sheprd-acp/src/lumen.rs).
+  Preserve the existing ACP behavior and feature defaults. Simple talks
+  to its bundled helper. Check the [integration revisions](moltis-harness.md#integration-prerequisites)
+  before choosing a reference build.
+- **Moonframe** builds on the [terminal preview](https://github.com/moonframehq/moonframe/pull/989)
+  in `apps/lumen/`. Link the driver in process, install a CLI `Platform`
+  for private paths, credentials and child processes, and supply the runtime.
+  Each front end owns its streams. Only `lm acp` runs the stdio adapter.
+  Keep the executable independent of GPUI, Luau, Simple and `sheprd-acp`.
 - **Moltis** keeps its own authenticated clients, policy, telemetry and legacy
   fallback path. Avoid routing gateway traffic through a CLI subprocess.
 
@@ -86,26 +90,29 @@ during the first wave. Send additions to A. Each owner keeps implementation,
 fixtures and tests together. Update this plan through the integration owner
 so parallel branches do not append to the same checklist.
 
+Host paths below are relative to `crates/moonkit-lumen/src/` in Moonkit.
+
 | ID | Owner and write scope | Start | Needs |
 | --- | --- | --- | --- |
 | A | Integration, manifests and `apps/lumen/src/main.rs` | Scaffold both command names, freeze interfaces and provide fakes | Existing Moonkit pins |
-| B | Shared host, Moonkit `moonkit-lumen` and ACP adapter | Characterize existing turns and extract the session driver | A |
+| B | Host `worker.rs`, `worker/host.rs` and `worker/output.rs` | Replay ACP traces and separate the session driver from transport | A |
 | C | CLI, `apps/lumen/src/cli/` and `output/` | Arguments, pipes, JSON schema and golden transcripts | A, B |
 | D | Terminal, `apps/lumen/src/terminal/` | PTY simulator, composer, scrolling and rendering | A, B |
-| E | Profiles, shared host `config/` and `providers/` | Settings fixtures, login, discovery and keyring adapters | A, B |
-| F | Persistence, shared host `sessions/` | Storage migrations, crash and concurrency fixtures | A, B |
-| G | Tools and policy, shared host `tools/` and `policy/` | Workspace, approval and sandbox conformance cases | A, B |
-| H | MCP, shared host `mcp/` | Fake stdio and HTTP servers, config import and discovery | E, G |
-| I | Project context, shared host `context/` | Instructions, skills, prompts, hooks and imports | E, G |
-| J | Coordination, shared host `jobs/` and `memory/` | Child limits, cancellation, compaction and replay fixtures | F, G, I |
-| K | Local inference, shared host `local/` | Synthetic weights, cache and hardware matrix | E, F |
+| E | Host `providers/` and Moonframe `apps/lumen/src/platform.rs` | CLI platform, profile isolation, login and discovery | A, B |
+| F | Host `worker/session.rs`, `worker/session/` and `worker/journal.rs` | Storage migrations, crash and concurrency fixtures | A, B |
+| G | Host `worker/tools.rs`, `worker/tools/` and `worker/effects.rs` | Workspace, approval and sandbox conformance cases | A, B |
+| H | Host `worker/mcp.rs` | Fake stdio and HTTP servers, config import and discovery | E, G |
+| I | Host `context.rs` and `project.rs` | Instructions, skills, prompts, hooks and imports | E, G |
+| J | Host `worker/children.rs`, `worker/jobs.rs` and `worker/jobs/` | Child limits, cancellation, compaction and replay fixtures | F, G, I |
+| K | Host `local_models/` and `providers/local/` | Synthetic weights, cache and hardware matrix | E, F |
 | L | ACP, `apps/lumen/src/acp/` and app-specific integration PRs | Protocol fixtures, older helpers and handoff matrix | B, E, F, G |
 | M | Evaluation, Sheprd `scripts/harness_eval/` and CLI test drivers | Freeze workloads, baseline and result schema | C, D, L |
 | N | Release, packaging, documentation and `website/site/lumen/` | Install matrix, clean-machine tests and documentation outline | A, M |
 
 **First parallel batch** · A publishes the scaffold and fixture revision.
-B, E, F and G identify the exact Sheprd files they will move. B owns the
-old worker entry point. Other owners implement against recorded inputs
+B keeps the existing ACP worker as the parity reference. E owns profile
+policy and F wires it into session creation. K owns local inference within
+E's provider tree. Other owners implement against recorded inputs
 until A lands the shared types. C and D use the fake host immediately.
 H through N can build test cases and adapters without waiting for a live key.
 
@@ -119,9 +126,11 @@ patches and personal configuration out of published manifests.
 ## A and B · Contracts to freeze first
 
 - [ ] Agree on one versioned session handle scoped to profile, canonical
-  workspace, session ID and active writer. Separate attach, resume, fork and
-  new session. A missing or incompatible checkpoint must leave the original
-  session untouched.
+  workspace and session ID. Use distinct read-only and writable handles.
+  Rotate the writer generation at handoff and test that queued writes and
+  approval answers from the old generation fail. Model attach, resume, fork
+  and new session as distinct commands. A missing or incompatible checkpoint
+  must leave the original session untouched.
 - [ ] Define typed commands for prompt, steer, queue, cancel, answer approval,
   choose model, compact, detach and close. Correlate commands, turns, tool
   calls, child jobs and approval IDs. Reject stale answers after reconnect.
@@ -136,8 +145,8 @@ patches and personal configuration out of published manifests.
   a model or a child process on the terminal input or paint path.
 - [ ] Supply golden traces for plain and tool turns, denial, cancellation,
   disconnect after partial output, context overflow, ambiguous delivery,
-  missing credentials and resume. Test the original ACP worker and extracted
-  host against the same traces. Remove duplicate code as each path moves.
+  missing credentials and resume. Run the same traces against the reference
+  ACP worker, the new adapter and the driver directly.
 
 **First vertical slice** · From an empty HOME, use the scripted provider,
 send via `lm`, see the first fragment before the tail is released, approve
@@ -181,7 +190,9 @@ read, paired tool history, no repeated prompt and identical session identity.
 ## E and K · Providers, profiles and local models
 
 - [ ] Resolve platform config, data, cache and state directories once. On
-  Linux honor XDG overrides. Use a private `lumen` profile by default.
+  Linux honor XDG overrides. The [worker profile parser](https://github.com/moonframehq/moonkit/blob/032a011d24b55bec0dabdabdefff7decfa2d3d3e/crates/moonkit-lumen/src/worker/session.rs#L30-L36)
+  accepts only `sheprd` and `simple`. Add a typed standalone `lumen` profile
+  and have the CLI select it on startup. Preserve desktop defaults.
   Document native macOS and Windows locations and a disposable test root.
   Keep secrets in the OS keyring or explicitly selected environment
   references. No plaintext fallback when credential storage is unavailable.
@@ -300,9 +311,9 @@ Use three separate scorecards. Record failures and skips as well as wins.
    visible text in a PTY, cancellation, sustained streaming, idle CPU,
    wakeups, disk writes and full process-tree memory. Include cold, warm,
    large-history and configured-but-unused MCP cases. Measure `lm` directly.
-2. **Harness comparison** runs Lumen, Pi, Codex, Claude, OpenCode and
-   Vercel Labs fx against the shared scripted provider in a clean Sheprd VM. Download tools inside
-   the guest, verify fingerprints, remove host mounts and account settings,
+2. **Harness comparison** runs Lumen, Pi, Pi-Bolt, Codex, Claude, OpenCode
+   and Vercel Labs fx against the shared scripted provider in a clean Sheprd VM.
+   Download tools inside the guest, verify fingerprints, remove host mounts and account settings,
    and disable external networking during measurement. Use the Sheprd
    runner's `--openai-fixture` mode. Identify Claude's Messages adapter.
    Compare the same invocation mode and report ACP overhead separately.
@@ -323,26 +334,45 @@ RSS and warm-cache timings cannot establish the configured agent’s
 PSS or cold-start targets.
 
 **Proposed release targets** for a hosted-model release build on a documented
-Linux reference VM. Measure medians of at least five alternating runs. Show
-individual results, startup, turns alone and totals. Record variability and
-rerun noisy regressions on the same machine.
+Linux reference VM. Use a fresh home on guest disk with normal persistence
+enabled for both `lm` and Pi. Measure medians of at least five alternating
+runs. Show individual results, startup, turns alone and totals. Record
+variability and rerun noisy regressions on the same machine.
 
 | Measure | Target |
 | --- | --- |
 | Cold launch to usable composer, configured profile | Under 50 ms |
 | Settled idle memory, whole process tree | Under 40 MiB PSS |
-| Idle for one minute | Near-zero CPU, no periodic repaint or polling |
+| Idle for one minute | Under 60 ms of process-tree CPU time in 60 seconds, no periodic repaint or polling |
 | 100 scripted turns including startup | Under 300 ms and at least as fast as Pi in the matched comparison |
-| Streaming and cancellation | First fragment visible before tail release, no lost fragments under backpressure, no replay after cancellation |
+| Streaming and cancellation | First fragment visible before tail release, no lost fragments under backpressure, no replay after cancellation. With stdout stalled, exit within one second of SIGINT. |
 
-The six-agent VM run measured 315 ms for Lumen, 901 ms for Pi and 2,047 ms
-for fx on the ACP path. Rebaseline the new executable. For each published comparison
-include source commits for the runner, engine and binaries, build flags,
-tool versions and hashes, hardware, OS, task definitions, raw rows, failures
-and a tested replay command. Keep the harness benchmark and model-quality
-claims separate on the [Lumen page](../website/site/lumen/index.html).
+### Historical ACP measurements
 
-[Raw measurements](../website/site/lumen/runs.csv) · [Replay tool](../website/site/lumen/replay.py) · [VM chart](../docs/lumen/benchmark.png)
+Agent columns show median milliseconds for startup and 100 scripted turns.
+Compare agents within a row. The studies used different storage or
+run schedules. Measure the standalone executable separately against the
+release targets above.
+
+| Agents | Storage | Runs per agent | Lumen | Pi | Pi-Bolt | fx | Evidence |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Six | RAM | 5 | 315 | 901 | — | 2,047 | [CSV][ram-csv] · [Replay script][ram-replay] |
+| Six | Disk | 100 | 740 | 838 | — | 2,049 | [CSV][six-csv] · [Replay archive][six-replay] · [Chart][six-chart] |
+| Seven | Disk | 100 | 973 | 1,064 | 946 | 2,057 | [CSV][seven-csv] · [Replay archive][seven-replay] · [Study][seven-study] |
+
+[ram-csv]: https://github.com/moonframehq/moonframe/blob/2b4519e7f50467528977340829c02f97b8b13c8d/website/site/lumen/runs.csv
+[ram-replay]: https://github.com/moonframehq/moonframe/blob/2b4519e7f50467528977340829c02f97b8b13c8d/website/site/lumen/replay.py
+[six-csv]: https://github.com/moonframehq/moonframe/blob/2b4519e7f50467528977340829c02f97b8b13c8d/website/site/lumen/study/runs.csv
+[six-replay]: https://github.com/moonframehq/moonframe/blob/2b4519e7f50467528977340829c02f97b8b13c8d/website/site/lumen/study/replay.zip
+[six-chart]: https://github.com/moonframehq/moonframe/blob/2b4519e7f50467528977340829c02f97b8b13c8d/docs/lumen/benchmark.png
+[seven-csv]: https://github.com/moonframehq/moonframe/blob/8397ebd503dc4d684b1e23751c2f6c6a03f842d5/website/site/lumen/study/runs.csv
+[seven-replay]: https://github.com/moonframehq/moonframe/blob/8397ebd503dc4d684b1e23751c2f6c6a03f842d5/website/site/lumen/study/replay.zip
+[seven-study]: https://github.com/moonframehq/moonframe/blob/8397ebd503dc4d684b1e23751c2f6c6a03f842d5/website/site/lumen/index.html
+
+For each published comparison include source commits for the runner, engine
+and binaries, build flags, tool versions and hashes, hardware, OS, task
+definitions, raw rows, failures and a tested replay command. Report model
+quality separately from harness overhead.
 
 ## N · Release sequence
 

@@ -11,32 +11,46 @@ can choose a provider, sign in, detect models, start a chat, watch the answer
 arrive during tool use, stop it, and resume after restarting. Keep existing
 agents, their defaults, and their sign-ins intact.
 
+## Integration prerequisites
+
+Choose the consumer first. These snapshots use different worker versions.
+For either desktop app, build the helper from the listed Sheprd revision
+with `cargo build --locked -p sheprd-acp --features lumen`. On Unix, use
+`--features lumen-local` for local inference.
+
+| Consumer and checkout | Moonkit revision | Setup |
+| --- | --- | --- |
+| Simple in [Moonframe #974](https://github.com/moonframehq/moonframe/blob/b973a8075a81866e9ce5e37d0385f7691e20cc5a/Cargo.toml) | `b7705d54` via [Sheprd `a8bed7188`](https://github.com/sheprd-labs/sheprd/blob/a8bed7188e08e8df20232374c8edc20204060f48/Cargo.toml) | Use this helper for the original Simple tests. Open Settings → Models. |
+| [Sheprd #2981 at `56c80519`](https://github.com/sheprd-labs/sheprd/blob/56c80519c2112f4ae0beb4dc4186a2f751c26840/Cargo.toml) | `032a011d` with `moonkit-lumen` | Enable [Settings → Labs → Lumen](https://github.com/sheprd-labs/sheprd/blob/56c80519c2112f4ae0beb4dc4186a2f751c26840/crates/sheprd-acp/README.md#L41-L45) before opening Models or starting a desktop chat. It defaults to off. |
+| [Moltis #1434 at `fdbc4d5`](https://github.com/moltis-org/moltis/blob/fdbc4d5915c42464aae85832d781d640c2579ea7/Cargo.lock) | `b7705d54` | Run the gateway fixture with and without `moonkit-runner`. No Sheprd helper required. |
+
+Run Simple's SSH and packaging checks from a Moonframe checkout containing
+[the Simple integration](https://github.com/moonframehq/moonframe/pull/974).
+Earlier checkouts lack the `remote_moltis` target and can ignore the packaging
+flag. For a newer checkout, read its Sheprd pin before building the helper.
+The two apps use separate profiles. SSH management requires approval for
+the selected host and profile.
+
 ## Implementation status
 
-The four working checkouts now share the following opt-in implementation.
 The checklist below is the release target. Its unchecked entries require
 a final parity review, including features already implemented in part.
 
-- Moonkit has the four proposed crates plus `moonkit-local`. The latter
-  keeps native inference dependencies out of network-only builds.
-- Build `sheprd-acp` with `--features lumen` or, on Unix, `--features
-  lumen-local` for shared local inference. Use this same helper in both
-  apps. Sheprd exposes Models under Agents & chat. Simple exposes Models
-  in Settings. They use separate profiles. Local management is the
-  baseline. SSH management requires separate host-specific approval.
+- Moonkit's `moonkit-local` keeps native inference dependencies out of
+  network-only builds. The extracted `moonkit-lumen` crate owns the worker
+  and provider service. The helper supplies platform policy and the runtime.
 - Moltis uses shared contracts, catalogs and setup helpers. Its optional
   `moonkit-runner` adapter uses existing Moltis clients and authentication.
-  It can run plain streams with sampled telemetry, unsampled native tool
-  streams and plain Chat Completions without callbacks. Gateway
+  It can run plain streams, native tool streams with or without telemetry
+  sampling, and plain Chat Completions without callbacks. Gateway
   `chat.send_sync` still uses a stream. A nested agent exercises the
-  nonstreaming path. Both builds passed 34 gateway scenarios, a history
-  test and ten provider integration tests each, including isolated
-  loopback fixtures for cooldowns, cancellation, attribution and replay
-  prevention. The focused agent suites passed 63 tests in the original
-  build and 64 with Moonkit.
-- Moonkit provider tests passed in both configurations, 228 with all
-  features and 198 with HTTP only. The native paths bound fragmented tool
-  calls, release finished streams and evict idle WebSockets after 55 seconds.
+  nonstreaming path. Check cooldowns, cancellation, attribution, history
+  and replay prevention with isolated loopback fixtures in both builds.
+- At Moonkit `032a011d`, exercise the provider suite with
+  `cargo test --locked -p moonkit-providers --features http` and repeat
+  with `--all-features` in place of `--features http`. The native paths
+  bound fragmented tool calls, release finished streams and evict idle
+  WebSockets after 55 seconds.
   GenAI's native Gemini and Cohere decoders still rely on SDK buffering and
   UTF-8 handling. Use the native Moonkit transport for Responses streaming.
 - Moltis replays private reasoning, signatures and original tool IDs only
@@ -77,8 +91,10 @@ a final parity review, including features already implemented in part.
   forwarding. Ordinary chats use the host's configured SSH behavior.
   A failed management transport invalidates every copy of the grant.
 - Simple's native provider also passed the Linux OpenSSH reconnect test.
-  Set `MOONFRAME_TEST_MOLTIS_ACP` and `MOONFRAME_TEST_OLD_ACP` to private
-  copies of new and pre-Moltis helpers. Run `cargo test -p moonframe-chat
+  In the [Simple checkout](#integration-prerequisites), set
+  `MOONFRAME_TEST_MOLTIS_ACP` and `MOONFRAME_TEST_OLD_ACP` to absolute
+  paths to private copies of the matching helper and a pre-Moltis helper,
+  respectively. Run `cargo test --locked -p moonframe-chat
   --test remote_moltis -- --ignored`. A dropped connection reattached
   to the original answer without another request. The fixture checks
   an older remote helper, revoked grants, no local fallback and distinct
@@ -160,19 +176,31 @@ conditions apply only to Moltis's opt-in gateway integration.
 - Each destination must support the adapter, currently the OpenAI client
   or a forwarding registry wrapper. Tool mode and native tool support
   must agree across the chain. Images require vision at every destination.
-- The adapter requires the full registry, removal of tools on the second
-  loop detection, a tool-result compaction ratio of 75, a preemptive
-  overflow ratio of 90 and a compaction minimum of exactly three iterations.
+- The adapter requires the full registry. A lazy wrapper exposing
+  `tool_search` makes a turn [ineligible](https://github.com/moltis-org/moltis/blob/fdbc4d5915c42464aae85832d781d640c2579ea7/crates/agents/src/runner/moonkit.rs#L63-L72)
+  even in full mode. Require removal of tools on the second loop detection,
+  a tool-result compaction ratio of 75, a preemptive overflow ratio of 90
+  and a compaction minimum of exactly three iterations.
 - Plain means the registry is empty, tool choice is disabled or the active
-  set is explicitly empty. With executable tools, only unsampled native
-  streaming turns can use Moonkit. The guest tool `virtual_mac` must be
-  absent or excluded by the active list. Sampled tool turns, text-tool
-  recovery and other policy combinations retain the original runner.
+  set is explicitly empty. With executable tools, Moonkit supports native
+  streaming with sampling on or off. The guest tool `virtual_mac` must be
+  absent or excluded by the active list. Text-tool recovery and other
+  unsupported policy combinations retain the original runner.
 - Nonstreaming turns require plain Chat Completions on every destination
   and no event callback. Nonstreaming Responses, tool execution and
   callback-driven turns retain the original runner. Explicit `stream_only`
   and gateway chats with no registered tools use a separate chat path
   outside both agent loops, as do direct calls for titles and summaries.
+
+At Moltis `fdbc4d5`, run both commands from the repository root. The
+[sampled tool fixture](https://github.com/moltis-org/moltis/blob/fdbc4d5915c42464aae85832d781d640c2579ea7/crates/gateway/tests/harness_gateway/sampled_tools.rs#L61-L66)
+checks the runner recorded in the trace. Verify the selected runner and
+approval outcomes in both builds before reporting parity.
+
+```sh
+cargo test --locked -p moltis-gateway --no-default-features --features agent --test harness_gateway
+cargo test --locked -p moltis-gateway --no-default-features --features agent,moonkit-runner --test harness_gateway
+```
 
 ## Restarting a Sheprd chat
 
@@ -200,9 +228,20 @@ Approvals expire with the worker. Draft recovery covers acknowledged text
 on retained sessions. The latest unsaved edits or streamed bytes can
 still be lost on sudden power failure.
 
-The worker syncs the first visible fragment and batches later syncs in
-250 ms windows. It retains up to 4 MiB of partial text per turn. Sheprd
-desktop also saves up to 64 drafts of up to 32 KiB each locally, with
+The [original Simple helper](https://github.com/sheprd-labs/sheprd/blob/a8bed7188e08e8df20232374c8edc20204060f48/crates/sheprd-acp/src/moltis/journal.rs#L232-L237)
+syncs the first fragment before display. The [extracted worker](https://github.com/moonframehq/moonkit/blob/032a011d24b55bec0dabdabdefff7decfa2d3d3e/crates/moonkit-lumen/src/worker/journal.rs#L147-L195)
+writes before display and schedules its first sync after 250 ms. A durable
+checkpoint can supersede the journal sooner. Later syncs batch new writes
+in 250 ms windows. The journal retains up to 4 MiB of partial text per
+segment. A process restart can recover written bytes while the first sync
+is pending. A power cut can lose even the first visible fragment.
+
+Test process termination and VM power loss separately, both before and
+after the first successful sync. Gate the flush explicitly in the fixture.
+Check the recovered suffix against the last durable checkpoint and verify
+that recovery never resends the prompt or repeats an action.
+
+Sheprd desktop saves up to 64 drafts of up to 32 KiB each locally, with
 500 ms coalescing. These private files contain plaintext. Simple keeps
 its composer local. If delivery is uncertain, Simple offers Restore draft
 or Dismiss. Restoring does not send. File references still need their
@@ -253,7 +292,10 @@ The same external agents must remain available through every launch.
 
 ## Packaging
 
-Set `MOONFRAME_REQUIRE_LUMEN=1` when packaging Simple with Lumen.
+From the [Simple checkout](#integration-prerequisites), run
+`python3 -B scripts/release/check_moltis.py --pins` before packaging.
+Stop if the check is missing or fails. Export `MOONFRAME_REQUIRE_LUMEN=1`
+when packaging Simple with Lumen.
 The older `MOONFRAME_REQUIRE_MOLTIS=1` flag still enables the same checks.
 `scripts/bundle-app.sh` checks that the staged Models page, chat settings
 and embedded helper agree. It requires an empty Simple provider profile,
@@ -284,9 +326,11 @@ in order. It limits pending streaming writes to 16 and reserves room for
 1,024 control frames. In the cancellation case the provider connection
 closed before the reader resumed. The next turn succeeded without replay.
 
-Sheprd and Moltis pin the same Moonkit harness revision. Keep Moonframe's
-Sheprd client and chat protocol pinned together and bundle the matching
-helper. Older protocols cannot decode Moltis in a thread snapshot.
+Before release, align the Moonkit harness revisions in Sheprd and Moltis
+and repeat the parity fixtures. Update the [revision table](#integration-prerequisites)
+with the tested commits. Pin Moonframe's Sheprd client and chat protocol
+together and bundle the matching helper. Older protocols cannot decode
+Moltis in a thread snapshot.
 
 Release work includes real remote hosts, full tool and subagent parity,
 live sign-in, keyrings beyond Linux, production weights and GPU testing,
@@ -337,13 +381,13 @@ the shared daemon, windows and model weights.
 
 ## Streaming on screen
 
-The [first-paint benchmark](../crates/moonframe-app/tests/first_paint/README.md)
+The [first-paint benchmark](https://github.com/moonframehq/moonframe/blob/8397ebd503dc4d684b1e23751c2f6c6a03f842d5/crates/moonframe-app/tests/first_paint/README.md)
 holds the stream open until the first word is visible, then repeats that
 check after an approved file read. Both apps passed five turns. Each
 unmapped window submitted zero frames during two seconds of streaming and
 showed the accumulated text when restored.
 
-The benchmark also accepts a [standalone Linux Simple bundle](../crates/moonframe-app/tests/first_paint/README.md#standalone-simple-on-linux).
+The benchmark also accepts a [standalone Linux Simple bundle](https://github.com/moonframehq/moonframe/blob/8397ebd503dc4d684b1e23751c2f6c6a03f842d5/crates/moonframe-app/tests/first_paint/README.md#standalone-simple-on-linux).
 One gated turn per transport passed with each of the Phase 3 and Phase 4
 development bundles. Both SSE and Responses WebSocket showed text before
 and after an approved read, cancelled the next request, and recovered.
@@ -398,8 +442,9 @@ assumption. Update the plan when starting the extraction. Keep
 `moonkit-agents` for coding agent identity and launch metadata. A model
 endpoint is a setting of the new agent, never a separate installed agent.
 
-Source baseline for this proposal, with source paths below relative to each
-repository's `crates/` unless noted otherwise
+The original proposal used the following source snapshots. Paths below
+are relative to each repository's `crates/` unless noted otherwise.
+Use the [integration revisions](#integration-prerequisites) for validation.
 
 - [Moltis 81e2eba2](https://github.com/moltis-org/moltis/tree/81e2eba28661a55541b0d40347fa0e8a05a15a70/crates)
 - [Moonkit c35bf32](https://github.com/moonframehq/moonkit/tree/c35bf32/crates)
