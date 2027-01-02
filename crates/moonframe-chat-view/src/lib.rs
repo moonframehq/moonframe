@@ -48,7 +48,7 @@ pub use {
         never_asks,
     },
     rows::{DiagramRef, FileChange, Page, QuestionView, Row, ToolGroup, ToolItem, ToolView, page},
-    session::{AgentChoice, PullRequestView},
+    session::{AgentChoice, PullRequestView, agent_id, agent_label},
     subagents::{
         StepView, SubagentSteps, SubagentView, steps as subagent_steps, stop as stop_subagents,
     },
@@ -266,7 +266,7 @@ pub fn prepare(transcript: &Transcript, limits: &Limits) -> ChatView {
     let session = transcript.session.as_ref();
     let (subagents, subagents_before) = subagents::subagents(transcript, limits);
     ChatView {
-        agent: text::head(&transcript.agent, 200),
+        agent: text::head(agent_label(&transcript.agent), 200),
         status,
         message,
         since_ms: transcript

@@ -70,10 +70,11 @@ pub(super) fn enable(app: &mut App, folder: &Path) {
 }
 
 pub(super) fn session(t: &mut Transcript, args: &[String]) {
-    let server = args
-        .windows(2)
-        .find(|w| w[0] == "--mcp-server" && w[1].contains("moonframe-scheduler"))
-        .unwrap();
+    let offered = |w: &&[String]| w[0] == "--mcp-server" && w[1].contains("moonframe-scheduler");
+    // Only a chat of a window's is offered it.
+    let Some(server) = args.windows(2).find(offered) else {
+        return;
+    };
     fs::write(
         Path::new(&std::env::var_os(FOLDER).unwrap()).join("offer"),
         &server[1],

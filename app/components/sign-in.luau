@@ -257,6 +257,7 @@ sign_in {
 			return tell({ sign_in = true, method = method_id(method) })
 		elseif msg.stop then
 			state.error = nil
+			clear(state)
 			return tell({ cancel = true })
 		elseif msg.leave then
 			state.error = nil
@@ -339,14 +340,18 @@ sign_in {
 					},
 				auth.paste and ui.column {
 					gap = "small",
-					ui.text { "If the page gives you a code, paste it here:", class = "sign-in-label" },
+					ui.text {
+						if auth.callback then "Paste the full callback URL from your browser’s address bar, even if the page can’t load."
+						else "If the page gives you a code, paste it here:",
+						class = "sign-in-label", wrap = true,
+					},
 					ui.row {
 						gap = "small",
 						align = "center",
 						ui.input {
 							id = `code-{state.form}`,
 							value = "",
-							placeholder = "Code",
+							placeholder = if auth.callback then "Callback URL" else "Code",
 							secret = true,
 							grow = true,
 							change = { field = "code", secret = true },

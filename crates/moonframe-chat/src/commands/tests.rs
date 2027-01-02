@@ -95,6 +95,14 @@ fn queued_prompts_go_now_activities_stop_and_agents_switch() {
             agent: Agent::Codex
         }
     );
+    for name in ["moltis", "lumen"] {
+        assert!(matches!(
+            command("agent", &json!({ "agent": name }), None).unwrap(),
+            Command::SetAgent {
+                agent: Agent::Moltis
+            }
+        ));
+    }
     assert!(command("agent", &json!({ "agent": "nobody" }), None).is_err());
 }
 

@@ -8,6 +8,8 @@ fn names(names: &[&str]) -> Vec<String> {
 fn new_chats_start_with_an_installed_agent() {
     assert_eq!(default("claude", &names(&["codex", "claude"])), "claude");
     assert_eq!(default("claude", &names(&["gemini", "pi"])), "gemini");
+    assert_eq!(default("claude", &names(&["moltis", "pi"])), "pi");
+    assert_eq!(default("claude", &names(&["moltis"])), "moltis");
     // None installed, or not looked for yet.
     assert_eq!(default("claude", &[]), "claude");
     assert_eq!(default("claude", &names(&[recording::AGENT])), "claude");

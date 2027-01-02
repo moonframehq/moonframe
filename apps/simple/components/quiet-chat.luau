@@ -73,6 +73,8 @@ local function start(planned: any, cwd: string, brief: string, id: string): any
 			mode = planned.mode,
 			settings = if planned.model then { model = planned.model } else nil,
 			context = brief,
+			-- The provider ends it with this window, whatever it is at.
+			quiet = true,
 			id = id,
 		},
 	}
@@ -80,7 +82,7 @@ end
 
 -- What the chat came to: its answer's text, `false` if it can't, nil while
 -- it works.
-local function answer(service: any, id: string): any
+local function answer(service: any, id: string): (string | false)?
 	for _, chat in (service and service.chats) or {} do
 		if chat.id ~= id then
 			continue
@@ -100,7 +102,7 @@ local function answer(service: any, id: string): any
 			return nil
 		end
 		local rows = view.rows or {}
-		local refused = false
+		local over = false
 		for index = #rows, 1, -1 do
 			local row = rows[index]
 			if row.type == "answer" then
@@ -108,11 +110,12 @@ local function answer(service: any, id: string): any
 			elseif row.type == "user" then
 				break
 			end
-			-- Signed out or over its limit, an agent answers nothing: only a
-			-- notice says why, and the chat is idle again.
-			refused = refused or (row.type == "notice" and row.level == "error")
+			-- Every turn ends in one, also of an agent that answered nothing:
+			-- signed out, over its limit, refusing or stopped. A notice alone
+			-- may be from before it was asked.
+			over = over or row.type == "turn"
 		end
-		return if refused then false else nil
+		return if over then false else nil
 	end
 	return nil
 end

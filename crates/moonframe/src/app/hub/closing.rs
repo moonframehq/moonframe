@@ -21,6 +21,7 @@ const TOLD: &[&str] = &[
     "jobs",
     "library",
     "metrics",
+    "photo",
     "planner",
     // keep-sorted end
 ];
@@ -72,4 +73,9 @@ impl Hub {
         }
         self.windows.retain(|member| member.window != id);
     }
+}
+
+#[test]
+fn window_closure_includes_private_photo_sessions() {
+    assert!(TOLD.contains(&"photo"));
 }

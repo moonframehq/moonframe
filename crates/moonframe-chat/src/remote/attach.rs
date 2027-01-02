@@ -78,7 +78,7 @@ pub(crate) fn attach(shared: Shared, host: Handle, id: String) {
 
 /// Starts the program of chat `id` there, or finds it running, and attaches.
 pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str>, asks: bool) {
-    let (goal, agent, settings, tools) = {
+    let (goal, agent, settings, tools, thread_id) = {
         let mut state = lock(shared);
         let Some(goal) = goal(&state, id) else {
             // Nothing says where it is there, so it would start for ever.
@@ -99,9 +99,13 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
             return;
         };
         // A session that goes on keeps its own settings.
-        let settings = chat.settings.clone().filter(|_| load.is_none());
+        let settings = chat
+            .settings
+            .as_ref()
+            .filter(|_| load.is_none())
+            .map(|s| s.encoded.clone());
         let tools = chat.host.as_ref().is_some_and(|on| on.tools.is_on());
-        (goal, chat.agent.clone(), settings, tools)
+        (goal, chat.agent.clone(), settings, tools, chat.thread_id)
     };
     // Not under the lock: it waits on the app's window.
     let plugins = if tools {
@@ -116,6 +120,7 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
             endpoint: &goal.endpoint,
             agent: &agent,
             load,
+            thread_id,
             settings: settings.as_deref(),
             asks,
             tools,

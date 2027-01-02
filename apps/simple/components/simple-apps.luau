@@ -6,6 +6,14 @@
 -- What is kept, and what was taken off, is the chat provider's
 -- (crates/moonframe-chat/src/bar.rs): every window of Simple has the same.
 
+type SchedulerBadge = {
+	enabled: boolean?,
+	count: number?,
+	pending: number?,
+	unread: boolean?,
+	attention: boolean?,
+}
+
 type Props = {
 	-- The shell's `app`; without it, as in a preview, it draws an empty row.
 	app: any,
@@ -58,6 +66,11 @@ return component {
 		for _, chat in props.chats or {} do
 			of[`window-{chat.window}`] = chat
 		end
+		local scheduler: SchedulerBadge? = app.chat and app.chat.scheduler
+		local schedules_dot = scheduler ~= nil
+			and ((scheduler.pending or 0) > 0 or scheduler.attention == true or scheduler.unread == true)
+		local schedules_active = scheduler ~= nil
+			and (scheduler.enabled == true or (scheduler.count or 0) > 0 or schedules_dot)
 		local listed: { [string]: boolean } = {}
 		local all: { [string]: any } = {}
 		local function add(list: { any }, name: string, kept: boolean)
@@ -72,7 +85,7 @@ return component {
 				icon = (kind and kind.icon) or "layout-grid",
 				kept = kept,
 				chat = of[name],
-				dot = name == "schedules" and app.chat and app.chat.scheduler and (app.chat.scheduler.pending > 0 or app.chat.scheduler.attention or app.chat.scheduler.unread),
+				dot = name == "schedules" and schedules_dot,
 			}
 			all[name] = found
 			table.insert(list, found)
@@ -85,19 +98,23 @@ return component {
 		-- taken off is offered again from the bar.
 		local removed: { any } = {}
 		for _, name in (app.regions and app.regions.activity) or {} do
-			if name == "schedules" and props.open ~= name and not (app.chat and app.chat.scheduler and app.chat.scheduler.enabled) then
-				continue
-			end
 			if OWN[name] then
 				if props.open == name then add(recent, name, false) end
 				continue
 			end
-			if not hidden[name] or (name == "schedules" and props.open == name) then
-				add(kept, name, true)
-			else
+			if hidden[name] then
 				local kind = kinds[name]
 				table.insert(removed, { id = name, title = if kind then kind.title else name })
+				if name == "schedules" and props.open == name then
+					add(recent, name, false)
+				end
+				continue
 			end
+			if name == "schedules" and not schedules_active then
+				if props.open == name then add(recent, name, false) end
+				continue
+			end
+			add(kept, name, true)
 		end
 		local made: { any } = table.clone(props.chats or {})
 		table.sort(made, function(a: any, b: any)

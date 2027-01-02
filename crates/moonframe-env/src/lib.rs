@@ -46,7 +46,9 @@
 //! chat with `gpg_key` can submit a commit. Settings can request a native
 //! dialog with `review_commit` or `export_revocation`. Only the host sees
 //! the commit bytes, certificate and one-shot approval callback. Key
-//! creation, changes and deletion also require that callback. The key and
+//! creation, changes and deletion also require that callback; the user's own
+//! Cancel answers `{ cancelled = true }`, and a dialog that closed without an
+//! answer `{ error }`. The key and
 //! its settings are separate from the variables document for older clients.
 //!
 //! The other tool, `ssh_key` ([`agents`]), makes agents an SSH key
@@ -55,7 +57,8 @@
 //! app. `save` changes that
 //! one's name, `hosts` or scope, and deleting it deletes the key. A host an
 //! agent notes is `waiting` until `{ host = { id, name, keep } }` confirms or
-//! dismisses it.
+//! dismisses it. `{ make_ssh = true, request }` makes that key before an agent
+//! asks for one, answered as a `save` is.
 //!
 //! `app.env = { vars = { { id, name, secret, shown, scope, refused?,
 //! gpg? = { public, fingerprint, email, within? }, ssh? = { public, hosts, waiting, within?, path } } },
@@ -94,7 +97,7 @@ mod wire;
 pub use {
     agents::{serve, server},
     gpg::git_signer,
-    provider::{Question, SigningPrompt, native, native_with_signing},
+    provider::{Answer, Body, Field, Question, SigningPrompt, native, native_with_signing},
 };
 pub use {
     chats::{Chat, offer_chats, signing_birth},
