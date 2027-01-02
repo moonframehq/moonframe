@@ -20,10 +20,11 @@ async fn cancel_during_backpressure_skips_buffered_create_and_preserves_history(
     })
     .unwrap();
     session.history.commit(
+        "gpt-5.4",
         vec![ChatMessage::user("first"), ChatMessage::assistant("done")],
         Compaction::default(),
     );
-    let expected = session.history.request("next".into());
+    let expected = session.history.request("gpt-5.4", "next".into());
     let stop = CancellationToken::new();
     let stalled = Notify::new();
     let turn = session.turn("cancel".into(), stop.clone(), |_| {
@@ -62,7 +63,7 @@ async fn cancel_during_backpressure_skips_buffered_create_and_preserves_history(
         Some(moonkit_harness::Error::Cancelled)
     ));
     assert!(!dir.path().join("out").exists());
-    assert_eq!(session.history.request("next".into()), expected);
+    assert_eq!(session.history.request("gpt-5.4", "next".into()), expected);
 }
 
 #[tokio::test]
@@ -170,6 +171,9 @@ async fn panel_calls_update_the_display_in_model_order_without_a_workspace() {
     let section = |text| Section::parse(&json!({"id":"a","title":"A","rows":row(text)})).unwrap();
     assert!(matches!(&updates[0], Update::Panel(s) if *s == section("first")));
     assert!(matches!(&updates[1], Update::Panel(s) if *s == section("second")));
-    assert!(matches!(&updates[2], Update::Tool { success: false, .. }));
+    assert!(matches!(&updates[2], Update::Tool {
+        status: ToolStatus::Failed(_),
+        ..
+    }));
     assert!(matches!(&updates[3], Update::Delta { text } if text == ANSWER));
 }

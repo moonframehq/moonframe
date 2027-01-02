@@ -76,6 +76,14 @@ That sends prompts, piped data and any tool results to OpenAI and can incur char
 
 `lm --chat` displays the destination origin, model and access level. Enter
 sends a turn. Esc stops the current request and keeps completed history.
+If Moonkit retries a rate-limited request, the footer shows the wait.
+Esc stops that retry. After a failure or cancellation, press Ctrl+R with
+an empty draft to restore the original prompt for editing. Only Enter
+submits it again. Check the partial reply and any file changes first,
+since the provider or a tool may already have acted on the request.
+Lumen keeps one recoverable prompt in memory until you restore it, send
+another message or quit. Ctrl+R leaves an existing draft untouched.
+
 Three dots move where the reply will appear until text arrives, and again
 after each tool call. You can draft the next message during streaming. Live drafts accept up to
 64 KiB of UTF-8. Pasted tabs and line breaks appear as symbols in the composer
@@ -83,24 +91,37 @@ and reach the provider unchanged. A paste that exceeds the limit or contains
 other control codes is rejected in full. Edit the draft to clear the warning
 before sending.
 
-Type `/` to list the commands live chat supports, and keep typing to filter
-them. ↑ and ↓ move, Tab completes, Enter runs the selected command and Esc
-closes the list. `/theme` then lists the themes by name. `/pane` appears once
-the [side pane](#side-pane) has content. Text that matches no command, such
-as a path, is sent as a message.
+Press F1 or type `/help` for shortcuts. With an empty draft, type `/` or
+press Ctrl+P to list live commands. Keep typing to filter them. ↑ and ↓ move,
+Tab completes, Enter runs the selected command and Esc clears the command.
+Use `/theme` and ← or → to preview themes, Enter to apply and Esc to cancel.
+F2 cycles themes directly outside the preview. The `/pane` command stays
+in place as the [side pane](#side-pane) gains or loses content.
+Unavailable Lumen commands stay local. Other text starting
+with a slash, such as `/tmp/code`, goes to the model.
 
-![The command list in three themes, and the theme list in Studio](docs/commands.png)
+Use ← and → to edit a draft, Ctrl+A/E to jump to the start or end, Ctrl+W
+to erase the preceding word and Ctrl+U to clear the draft. Page Up and
+Page Down navigate recent output. Home and End navigate history when
+scrolled up or the draft is empty. Otherwise they move within the draft.
+If a split shrinks below 40×13, input pauses until you resize it.
+Ctrl+C and Ctrl+Q still quit.
 
-Page Up, Page Down, Home and End navigate recent output. F2 cycles the four
-palettes. Enter `/model` or press Ctrl+K to choose a model from the current
+Enter `/model` or press Ctrl+K to choose a model from the current
 provider. Type to filter, use ↑ and ↓ to move, Enter to apply, Esc to cancel
-and F5 to reload. `/model ID` opens the list filtered by ID. Ctrl+K preserves
-your draft. Switching affects the next turn and keeps the conversation on
-the same endpoint. For API sessions the configured model remains selected
+and F5 to reload. `/model ID` opens the list filtered by ID. The filter uses
+the same editing keys as a draft. Ctrl+U clears the filter. Ctrl+K preserves
+your draft and cursor. Switching affects the next turn and keeps the conversation on
+the same endpoint. Tool calls and results follow the conversation. Lumen
+removes model-specific private metadata before sending history to another
+model. F5 keeps the highlighted model if it is still listed. For API sessions the configured model remains selected
 until you choose another. The preview’s example accounts and skills stay
 out of live chat. Standalone `/quit` and `/exit` commands close the chat locally,
 even during a reply. No transcript is saved. The display
-retains up to 8,192 rows or 2 MiB of text.
+retains up to 8,192 rows or 2 MiB of text. At the oldest retained row,
+“Older rows discarded” indicates that the beginning has been evicted.
+If a reply fails while you read history or a narrow pane, the footer
+points to the error without moving you away from the page.
 
 Chat and headless sessions retain Moonkit’s compacted history after successful
 turns. They discard the oldest complete turns or compacted groups to keep
@@ -121,7 +142,9 @@ drops the oldest to add another. It lasts for the session.
 
 The pane appears once it has content, beside the chat at 92 columns and up.
 F3 hides or shows it. On narrower terminals F3 opens it over the chat, above
-the composer. ↑ and ↓ scroll a pane that is taller than the window.
+the composer. Esc closes this overlay before it can stop a running reply.
+Sending a new message also closes the overlay. ↑ and ↓ scroll a pane
+that is taller than the window.
 
 The tool only changes the display, so it needs no permission and works
 without `--workspace`. Its definition adds about 1 KB to every request. Set
@@ -146,7 +169,8 @@ Cancellation does not undo file operations that have already started.
 Reads and creates are limited to 48 KiB per file. Directory listings and
 search results return up to 128 entries. Tool events expose the operation,
 path and success flag, including failures and permission denials. Raw tool
-results stay out of the event stream.
+results stay out of the event stream. The TUI gives a short reason for
+failures such as a missing file, a disabled tool or a refused overwrite.
 
 ### Headless output
 

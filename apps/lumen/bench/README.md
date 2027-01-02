@@ -13,6 +13,49 @@ For the separate Lumen ACP worker and six other agents without a terminal, see
 [Headless harness timing](HARNESS.md). The burst comparison covers 4,900
 turns. A separate paced check exercises incremental delivery.
 
+## Interactive regression tests
+
+Run these from `apps/lumen` with tmux and Python's standard library.
+
+```sh
+cargo build --release --locked --features headless --bin lm
+python3 -B bench/test_terminal.py -v
+python3 -B bench/test_streaming.py -v
+python3 -B bench/test_tool_switch.py -v
+```
+
+Each walkthrough starts a separate tmux server, disposable home and local
+Responses endpoint. It sends keys and pastes to the real chat, waits for
+visible text and checks the requests that reached the endpoint. Failures
+include the last screen when expected text never appears. Use `-k cancel`
+to replay the cancellation cases or `-k pane` to exercise pane transitions.
+The tool walkthrough checks model changes after panel calls, recovery after
+a rejected switch, and workspace operations in an isolated directory. It
+checks call IDs and results at the provider boundary. For timing-sensitive
+changes, repeat the suite with fresh sessions.
+
+```sh
+for i in $(seq 1 10); do
+    python3 -B bench/test_terminal.py -q || break
+    python3 -B bench/test_streaming.py -q || break
+    python3 -B bench/test_tool_switch.py -q || break
+done
+```
+
+The product test suite discovers these tests automatically and skips them
+if tmux is missing. For a longer editing stress test, run
+`python3 -B bench/editing.py --seed 4569`. Each seed generates 60 prompts
+across the four themes with 3,600 editing keys, changing terminal dimensions
+between prompts. A separate editor tracks the expected text. Replay a failure
+by running the same seed again.
+
+For the SSH pass, run the same test inside a Sheprd Linux VM. Point
+`LM_TEST_BIN_DIR` at a directory containing an executable `lm` wrapper.
+Have the wrapper run the build via `ssh -tt` to loopback inside that VM,
+forward the test's temporary `HOME` and `XDG_CONFIG_HOME` and pass through
+the arguments. Both sides must share the same filesystem and loopback
+interface. Use a disposable SSH identity. No provider credentials are needed.
+
 ## Live history during a reply
 
 ```sh
@@ -43,6 +86,15 @@ full run measures the chat alone. Three alternating rounds per build:
 | Before | full | 0.066 | 0.113 | 7.2 | 2 bytes |
 | With pane | empty | 0.066 | 0.074 | 6.8 | 1,076 bytes |
 | With pane | full | 0.072 | 0.117 | 7.9 | 1,076 bytes |
+
+For the live editor changes, three more alternating rounds on one Linux host
+compared `ac8dac3ef` with the edited build (headless release, opt-level 3,
+16 codegen units, LTO off). Both emitted zero idle bytes.
+
+| Pane | Median key ms before → after | P95 ms | RSS MiB |
+| --- | ---: | ---: | ---: |
+| Empty | 0.040 → 0.037 | 0.050 → 0.049 | 8.6 → 9.0 |
+| Full | 0.044 → 0.044 | 0.058 → 0.052 | 9.8 → 9.9 |
 
 ## Live resize
 
@@ -77,6 +129,49 @@ ms of two alternating runs on a busy host:
 | Accented words | 1.637, 0.451 | 2.443, 2.734 |
 
 The slowest single resize took 5.7 ms with word wrapping and 7.1 ms before.
+
+## Model switching after tool calls
+
+Run `python3 -B bench/session_memory.py --switch target/release/lm` on Linux.
+The local provider drives a 100-turn tmux conversation with 99 model changes
+and 20 panel updates. The driver checks the chosen model, displayed stage,
+and pairing of tool calls and results through compaction. It samples client
+RSS in KiB. This test uses no credentials.
+
+To repeat the live check with your own Codex login, start `lm --codex`.
+This sends prompts to Codex and uses your plan. Ask the model to use the
+panel tool to display a single word. Switch with Ctrl+K and ask the new
+model to replace that word using the same panel ID. Switch back and ask
+for both words in order. Keep device codes and credentials out of test logs.
+
+## Long interactive sessions
+
+```sh
+python3 -B bench/session_memory.py --chat /tmp/lm-before target/release/lm
+```
+
+This test runs each Linux build in tmux for 180 turns with 750 numbered
+lines per reply. Every 30 turns it visits the oldest retained page, shrinks
+the terminal from 92×30 to 40×13 and checks the last reply after pressing
+End. It measures the Lumen process alone. The driver releases each recorded
+request after checking the prompt.
+
+Two consecutive runs on the same machine compared the live editor before
+and after adding interrupted prompt recovery. Both used the same release
+settings as the editor comparison. At turn 30 and every sample afterward,
+the provider received 30 input messages.
+
+| Turn | Before RSS (KiB) | With recovery RSS (KiB) |
+| ---: | ---: | ---: |
+| 1 | 9,392 | 9,900 |
+| 30 | 13,084 | 13,564 |
+| 60 | 13,616 | 14,144 |
+| 120 | 13,612 | 14,184 |
+| 180 | 13,784 | 14,352 |
+
+In three alternating rounds of `bench/pane.py`, median key latency went
+from 0.069 to 0.070 ms with an empty pane and 0.075 to 0.061 ms with a
+full pane. Both builds emitted zero bytes during the idle checks.
 
 ## Long headless sessions
 

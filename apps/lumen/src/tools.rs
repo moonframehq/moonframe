@@ -15,6 +15,36 @@ const LIMIT: usize = 48 * 1024;
 // the envelope and the line numbers of all 128 search hits.
 pub(super) const RESULT_LIMIT: usize = 6 * LIMIT + 8192;
 
+const EXISTS: &str = "File already exists";
+const MISSING: &str = "Path not found";
+const DENIED: &str = "Permission denied";
+const INVALID: &str = "Expected UTF-8 text";
+const LARGE: &str = "File exceeds 48 KiB";
+const NOT_FILE: &str = "Expected a regular file";
+
+pub(super) fn failure_message(error: io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::AlreadyExists => EXISTS.into(),
+        io::ErrorKind::NotFound => MISSING.into(),
+        io::ErrorKind::PermissionDenied => DENIED.into(),
+        io::ErrorKind::InvalidData => INVALID.into(),
+        _ => error.to_string(),
+    }
+}
+
+// Never show raw provider, filesystem or harness diagnostics in the TUI.
+pub(super) fn failure_hint(error: &Value) -> &'static str {
+    match error.as_str() {
+        Some("Tool is unavailable or disabled") => "Tool disabled",
+        Some("outside workspace permissions") => DENIED,
+        Some(message) => [EXISTS, MISSING, DENIED, INVALID, LARGE, NOT_FILE]
+            .into_iter()
+            .find(|&hint| hint == message)
+            .unwrap_or("Tool failed"),
+        None => "Tool failed",
+    }
+}
+
 enum Operation<'a> {
     // keep-sorted start
     Create(&'a str),
@@ -172,12 +202,12 @@ impl Workspace {
         );
         let file = self.root.open_with(path, &options)?;
         if !file.metadata()?.is_file() {
-            return Err(io::Error::other("expected a regular file"));
+            return Err(io::Error::other(NOT_FILE));
         }
         let mut text = String::new();
         file.take(LIMIT as u64 + 1).read_to_string(&mut text)?;
         if text.len() > LIMIT {
-            return Err(io::Error::other("file exceeds 48 KiB"));
+            return Err(io::Error::other(LARGE));
         }
         Ok(text)
     }

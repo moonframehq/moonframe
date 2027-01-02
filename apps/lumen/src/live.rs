@@ -1,4 +1,4 @@
-//! The UI owns only display rows. The worker owns the provider and private history.
+//! The UI keeps display rows and at most one recoverable prompt. The worker owns the provider and private history.
 use std::{
     sync::mpsc::{self, SyncSender},
     thread,
@@ -6,17 +6,18 @@ use std::{
 
 use {ratatui::crossterm::event::KeyCode, tokio_util::sync::CancellationToken};
 mod commands;
+mod editor;
 mod models;
 mod rows;
 use rows::Rows;
 pub(super) use {
-    commands::{Action, Choice, Completion},
+    commands::{Action, Choice},
     models::{Models, model_query},
 };
 
 use crate::{
     Message,
-    backend::{Config, Session, Update},
+    backend::{Config, Retry, Session, ToolStatus, Update},
     pane::{Pane, Place},
 };
 
@@ -34,6 +35,7 @@ pub(super) enum Event {
     Finished(Result<String, String>),
     Models(Result<Vec<String>, &'static str>),
     Ready,
+    Retrying(Retry),
     Update(Update),
     // keep-sorted end
 }
@@ -51,8 +53,13 @@ pub(super) enum Role {
 enum State {
     // keep-sorted start
     Idle,
+    Interrupted(String),
     Opening,
-    Running(CancellationToken),
+    Running {
+        stop: CancellationToken,
+        prompt: String,
+        retry: Option<Retry>,
+    },
     Unavailable,
     // keep-sorted end
 }
@@ -61,13 +68,16 @@ pub(super) struct Chat {
     requests: SyncSender<Request>,
     state: State,
     pub notice: Option<&'static str>,
-    pub completion: Completion,
+    pub command_index: usize,
+    pub help: bool,
+    cursor: editor::Cursor,
     pub models: Models,
     pub access: &'static str,
     pub destination: String,
     pub pane: Pane,
     size: (u16, u16),
     rows: Rows,
+    trimmed: bool,
     width: usize,
     page: usize,
     pub scroll: usize,
@@ -87,6 +97,11 @@ fn worker(
     if std::env::var_os("LM_PANE").is_none_or(|value| value != "0") {
         session.enable_pane();
     }
+    let status = tx.clone();
+    session.on_retry(move |retry| {
+        // Advisory only. A slow terminal must never block cancellation.
+        let _ = status.try_send(Event::Retrying(retry));
+    });
     let send = |event| tx.blocking_send(event).is_ok();
     if !send(Event::Ready) {
         return Ok(());
@@ -117,7 +132,11 @@ fn worker(
                     error.downcast_ref::<moonkit_harness::Error>(),
                     Some(moonkit_harness::Error::Cancelled)
                 ) {
-                    return "Stopped · a file operation may still finish".to_owned();
+                    return if session.has_workspace() {
+                        "Stopped · a file operation may still finish".to_owned()
+                    } else {
+                        "Stopped".to_owned()
+                    };
                 }
                 if matches!(
                     error.downcast_ref::<moonkit_harness::Error>(),
@@ -180,13 +199,16 @@ impl Chat {
             requests,
             state: State::Opening,
             notice: None,
-            completion: Completion::default(),
+            command_index: 0,
+            help: false,
+            cursor: editor::Cursor::default(),
             models: Models::new(model),
             destination,
             access,
             pane: Pane::default(),
             size: (80, 0),
             rows: Rows::default(),
+            trimmed: false,
             scroll: 0,
             width: 80,
             page: 1,
@@ -212,11 +234,53 @@ impl Chat {
     }
 
     pub fn busy(&self) -> bool {
-        matches!(self.state, State::Running(_))
+        matches!(self.state, State::Running { .. })
     }
 
     pub fn ready(&self) -> bool {
-        matches!(self.state, State::Idle | State::Running(_))
+        matches!(
+            self.state,
+            State::Idle | State::Interrupted(_) | State::Running { .. }
+        )
+    }
+
+    pub fn interrupted(&self) -> bool {
+        matches!(self.state, State::Interrupted(_))
+    }
+
+    pub fn retry(&self) -> Option<Retry> {
+        match self.state {
+            State::Running { retry, .. } => retry,
+            _ => None,
+        }
+    }
+
+    pub fn at_trimmed_start(&self) -> bool {
+        self.trimmed && self.scroll + self.room() >= self.rows.len()
+    }
+
+    /// Recover the original text locally. Never replay a possibly billed
+    /// request or overwrite a follow-up drafted while the reply streamed.
+    pub fn restore_prompt(&mut self, draft: &mut String) -> bool {
+        if !draft.is_empty() || self.notice.is_some() {
+            return false;
+        }
+        let State::Interrupted(prompt) = &mut self.state else {
+            return false;
+        };
+        *draft = std::mem::take(prompt);
+        self.state = State::Idle;
+        self.cursor = editor::Cursor::default();
+        self.command_index = 0;
+        self.follow();
+        true
+    }
+
+    fn follow(&mut self) {
+        if self.pane_over_chat() {
+            self.toggle_pane();
+        }
+        self.scroll = 0;
     }
 
     pub fn navigate(&mut self, code: KeyCode) -> bool {
@@ -234,7 +298,7 @@ impl Chat {
     }
 
     pub fn cancel(&mut self) {
-        if let State::Running(stop) = &self.state {
+        if let State::Running { stop, .. } = &self.state {
             stop.cancel();
         }
     }
@@ -245,10 +309,15 @@ impl Chat {
         }
         if let Some(query) = model_query(draft) {
             self.open_models(query);
+            self.cursor = editor::Cursor::default();
             draft.clear();
             return true;
         }
-        if !matches!(self.state, State::Idle) {
+        if let Some(message) = self.local_notice(draft) {
+            self.notice = Some(message);
+            return true;
+        }
+        if !matches!(self.state, State::Idle | State::Interrupted(_)) {
             return false;
         }
         let Some(model) = self.models.current() else {
@@ -267,18 +336,35 @@ impl Chat {
             self.append(Role::Error, "Worker unavailable. Restart lm.", true);
             return true;
         }
-        self.state = State::Running(stop);
-        self.scroll = 0;
+        self.follow();
         self.streamed = false;
         self.beat = 0;
         self.append(Role::User, draft, true);
-        draft.clear();
+        self.state = State::Running {
+            stop,
+            prompt: std::mem::take(draft),
+            retry: None,
+        };
+        self.cursor = editor::Cursor::default();
         true
     }
 
     /// Apply every update, but only request a frame for a visible change.
     pub fn receive(&mut self, event: Event, draft_empty: bool) -> bool {
-        match event {
+        let resumed = if matches!(event, Event::Update(_))
+            && let State::Running { retry, .. } = &mut self.state
+        {
+            retry.take().is_some()
+        } else {
+            false
+        };
+        let changed = match event {
+            Event::Retrying(reason) => {
+                let State::Running { retry, .. } = &mut self.state else {
+                    return false;
+                };
+                retry.replace(reason) != Some(reason)
+            },
             Event::Models(result) => {
                 self.models.received(result);
                 true
@@ -316,30 +402,36 @@ impl Chat {
                 }
                 changed || waiting != self.waiting()
             },
-            Event::Update(Update::Tool {
-                name,
-                path,
-                success,
-            }) => {
+            Event::Update(Update::Tool { name, path, status }) => {
                 self.streamed = false;
-                self.append(
-                    if success {
-                        Role::Tool
-                    } else {
-                        Role::Error
+                let mut label = name;
+                if !path.is_empty() {
+                    label.push_str("  ");
+                    label.push_str(&path);
+                }
+                match status {
+                    ToolStatus::Done => self.append(Role::Tool, &label, true),
+                    ToolStatus::Failed(reason) => {
+                        label.push_str(" · ");
+                        label.push_str(reason);
+                        self.append(Role::Error, &label, true)
                     },
-                    &format!("{name}  {path}"),
-                    true,
-                )
+                }
             },
             Event::Finished(result) => {
-                // The History footer hides progress, but an empty draft shows a busy hint.
-                let status_changed = self.scroll == 0 || (self.busy() && draft_empty);
-                self.state = if self.busy() {
-                    State::Idle
-                } else {
-                    State::Unavailable
-                };
+                // A pinned page hides success unless a busy hint is still visible.
+                let status_changed = self.scroll == 0
+                    || (self.busy() && (draft_empty || self.pane_over_chat()))
+                    || result.is_err();
+                if let State::Running { prompt, .. } =
+                    std::mem::replace(&mut self.state, State::Unavailable)
+                {
+                    self.state = if result.is_err() {
+                        State::Interrupted(prompt)
+                    } else {
+                        State::Idle
+                    };
+                }
                 let changed = match result {
                     Ok(text) if !self.streamed && !text.is_empty() => {
                         self.append(Role::Assistant, &text, true)
@@ -349,7 +441,8 @@ impl Chat {
                 };
                 changed || status_changed
             },
-        }
+        };
+        changed || resumed
     }
 
     pub fn is_empty(&self) -> bool {
@@ -370,7 +463,11 @@ impl Chat {
 
     /// Whether the event loop should keep a timer for the dots.
     pub fn animating(&self) -> bool {
-        self.waiting() && self.models.picker.is_none() && self.size.0 >= 40 && self.size.1 >= 13
+        self.waiting()
+            && !self.help
+            && !self.pane_over_chat()
+            && self.models.picker.is_none()
+            && crate::view::fits(self.size)
     }
 
     pub fn tick(&mut self) {
@@ -405,13 +502,24 @@ impl Chat {
         !self.pane.is_empty() && self.pane.place(self.size.0) == Place::Hidden
     }
 
+    pub fn pane_over_chat(&self) -> bool {
+        self.pane.place(self.size.0) == Place::Over
+    }
+
+    pub fn overlay_visible(&self, draft: &str) -> bool {
+        self.pane_over_chat()
+            && !self.help
+            && self.models.picker.is_none()
+            && self.choices(draft).is_empty()
+    }
+
     pub fn scroll_pane(&mut self, down: bool) -> bool {
         self.pane.scroll(down, self.size)
     }
 
     pub fn resize(&mut self, columns: u16, height: u16) {
         self.size = (columns, height);
-        if columns < 40 || height < 13 {
+        if !crate::view::fits(self.size) {
             return;
         }
         self.pane.clamp(self.size);
@@ -428,13 +536,14 @@ impl Chat {
         if self.scroll != 0 {
             self.scroll = self.rows.len().saturating_sub(anchor + self.page);
         }
-        self.rows.trim();
+        self.trimmed |= self.rows.trim() > 0;
         self.scroll = self.scroll.min(self.rows.len().saturating_sub(self.page));
     }
 
     fn append(&mut self, role: Role, text: &str, start: bool) -> bool {
         let previous = self.rows.len();
         let evicted = self.rows.append(role, &clean(text), start, self.width);
+        self.trimmed |= evicted > 0;
         let pinned = self.scroll != 0;
         if pinned {
             self.scroll = (self.scroll + self.rows.len() + evicted).saturating_sub(previous);
@@ -468,6 +577,14 @@ fn clean(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn running() -> State {
+        State::Running {
+            stop: CancellationToken::new(),
+            prompt: "test".into(),
+            retry: None,
+        }
+    }
 
     fn chat() -> Chat {
         let (tx, _) = mpsc::sync_channel(1);
@@ -544,7 +661,7 @@ mod tests {
     fn history_only_redraws_when_visible_rows_or_the_hint_change() {
         let mut chat = chat();
         chat.resize(92, 30);
-        chat.state = State::Running(CancellationToken::new());
+        chat.state = running();
         let delta = |text: &str| Event::Update(Update::Delta { text: text.into() });
         assert!(chat.receive(delta(&"row\n".repeat(40)), true));
         assert!(chat.navigate(KeyCode::PageUp));
@@ -555,7 +672,7 @@ mod tests {
             Event::Update(Update::Tool {
                 name: "read_file".into(),
                 path: "notes".into(),
-                success: true,
+                status: ToolStatus::Done,
             }),
             true
         ));
@@ -575,7 +692,7 @@ mod tests {
         chat.navigate(KeyCode::PageDown);
         assert!(!chat.append(Role::Assistant, &"new\n".repeat(21), false));
         assert!(chat.append(Role::Assistant, "more\n", false));
-        chat.state = State::Running(CancellationToken::new());
+        chat.state = running();
         assert!(!chat.receive(Event::Finished(Ok(String::new())), false));
         chat.resize(92, 9000);
         assert_eq!(chat.scroll, 0);
@@ -587,7 +704,7 @@ mod tests {
         chat.resize(92, 30);
         chat.append(Role::User, "hello", true);
         assert!(!chat.animating());
-        chat.state = State::Running(CancellationToken::new());
+        chat.state = running();
         assert!(chat.animating());
         assert_eq!((chat.dots(), chat.visible_height()), (Some((0, 1)), 1));
         chat.tick();
@@ -599,7 +716,7 @@ mod tests {
         let tool = Update::Tool {
             name: "read_file".into(),
             path: "notes".into(),
-            success: true,
+            status: ToolStatus::Done,
         };
         chat.receive(Event::Update(tool), true);
         assert!(chat.animating());
@@ -623,7 +740,7 @@ mod tests {
             Event::Update(Update::Tool {
                 name: "read".into(),
                 path: "a".into(),
-                success: true,
+                status: ToolStatus::Done,
             })
         };
         chat.append(Role::User, "joke?", true);
@@ -661,7 +778,11 @@ mod tests {
         chat.append(Role::Assistant, &"test\n".repeat(9000), true);
         assert_eq!(chat.rows.len(), 8192);
         let stop = CancellationToken::new();
-        chat.state = State::Running(stop.clone());
+        chat.state = State::Running {
+            stop: stop.clone(),
+            prompt: "first".into(),
+            retry: None,
+        };
         let mut draft = String::from("later");
         chat.cancel();
         assert!(stop.is_cancelled());

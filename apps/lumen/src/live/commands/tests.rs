@@ -44,11 +44,53 @@ fn add_section(app: &mut Preview) {
 }
 
 #[test]
+fn rejected_paste_keeps_the_cursor_and_blocks_submission() {
+    let mut app = app();
+    let chat = app.live.as_mut().unwrap();
+    let draft = &mut app.draft;
+    let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+    chat.edit(draft, Some("one two 界"));
+    chat.edit_key(draft, KeyCode::Left.into());
+    chat.edit(draft, Some(&"a".repeat(65536)));
+    assert!(!chat.submit(draft));
+    assert_eq!(draft, "one two 界");
+    assert_eq!(chat.cursor(draft), "one two ".len());
+    chat.edit_key(draft, key('w'));
+    assert!(chat.notice.is_none());
+    assert_eq!(draft, "one 界");
+    chat.edit_key(draft, KeyCode::Delete.into());
+    assert_eq!(draft, "one ");
+}
+
+#[test]
+fn reserved_commands_stay_local_even_when_pasted() {
+    let mut app = app();
+    for text in [
+        "/login",
+        "/LOGOUT ",
+        "/theme unknown",
+        "/pane",
+        "/quit later",
+    ] {
+        let chat = app.live.as_mut().unwrap();
+        chat.edit(&mut app.draft, Some(text));
+        assert!(chat.submit(&mut app.draft));
+        assert!(chat.notice.is_some());
+        assert_eq!(app.draft, text);
+        assert_eq!(press(&mut app, KeyCode::Esc), Some(true));
+        assert!(app.draft.is_empty());
+    }
+}
+
+#[test]
 fn typing_filters_and_other_text_stays_a_message() {
     let mut app = app();
     assert!(names(&app).is_empty());
     app.edit(Some("/"));
-    assert_eq!(names(&app), ["/model", "/theme", "/quit", "/exit"]);
+    assert_eq!(
+        names(&app),
+        COMMANDS.iter().map(|c| c.name).collect::<Vec<_>>()
+    );
     add_section(&mut app);
     assert!(names(&app).contains(&"/pane"));
     app.edit(Some("TH"));
@@ -86,7 +128,8 @@ fn keys_move_complete_close_and_reopen() {
         None,
         "Esc stops the reply again"
     );
-    app.edit(Some("t"));
+    assert!(app.draft.is_empty());
+    app.edit(Some("/t"));
     assert_eq!(press(&mut app, KeyCode::Tab), Some(true));
     assert_eq!(app.draft, "/theme ");
     assert_eq!(names(&app).len(), THEMES.len());

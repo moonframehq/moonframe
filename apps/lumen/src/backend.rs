@@ -45,12 +45,38 @@ pub(super) enum Update {
     Tool {
         name: String,
         path: String,
-        success: bool,
+        #[serde(rename = "success")]
+        status: ToolStatus,
     },
     // keep-sorted end
 }
 
-struct Direct<F> {
+#[derive(Debug)]
+pub(super) enum ToolStatus {
+    Done,
+    Failed(&'static str),
+}
+
+// Headless consumers receive only the existing success flag.
+impl Serialize for ToolStatus {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_bool(matches!(self, Self::Done))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Retry {
+    RateLimit,
+    Reconnect,
+}
+
+type RetryNotice = dyn Fn(Retry) + Send + Sync;
+
+struct Direct<'a, F> {
+    retry: Option<&'a RetryNotice>,
     send: F,
     stop: CancellationToken,
     error: Mutex<Option<io::Error>>,
@@ -60,7 +86,7 @@ struct Direct<F> {
 }
 
 #[async_trait::async_trait]
-impl<F, Fut> Host for Direct<F>
+impl<F, Fut> Host for Direct<'_, F>
 where
     F: Fn(Update) -> Fut + Send + Sync,
     Fut: Future<Output = io::Result<()>> + Send,
@@ -106,13 +132,29 @@ where
                 .as_str()
                 .unwrap_or_default()
                 .to_owned(),
-            success: result.get("error").is_none(),
+            status: match result.get("error") {
+                None => ToolStatus::Done,
+                Some(_) if call.name == pane::TOOL && self.pane => {
+                    ToolStatus::Failed("Panel update rejected")
+                },
+                Some(error) => ToolStatus::Failed(crate::tools::failure_hint(error)),
+            },
         })
         .await;
         ToolHookAction::Continue
     }
 
-    fn event(&self, _: RunnerEvent) {}
+    fn event(&self, event: RunnerEvent) {
+        if let RunnerEvent::RetryingAfterError { error, .. } = event
+            && let Some(notify) = self.retry
+        {
+            use moonkit_llm::Error;
+            notify(match error {
+                Error::RateLimited { .. } | Error::Http { status: 429 } => Retry::RateLimit,
+                _ => Retry::Reconnect,
+            });
+        }
+    }
 
     async fn stream_delta(&self, event: RunnerEvent) {
         if let RunnerEvent::TextDelta(text) = event {
@@ -161,13 +203,13 @@ where
         .await;
         match result {
             Ok(Ok(value)) => ToolOutcome::Success(value),
-            Ok(Err(err)) => ToolOutcome::Failure(err.to_string()),
+            Ok(Err(err)) => ToolOutcome::Failure(crate::tools::failure_message(err)),
             Err(_) => ToolOutcome::Failure("tool worker failed".into()),
         }
     }
 }
 
-impl<F, Fut> Direct<F>
+impl<F, Fut> Direct<'_, F>
 where
     F: Fn(Update) -> Fut,
     Fut: Future<Output = io::Result<()>>,
@@ -191,6 +233,7 @@ pub(super) struct Session {
     schemas: Vec<Value>,
     pane: bool,
     history: History,
+    retry: Option<Box<RetryNotice>>,
 }
 
 impl Session {
@@ -220,6 +263,7 @@ impl Session {
             schemas,
             pane: false,
             history: History::default(),
+            retry: None,
         })
     }
 
@@ -232,7 +276,16 @@ impl Session {
             schemas: Vec::new(),
             pane: false,
             history: History::default(),
+            retry: None,
         }
+    }
+
+    pub fn on_retry(&mut self, notify: impl Fn(Retry) + Send + Sync + 'static) {
+        self.retry = Some(Box::new(notify));
+    }
+
+    pub fn has_workspace(&self) -> bool {
+        self.workspace.is_some()
     }
 
     /// Offer the side pane. Only a UI that can draw it should call this.
@@ -266,14 +319,16 @@ impl Session {
         stop: CancellationToken,
         send: impl Fn(Update) -> Fut + Send + Sync,
     ) -> Result<String> {
-        let model = self.model.clone().ok_or("choose a model first")?;
-        let mut turn = Turn::new(model, self.history.request(prompt));
+        let model = self.model.as_ref().ok_or("choose a model first")?;
+        let messages = self.history.request(model.id(), prompt);
+        let mut turn = Turn::new(model.clone(), messages);
         // The next before_llm_call after compaction must be the actual retry.
         // Deterministic compaction never issues an intervening summary request.
         turn.compaction.mode = moonkit_llm::CompactionMode::Deterministic;
         turn.tools.clone_from(&self.schemas);
         turn.limits.max_tool_result_bytes = crate::tools::RESULT_LIMIT;
         let host = Direct {
+            retry: self.retry.as_deref(),
             workspace: self.workspace.clone(),
             stop,
             error: Mutex::default(),
@@ -286,7 +341,8 @@ impl Session {
             return Err(error.into());
         }
         let result = result?;
-        self.history.commit(result.messages, host.compaction);
+        self.history
+            .commit(model.id(), result.messages, host.compaction);
         Ok(result.text)
     }
 }

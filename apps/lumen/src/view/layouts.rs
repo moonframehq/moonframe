@@ -23,6 +23,8 @@ impl Layout {
         } else {
             app.state.theme
         };
+        #[cfg(feature = "headless")]
+        let idx = app.preview_theme().unwrap_or(idx);
         match THEMES[idx].name {
             "Bare" => Self::Bare,
             "Paper" => Self::Paper,

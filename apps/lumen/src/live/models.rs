@@ -1,9 +1,8 @@
 //! The selected ID is captured with each submitted turn. Searching or
 //! cancelling never modifies the draft, conversation or in-flight request.
 use {
-    super::{Chat, Request, SyncSender},
+    super::{Chat, Request, SyncSender, editor::Cursor},
     ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
-    unicode_segmentation::UnicodeSegmentation,
 };
 
 #[cfg(test)]
@@ -18,8 +17,16 @@ pub(crate) fn model_query(draft: &str) -> Option<&str> {
 #[derive(Default)]
 pub(crate) struct Picker {
     pub query: String,
+    cursor: Cursor,
+    pub warning: Option<&'static str>,
     pub selected: usize,
     matches: Vec<usize>,
+}
+
+impl Picker {
+    pub fn cursor(&self) -> usize {
+        self.cursor.at(&self.query)
+    }
 }
 
 pub(crate) struct Models {
@@ -44,6 +51,14 @@ impl Models {
             status: Status::Unloaded,
             picker: None,
         }
+    }
+
+    pub fn catalog_len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn loading(&self) -> bool {
+        matches!(self.status, Status::Loading)
     }
 
     pub fn current(&self) -> Option<&str> {
@@ -78,6 +93,13 @@ impl Models {
     }
 
     pub(super) fn received(&mut self, result: Result<Vec<String>, &'static str>) {
+        // A refresh can reorder the catalog while the user is choosing.
+        // Keep focus by ID, independently of the checked (active) model.
+        let focused = self
+            .picker
+            .as_ref()
+            .and_then(|p| p.matches.get(p.selected))
+            .map(|&i| self.list[i].clone());
         match result {
             Ok(ids) if !ids.is_empty() => {
                 if self.current.is_none() {
@@ -90,6 +112,11 @@ impl Models {
             Err(reason) => self.status = Status::Failed(reason),
         }
         self.filter();
+        if let (Some(id), Some(picker)) = (focused, &mut self.picker)
+            && let Some(index) = picker.matches.iter().position(|&i| self.list[i] == id)
+        {
+            picker.selected = index;
+        }
     }
 
     fn filter(&mut self) {
@@ -116,22 +143,41 @@ impl Models {
         let Some(picker) = &mut self.picker else {
             return false;
         };
-        match text {
-            Some(s)
-                if !s.is_empty()
-                    && s.len() + picker.query.len() <= 160
-                    && !s.contains(char::is_control) =>
-            {
-                picker.query.push_str(s)
-            },
-            None => {
-                let Some((idx, _)) = picker.query.grapheme_indices(true).next_back() else {
-                    return false;
-                };
-                picker.query.truncate(idx);
-            },
-            _ => return false,
+        if let Some(s) = text {
+            let warning = if s.contains(char::is_control) {
+                Some("Single line only")
+            } else if s.len() + picker.query.len() > 160 {
+                Some("Filter exceeds 160 bytes")
+            } else {
+                None
+            };
+            if let Some(warning) = warning {
+                return picker.warning.replace(warning) != Some(warning);
+            }
         }
+        if !picker.cursor.edit(&mut picker.query, text)
+            && !(text.is_none() && picker.warning.is_some())
+        {
+            return false;
+        }
+        picker.warning = None;
+        self.filter();
+        true
+    }
+
+    fn edit_key(&mut self, key: KeyEvent) -> bool {
+        let Some(picker) = &mut self.picker else {
+            return false;
+        };
+        let len = picker.query.len();
+        let Some(changed) = picker.cursor.key(&mut picker.query, key) else {
+            return false;
+        };
+        let clear = key.code == KeyCode::Char('u') && key.modifiers.contains(KeyModifiers::CONTROL);
+        if len == picker.query.len() && !(clear && picker.warning.is_some()) {
+            return changed;
+        }
+        picker.warning = None;
         self.filter();
         true
     }
@@ -155,6 +201,7 @@ impl Chat {
         };
         match key.code {
             Esc => self.models.picker = None,
+            Enter if picker.warning.is_some() => return false,
             F(5) | Enter if matches!(self.models.status, Status::Failed(_)) => {
                 self.models.load(&self.requests)
             },
@@ -168,13 +215,16 @@ impl Chat {
                 self.models.current = Some(self.models.list[i].clone());
                 self.models.picker = None;
             },
+            Down | Tab | Up | BackTab if !matches!(self.models.status, Status::Loaded) => {
+                return false;
+            },
             Down | Tab if picker.selected + 1 < picker.matches.len() => picker.selected += 1,
             Up | BackTab if picker.selected > 0 => picker.selected -= 1,
             Backspace => return self.models.edit(None),
             Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 return self.models.edit(Some(ch.encode_utf8(&mut [0; 4])));
             },
-            _ => return false,
+            _ => return self.models.edit_key(key),
         }
         true
     }

@@ -620,6 +620,10 @@ impl Screen<'_> {
     }
 }
 
+pub(super) fn fits((width, height): (u16, u16)) -> bool {
+    width >= 40 && height >= 13
+}
+
 pub fn draw(frame: &mut Frame, app: &Preview) {
     let area = frame.area();
     let (width, h) = (area.width, area.height);
@@ -632,17 +636,15 @@ pub fn draw(frame: &mut Frame, app: &Preview) {
     screen
         .buf
         .set_style(area, Style::new().bg(layout.color(BG)));
-    if width < 40 || h < 13 {
-        screen.put(0, 0, "Need 40×13 · Ctrl+C or Ctrl+Q to quit", TEXT);
+    if !fits((width, h)) {
+        screen.put(0, 0, "40×13 needed · Ctrl+C quit", TEXT);
         return;
     }
     #[cfg(feature = "headless")]
     if let Some(chat) = &app.live {
         screen.width = chat.pane.chat_width(width);
-        screen.live(chat, &app.draft, h);
-        // An open menu takes the overlay's place.
-        let menu = chat.models.picker.is_some() || !chat.choices(&app.draft).is_empty();
-        if !menu || chat.pane.chat_width(width) < width {
+        screen.live(chat, &app.draft, h, app.preview_theme());
+        if !chat.pane_over_chat() || chat.overlay_visible(&app.draft) {
             screen.pane(&chat.pane, (width, h));
         }
         return;

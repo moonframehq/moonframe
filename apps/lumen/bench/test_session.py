@@ -11,8 +11,6 @@ import tempfile
 from threading import Thread
 import unittest
 
-from compare import LM, Terminal
-
 
 def event(kind, **fields):
     payload = json.dumps(dict(type=kind, **fields), ensure_ascii=False)
@@ -23,14 +21,15 @@ def delta(text):
     return event("response.output_text.delta", delta=text, output_index=0, content_index=0)
 
 
-def answer(text):
-    message = dict(type="message", role="assistant", content=[dict(type="output_text", text=text)])
+def answer(text, *, prefix=""):
+    # The final item includes every delta, including those sent before a pause.
+    message = dict(type="message", role="assistant", content=[dict(type="output_text", text=prefix + text)])
     return delta(text) + event("response.completed", response=dict(status="completed", output=[message]))
 
 
-def tool(name, **args):
-    item = dict(id="fc_1", type="function_call", name=name, arguments=json.dumps(args),
-                call_id="call_1", status="completed")
+def tool(name, *, sequence=1, **args):
+    item = dict(id=f"fc_{sequence}", type="function_call", name=name, arguments=json.dumps(args),
+                call_id=f"call_{sequence}", status="completed")
     return (event("response.output_item.done", output_index=0, item=item)
             + event("response.completed", response=dict(status="completed", output=[item])))
 
@@ -55,10 +54,22 @@ def fixture(*batches):
             if len(requests) > len(batches):
                 self.send_error(400)
                 return
+            batch = batches[len(requests) - 1]
+            if isinstance(batch, int):
+                self.send_response(batch)
+                self.send_header("Content-Type", "application/json")
+                if batch == 429:
+                    self.send_header("Retry-After", "1")
+                self.end_headers()
+                self.wfile.write(b'{"error":{"message":"private-diagnostic"}}')
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            self.wfile.write(batches[len(requests) - 1])
+            if callable(batch):
+                batch(self.wfile)
+            else:
+                self.wfile.write(batch)
 
         def log_message(self, *args):
             pass
@@ -82,6 +93,7 @@ def replay(*batches):
 
 class Session(unittest.TestCase):
     def setUp(self):
+        from compare import LM
         self.root = tempfile.TemporaryDirectory()
         self.addCleanup(self.root.cleanup)
         self.home = Path(self.root.name)
@@ -100,6 +112,7 @@ class Session(unittest.TestCase):
                     proc.kill()
 
     def test_studio_model_switch(self):
+        from compare import Terminal
         layout = self.home / "lumen-tui-preview" / "layout"
         layout.parent.mkdir()
         layout.write_text("Studio\n")

@@ -145,7 +145,7 @@ impl Preview {
         if self
             .live
             .as_ref()
-            .is_some_and(|chat| chat.notice.is_some() || chat.models.picker.is_some())
+            .is_some_and(|chat| chat.help || chat.notice.is_some() || chat.models.picker.is_some())
         {
             return false; // A rejected paste blocks Enter until the draft is edited.
         }
@@ -238,33 +238,7 @@ impl Preview {
         }
         #[cfg(feature = "headless")]
         if let Some(chat) = &mut self.live {
-            if chat.models.picker.is_some() {
-                return chat.models.edit(text);
-            }
-            if text == Some("") {
-                return false;
-            }
-            let notice = chat.notice.take();
-            chat.completion = live::Completion::default();
-            if let Some(text) = text {
-                if self.draft.len() + text.len() > 64 * 1024 {
-                    chat.notice = Some("64 KiB limit · edit before sending");
-                } else if text
-                    .chars()
-                    .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
-                {
-                    chat.notice = Some("Control code · edit before sending");
-                } else {
-                    self.draft.push_str(text);
-                    return true;
-                }
-                return chat.notice != notice;
-            }
-            if let Some((idx, _)) = self.draft.grapheme_indices(true).next_back() {
-                self.draft.truncate(idx);
-                return true;
-            }
-            return notice.is_some();
+            return chat.edit(&mut self.draft, text);
         }
         let field = if self.menu.is_some() {
             &mut self.query
@@ -624,7 +598,16 @@ fn run(
                 let Some(chat) = &mut preview.live else {
                     continue;
                 };
-                if !chat.receive(event, preview.draft.is_empty()) || size.0 < 40 || size.1 < 13 {
+                let transcript_only = matches!(
+                    event,
+                    live::Event::Update(
+                        backend::Update::Delta { .. } | backend::Update::Tool { .. }
+                    )
+                );
+                if !chat.receive(event, preview.draft.is_empty()) || !view::fits(size) {
+                    continue;
+                }
+                if transcript_only && chat.overlay_visible(&preview.draft) {
                     continue;
                 }
             },
@@ -639,6 +622,10 @@ fn run(
                 }
             },
             Message::Input(input) => match input? {
+                // A tmux split can shrink below the point where the draft or
+                // a selection is visible. Never act on unseen input.
+                Event::Key(key) if !view::fits(size) && !quit(key) => continue,
+                Event::Paste(_) if !view::fits(size) => continue,
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
                     if quit(key) || (key.code == KeyCode::Enter && preview.quit_command()) {
                         #[cfg(feature = "headless")]
@@ -695,7 +682,11 @@ fn run(
                                 chat.open_models("");
                                 true
                             },
+                            KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                                chat.restore_prompt(&mut preview.draft)
+                            },
                             KeyCode::Enter => chat.submit(&mut preview.draft),
+                            KeyCode::Esc if chat.pane_over_chat() => chat.toggle_pane(),
                             KeyCode::Esc => {
                                 chat.cancel();
                                 continue; // The worker reports the visible outcome.
@@ -709,7 +700,9 @@ fn run(
                             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                                 preview.edit(Some(ch.encode_utf8(&mut [0; 4])))
                             },
-                            _ => chat.navigate(key.code),
+                            _ => chat
+                                .edit_key(&mut preview.draft, key)
+                                .unwrap_or_else(|| chat.navigate(key.code)),
                         };
                         if !changed {
                             continue;

@@ -33,7 +33,18 @@ fn filter_paste_and_cancel_preserve_drafts_even_when_they_are_commands() {
     app.live.as_mut().unwrap().open_models("");
     assert!(!app.quit_command());
     assert!(app.edit(Some("BET")));
-    assert!(!app.edit(Some("\n")));
+    assert!(app.edit(Some("\n")));
+    assert_eq!(
+        app.live
+            .as_ref()
+            .unwrap()
+            .models
+            .picker
+            .as_ref()
+            .unwrap()
+            .query,
+        "BET"
+    );
     let chat = app.live.as_mut().unwrap();
     assert!(chat.models.filtered().eq(["beta", "better"]));
     chat.model_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -65,6 +76,7 @@ fn active_id_and_filter_are_visible_in_each_layout() {
                 "beta",
                 "Enter Apply",
                 "Esc Close",
+                "F5 Refresh",
             ] {
                 assert!(text.contains(fragment), "{text}");
             }
@@ -87,4 +99,21 @@ fn command_boundaries_and_exact_id_matches() {
     chat.open_models("");
     assert_eq!(chat.models.picker.as_ref().unwrap().selected, 2);
     assert!(chat.is_empty());
+}
+
+#[test]
+fn refreshing_keeps_focus_by_id_without_changing_the_active_model() {
+    let mut app = preview();
+    let chat = app.live.as_mut().unwrap();
+    chat.open_models("be");
+    chat.model_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    chat.models.received(Ok(vec![
+        "beta".into(),
+        "alpha".into(),
+        "below".into(),
+        "better".into(),
+    ]));
+    assert_eq!(chat.models.current(), Some("alpha"));
+    chat.model_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(chat.models.current(), Some("better"));
 }

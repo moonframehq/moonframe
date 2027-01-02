@@ -12,15 +12,17 @@ impl Screen<'_> {
             return;
         }
         let h = pane.height(size);
-        let left = size.0 - WIDTH;
-        if place == Place::Over {
-            // The extra column keeps a cut wide glyph off the frame.
-            let area = Rect::new(left - 1, 0, WIDTH + 1, h);
+        let left = if place == Place::Over {
+            // A narrow split would show only fragments of the chat on the left.
+            let area = Rect::new(0, 0, size.0, h);
             Clear.render(area, self.buf);
             self.buf
                 .set_style(area, Style::new().bg(self.layout.color(BG)));
-        }
-        self.width = size.0;
+            (size.0 - WIDTH) / 2
+        } else {
+            size.0 - WIDTH
+        };
+        self.width = left + WIDTH;
         let tray = Style::new().bg(self.layout.color(TRAY));
         let edge = match self.layout {
             Layout::Studio => {
