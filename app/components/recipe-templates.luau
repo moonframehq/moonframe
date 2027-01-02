@@ -13,6 +13,7 @@ local files: { [string]: string } = {
 	cash = "cash.luau",
 	code = "project.luau",
 	compliance = "compliance.luau",
+	console = "console.luau",
 	dashboard = "dashboard.luau",
 	desktop = "desktop.luau",
 	diagram = "diagram.luau",

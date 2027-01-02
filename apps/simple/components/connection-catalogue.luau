@@ -1,8 +1,9 @@
 -- What Simple can connect to, to search and add: services it signs in to,
--- MCP servers it knows, those other apps here have, and any other by hand.
--- What is added already is in the list Settings draws, not here.
+-- what says when something happens, MCP servers it knows, those other apps
+-- here have, and any other by hand. What is added already is in the list
+-- Settings draws, not here.
 
-type Props = { accounts: any?, mcp: any? }
+type Props = { accounts: any?, mcp: any?, events: any? }
 
 type State = {
 	query: string,
@@ -110,6 +111,7 @@ return component {
 	props = {
 		["accounts"] = "`app.accounts`",
 		["mcp"] = "`app.mcp`",
+		["events"] = "`app.events`",
 	},
 	styles = {
 		[".catalogue-group"] = { size = "small", weight = "semibold", padding = { 10, 12, 4, 12 } },
@@ -260,6 +262,8 @@ return component {
 				table.insert(services, server(preset, state, about, icon, { add = preset.id }))
 			end
 		end
+		local kinds: any = if props.events then (use "event-kinds") { query = state.query } else {}
+		local heard = #(kinds :: { any })
 		local searched = string.match(state.query, "%S") ~= nil
 		return ui.column {
 			gap = "small",
@@ -296,7 +300,8 @@ return component {
 			group("Finish connecting", unfinished),
 			group("Set up in other apps", found),
 			group("Services", services),
-			searched and #unfinished + #found + #services == 0 and ui.text { "Nothing by that name. Add it by its address below.", class = "catalogue-note", tone = "muted" },
+			props.events and (use "event-sources") { id = "events", query = state.query },
+			searched and #unfinished + #found + #services + heard == 0 and ui.text { "Nothing by that name. Add it by its address below.", class = "catalogue-note", tone = "muted" },
 			mcp.available and ui.column {
 				gap = "small",
 				shrink = false,

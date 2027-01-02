@@ -5,15 +5,19 @@
 // keep-sorted start
 mod agents;
 mod connected;
+mod inside;
 mod reads;
 mod show;
 mod sign;
 mod work;
 // keep-sorted end
 
-pub use agents::servers;
 #[cfg(test)]
 pub(crate) use {agents::heard, show::masked};
+pub use {
+    agents::servers,
+    inside::{Read, read, signed_in},
+};
 
 use {
     self::{
@@ -67,6 +71,8 @@ pub(crate) enum Asker {
     // keep-sorted start
     /// Its tool, which waits while the `Weak` has its `Arc`.
     Agent(Sender<Result<Value, String>>, Weak<()>),
+    /// The app's own Rust.
+    Inside(inside::Told),
     Mod {
         to: String,
         id: Data,
@@ -114,6 +120,12 @@ pub(crate) enum Event {
         sent: Sent,
         asker: Asker,
         result: Result<Answer, String>,
+    },
+    /// The app's own Rust reads with an account.
+    Inside {
+        service: String,
+        path: String,
+        told: inside::Told,
     },
     /// The app's Settings ask which accounts there are.
     Listed(Sender<Result<Vec<Connection>, String>>),
@@ -190,6 +202,8 @@ pub(crate) struct Accounts {
     /// `serial`: what was asked before then is not told.
     taken: BTreeMap<(String, String), u64>,
     serial: u64,
+    /// Which of the providers started in this process it is.
+    number: u64,
     signers: Mods,
     /// Our own apps, as the shell mounts them (`linear#shown`): each uses the
     /// accounts as its mod, and may make a change on the user's click.
@@ -228,6 +242,7 @@ impl Accounts {
             busy: BTreeMap::new(),
             taken: BTreeMap::new(),
             serial: 0,
+            number: 0,
             signers: Mods::default(),
             apps: Vec::new(),
             shells: Vec::new(),
@@ -293,6 +308,7 @@ impl Accounts {
         match asker {
             // It may have given up waiting.
             Asker::Agent(sender, _) => drop(sender.send(result)),
+            Asker::Inside(told) => told(result),
             Asker::Mod { to, id, origin } => {
                 let (ok, fields) = match result {
                     Ok(answer) => match from_json(&answer) {
@@ -666,6 +682,11 @@ impl Accounts {
                 // Settings may have stopped waiting.
                 Event::Act { id, act, reply } => drop(reply.send(self.act(host, &id, act))),
                 Event::Disk { id, reply } => drop(reply.send(Ok(self.record.size(&id)))),
+                Event::Inside {
+                    service,
+                    path,
+                    told,
+                } => self.inside(host, &service, path, told),
                 Event::Listed(reply) => drop(reply.send(self.connected())),
                 Event::Asked {
                     party,
@@ -779,6 +800,7 @@ impl Native for Accounts {
         agents::starting(false);
         let settings = connected::Settings::new(self.sender.clone(), host.clone());
         self.added = Some(shared().add(connected::SERVICE, settings));
+        self.serve_inside(host);
         self.publish(host);
         Ok(())
     }

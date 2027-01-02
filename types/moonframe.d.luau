@@ -5739,6 +5739,8 @@ type ProviderClockPublished = {
 	today: string,
 	-- Days from 1970-01-01 to today, to count days with.
 	day: number,
+	-- Seconds their clock is ahead of UTC, to write a unix time as they read it.
+	zone: number,
 }
 type ProviderClockMessage = { start: string, seconds: number }
 	| { start: string, ends: number }
@@ -6420,6 +6422,7 @@ type UseAccountRowProps = {
 	read about: string?,
 	read auth: any,
 	read open: boolean?,
+	read button: string?,
 	read msg: any,
 	read to: string?,
 	read [number]: any,
@@ -7331,6 +7334,64 @@ type UseConfirmProps = {
 }
 type UseConnectCardAsk = any
 type UseConnectCardProps = { read asks: ({ UseConnectCardAsk } | false)?, read to: string? }
+type UseConsoleBoardThing = any
+type UseConsoleBoardProps = {
+	read things: { UseConsoleBoardThing },
+	read zone: number?,
+	read event: string?,
+	read to: string?,
+	read selected: any,
+	read names: { [string]: string }?,
+	read blocks: number?,
+}
+type UseConsoleLogLine = any
+type UseConsoleLogProps = {
+	read lines: { UseConsoleLogLine },
+	read id: string?,
+	read event: string?,
+	read to: string?,
+	read selected: any,
+	read follow: boolean?,
+	read bottom: any,
+	read at_end: any,
+	read narrow: boolean?,
+	read names: { [string]: string }?,
+	read zone: number?,
+	read today: number?,
+	read empty: string?,
+	read reveal: number?,
+}
+type UseConsoleProblemMember = any
+type UseConsoleProblemPast = any
+type UseConsoleProblemProblem = any
+type UseConsoleProblemProps = {
+	read problem: UseConsoleProblemProblem,
+	read now: number?,
+	read zone: number?,
+	read today: number?,
+	read facts: { { any } }?,
+	read actions: { { any } }?,
+	read to: string?,
+}
+type UseConsoleProblemsProblem = any
+type UseConsoleProblemsProps = {
+	read problems: { UseConsoleProblemsProblem },
+	read now: number?,
+	read event: string?,
+	read to: string?,
+	read selected: any,
+	read look: string?,
+	read most: number?,
+	read numbered: boolean?,
+}
+type UseConsoleSourcesSource = any
+type UseConsoleSourcesProps = {
+	read sources: { UseConsoleSourcesSource },
+	read look: string?,
+	read zone: number?,
+	read event: string?,
+	read to: string?,
+}
 type UseContactHeaderProps = {
 	read name: string,
 	read detail: string?,
@@ -10433,6 +10494,11 @@ type UseProps = {
 	["composer"]: UseComposerProps,
 	["confirm"]: UseConfirmProps,
 	["connect-card"]: UseConnectCardProps,
+	["console-board"]: UseConsoleBoardProps,
+	["console-log"]: UseConsoleLogProps,
+	["console-problem"]: UseConsoleProblemProps,
+	["console-problems"]: UseConsoleProblemsProps,
+	["console-sources"]: UseConsoleSourcesProps,
 	["contact-header"]: UseContactHeaderProps,
 	["contact-inspector"]: UseContactInspectorProps,
 	["context-menu"]: UseContextMenuProps,

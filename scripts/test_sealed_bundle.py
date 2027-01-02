@@ -135,7 +135,7 @@ class PlanTests(unittest.TestCase):
         self.assertIn(repo / "examples/plugins/report-issue", packages)
         self.assertIn("report-issue", plan.entries["mods"])
         self.assertIn("about", plan.chosen["providers"])
-        self.assertLessEqual({"agent-map", "calendars", "connections", "launchers", "mcp-servers", "msgvault", "past", "runs"}, plan.chosen["features"])
+        self.assertLessEqual({"agent-map", "calendars", "connections", "events", "launchers", "mcp-servers", "msgvault", "past", "runs"}, plan.chosen["features"])
         # Recipe suggestions are names in data, so the import scanner
         # can't see the references a generated window will make later.
         catalogue = (repo / "app/components/app-recipes.luau").read_text()

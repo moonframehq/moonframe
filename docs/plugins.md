@@ -657,7 +657,7 @@ Luau has no clock, and a view must not depend on one. The app keeps the time
 for plugins, in the starter app and in Simple, and they need no provider and
 no permission for it:
 
-- `app.clock` is `{ today = "2026-12-24", day = 20811 }`, new at midnight;
+- `app.clock` is `{ today = "2026-12-24", day = 20811, zone = 3600 }`, new at midnight;
   `day` counts from 1970-01-01, so the days between two dates are a
   subtraction.
 - For a timer, send `provider:clock` `{ start = "tea", seconds = 240 }`. Your

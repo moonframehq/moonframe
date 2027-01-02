@@ -155,6 +155,7 @@ mod simple_disk;
 mod simple_documents;
 mod simple_downloads;
 mod simple_environment;
+mod simple_events;
 mod simple_examples;
 mod simple_files;
 mod simple_folders;

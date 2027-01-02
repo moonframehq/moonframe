@@ -368,6 +368,7 @@ pub(crate) fn run(
         }
     }
     let access = Arc::new(access::Access::of(context));
+    let taking = Arc::clone(&access);
     let exit = WorkerExit(Arc::clone(&access));
     let wake_pending = Arc::new(AtomicBool::new(false));
     let host = Handle {
@@ -416,6 +417,7 @@ pub(crate) fn run(
     drop(starting);
     tracing::info!(provider = %context.name, "running");
     context.status(moonframe_core::entries::EntryState::Ok, None);
+    let guards_http = context.builtin.guards_http;
     let guards_desktop = context.builtin.guards_desktop;
     loop {
         if context.stopped() {
@@ -447,6 +449,10 @@ pub(crate) fn run(
                     Ok(())
                 })
             },
+            Ok(message) if guards_http && crate::http_access::forged(&message) => {
+                tracing::warn!(provider = %context.name, from = %message.from, "dropped a mod's message shaped as an http answer");
+                continue;
+            },
             Ok(message) if guards_desktop && crate::capability::forged_desktop_event(&message) => {
                 tracing::warn!(provider = %context.name, from = %message.from, "dropped a mod's message shaped as a desktop_event");
                 continue;
@@ -459,6 +465,7 @@ pub(crate) fn run(
                 continue;
             },
             Ok(message) => {
+                taking.taking(&message);
                 // `guarded` takes an `FnMut`; the message is moved in once.
                 let mut data = Some(message.data);
                 ANSWERING.set(message.origin);
@@ -515,6 +522,15 @@ pub(crate) fn run(
         tracing::warn!(provider = %context.name, "as the app quit: {problem}");
     }
 }
+
+#[cfg(all(test, feature = "http", feature = "secrets", feature = "storage"))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unused_io_amount
+)]
+mod builtin_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

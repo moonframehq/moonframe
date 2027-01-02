@@ -120,6 +120,12 @@ const KNOWN: &[Native] = &[
         what: "Reads your environment secrets and signs commits.",
     },
     Native {
+        name: "events",
+        title: "Read what your services report",
+        icon: "activity",
+        what: "Reads the builds, alerts and messages of the services you connected.",
+    },
+    Native {
         name: "feeds",
         title: "Follow web feeds",
         icon: "rss",

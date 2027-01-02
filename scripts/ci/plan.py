@@ -120,6 +120,7 @@ TOOLING_GLOBS = (
     "scripts/check-tla.sh",
     "scripts/component-shot.sh",
     "scripts/draw-icon.swift",
+    "scripts/events-live.sh",
     "scripts/explorer-bench.py",
     "scripts/explorer/*",
     "scripts/finderbench/*",

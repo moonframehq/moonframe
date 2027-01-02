@@ -165,6 +165,10 @@ accounts = ["dep:moonframe-accounts", "secrets"]
 # chats and apps change at once, for `use "diagram-board"` with a `board`. Off
 # by default; the starter turns it on.
 boards = ["connections", "dep:moonframe-boards"]
+# The `events` native provider and `moonframe mcp events`: what the services the
+# user connects report (CI runs, alerts, webhooks), for the windows and agents
+# they let read it. Off by default; the starter turns it on.
+events = ["accounts", "connections", "dep:moonframe-events", "http", "secrets", "storage"]
 # The `env` native provider (`app.env`): environment variables and secrets
 # the user keeps for the terminals and agents the app starts. Off by default;
 # the starter turns it on.
@@ -463,6 +467,7 @@ moonframe-documents           = { optional = true, workspace = true }
 moonframe-edit                = { optional = true, workspace = true }
 moonframe-edits               = { optional = true, workspace = true }
 moonframe-env                 = { optional = true, workspace = true }
+moonframe-events              = { optional = true, workspace = true }
 moonframe-feeds               = { optional = true, workspace = true }
 moonframe-forge               = { optional = true, workspace = true }
 moonframe-fs                  = { optional = true, workspace = true }

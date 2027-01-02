@@ -34,7 +34,8 @@ pub(crate) struct Setup {
     /// Those its provider.toml lists that the user turned off.
     pub(crate) refused: Vec<String>,
     /// Its own messages, where answers that come later go (`http`, `tcp`,
-    /// `exec`): a wasm provider with any of those only.
+    /// `exec`): a wasm provider with any of those, or a native one with
+    /// `http`, only.
     pub(crate) inbox: Option<mpsc::Sender<Message>>,
     /// Whether its provider.toml lists `http`, on or turned off: a mod's
     /// message shaped as an answer never reaches such a provider.
@@ -80,8 +81,13 @@ impl Setup {
         });
         let refused = consent::turned_off(&options.capability_choices, name, dir, manifest);
         consent::apply(manifest, &refused);
-        let needs_inbox = manifest.kind == Kind::Wasm
-            && (manifest.http.is_some() || manifest.tcp.is_some() || manifest.exec.is_some());
+        let needs_inbox = match manifest.kind {
+            Kind::Wasm => {
+                manifest.http.is_some() || manifest.tcp.is_some() || manifest.exec.is_some()
+            },
+            Kind::Native => manifest.http.is_some(),
+            _ => false,
+        };
         let mut protected_folders: Vec<PathBuf> =
             roots.layers().map(std::path::Path::to_owned).collect();
         for entry in roots.external_entries().values() {
@@ -137,7 +143,8 @@ pub(crate) fn slot(provider: &str, folder: &std::path::Path) -> String {
     format!("{name}-{hex}")
 }
 
-/// A wasm provider's built-in capabilities, made as it starts.
+/// A wasm provider's built-in capabilities, made as it starts; a native one
+/// has `http` and `storage` of them.
 #[cfg(feature = "wasm")]
 pub(crate) struct Builtins {
     refused: Vec<String>,

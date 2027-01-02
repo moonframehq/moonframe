@@ -73,6 +73,11 @@ fields and checks records against them. Start with one:
 `place`, `people`, `status`, `url`. Repeats are expanded by the connection
 within the window it syncs.
 
+`events` (built, [docs/events.md](../docs/events.md)): `at`, `source`, `state`
+(`fail`, `fire`, `ok`, `run` or `info`), `title`, `thing`, `text`, `times`,
+`url`, and what is wrong now worked out from them. GitHub Actions, Grafana,
+Cloudflare, ntfy and webhooks give it.
+
 `mail`, `tasks` and `contacts` follow only when a connection needs them. A
 connection may also keep records of a kind of its own, read by its own
 mods alone.
@@ -102,7 +107,9 @@ apart. It indexes time and text (FTS5). Reads run off the main thread.
 
 ### 2.5 Who may read
 
-(Built for calendars. A window is asked for in the app's own dialog, which no
+(Built for calendars and events. Events come from several connections, so one
+question covers the kind and Settings turns any source off for any reader. A
+window is asked for in the app's own dialog, which no
 mod can draw or answer. The agents are asked for on a card in the chat, which
 only the mods named in the provider's `askers` can answer, and none while an
 installed package replaces a component of the app's. The answers are in
@@ -171,7 +178,11 @@ Each is one pull request that is useful alone.
 5. **Sign-in.** `auth` in the host with cool-wood's components, the CalDAV
    methods, then Fastmail. Google once its client is settled.
 6. **Mail**, once 2.5's two risks are closed.
-7. **Writes** (accept, create, send): each confirmed by the user, and
+7. **Events** (built). The `events` provider: pushes over ntfy and a Sheprd
+   relay, each service read back for what they missed, GitHub with the account
+   already signed in to. Its sources are connected on the same page as
+   accounts, and `console-window` shows them.
+8. **Writes** (accept, create, send): each confirmed by the user, and
    listed in a log.
 
 ## 5. Decided, and to decide

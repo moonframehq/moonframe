@@ -1,0 +1,28 @@
+# What the services the user connected in Settings, Connections report: GitHub
+# Actions, Grafana, Cloudflare, ntfy and anything that can send a webhook, in
+# one log. It does nothing until one is connected. Windows and agents read it
+# once the user lets them; `app.events = { connected }` says only whether
+# there is anything, as every mod reads `app`. docs/events.md says how nothing
+# is lost while the computer is off. A native provider: Rust built into the
+# app (crates/moonframe-events, the `events` feature).
+#
+# `interval` is how often it looks at what is due while something is connected.
+capabilities = ["http", "secrets", "storage"]
+interval     = 15.0
+kind         = "native"
+start        = "always"
+
+[http]
+# Who may let it reach a host the user typed: their Grafana, their own ntfy
+# server. Any other than these is refused.
+grants = ["settings-connections"]
+hosts  = ["api.cloudflare.com", "api.github.com", "*.relay.sheprd.org", "ntfy.sh"]
+# A Grafana at home is on this network.
+local = true
+
+[settings]
+# Where the user connects services. It alone hears the addresses and secrets
+# each is given; it is `guarded`, so no agent can click or read it.
+accounts = ["settings-connections"]
+# Where a Sheprd relay takes webhooks: a host name of `hosts` above.
+relay = "sfo3.relay.sheprd.org"

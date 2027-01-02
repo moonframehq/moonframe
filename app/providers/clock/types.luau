@@ -1,11 +1,13 @@
 -- What `app.clock` holds, and what mods may send `provider:clock`.
 
--- The user's own date, new at midnight.
+-- The user's own date, new at midnight, and as their clocks change.
 export type Published = {
 	-- "2026-12-24".
 	today: string,
 	-- Days from 1970-01-01 to today, to count days with.
 	day: number,
+	-- Seconds their clock is ahead of UTC, to write a unix time as they read it.
+	zone: number,
 }
 
 -- `start` takes either; `ends`, in unix seconds, is the one a timer told, to

@@ -43,7 +43,7 @@ passes = ["dep:getrandom", "dep:sha2"]
 restart = []
 # Socket providers (`kind = "socket"`). Without it one fails as it starts.
 socket = []
-# The `storage` capability: a wasm provider's own data, in an SQLite file
+# The `storage` capability: a wasm or native provider's own data, in an SQLite file
 # of its own.
 storage = ["dep:rusqlite", "dep:sha2", "wasm"]
 # Native providers written with `async fn` (`AsyncNative`), on a tokio
@@ -55,7 +55,7 @@ system = ["dep:sysinfo"]
 # The `tcp` capability: wasm providers open TLS or plaintext TCP connections to
 # hosts (and optional ports) listed in `[tcp]`.
 tcp = ["dep:base64", "dep:rustls", "dep:webpki-roots", "wasm"]
-# The `http` capability: wasm providers reach the hosts their provider.toml
+# The `http` capability: wasm and native providers reach the hosts their provider.toml
 # names, or a mod grants them, over https (`app:allow-http`). Without it a
 # provider that lists it loads, and each of its requests is refused.
 http = ["dep:base64", "dep:rustls", "dep:tungstenite", "dep:ureq", "dep:webpki-roots", "wasm"]

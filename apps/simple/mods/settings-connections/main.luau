@@ -165,7 +165,7 @@ return mod {
 			class = "settings-body",
 			grow = true,
 			scroll = true,
-			connection_catalogue { id = "page", accounts = app.accounts, mcp = app.mcp },
+			connection_catalogue { id = "page", accounts = app.accounts, mcp = app.mcp, events = app.events },
 		}
 	end,
 }
