@@ -30,7 +30,15 @@ PAGES = {
     "home": {
         "file": SITE / "index.html",
         "url": "https://moonframe.dev/",
-        "title": "Moonframe: malleable desktop software, in Rust and Luau",
+        "title": "Moonframe · Simple, Lumen and the Moonframe library",
+        "description": "Build personal apps with Simple, fix bugs in your terminal with Lumen, "
+        "or create native desktop apps in Rust and Luau with the Moonframe library.",
+        "alt": "Simple builds personal apps. Lumen reviews the scoring code of a game made in Simple.",
+    },
+    "library": {
+        "file": SITE / "library" / "index.html",
+        "url": "https://moonframe.dev/library/",
+        "title": "Moonframe library · Native apps in Rust and Luau",
         "description": "Native desktop apps in Rust, with every panel in Luau. "
         "Ask for a change and watch the running app reshape itself: no rebuild, no restart.",
         "alt": "Moonframe. Malleable software: the Moonframe window over a striped sunset, beside the "

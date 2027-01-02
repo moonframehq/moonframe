@@ -92,7 +92,7 @@ cd target/film && magick montage f*.png -geometry 960x540+4+4 -tile 3x contact.p
 5. **Look at frames** from the scene (above), then render everything.
 6. **Move what depends on times.** `node gen.mjs --schedule` prints each
    scene's seek time and label:
-   - the chapter buttons in `website/site/index.html` (`data-t` is the seek,
+   - the chapter buttons in `website/site/library/index.html` (`data-t` is the seek,
      `<time>` the label) and `website/site/film/chapters.vtt`;
    - the section's lead text in `index.html`, which lists the scenes in order;
    - in `render.sh`, the poster frame (now 329, the best month turning orange),

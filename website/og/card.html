@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- The social card (Open Graph, X/Twitter), rendered at 1200×630 by
-     website/tools/og-images.py. ?page=docs and ?page=vision draw their variants. -->
+     website/tools/og-images.py. Use ?page=home, library, docs or vision. -->
 <html lang="en">
 <meta charset="utf-8">
 <style>
@@ -52,6 +52,11 @@
   #vision h1 { font-size:66px }
   #vision .deck { font-size:22px; margin-top:20px }
   #vision .sun { left:740px; top:250px; width:520px; height:520px; opacity:.55 }
+  #home:not([hidden]) { position:absolute; inset:146px 64px auto; display:flex; gap:48px }
+  #home section { flex:1; min-width:0 }
+  #home h2 { font:normal 68px/1 var(--serif); letter-spacing:-.05em; color:var(--brown) }
+  #home p { font:600 19px var(--sans); color:#a53813; margin:9px 0 26px }
+  #home img { width:100%; border-radius:10px; box-shadow:0 12px 24px -12px #39291261 }
 </style>
 <body>
   <div class="mast">
@@ -59,6 +64,10 @@
     <span class="tag" id="tag">moonframe.dev</span>
   </div>
   <div id="home">
+    <section><h2>Simple</h2><p>Your personal software factory</p><img src="../site/film/simple.webp" alt=""></section>
+    <section><h2>Lumen</h2><p>A coding agent for your terminal</p><img src="../site/film/lumen.webp" alt=""></section>
+  </div>
+  <div id="library" hidden>
     <div class="copy">
       <p class="kicker">The native desktop app factory</p>
       <h1>Malleable<i>software.</i></h1>
@@ -103,7 +112,11 @@
   </div>
 <script>
 const page = new URLSearchParams(location.search).get("page");
-if (page === "docs") {
+if (page === "library") {
+  document.getElementById("home").hidden = true;
+  document.getElementById("library").hidden = false;
+  document.getElementById("tag").innerHTML = "moonframe.dev/<b>library</b>";
+} else if (page === "docs") {
   document.getElementById("home").hidden = true;
   document.getElementById("docs").hidden = false;
   document.getElementById("tag").innerHTML = "<b>docs</b>.moonframe.dev";
