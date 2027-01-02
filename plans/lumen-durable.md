@@ -49,7 +49,8 @@ many completed calls are reused and whether any external action repeats.
 These are development snapshots, and the standalone CLI is proposed. Recheck
 the versions bundled by each client before enabling recovery.
 
-- **Moonkit** at `4aa3617`, in `crates/moonkit-lumen/src/worker/`.
+- **Moonkit** at `4aa3617`, in `crates/moonkit-lumen/src/worker/`. This is 12
+  commits after `032a011d`, which the roadmap and Sheprd's drafts pin.
   `session.rs` locks a session and validates its profile and workspace.
   `continuity.rs` saves complete tool batches and successful answers.
   `journal.rs` retains partial text for display only. `effects.rs` pauses
@@ -59,10 +60,19 @@ the versions bundled by each client before enabling recovery.
   iteration, tool loop detector, call IDs and other state in memory.
   `Host::checkpoint` runs after a whole batch and steering. A crash while the
   third tool runs can leave two completed results outside that checkpoint.
-- **Sheprd** at `61f08c0f27`, in `crates/sheprd-acp/src/session/durable.rs`
-  and `daemon/revival/moltis.rs`. The parent persists prompt IDs, attachments
-  and drafts, reattaches to surviving workers and restores uncertain prompts
-  as held. Old approvals expire. Simple also relies on the helper for execution.
+- **Sheprd**, in drafts split from the closed Sheprd #2981. [Core
+  #3011](https://github.com/sheprd-labs/sheprd/pull/3011) links
+  `moonkit-lumen` through `crates/sheprd-acp/src/lumen.rs`, with no worker
+  copy of its own. [Recovery
+  #3015](https://github.com/sheprd-labs/sheprd/pull/3015) adds
+  `session/durable/drafts.rs` and `daemon/revival/moltis.rs`. Together the
+  parent persists prompt IDs, attachments and drafts, reattaches to surviving
+  workers and restores uncertain prompts as held. Old approvals expire. Simple
+  also relies on the helper for execution.
+- **Standalone `lm`** is a
+  [terminal preview](https://github.com/moonframehq/moonframe/pull/989) in
+  `apps/lumen/`. Its optional headless build runs text turns in process with
+  in-memory history. It has no tools, journal or saved sessions yet.
 - **Pi Durable** at `4df9a1d28c`, in `packages/durable/`. Its
   [specification](https://github.com/earendil-works/pi/blob/4df9a1d28c/packages/durable/docs/spec.md)
   describes atomic commits, durable submissions, task phases, ownership,
@@ -70,17 +80,18 @@ the versions bundled by each client before enabling recovery.
   `src/harness/generation.ts` for interrupted attempts. Lumen should retain its
   stricter policy on requests that might already have been billed.
 
-Before building on this code, land
-[Moonkit #19](https://github.com/moonframehq/moonkit/pull/19) and move Sheprd
-off its own copy in `crates/sheprd-acp/src/moltis/`. Otherwise each recovery
-fix has to be made twice.
+Before building on this code, land [Moonkit
+#19](https://github.com/moonframehq/moonkit/pull/19), then Sheprd #3011 and
+#3015 on a pin that includes its recovery fixes.
 
-Coordinate the session and command contracts with the
-[Lumen roadmap](https://github.com/moonframehq/moonframe/pull/979) tracks A,
-B, F, J and L. Keep compatibility with existing `moltis` session paths and
-profile names. The [scheduler](scheduler.md) decides when to start scheduled
-work. Each [automation](unattended-automations.md) can record the run ID for
-an occurrence and look up its outcome after a restart.
+Coordinate the session and command contracts with the [Lumen
+roadmap](https://github.com/moonframehq/moonframe/pull/979) tracks A, B, F, G,
+J and L. Track B owns the session driver, F the sessions and journal, G the
+effects, and J the children and jobs. Keep compatibility with existing
+`moltis` session paths and profile names. Standalone `lm` uses the roadmap's
+separate `lumen` profile. The [scheduler](scheduler.md) decides when to start
+scheduled work. Each [automation](unattended-automations.md) can record the
+run ID for an occurrence and look up its outcome after a restart.
 
 ## Ownership and interfaces
 
@@ -95,9 +106,12 @@ it, because apps linking different SQLite versions cannot share one program.
 - `moonkit-lumen-durable` depends on `moonkit-lumen` and implements the trait
   with SQLite. `moonkit-lumen` never depends on it. An in-memory store serves
   the prototype and tests, and both stores pass the same conformance tests.
+- The roadmap's session driver takes typed commands, emits ordered events and
+  knows nothing about ACP. Pass it a store when opening a session. Keep the
+  store out of `Platform`, which is installed once per process and covers
+  paths, credentials and child processes. The ACP adapter only translates.
 - Sheprd's helper, which Simple also bundles, and `lm` opt in by linking the
-  crate and passing its store to the worker. Without a store, the worker keeps
-  today's snapshots and recovery flow.
+  crate. Without a store, the driver keeps today's snapshots and recovery flow.
 - Extend `scripts/check-boundaries.sh` in Moonkit to ban `rusqlite` and
   `libsqlite3-sys` from `moonkit-lumen` with all features enabled.
 
@@ -106,14 +120,23 @@ it, because apps linking different SQLite versions cannot share one program.
 | `moonkit-harness` | Expose versioned execution boundaries and the state needed to continue a turn. Keep the runner independent of SQLite, clocks, UI and process launch. |
 | `moonkit-lumen` | Own admitted runs, provider and tool policy, durable state transitions, recovery decisions, the store trait and a redacted view of progress. |
 | `moonkit-lumen-durable` | Own the SQLite schema and migrations, atomic commits, reset marker, action journal and attachment snapshots. Make no provider, tool or recovery decisions. |
-| Sheprd ACP and daemon | Own user commands, drafts, permission UI, worker lifetime and external wake delivery. Reconcile immutable submission IDs with Lumen after reconnect. |
-| Standalone `lm` | Run in process, inspect saved work offline and resume explicitly. Offer unattended execution only when a wake service is available and authorized. |
+| Sheprd ACP and daemon | Own user commands, drafts, permission UI, worker lifetime and external wake delivery. Reconcile immutable submission IDs with Lumen through the ACP adapter after reconnect. |
+| Standalone `lm` | Run the driver in process without ACP, except for `lm acp`. Inspect saved work offline and resume explicitly. Offer unattended execution only when a wake service is available and authorized. |
 | Simple and Sheprd clients | Attach to a view, display status and send explicit commands through the current owner. |
 
 A **session** has one writer and any number of read-only viewers. A **run**
 starts from one accepted submission and can span multiple model responses.
 A **task** is a resumable unit such as a tool or child run. A **checkpoint**
 records the committed results and the next legal step.
+
+Open a session through distinct read-only and writable handle types, scoped to
+profile, canonical workspace and session ID. Only a writable handle can
+commit, and it holds the session lock. Each handoff, including a worker
+restart or a host storing an offline Stop, commits a new writer generation
+before any other change. Every store transition checks that generation in its
+own transaction, and every approval challenge carries it. Reject queued writes
+and answers from an older one. A hard reset can roll this counter back, so
+always compare it together with the reset generation described below.
 
 Each conversation has at most one active run. Waiting for a signal, approval
 or child keeps that slot even when the worker exits. Queue later prompts or
@@ -133,11 +156,13 @@ lm resume RUN_ID
 lm cancel RUN_ID
 ```
 
-Listing, inspecting and attaching never start work. Resume checks ownership,
-identity, current grants, remaining budget and any uncertain effects first.
-Detach leaves execution with its owner. Stop records cancellation even when
-the worker is offline. Fork creates a separate identity without copying live
-tasks, approvals or permission to repeat effects.
+Listing, inspecting and attaching use read-only handles and never start work.
+Attach, resume, fork and new session are distinct typed commands. Resume takes
+a writable handle, then checks ownership, identity, current grants, remaining
+budget and any uncertain effects first. Detach leaves execution with its
+owner. Stop records cancellation even when the worker is offline. Fork creates
+a separate identity without copying live tasks, approvals or permission to
+repeat effects.
 
 ## Execution and recovery
 
@@ -199,7 +224,8 @@ unknown or deleted scope without creating a replacement conversation.
 
 Serialize Stop and completion through the same writer. If completion commits
 first, Stop returns that terminal outcome. Otherwise persist `Cancelling`
-before acknowledging Stop. The mark immediately covers the owned subtree.
+before acknowledging Stop. With no live writer, the host takes a writable
+handle to record it. The mark immediately covers the owned subtree.
 Check the run and its ancestors when claiming work, creating children,
 waking, dispatching, publishing local edits or committing results. Order the
 actual dispatch and local publication against Stop through the same owner.
@@ -265,8 +291,8 @@ needs individual results, provider ordering and per-call authorization.
   the preconditions when accepting an answer and immediately before publishing
   through a conditional write. On any mismatch invalidate the approval, show
   the new diff and require a fresh decision. If the adapter cannot enforce
-  the preconditions, stop. After a worker restart invalidate the old challenge
-  before issuing a fresh one. Reject delayed answers to the old challenge.
+  the preconditions, stop. A new writer generation invalidates old challenges.
+  Issue a fresh one after a worker restart and reject delayed answers.
 - Give each child a stable ID, parent, scoped context, subset of grants,
   budget and result. Support waiting for all, first success or failure.
   Cancel owned work from the leaves up. Count each result and its usage once.
@@ -367,12 +393,13 @@ Milestone 0 is a runner prototype, before settling the schema. `run_loop` in
 usage in local variables, and its caller holds the deadline. Turn them into
 explicit, versioned state that can be saved and restored between steps. Prove
 it with the scripted provider below and an in-memory store, on a branch from a
-committed `feat/lumen` revision.
+committed `feat/lumen` revision. Track B's driver must land before milestone 1
+connects the store to it. Milestone 0 needs only the runner.
 
 | Milestone | Exit criterion | Estimate |
 | --- | --- | --- |
 | 0. Runner prototype | Save and restore the loop state and deadline between steps in memory. List what the schema must hold. | 1 week |
-| 1. Storage, admission and lookup | Create `moonkit-lumen-durable` and pass the boundary check. Settle the schema, reset marker and action journal. A lost acknowledgement returns the original run through ACP and headless APIs. | 2–3 weeks |
+| 1. Storage, admission and lookup | Create `moonkit-lumen-durable` and pass the boundary check. Settle the schema, reset marker and action journal. A lost acknowledgement returns the original run through the driver and the ACP adapter. | 2–3 weeks |
 | 2. Resumable runner | Continue from a committed model response or complete tool batch with original limits and usage. | 2–3 weeks |
 | 3. Individual tools | Pass the three-tool crash test below and review each uncertain effect separately. | 1–2 weeks |
 | 4. Waits and approvals | Pass the CI wake test and reject expired or stale permission answers. | 1–2 weeks |
@@ -437,6 +464,11 @@ and a fresh process for each restart. Count actual calls and publications.
   around the marker replacement. Every reopening must still hold the session.
 - [ ] Fail an attachment sync, then the final checkpoint, during orderly exit.
   The marker must stay `open` each time.
+- [ ] Hand a session to a new writer while the old one has a queued commit and
+  an open approval. Both must fail. Repeat after a hard reset rolls the writer
+  generation back. A read-only handle must never commit or take the lock.
+- [ ] Run the submission, Stop and recovery cases against the driver directly
+  and through the ACP adapter. Expect the same outcomes.
 - [ ] Leave two uncertain effects and resolve one. The other must still block.
 
 ### Release checks
