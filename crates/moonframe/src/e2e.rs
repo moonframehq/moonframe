@@ -40,6 +40,7 @@ mod desktop_wasm;
 pub(crate) mod devtools_save;
 mod divider_keys;
 mod edit_menu;
+mod events_told;
 mod explorer;
 mod field_frames;
 mod fit_places;

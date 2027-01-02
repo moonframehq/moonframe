@@ -79,6 +79,8 @@ pub struct Grants {
     /// Wakes a chat with a message that is not the user's, with
     /// `app:poke-chat`.
     pub poke_chats: bool,
+    /// Has the app send it messages at set times, with `provider:jobs`.
+    pub jobs: bool,
     /// Works the pages of its own `ui.browser`s, with `app:page`.
     pub pages: bool,
     /// Draws the way back and forward (the region `header-start`): it reads
@@ -99,6 +101,7 @@ impl Grants {
             start_chats,
             keep_chats,
             poke_chats,
+            jobs,
             pages,
             trail,
             host,
@@ -110,6 +113,7 @@ impl Grants {
             && self.start_chats >= start_chats
             && self.keep_chats >= keep_chats
             && self.poke_chats >= poke_chats
+            && self.jobs >= jobs
             && self.trail >= trail
             && self.pages >= pages
             && self.host.covers(host)
@@ -545,10 +549,51 @@ impl Roots {
     /// Whether the app has the `chat` provider: then packages may do with
     /// chats only what the user allows.
     pub(crate) fn has_chats(&self) -> bool {
+        self.has_provider("chat")
+    }
+
+    /// Whether the app itself brings the provider `name`.
+    pub(crate) fn has_provider(&self, name: &str) -> bool {
+        let manifest = format!("providers/{name}/provider.toml");
         self.layers
             .iter()
             .filter(|layer| layer.plugin.is_none() && layer.brings("providers"))
-            .any(|layer| disk::is_file(&layer.path.join("providers/chat/provider.toml")))
+            .any(|layer| disk::is_file(&layer.path.join(&manifest)))
+    }
+
+    /// The installed package `source` is in, if it is in one: its grants say
+    /// whether it may have jobs. One that is a part of the app has none.
+    pub(crate) fn job_plugin(&self, source: &Path) -> Option<Plugin<'_>> {
+        self.layer_of(source)?.as_plugin()
+    }
+
+    /// The plugin `source` is in, by [`Self::package_id`]: none for the app's
+    /// or the user's own.
+    pub(crate) fn plugin_of(&self, source: &Path) -> Option<String> {
+        let plugin = self.layer_of(source)?.as_plugin()?;
+        Some(self.package_id(plugin.folder))
+    }
+
+    /// The packages that may have jobs now, by [`Self::package_id`].
+    pub(crate) fn job_plugins(&self) -> impl Iterator<Item = String> {
+        let plugins = self.layers.iter().filter_map(Layer::as_plugin);
+        plugins
+            .filter(|plugin| plugin.grants.jobs)
+            .map(|plugin| self.package_id(plugin.folder))
+    }
+
+    /// What tells the package at `folder` from every other: where it is in the
+    /// user's folder (`packages/github.com/<owner>/<repo>`), else the whole
+    /// path. Two plugins may have one name.
+    pub(crate) fn package_id(&self, folder: &Path) -> String {
+        let own = self.layers.iter().filter(|layer| layer.user);
+        let inside = own.filter_map(|layer| folder.strip_prefix(&layer.path).ok());
+        let Some(short) = inside.min_by_key(|path| path.components().count()) else {
+            return folder.to_string_lossy().into_owned();
+        };
+        // Written the same on every system.
+        let parts: Vec<_> = short.iter().map(|part| part.to_string_lossy()).collect();
+        parts.join("/")
     }
 
     /// Every folder, lowest first.

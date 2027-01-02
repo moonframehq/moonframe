@@ -9,7 +9,8 @@ pub(super) fn actions() -> V {
         {"id":"reminder","version":1,"background":true,"supports_change":false,"permissions":[],
         "input_schema":{"type":"object","additionalProperties":false,"properties":{"message":{"type":"string","minLength":1,"maxLength":512}},"required":["message"]}},
         {"id":"source.latest","version":1,"background":true,"supports_change":true,"permissions":["Read one paired source"],
-        "input_schema":{"type":"object","additionalProperties":false,"properties":{"source":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"}},"required":["source"]}}
+        "input_schema":{"type":"object","additionalProperties":false,"properties":{"source":{"type":"string","maxLength":200,"pattern":"^([A-Za-z0-9_-]{1,128}|event:[A-Za-z0-9._:-]+/[A-Za-z0-9._-]+)$",
+            "description":"A paired source, or one listed in `streams`: events a plugin publishes"}},"required":["source"]}}
     ])
 }
 
@@ -21,6 +22,16 @@ fn due(job: &V) -> Option<i64> {
         .into_iter()
         .flatten()
         .min()
+}
+
+/// A review as an agent gets it: its `package`, and whether that is another
+/// than was approved, are for the app alone.
+pub(super) fn shown(mut review: V) -> V {
+    if let Some(review) = review.as_object_mut() {
+        review.remove("package");
+        review.remove("taken_over");
+    }
+    review
 }
 
 pub(super) fn summary(job: &V) -> V {
@@ -48,7 +59,13 @@ impl Store<'_> {
         );
         match text(act, "id") {
             "source.latest" => {
-                self.get("source", text(input, "source"))?;
+                let source = text(input, "source");
+                // The host publishes only streams something watches, so one
+                // may have no snapshot before its first review.
+                match plugin_events::stream(source) {
+                    Some(stream) => ensure!(self.has_stream(stream)?, "not_found"),
+                    None => drop(self.get("source", source)?),
+                }
             },
             "reminder" => ensure!(
                 (1..=512).contains(&text(input, "message").chars().count()),
@@ -123,6 +140,7 @@ impl Store<'_> {
         let key = id();
         let mut r = json!({"review_id":key,"status":V::from(ReviewStatus::Pending),"operation":V::from(operation),"expires_at":timestamp(self.now+600),
                          "permissions":[],"warnings":[],"similar":[],"next_times":[]});
+        let mut approved = None;
         if operation != Operation::Create {
             let j = self.get("job", text(target, "job_id"))?;
             ensure!(
@@ -143,6 +161,7 @@ impl Store<'_> {
             if p.is_null() {
                 p = j["plan"].clone()
             }
+            approved = Some(j);
         }
         if !matches!(operation, Operation::Delete | Operation::Pause) {
             self.validate_plan(&mut p, current)?;
@@ -158,7 +177,21 @@ impl Store<'_> {
         }
         let mut permissions = vec![format!("Deliver via {}", text(&p["delivery"], "kind"))];
         if p["action"]["id"] == "source.latest" {
-            permissions.push(format!("Read {}", text(&p["action"]["input"], "source")))
+            let source = text(&p["action"]["input"], "source");
+            let package = self.package(source)?;
+            permissions.push(plugin_events::permission(source, &package));
+            if let Some(approved) = approved
+                && approved["plan"]["action"] == p["action"]
+                && approved["package"] != package
+            {
+                r["taken_over"] = json!(true);
+                r["warnings"] = json!([
+                    "These events come from another plugin than the one you approved before."
+                ]);
+            }
+            if package.is_string() {
+                r["package"] = package;
+            }
         }
         r["permissions"] = json!(permissions);
         let similar: Vec<_> = self
@@ -173,7 +206,8 @@ impl Store<'_> {
             .map(|j| j["job_id"].clone())
             .collect();
         if !similar.is_empty() {
-            r["warnings"] = json!(["An active job already uses this action."])
+            let warnings = r["warnings"].as_array_mut().context("invalid")?;
+            warnings.push(json!("An active job already uses this action."))
         }
         r["similar"] = json!(similar);
         if p["delivery"]["kind"] == "wake_conversation" {
@@ -229,6 +263,13 @@ impl Store<'_> {
             && self.validate_plan(&mut plan, "").is_err()
         {
             return Ok(ReviewStatus::Stale);
+        }
+        if !matches!(op, Operation::Pause | Operation::Delete | Operation::RunNow) {
+            let source = text(&plan["action"]["input"], "source");
+            if self.package(source)? != r["package"] {
+                return Ok(ReviewStatus::Stale);
+            }
+            job["package"] = r["package"].clone();
         }
         if op == Operation::RunNow {
             r["run_id"] = json!(self.execute(&mut job, self.now)?);
@@ -323,10 +364,19 @@ impl Store<'_> {
             return Ok((RunState::Unchanged, action["input"].clone()));
         }
         let key = text(&action["input"], "source");
+        if let Some(why) = self.taken_over(job, key)? {
+            return Ok((RunState::Failed, json!({"error":why})));
+        }
         let Some(mut source) = self.find("source", key)? else {
-            return Ok((RunState::Failed, json!({"error":"source unavailable"})));
+            return Ok((RunState::Failed, json!({"error":self.unavailable(key)?})));
         };
         let changed = job["version"] != source["version"];
+        if changed
+            && plugin_events::stream(key).is_some()
+            && let Some(seen) = job["version"].as_i64()
+        {
+            source["result"]["new_events"] = json!(number(&source, "version") - seen);
+        }
         job["version"] = source["version"].take();
         let state = if changed {
             RunState::Changed
@@ -347,6 +397,9 @@ impl Store<'_> {
         run["due_at"] = json!(timestamp(at));
         run["finished_at"] = json!(timestamp(self.now));
         run["delivery_ids"] = json!([]);
+        if state == RunState::Failed {
+            run["summary"] = result["error"].clone();
+        }
         let matches = match text(d, "when") {
             "success" => state != RunState::Failed,
             "failure" => state == RunState::Failed,

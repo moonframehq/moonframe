@@ -176,6 +176,8 @@ impl Workspace {
         }
         mark("mods_instances");
         startup_mark("workspace_mods_instances");
+        // Before what the mods ask as they start.
+        self.tell_jobs();
         self.settle();
         self.reloading = false;
         self.report_entries();

@@ -23,6 +23,38 @@ ten entry IDs and titles from its feed reader on completed refreshes.
 Reordering, a title change or removal can count as a change. Read and
 star flags are omitted. The protected local database keeps the most recent
 snapshot. The source is available once the feeds provider has published.
+
+### Events of plugins
+
+> When the weather plugin reports a new reading, look at it and tell me if I
+> should leave earlier.
+
+A stream of [events](plugins.md#events) a plugin publishes is a
+source too, `event:<plugin>/<stream>`. `schedule_actions` lists those there are
+in `streams`; one that is not listed can't be proposed. The review names the
+stream and the plugin that owns it.
+
+- The chat wakes at the schedule's next check, not the moment an event comes.
+- Several events between two checks are one change. The result holds the newest
+  as `event`, and `new_events` says how many came; the chat is told both.
+- What came while Simple was closed is found as it starts. Events from before
+  the approval don't count, unless the plan says `include_existing`.
+- A check never waits for Simple: it reads the newest event the service was
+  handed. One handed over after a check that was late counts at the next.
+- An event's `data` is the plugin's word. The agent gets it as one line of JSON,
+  marked as untrusted. Over 24 KiB of it is left out, and `left_out` says so.
+- When a stream is gone, the checks fail and the runs say why. If it begins
+  again, its next event counts. Removing a plugin or turning it off
+  withdraws its streams until it is back.
+- The approval is for the package the stream comes from, which the review names.
+  When another plugin has taken the name, the checks fail and say so, until you
+  approve an edit of the schedule.
+- The service gets the names of the streams, 64 of one plugin and 1,000 in all,
+  with those watched always among them, and the newest event only of those an
+  active schedule or open review watches.
+
+### Checks and reviews
+
 For a fixed check every morning regardless of changes, use a reminder
 with a wake on success.
 
@@ -78,7 +110,10 @@ Check the conversation, then use
 The native provider setting is `scheduler = "schedules"`. The directory
 beside the profile chat store (normally
 `$XDG_STATE_HOME/moonframe/chat/simple.schedules`) holds the private socket,
-SQLite database, credentials and session pins. Treat the directory as
+SQLite database, credentials and session pins. An app of your own that has
+chats sets `store` in the `chat` provider's settings: without it, it shares its
+chats, their schedules and the events they watch with any other app on that
+profile name. Treat the directory as
 sensitive. Simple uses the scope `simple`. Agent grants share schedule
 visibility within this profile and restrict targeted proposals to the
 issuing chat. Like all local file credentials, these require a trusted OS
@@ -92,6 +127,45 @@ the standalone protocol with their own receiver and scope.
 Run `cargo test --locked -p moonframe-chat --test peer` for the Unix
 end-to-end check. It uses a real daemon, stdio bridge, native provider
 and a synthetic ACP peer in a disposable profile.
+
+### Jobs of plugins
+
+The same service keeps the jobs of [plugins](plugins.md#work-at-set-times), in
+tables of their own (`plugin_jobs`, `plugin_runs`). They are not schedules: they
+hold no action, wake no chat and need no review, since the user allowed the
+plugin `jobs`. The two never cross:
+
+- The app checks the permission at every message to `provider:jobs`, and tells
+  the provider which plugin asks, by its package. A message can't say so itself.
+- A run is told only to a mod that is still that package's, so another plugin of
+  the same name, or a mod in the user's folder, does not get it.
+- Schedules, a plugin Simple ships and has on, shows every job that may still run: at most 200 for all plugins
+  together and 50 for one, with those over in the room that is left. When all 200
+  are taken, those of a plugin that is off or gone make room for a new one.
+- A job the user deleted stays refused until they allow it again there. It is
+  listed apart (`jobs_deleted`), so it takes no room from those that may run.
+- Only the operator may use the `jobs_*` operations. No agent's MCP tool lists,
+  makes or changes a plugin's job, and no plugin can reach a chat's schedule.
+- A chat's limit of wakes a day counts none of a plugin's runs.
+
+A plugin's first job starts the service, even with schedules for chats off, and
+makes the file `jobs` in its directory. The service works out what is due when
+the app asks, and each reply says when to ask next. It does nothing for these
+jobs while the app is closed. `jobs_roster` tells it which plugins may have jobs.
+The jobs of any other stop, and are deleted after 30 days, except those the user
+paused or deleted: a plugin that comes back later does not undo that.
+
+The service is always in the app's own state folder. No provider setting moves
+it, and two apps never share one. An app that runs without a profile keeps its
+jobs in `chat.schedules` there, beside the `chat` folder of the profiles.
+
+Two copies of an app may run on one profile. Each run says which process has it,
+so a copy that opens takes up only the runs of one that is gone. Each tells the
+others as it changes the jobs (a file in `<profile>.jobs-bell`, beside the
+service), so whichever is left does what comes due. None looks on a timer.
+
+An app that was updated replaces a service of an older version that doesn't
+know these operations. What it kept is on disk.
 
 ## On another computer
 
@@ -281,7 +355,13 @@ restart may be needed to notice an overdue check immediately.
   A host without a source version can use the operator operation
   `snapshot` with `id` and `result`. A changed object advances the stored
   version atomically. Equal objects keep the version across restarts.
-  Source versions continue increasing after withdrawal. The daemon does
+  Source versions continue increasing after withdrawal.
+  Streams of events have two operations of their own. `streams` with
+  `{"streams":["weather/reading"]}` names all there are, withdraws the sources
+  of those gone, and answers `{"watched":[…]}`. `stream` with `stream`, `seq`,
+  `at` (unix seconds) and `result` hands over the newest event of one, as the
+  source `event:weather/reading`. Its version counts events. An older or known
+  `seq` changes nothing. The daemon does
   not query GitHub, feeds or arbitrary URLs. The publisher supplies data.
 - `chat` and `publish` need a receiver. A wake additionally needs an
   authorized host capable of enforcing the turn budget. The host must

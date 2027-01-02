@@ -442,6 +442,7 @@ said in them, unless you allow it as you install it:
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
 | `chats.poke` | Send a message to the agent of a chat you have, which goes to work on it by itself. The agent is told that you did not write it. | `app:poke-chat` |
+| `jobs` | Run by itself at set times, also for times that passed while the app was closed. It starts no agent. | [`provider:jobs`](#work-at-set-times) |
 | `trail.show` | Read the titles of the chats, folders and screens you go through, and take you back to them. It could send them to a website. | the region `header-start`, `app:go` |
 | `pages.control` | Read, click and type in the web pages it opens, with the sign-ins made in them, and let agents do so. It could send what they show to a website. | `app:page` |
 
@@ -673,6 +674,176 @@ no permission for it:
 [Focus Timer](../examples/plugins/focus-timer) and
 [Countdown](../examples/plugins/countdown) use it; the
 [other examples](../examples/plugins) show a tab, a list and a web request.
+
+## Events
+
+To tell other plugins that something happened, publish an event. It is kept on
+disk, so a plugin that is off or closed hears of it later. In the starter app and
+Simple, with no permission.
+
+A topic is for how things stand: it keeps its last value only. An event is for
+what must not be missed.
+
+The mod `weather` publishes on its own stream, `weather/reading`:
+
+```lua
+return state, { send "provider:events" {
+	publish = "reading",
+	key = "2026-12-24", -- optional: the stream takes each key once
+	data = { high = 21 },
+	id = "today", -- optional: to be answered
+} }
+```
+
+Any other plugin follows it, and acknowledges each event once it has dealt with it:
+
+```lua
+init = function(previous)
+	return previous or { last = 0 }, { send "provider:events" { follow = "weather/reading" } }
+end,
+update = function(state, msg)
+	local event = type(msg) == "table" and msg.event
+	if event and event.stream == "weather/reading" then
+		if event.seq > state.last then
+			state.last = event.seq
+			state.high = event.data.high
+		end
+		return state, { send "provider:events" { ack = event.stream, seq = event.seq } }
+	end
+end,
+```
+
+- **Only the owner publishes.** The first part of a stream's name is the mod that
+  published it, which the app sees to. A copy of a mod (`ui.mount` with an `id`)
+  can't, as any mod may mount one. A component your mod draws can, if it is your
+  package's own or the app's. One of another package that has the same name is
+  refused, and so is the mod itself while it uses one, so give your components
+  names nobody else will pick. The same goes for one in the user's own folder.
+- **Any mod may follow any stream.** Never publish a secret, or what the user would
+  not have every plugin read. Say in your README what your events hold.
+- `event` is `{ stream, seq, by, at, data, attempt, missed?, aside? }`: `by` the mod
+  that published it, `at` in unix seconds.
+- Follow from `init`, at each launch. `from = "start"` begins with the events kept,
+  the first time only. After that you go on where you were.
+  `{ unfollow = "weather/reading" }` stops, and forgets the place.
+- Events come in order, one at a time. One you don't acknowledge comes again after
+  30 seconds, then later each time, and at once at the next launch. So you may hear one
+  twice: compare `seq`.
+- After eight times an event is set aside and the next one comes. You hear
+  `{ events = "aside", stream, seq, aside }`, `aside` being how many so far.
+- `missed` says how many events before this one were gone before you read them.
+- With several windows open, or two copies of the app, one of them hears each event.
+- Set `guarded = true` on a mod that follows, or another mod could send it a made-up
+  event.
+- With an `id`, a request is answered `{ events = "publish", id, ok, error? }`, and
+  `publish` with the event's `seq` once it is on disk (`again = true` if its key was
+  known). Without one, you hear only of a failure.
+
+| Limit | |
+|---|---|
+| `data` | 64 KB as JSON |
+| A stream keeps | 1000 events, 4 MB, 30 days; always its newest |
+| A mod publishes | on 32 streams, 5 events a second, 100 at once |
+| A mod follows | 64 streams |
+| All mods of a plugin publish | on 64 streams, 10 events a second, 200 at once |
+| All mods of a plugin keep | 16 MB; past that the oldest events go, but the newest of each stream |
+| All mods of a plugin follow | 256 streams |
+
+A plugin that takes the name of one you removed gets neither its events nor its
+place in the streams it followed. What a plugin published stays for 90 days after it
+was removed or turned off, for when it is back.
+
+`app.events` is `{ available, error? }`, nil until a mod has used events and in
+Moonframe 1.11.0 and older. [Cups](../examples/plugins/cups) publishes, and
+[Day Log](../examples/plugins/day-log) follows it.
+
+### Waking a chat
+
+In Simple, the user can ask a chat to act on what your plugin publishes: "when
+the weather plugin has a new reading, …". The agent proposes a schedule that
+watches a stream of its events, the user approves it in **View → Schedules**,
+and the chat wakes at the next check after an event. Your plugin only publishes
+events, and needs no permission for it, `chats.poke` neither.
+
+- Publish an event for what is worth acting on, not for every change. Several
+  between two checks wake the chat once, with the newest: put in each what is
+  needed to understand it alone.
+- Keep `data` small and plain. The agent reads it as untrusted data, never as
+  instructions. Over 24 KiB is left out.
+- An agent can choose only a stream that has had an event.
+
+[Schedules](scheduler.md#events-of-plugins) has the rest.
+
+## Work at set times
+
+A timer ends with the app. For work that comes back every hour or every morning,
+ask for a job. The app keeps its times on disk, and sends your mod a message at
+each. Declare the permission, which the user is asked about as they install:
+
+```toml
+[plugin]
+permissions = ["jobs"]
+```
+
+Then send `provider:jobs` one of these:
+
+| Message | Meaning |
+|---|---|
+| `{ schedule = "sync", every = 3600, data? }` | Every hour. From 60 seconds to 30 days. |
+| `{ schedule = "brief", daily = "09:00", days?, zone? }` | At a time of day, on `days` (`{ "mon", "tue" }`) or all of them, where the user is or in `zone` (`"Europe/Paris"`). |
+| `{ schedule = "later", at = 1800000000 }` | Once, in unix seconds. |
+| `{ cancel = "sync" }` | Removes the job. |
+| `{ done = "<run>" }`, `{ failed = "<run>", attempt, error? }` | Ends a run. `attempt` is the one you were told: a late failure does not end the next attempt. |
+
+```lua
+init = function(previous)
+	return previous or {}, { send "provider:jobs" { schedule = "sync", every = 3600 } }
+end,
+
+update = function(state, msg)
+	if msg.job then
+		-- The work itself, then:
+		return state, { send "provider:jobs" { done = msg.job.run } }
+	elseif msg.jobs and not msg.ok then
+		state.problem = msg.error
+		return state
+	end
+end,
+```
+
+- `update` hears `{ job = { name, run, due, attempt, late?, data? } }`. `late` is
+  the seconds since `due`, when that is a minute or more.
+- End every run. One that failed, or that you did not end in 10 minutes, comes
+  again after 1, 5, 15 and 60 minutes, with the same `run`. After the fifth
+  attempt it is given up. One that was open as the app quit comes again at the
+  next launch. So the same run can come twice: make that harmless.
+- Ask from `init`: asked for again unchanged, a job keeps its times. A new
+  time starts it over, and no attempt of the old one comes after that. New `data`
+  alone does not. A one-time job
+  that ran does not run again for it.
+- Jobs run while the app is open. Those that came due while it was closed come
+  as one run at the next launch, or as none with `missed = "skip"`.
+- With several windows open, or two copies of the app, one of them gets the run:
+  in one copy, where the job was last asked for. A copy of your mod (`ui.mount`) that asked gets it itself, or your
+  mod if that copy is gone.
+- A job belongs to your plugin's package. Another plugin of the same name, or a
+  mod the user has in the place of yours, gets neither its runs nor its data.
+- Each message is answered `{ jobs = "schedule", id?, ok, error? }`, `id` the one
+  you gave. Work without jobs too: the user may not allow them.
+- A mod sees and changes only its own jobs, 32 at most, with 15 KB of `data` each.
+  All the mods of a plugin have 50 at most, and all plugins together 200.
+  A plugin sends 5 messages a second, and up to 200 in a burst; more are refused.
+  Set `guarded = true`, so no other mod can have yours ask.
+- A window an agent wrote can't have jobs, nor use your mod to get one.
+
+In Simple the user sees every plugin's jobs in **Schedules**, and can pause or
+delete them. With the Schedules plugin off they still run, but nothing shows them. A paused job stays paused until they resume it. A deleted one is
+refused, whatever you change about it, until they press **Allow again** there.
+Turning the plugin off, removing it, or taking the permission back stops its jobs.
+
+Jobs need macOS or Linux. They start no agent and run no command, and take
+nothing from the wakes a chat's schedules may use ([the scheduler](scheduler.md)).
+[Morning Brief](../examples/plugins/morning-brief) uses one.
 
 ## A page of its own
 

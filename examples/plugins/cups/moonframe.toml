@@ -1,0 +1,4 @@
+[plugin]
+description = "Counts the cups you drink today, and tells other plugins of each"
+miniature   = '{"mark":[{"icon":{"name":"coffee","ink":"muted-foreground"}},{"bar":{"width":0.15,"ink":"muted-foreground/40"}}]}'
+title       = "Cups"

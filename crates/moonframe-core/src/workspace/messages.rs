@@ -116,6 +116,9 @@ impl Workspace {
     /// Delivers `msg` to the module `to`, then whatever it sends on, and
     /// draws every module again.
     pub fn send(&mut self, from: &str, to: &str, msg: Data) {
+        let Some((to, msg)) = self.told_by_provider(from, to, msg) else {
+            return;
+        };
         self.dispatch_message(from, to, msg, None);
     }
 
@@ -230,6 +233,16 @@ impl Workspace {
                     self.refuse(&from, error);
                     continue;
                 }
+                let msg = match self.checked(provider, &from, msg) {
+                    Ok(msg) => msg,
+                    Err(refusal) => {
+                        if let Some(c) = &mut causes {
+                            c.forward(queue.len(), 1);
+                        }
+                        queue.push_back((to, from, refusal));
+                        continue;
+                    },
+                };
                 if let Some(cascade) = &causes {
                     let index = self.outbox.len();
                     if let Some(history) = self.slot_mut(&from).and_then(|s| s.history.as_mut()) {

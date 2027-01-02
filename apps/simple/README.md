@@ -889,6 +889,8 @@ With `chats.start` your click in it can start a new chat with its words, and wit
 `chats.keep` it can keep a chat from being deleted for its age. With `chats.poke`
 it can wake a chat's agent with a message, shown as a poke from the plugin and
 told to the agent as not yours: five in a row at most, until you write there.
+With `jobs` the app sends it messages at set times: **Schedules** lists every
+plugin's jobs, to pause or delete.
 [Plugins](../../docs/plugins.md#your-chats) has how a plugin asks for these. No
 plugin can write in a chat as you, answer an agent's question or
 change a chat's mode.

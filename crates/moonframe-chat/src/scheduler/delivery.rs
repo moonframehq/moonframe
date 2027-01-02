@@ -172,7 +172,7 @@ impl Worker {
             return Ok(Some(id.to_owned()));
         }
         let instruction = string(d, "instruction")?;
-        let text = moonframe_chat_view::scheduled::prompt(id, instruction, &auth["result"]);
+        let text = prompt(id, instruction, &auth["result"]);
         let deadline = Instant::now()
             + Duration::from_secs(
                 d["limits"]["wall_seconds"]
@@ -198,6 +198,13 @@ impl Worker {
         }
         Ok(None)
     }
+}
+
+/// What the chat is sent. The result stays JSON on one line, whatever a source
+/// put in it, so it can't pass for a line of the approved instruction.
+pub(super) fn prompt(id: &str, instruction: &str, result: &V) -> String {
+    let instruction = format!("{instruction}\n\n{}", events::several(result));
+    moonframe_chat_view::scheduled::prompt(id, instruction.trim_end(), result)
 }
 
 // Keep start and terminal evidence independently until acknowledged.

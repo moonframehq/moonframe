@@ -25,6 +25,12 @@ use {
 };
 
 #[cfg(unix)]
+#[path = "peer/jobs.rs"]
+mod jobs;
+#[cfg(all(unix, feature = "events"))]
+#[path = "peer/plugin_events.rs"]
+mod plugin_events;
+#[cfg(unix)]
 #[path = "peer/remote.rs"]
 mod remote;
 #[cfg(unix)]
@@ -36,7 +42,14 @@ mod tools;
 
 const FOLDER: &str = "MOONFRAME_PEER_TEST";
 /// Set for the test of a chat on another computer.
+#[cfg(unix)]
 const THERE: &str = "MOONFRAME_PEER_THERE";
+/// Set for the test of a plugin's events.
+#[cfg(all(unix, feature = "events"))]
+const EVENTS: &str = "MOONFRAME_PEER_EVENTS";
+/// Set for the test of a plugin's jobs.
+#[cfg(unix)]
+const JOBS: &str = "MOONFRAME_PEER_JOBS";
 /// The file that names where the agent listens, which is how it is known to run.
 const AGENT: &str = "agent-endpoint";
 
@@ -60,12 +73,23 @@ fn main() {
             Some(folder) if std::env::var_os(THERE).is_some() => {
                 remote::a_chat_on_another_computer_outlives_what_happens_to_it(Path::new(&folder));
             },
+            #[cfg(all(unix, feature = "events"))]
+            Some(folder) if std::env::var_os(EVENTS).is_some() => {
+                plugin_events::wake_the_approved_chat_once(Path::new(&folder));
+            },
+            #[cfg(unix)]
+            Some(folder) if std::env::var_os(JOBS).is_some() => {
+                jobs::reach_a_plugin_across_launches(Path::new(&folder));
+            },
             Some(folder) => a_chat_starts_answers_outlives_the_app_and_ends(Path::new(&folder)),
             None => {
-                again(false);
-                if cfg!(unix) {
-                    again(true);
-                }
+                again(None);
+                #[cfg(unix)]
+                again(Some(THERE));
+                #[cfg(unix)]
+                again(Some(JOBS));
+                #[cfg(all(unix, feature = "events"))]
+                again(Some(EVENTS));
             },
         },
     }
@@ -73,7 +97,7 @@ fn main() {
 
 /// Runs the test with a state folder of its own, and as an app opened from
 /// the desktop is on Windows: without a `HOME`.
-fn again(there: bool) {
+fn again(which: Option<&str>) {
     let builder = tempfile::Builder::new();
     // Short, as a socket's path must be.
     let dir = if cfg!(unix) {
@@ -84,8 +108,8 @@ fn again(there: bool) {
     .unwrap();
     let folder = dir.path().canonicalize().unwrap();
     let mut test = Program::new(std::env::current_exe().unwrap());
-    if there {
-        test.env(THERE, "1");
+    if let Some(which) = which {
+        test.env(which, "1");
     }
     let status = test
         .env(FOLDER, &folder)

@@ -152,6 +152,7 @@ pub mod helpers;
 mod history;
 mod hold;
 mod interface;
+mod jobs;
 mod keep;
 mod kept;
 mod launch;
@@ -194,6 +195,7 @@ mod words;
 pub use replay::{Message, said_in, said_line, said_opening};
 pub use {
     copies::{Fill, set_copy_fill},
+    jobs::jobs,
     whereabouts::{history_of, store_of},
 };
 use {

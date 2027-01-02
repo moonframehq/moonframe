@@ -136,7 +136,15 @@ local function fact(name: any, label: string, value: string, extra: any?): Eleme
 	}
 end
 
+-- The stream of a plugin's events a check reads (`weather/reading`), if any.
+local function stream(plan: any): string?
+	local from = plan.action.input.source
+	return if type(from) == "string" then string.match(from, "^event:(.+)$") else nil
+end
+
 local function source(plan: any): string
+	local events = stream(plan)
+	if events then return `the events {events} of the plugin {string.match(events, "^[^/]+")}` end
 	local from = plan.action.input.source
 	return if from == "simple-feeds" then "your feeds" else from or "its source"
 end
@@ -153,7 +161,7 @@ end
 
 local all = {
 	clock = clock, colors = colors, day = day, fact = fact, hour = hour, note = note, quote = quote, rule = rule,
-	said = said, source = source, stamp = stamp, term = term, tile = tile,
+	said = said, source = source, stamp = stamp, stream = stream, term = term, tile = tile,
 }
 
 return component {

@@ -10,7 +10,7 @@ import tomllib
 import unittest
 from unittest import mock
 
-from framework import command
+from framework import command, jobs
 from plan import (MAC, MACOS_LABEL, PACKAGE, PRODUCTS, RELEASED, ROOT, TYPED, consumers, for_pull_request, luau_app, plan,
                   required_jobs, tested_plugin, without_packages)
 
@@ -252,6 +252,14 @@ class Selection(unittest.TestCase):
     def test_main_crates(self):
         for app, product in PRODUCTS.items():
             self.assertEqual(consumers()[product.main], {app})
+
+    def test_builds_at_once_fit_the_memory(self):
+        def sized(total, swap):
+            return f"MemTotal: {total << 20} kB\nMemFree: 9 kB\nSwapTotal: {swap << 20} kB\n"
+
+        self.assertEqual(jobs(sized(16, 8), 8), 8)
+        self.assertEqual(jobs(sized(16, 0), 8), 5)
+        self.assertEqual(jobs(sized(2, 0), 8), 1)
 
     def test_framework_checks_leave_out_the_apps(self):
         args = command("test", "--all-features")

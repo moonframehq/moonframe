@@ -1,4 +1,4 @@
-//! What a plugin asks to do with the app's chats, beyond its own views:
+//! What a plugin asks to do with the app's chats, or by itself, beyond its own views:
 //! `permissions` in the `[plugin]` of its `moonframe.toml`.
 //!
 //! ```toml
@@ -121,6 +121,14 @@ const PERMISSIONS: &[Permission] = &[
         what: "Send a message to the agent of a chat you have, which goes to work on it by \
                itself. The agent is told that you did not write it.",
         grant: |grants| grants.poke_chats = true,
+    },
+    Permission {
+        name: "jobs",
+        title: "Work at set times",
+        icon: "clock",
+        what: "Run by itself at set times, also for times that passed while the app was \
+               closed. It starts no agent.",
+        grant: |grants| grants.jobs = true,
     },
     Permission {
         name: "pages.control",

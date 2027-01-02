@@ -1,0 +1,9 @@
+# Messages to a plugin at the times it asked for (app/providers/jobs), as Simple
+# has it: the user sees every plugin's jobs in Schedules.
+interval = 60.0
+kind     = "native"
+
+[settings]
+# Who sees them all, and may pause or delete one: that page, `guarded`, which no
+# agent can click.
+managers = ["schedules"]

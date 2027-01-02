@@ -6,6 +6,8 @@ use super::*;
 const CHANGED: &str =
     "The chat is no longer as you approved it for this schedule. Approve the request to resume it.";
 
+const TAKEN_OVER: &str = "These events now come from another plugin than the one you approved. Approve the request if you want them from this one.";
+
 /// What went wrong, for the person who clicked: the scheduler answers with the
 /// words of its protocol.
 pub(super) fn plainly(op: &str, error: &anyhow::Error) -> String {
@@ -54,7 +56,8 @@ impl Worker {
         unsure: impl Fn(&V) -> Option<&'static str>,
     ) -> Result<Option<&'static str>> {
         let done = self.pin(r).and_then(|pin| {
-            if let Some(why) = pin.as_ref().and_then(&unsure) {
+            let taken_over = self.taken_over(r)?.then_some(TAKEN_OVER);
+            if let Some(why) = taken_over.or_else(|| pin.as_ref().and_then(&unsure)) {
                 if self.waits_already(r)? {
                     self.home.admin("decline", json!({"id":r["review_id"]}))?;
                 }
@@ -67,6 +70,26 @@ impl Worker {
             let _ = self.home.admin("decline", json!({"id":r["review_id"]}));
         }
         done
+    }
+
+    /// Whether `r`, once approved, reads a plugin's events from then on.
+    pub(super) fn reads_events_anew(&self, r: &V) -> bool {
+        let source = r["plan"]["action"]["input"]["source"].as_str();
+        matches!(r["operation"].as_str(), Some("create" | "edit" | "resume"))
+            && source.is_some_and(|source| source.starts_with("event:"))
+    }
+
+    /// Whether approving `r` would let the schedule read another plugin's events
+    /// than it may now. That is not told with the answer to a request, which
+    /// an agent could have made.
+    fn taken_over(&self, r: &V) -> Result<bool> {
+        if r["operation"] == "create" || !self.reads_events_anew(r) {
+            return Ok(false);
+        }
+        let reviews = self.home.admin("reviews", json!({}))?;
+        let kept = reviews.as_array().into_iter().flatten();
+        let mut kept = kept.filter(|kept| kept["review_id"] == r["review_id"]);
+        Ok(kept.next().context("Missing review")?["taken_over"] == true)
     }
 
     /// Whether another review that asks for the same waits for the person.

@@ -4999,7 +4999,9 @@ export type App = {
 	audio: ProviderAudioPublished?,
 	clock: ProviderClockPublished?,
 	diagrams: ProviderDiagramsPublished?,
+	events: ProviderEventsPublished?,
 	feeds: ProviderFeedsPublished?,
+	jobs: ProviderJobsPublished?,
 	shared: ProviderSharedPublished?,
 	system: ProviderSystemPublished?,
 	t3: ProviderT3Published?,
@@ -5792,6 +5794,52 @@ type ProviderDiagramsPublished = {
 	diagrams: { ProviderDiagramsShown },
 }
 type ProviderDiagramsMessage = { close: string }
+type ProviderEventsPublished = {
+	available: boolean,
+	-- Why not, when it isn't.
+	error: string?,
+}
+type ProviderEventsMessage =
+	-- Adds an event to your own stream, `<your mod>/<publish>`. A `key` the
+	-- stream knows adds nothing, so a retry is safe.
+	{ read publish: string, read data: unknown, read key: string?, read id: (string | number)? }
+	-- From `init`, at each launch. `from` counts the first time only.
+	| { read follow: string, read from: ("now" | "start")?, read id: (string | number)? }
+	-- Handled up to `seq`: the next one comes.
+	| { read ack: string, read seq: number, read id: (string | number)? }
+	-- Stops, and forgets the place.
+	| { read unfollow: string, read id: (string | number)? }
+type ProviderEventsEvent = {
+	-- `<mod>/<name>`.
+	stream: string,
+	-- Its number in the stream, from 1.
+	seq: number,
+	-- The mod that published it.
+	by: string,
+	-- When, in unix seconds.
+	at: number,
+	data: any?,
+	-- 1 the first time it is told.
+	attempt: number,
+	-- Events before it that the stream no longer kept.
+	missed: number?,
+	-- Events set aside so far, not acknowledged in eight times.
+	aside: number?,
+}
+type ProviderEventsHeard = {
+	-- `aside` is told by itself: the event `seq` was passed over.
+	events: "publish" | "follow" | "ack" | "unfollow" | "aside" | nil,
+	id: any?,
+	ok: boolean?,
+	error: string?,
+	stream: string?,
+	-- The event's number; for `follow`, the last one handled.
+	seq: number?,
+	-- The key was known, and nothing was added.
+	again: boolean?,
+	aside: number?,
+	event: ProviderEventsEvent?,
+}
 type ProviderFeedsFeed = {
 	id: string,
 	title: string,
@@ -5842,6 +5890,52 @@ type ProviderFeedsArticle = {
 	link: string?,
 	html: string,
 	text: string,
+}
+type ProviderJobsPublished = {
+	available: boolean,
+}
+type ProviderJobsDay = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"
+type ProviderJobsNamed = { plugin: string, mod: string, name: string }
+type ProviderJobsMessage =
+	-- Every so many seconds, from 60 to 30 days.
+	{ schedule: string, every: number, read data: any?, read missed: ("once" | "skip")?, read id: any? }
+	-- At a time of day, "09:00", on some days or all, where the user is or in
+	-- `zone` ("Europe/Paris").
+	| { schedule: string, daily: string, read days: { ProviderJobsDay }?, read zone: string?, read data: any?, read missed: ("once" | "skip")?, read id: any? }
+	-- Once, in unix seconds.
+	| { schedule: string, at: number, read data: any?, read missed: ("once" | "skip")?, read id: any? }
+	| { cancel: string, read id: any? }
+	-- Ends a run. One that failed, or not ended in 10 minutes, comes again.
+	| { done: string, read id: any? }
+	| { failed: string, attempt: number, read error: string?, read id: any? }
+	-- Only from the app's own mods in `[settings] managers`.
+	| { show: boolean }
+	| { pause: ProviderJobsNamed }
+	| { resume: ProviderJobsNamed }
+	| { delete: ProviderJobsNamed }
+type ProviderJobsRun = {
+	name: string,
+	-- What `done` or `failed` names. The same at each attempt.
+	run: string,
+	-- When it was due, in unix seconds.
+	due: number,
+	-- From 1 to 5.
+	attempt: number,
+	-- Seconds since `due`, when that is a minute or more.
+	late: number?,
+	data: any?,
+}
+type ProviderJobsReply = {
+	-- "schedule", "cancel", "done", "failed", or "refused" for none of these.
+	jobs: string,
+	id: any?,
+	ok: boolean,
+	error: string?,
+	-- Of a `schedule`: the job, when it is next due, and whether the user
+	-- paused it, which only they undo.
+	name: string?,
+	next: number?,
+	paused: boolean?,
 }
 type ProviderSharedPublished = { [string]: { [string]: { [string]: any } } }
 type ProviderSharedPath = { string | number }
@@ -6005,7 +6099,9 @@ type SendMessages = {
 	["provider:audio"]: ProviderAudioMessage,
 	["provider:clock"]: ProviderClockMessage,
 	["provider:diagrams"]: ProviderDiagramsMessage,
+	["provider:events"]: ProviderEventsMessage,
 	["provider:feeds"]: ProviderFeedsMessage,
+	["provider:jobs"]: ProviderJobsMessage,
 	["provider:shared"]: ProviderSharedMessage,
 	["provider:system"]: ProviderSystemMessage,
 	["provider:t3"]: ProviderT3Message,

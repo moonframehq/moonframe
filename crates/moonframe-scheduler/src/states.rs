@@ -128,6 +128,36 @@ words! {
     }
 }
 
+words! {
+    /// Whether a plugin's job has a time to come. The user pausing it, or the
+    /// plugin gone, is kept beside this.
+    PluginJobState {
+        // keep-sorted start
+        Active = "active",
+        /// The plugin took it back while it was paused, which is remembered.
+        Canceled = "canceled",
+        /// The user deleted it: it stays gone until they allow it again.
+        Deleted = "deleted",
+        /// It had one time, which came.
+        Done = "done",
+        // keep-sorted end
+    }
+}
+
+words! {
+    PluginRunState {
+        // keep-sorted start
+        Done = "done",
+        /// Given up on.
+        Failed = "failed",
+        /// Told to the plugin, which has not ended it.
+        Running = "running",
+        /// Tried again later.
+        Waiting = "waiting",
+        // keep-sorted end
+    }
+}
+
 impl DeliveryState {
     /// Nothing was submitted, so it can still be withdrawn or tried again.
     pub(super) fn before_dispatch(self) -> bool {

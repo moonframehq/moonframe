@@ -42,11 +42,11 @@ pub(super) fn service(folder: &Path) -> Service {
     child
 }
 
-fn ui(app: &mut App, msg: Value) {
+pub(super) fn ui(app: &mut App, msg: Value) {
     app.chats
         .receive(&app.host, "schedules", from_json(&msg).unwrap());
 }
-fn snapshot(app: &mut App, found: impl Fn(&Value) -> bool) -> Value {
+pub(super) fn snapshot(app: &mut App, found: impl Fn(&Value) -> bool) -> Value {
     app.wait("scheduler snapshot", |e| {
         let Event::Sent { to, msg, .. } = e else {
             return None;
@@ -83,13 +83,23 @@ pub(super) fn session(t: &mut Transcript, args: &[String]) {
     t.session = Some(serde_json::from_value(json!({"id":"session","cwd":"window-1"})).unwrap());
 }
 
+/// What the stand-in agent says to a wake, once it has the prompt it should.
+fn answer(text: &str) -> String {
+    #[cfg(feature = "events")]
+    if let Some(answer) = plugin_events::answer(text) {
+        return answer;
+    }
+    assert!(text.contains("check new items") && text.contains("New article"));
+    "scheduled answer".to_owned()
+}
+
 pub(super) fn run(
     t: &mut Transcript,
     cursor: &mut Cursor,
     id: CommandId,
     text: String,
 ) -> Vec<ServerMessage> {
-    assert!(text.contains("check new items") && text.contains("New article"));
+    let answer = answer(&text);
     let mut answers = vec![];
     for kind in [
         EntryKind::User {
@@ -98,9 +108,7 @@ pub(super) fn run(
             note: None,
             guest: None,
         },
-        EntryKind::Agent {
-            text: "scheduled answer".into(),
-        },
+        EntryKind::Agent { text: answer },
         EntryKind::Turn(TurnSummary {
             end: TurnEnd::Done,
             duration_ms: 1,
@@ -126,23 +134,9 @@ pub(super) fn run(
     answers
 }
 
-pub(super) fn wake(app: &mut App, folder: &Path, chat: &Value) {
-    ui(
-        app,
-        json!({"scheduler":"feeds","items":[{"id":"a","title":"Already seen"}]}),
-    );
-    // Serialize the initial source publication before proposing a watch.
-    let reminder = json!({"scheduler":"save","token":1,"kind":"notify","title":"Inbox check","text":"hello",
-        "trigger":{"kind":"calendar","days":"daily","time":"09:00","zone":"UTC"}});
-    ui(app, reminder);
-    let made = snapshot(app, |v| v["jobs"][0]["plan"]["title"] == "Inbox check")["jobs"][0].clone();
-    app.seen.lock().unwrap().clear();
-    ui(
-        app,
-        json!({"scheduler":"delete","job_id":made["job_id"],"revision":made["revision"]}),
-    );
-    snapshot(app, |v| v["jobs"] == json!([]));
-    app.seen.lock().unwrap().clear();
+/// Proposes a schedule as the chat's agent, through its bridge. Gives what
+/// the bridge said.
+pub(super) fn propose(folder: &Path, arguments: &Value) -> String {
     let offer: Value = serde_json::from_slice(&fs::read(folder.join("offer")).unwrap()).unwrap();
     let mut bridge = Program::new(offer["command"].as_str().unwrap())
         .args(
@@ -160,11 +154,7 @@ pub(super) fn wake(app: &mut App, folder: &Path, chat: &Value) {
     for msg in [
         json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{},"capabilities":{}}}),
         json!({"method":"notifications/initialized"}),
-        json!({"id":2,"method":"tools/call","params":{"name":"schedule_propose","arguments":{
-            "request_id":"daily","plan":{"title":"Daily check","trigger":{"kind":"calendar","days":"daily","time":"09:00","zone":"UTC"},
-            "action":{"id":"source.latest","version":1,"input":{"source":"simple-feeds"}},
-            "delivery":{"kind":"wake_conversation","target":"current","when":"changed","instruction":"check new items",
-            "mode":"repeat","expires_in":"30d","limits":{"turns":1,"wall_seconds":120}}}}}}),
+        json!({"id":2,"method":"tools/call","params":{"name":"schedule_propose","arguments":arguments}}),
     ] {
         let mut msg = msg;
         msg["jsonrpc"] = json!("2.0");
@@ -172,13 +162,54 @@ pub(super) fn wake(app: &mut App, folder: &Path, chat: &Value) {
     }
     drop(input);
     let out = bridge.wait_with_output().unwrap();
-    let line = String::from_utf8(out.stdout).unwrap();
-    assert!(out.status.success() && line.contains("review_id"), "{line}");
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap()
+}
+
+pub(super) fn approve(review: &Value) -> Value {
+    json!({"scheduler":"approve","review_id":review["review_id"],"identity":review["identity"]})
+}
+
+/// Asks for a check now, as the user does with a click, which needs no review.
+#[cfg(feature = "events")]
+pub(super) fn run_now(app: &mut App, job: &Value) {
+    app.seen.lock().unwrap().clear();
+    ui(
+        app,
+        json!({"scheduler":"run_now","job_id":job["job_id"],"revision":job["revision"]}),
+    );
+}
+
+pub(super) fn wake(app: &mut App, folder: &Path, chat: &Value) {
+    ui(
+        app,
+        json!({"scheduler":"feeds","items":[{"id":"a","title":"Already seen"}]}),
+    );
+    // Serialize the initial source publication before proposing a watch.
+    let reminder = json!({"scheduler":"save","token":1,"kind":"notify","title":"Inbox check","text":"hello",
+        "trigger":{"kind":"calendar","days":"daily","time":"09:00","zone":"UTC"}});
+    ui(app, reminder);
+    let made = snapshot(app, |v| v["jobs"][0]["plan"]["title"] == "Inbox check")["jobs"][0].clone();
+    app.seen.lock().unwrap().clear();
+    ui(
+        app,
+        json!({"scheduler":"delete","job_id":made["job_id"],"revision":made["revision"]}),
+    );
+    snapshot(app, |v| v["jobs"] == json!([]));
+    app.seen.lock().unwrap().clear();
+    let line = propose(
+        folder,
+        &json!({
+            "request_id":"daily","plan":{"title":"Daily check","trigger":{"kind":"calendar","days":"daily","time":"09:00","zone":"UTC"},
+            "action":{"id":"source.latest","version":1,"input":{"source":"simple-feeds"}},
+            "delivery":{"kind":"wake_conversation","target":"current","when":"changed","instruction":"check new items",
+            "mode":"repeat","expires_in":"30d","limits":{"turns":1,"wall_seconds":120}}}}),
+    );
+    assert!(line.contains("review_id"), "{line}");
     let review =
         snapshot(app, |v| v["reviews"][0]["plan"]["title"] == "Daily check")["reviews"][0].clone();
     assert_eq!(review["identity"]["chat"], *chat, "{review}");
     assert!(!app.last().to_string().contains("check new items"));
-    let approve = |r: &Value| json!({"scheduler":"approve","review_id":r["review_id"],"identity":r["identity"]});
     ui(app, approve(&review));
     let job = snapshot(app, |v| v["jobs"][0]["state"] == "active")["jobs"][0].clone();
     app.send(&json!({"auto_hold":true,"chat":chat}));

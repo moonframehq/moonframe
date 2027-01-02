@@ -1,6 +1,10 @@
 use super::*;
 
+// keep-sorted start
+mod plugin_events;
+mod plugin_jobs;
 mod waiting;
+// keep-sorted end
 
 const NOW: i64 = 1800000000;
 

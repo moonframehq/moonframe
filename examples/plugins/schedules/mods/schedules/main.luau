@@ -511,7 +511,7 @@ return mod {
 		return state
 	end,
 
-	view = function(state: any, app: any)
+	view = function(state: any, app: any, props: any?)
 		local data = state.data
 		-- Read so that the clock runs, which tells of midnight.
 		local _ = app.clock
@@ -571,6 +571,9 @@ return mod {
 				shown = state.hosts_shown,
 			})
 		end
+		-- Whether or not schedules for chats are on. Not in the mod itself,
+		-- which is never on screen: each change would draw it for no one.
+		if supported and props and props.shown then table.insert(rows, use "plugin-jobs" { id = "plugin-jobs" }) end
 		return ui.column {
 			grow = true, scroll = true, scroll_to = state.reveal,
 			ui.row { grow = true, shrink = false, justify = "center", align = "stretch", ui.column {

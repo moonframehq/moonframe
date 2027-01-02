@@ -9318,6 +9318,7 @@ dependencies = [
  "moonframe-edit",
  "moonframe-edits",
  "moonframe-env",
+ "moonframe-events",
  "moonframe-feeds",
  "moonframe-forge",
  "moonframe-frames",
@@ -9498,6 +9499,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-bell"
+version = "1.11.0"
+dependencies = [
+ "notify",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "moonframe-boards"
 version = "1.11.0"
 dependencies = [
@@ -9542,9 +9552,11 @@ dependencies = [
  "chrono-tz",
  "iana-time-zone",
  "libc",
+ "moonframe-bell",
  "moonframe-chat-view",
  "moonframe-core",
  "moonframe-env",
+ "moonframe-events",
  "moonframe-packages",
  "moonframe-past",
  "moonframe-providers",
@@ -9725,6 +9737,20 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "sysinfo 0.40.5",
+ "tracing",
+]
+
+[[package]]
+name = "moonframe-events"
+version = "1.11.0"
+dependencies = [
+ "moonframe-bell",
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
  "tracing",
 ]
 
@@ -10258,6 +10284,7 @@ dependencies = [
  "jsonschema",
  "moonkit-schedule",
  "rusqlite",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2 0.11.1",

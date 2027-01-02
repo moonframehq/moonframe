@@ -124,6 +124,7 @@ picker.
 - `app.clock`: `{ today = "2026-12-24", day = 20811 }`, new at midnight. For a
   timer, send `provider:clock` `{ start = "tea", seconds = 240 }`; `update` hears
   `{ clock = "tea", left, ends }` as it runs and `{ clock = "tea", done = true }`.
+- `app.events`: `{ available }`, once a mod uses events. See below.
 - `app.chat.chats`: every chat's `id`, `agent`, `status`, `waiting`, `unread`, and
   `view` with `title` and `status`. What is said in them needs `chats.read`, below.
 - `app.<provider>`: what your provider published; nil until it has.
@@ -134,6 +135,24 @@ picker.
   name. An empty list clears that mod’s windows.
 
 Test each field for nil: a build may lack what fills it.
+
+## Events between plugins
+
+What must reach another plugin even if it is off now. Any plugin can read a
+stream: publish no secrets.
+
+- Publish on your own stream, `<your mod>/reading`: `{ to = "provider:events", msg =
+  { publish = "reading", key = "monday", data = { high = 21 } } }`. The stream takes
+  each `key` once.
+- Follow any stream, from `init`: `msg = { follow = "weather/reading" }`. Add `from =
+  "start"` for those published before too.
+- `update` hears `{ event = { stream, seq, by, at, data } }`, one at a time. Send
+  `{ ack = "weather/reading", seq = event.seq }` once you are done with it: the next
+  comes. Until then it comes again, so skip a `seq` you have had.
+- Set `guarded = true` on a mod that follows.
+- A chat can be woken by them too: the user asks for it in a chat, and approves the
+  schedule it proposes. The chat gets the newest event since the last check, as
+  untrusted data. Your plugin does nothing for this but publish.
 
 ## Showing itself once turned on
 
@@ -186,6 +205,14 @@ An older Simple then says so instead of installing it.
   and not the user's: `{ to = "app:poke-chat", msg = { chat = "<id>", text =
   "Is cart.ts free?" } }`. It costs the user a turn, and a chat takes five in a
   row before they write in it again.
+- `jobs`: work at set times, also when they passed while the app was closed.
+  From `init`, `{ to = "provider:jobs", msg = { schedule = "sync", every = 3600 } }`
+  (seconds, 60 at least), or `daily = "09:00"`, or `at = <unix seconds>`; `cancel =
+  "sync"` removes it. `update` hears `{ job = { name, run, due, attempt } }`: do the
+  work, then send `{ done = run }`, or `{ failed = run, attempt = msg.job.attempt, error = "why" }` to have it
+  again later. One not ended in 10 minutes comes again too. Asked for again
+  unchanged, a job keeps its times. Refusals come as `{ jobs = "schedule", ok =
+  false, error }`.
 - `pages.control`: work a web page the mod shows, a `ui.browser` with a `profile`:
   `{ to = "app:page", msg = { browser = "<id>", act = "read", reply = { call = msg.call } } }`
   (macOS). Use the plain id in the module that drew it. After Pause, read again

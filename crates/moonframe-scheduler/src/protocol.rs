@@ -56,7 +56,7 @@ fn failure(e: &anyhow::Error) -> V {
     let code = match s.as_str() {
         "invalid" | "denied" | "not_found" | "conflict" | "unsupported" | "offline" | "expired"
         | "cursor_gap" | "rate_limited" | "busy" | "stale_lease" | "invalid_transition"
-        | "request_reused" => s.as_str(),
+        | "request_reused" | "full" => s.as_str(),
         _ => "unknown",
     };
     json!({"code":code,"message":code.replace('_'," "),"retryable":matches!(code,"busy"|"rate_limited"|"offline")})

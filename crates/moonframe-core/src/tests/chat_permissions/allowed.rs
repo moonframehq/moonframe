@@ -21,6 +21,7 @@ const NONE: Grants = Grants {
     start_chats: false,
     keep_chats: false,
     poke_chats: false,
+    jobs: false,
     pages: false,
     trail: false,
     host: crate::Granted::NONE,
@@ -295,6 +296,7 @@ const MAY: Grants = Grants {
     start_chats: true,
     keep_chats: true,
     poke_chats: true,
+    jobs: false,
     pages: false,
     trail: false,
     ..NONE

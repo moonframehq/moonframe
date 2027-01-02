@@ -5,7 +5,7 @@ use {
         simple_plugins::{simple, sized},
         *,
     },
-    crate::{Data, InstanceOf, PaneWindow, Request, SHELL, WindowRequest},
+    crate::{Data, Instance, InstanceOf, PaneWindow, Request, SHELL, WindowRequest},
 };
 
 const PLACES: &str = "shell/window-places#places";
@@ -77,11 +77,27 @@ fn beside(ws: &Workspace) -> Vec<String> {
             found
         })
         .unwrap();
+    let frame = frame.unwrap_or_default();
     let mut out = Vec::new();
-    if let Some(view) = frame.and_then(|key| ws.slot(&key)?.view()) {
+    for instance in mounted(ws, &frame) {
+        // The chat's own window is within what changes it.
+        if instance.of == InstanceOf::Component("change-this".to_owned()) {
+            let within = mounted(ws, &instance.key(&frame));
+            out.extend(within.into_iter().map(|one| one.id));
+            continue;
+        }
+        out.push(instance.id);
+    }
+    out
+}
+
+/// The instances the one at `key` draws.
+fn mounted(ws: &Workspace, key: &str) -> Vec<Instance> {
+    let mut out = Vec::new();
+    if let Some(view) = ws.slot(key).and_then(|slot| slot.view()) {
         view.mounts(&mut |node| {
             if let Node::Instance(instance) = node {
-                out.push(instance.id.clone());
+                out.push(instance.clone());
             }
         });
     }

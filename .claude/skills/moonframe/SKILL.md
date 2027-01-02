@@ -1745,6 +1745,13 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   as a message marked as a plugin's, not the user's, and goes to work on it. As
   `app:suggest`, with the permission `chats.poke`; the shell hears
   `app/poke-chat` with `{ chat, text, by }`. `examples/plugins/forum` uses it.
+- `provider:jobs`, for work at set times, also when they passed while the app was
+  closed: `{ schedule = "sync", every = 3600 }`, `daily = "09:00"` or `at =
+  <unix seconds>`, from `init`; `{ cancel = "sync" }`. `update` hears `{ job =
+  { name, run, due, attempt, late?, data? } }` and sends back `{ done = run }` or
+  `{ failed = run, attempt, error? }`, or it comes again. Only a mod of an installed
+  package that declares `jobs` and was allowed it: the app checks each message
+  (docs/plugins.md, "Work at set times"). `examples/plugins/morning-brief`.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
   send with a copy of the window. `id` is its mounted copy, read as last saved
@@ -2843,7 +2850,9 @@ adapter that can resume that exact session. Simple opts in through
 Enable it in View → Schedules, then start a new chat. Use target
 `current` and `source.latest` with input `{"source":"simple-feeds"}`
 and `when="changed"` for ten recent followed-feed headlines. The app
-refreshes this snapshot while open. Check the receiver with
+refreshes this snapshot while open. A stream of events a plugin publishes is a
+source as well, `event:<plugin>/<stream>`, listed in `streams` of
+`schedule_actions`. Check the receiver with
 `cargo test --locked -p moonframe-chat --test peer`. Keep the native
 identity checks and require an ACK, matching prompt and successful turn.
 No WIT change is needed.
@@ -3438,6 +3447,18 @@ send `provider:clock` `{ start = "<id>", seconds }` and hear `{ clock = "<id>",
 left, ends }` each minute (each second of the last one), then `{ clock =
 "<id>", done = true }`; `{ stop = "<id>" }` answers `{ clock, stopped = true,
 left }`. To go on after a restart, send `{ start = "<id>", ends }` from `init`.
+
+**Events between mods.** `events` is native, in the starter and Simple: what must
+not be missed, where a topic keeps its last value only. Send `provider:events`
+`{ publish = "reading", data, key?, id? }` to add to your own stream
+(`<your mod>/reading`; a known `key` adds nothing), and from `init` `{ follow =
+"weather/reading", from? = "now" | "start" }` to follow any. `update` hears `{
+event = { stream, seq, by, at, data, attempt, missed?, aside? } }`, one at a
+time and again (30 s, then later each time, and at each launch) until you send
+`{ ack = "weather/reading", seq }`; skip a `seq` you have had. `{ unfollow = "..."
+}` forgets the place. With an `id` you are answered `{ events = "<action>", id,
+ok, error? }`, else only of failures. Guard a mod that follows. Limits and an
+example: docs/plugins.md, "Events".
 
 **The app and the computer.** `about` is native too, for a bug report:
 `app.about = { app, moonframe, system? }`, the app's version, that of the

@@ -14,6 +14,7 @@ const ALLOWED: Grants = Grants {
     start_chats: false,
     keep_chats: false,
     poke_chats: false,
+    jobs: false,
     pages: false,
     trail: false,
     host: crate::Granted::NONE,

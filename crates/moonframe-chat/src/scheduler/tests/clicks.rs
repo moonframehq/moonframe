@@ -240,6 +240,64 @@ fn editing_for_a_changed_chat_waits_for_approval() {
     assert_eq!(cards[0]["identity"]["agent"], "codex");
 }
 
+/// The person's own click is no approval of a plugin they have not been told
+/// of, which took the name of the one they approved.
+#[cfg(feature = "events")]
+#[test]
+fn events_of_another_plugin_wait_for_approval() {
+    let mut page = Page::new();
+    let (streams, store) = events::weather(&page.worker.home);
+    page.worker.streams = streams;
+    store.comes_from("packages/ada/weather");
+    page.ask(json!({"scheduler":"refresh"}));
+    let plan = json!({"title":"Rain","trigger":{"kind":"every","seconds":3600},
+        "action":{"id":"source.latest","version":1,"input":{"source":"event:weather/reading"}},
+        "delivery":{"kind":"notify","when":"changed"}});
+    let mut rpc = page.worker.home.rpc(McpRole::Agent).unwrap();
+    let asked = json!({"request_id":request(),"plan":plan});
+    let review = rpc.call("schedule_propose", asked).unwrap();
+    // Its newest event is not known: one there already would count as new.
+    let approve = json!({"scheduler":"approve","review_id":review["review_id"]});
+    store.publish(2);
+    store.fails(true);
+    let said = page.worker.update(&approve).unwrap_err().to_string();
+    assert!(said.contains("could not be read"), "{said}");
+    let data = page.ask(json!({"scheduler":"refresh"}));
+    assert_eq!(data["reviews"].as_array().unwrap().len(), 1, "{data}");
+    store.fails(false);
+    let data = page.ask(approve);
+    let rain = |data: &V| {
+        let mut jobs = data["jobs"].as_array().unwrap().iter();
+        jobs.find(|job| job["title"] == "Rain" || job["title"] == "Rain again")
+            .unwrap()
+            .clone()
+    };
+    let form = |job: &V, title: &str| {
+        json!({"scheduler":"save","token":1,"kind":"notify","title":title,"text":"Rain.",
+            "job_id":job["job_id"],"revision":job["revision"],"trigger":{"kind":"every","seconds":7200}})
+    };
+    // Of the one approved, an edit needs no more.
+    let job = rain(&data);
+    let data = page.ask(form(&job, "Rain again"));
+    assert_eq!(data["reviews"], json!([]), "{data}");
+    let job = rain(&data);
+    assert_eq!(job["revision"], 2);
+
+    store.comes_from("packages/bob/weather");
+    let data = page.ask(form(&job, "Rain"));
+    assert_eq!(rain(&data)["revision"], 2, "{data}");
+    assert_eq!(data["reviews"][0]["package"], "packages/bob/weather");
+    let said = data["error"].as_str().unwrap();
+    assert!(said.contains("another plugin"), "{said}");
+
+    // Nor may a pause and a resume do it.
+    let data = page.click("pause", &job);
+    let paused = rain(&data);
+    assert_eq!(paused["state"], "paused", "{data}");
+    let data = page.click("resume", &paused);
+    assert_eq!(rain(&data)["state"], "paused", "{data}");
+}
+
 #[test]
 fn a_form_the_scheduler_refuses_leaves_nothing_behind() {
     let mut page = Page::new();
@@ -265,7 +323,7 @@ fn a_refresh_error_after_saving_keeps_saved_ok_true() {
     let mut form = wake("Look again.");
     form["token"] = json!(9);
     let mut saved = json!({"token":9,"ok":false});
-    let mut rpc = page
+    let (mut rpc, events) = page
         .worker
         .perform(&form, "save", &mut saved)
         .unwrap()
@@ -277,7 +335,7 @@ fn a_refresh_error_after_saving_keeps_saved_ok_true() {
     let _ = page.service.wait();
     let err = page
         .worker
-        .snapshot(&mut rpc, "save", saved.clone())
+        .snapshot(&mut rpc, "save", saved.clone(), events)
         .unwrap_err();
     let data = page.worker.fallback(&previous, "save", saved, &err);
     assert_eq!(data["saved"], json!({"token":9,"ok":true}));

@@ -17,9 +17,15 @@ mod delivery;
 #[cfg(unix)]
 mod jobs;
 #[cfg(unix)]
+mod plugin_events;
+#[cfg(unix)]
+mod plugin_jobs;
+#[cfg(unix)]
 mod protocol;
 #[cfg(unix)]
 mod role;
+#[cfg(unix)]
+mod service;
 #[cfg(unix)]
 mod states;
 #[cfg(unix)]
@@ -37,13 +43,17 @@ mod wire;
 #[cfg(unix)]
 use {
     role::{Channel, Role},
-    states::{DeliveryState, JobState, Operation, ReviewStatus, RunState, Word},
+    states::{
+        DeliveryState, JobState, Operation, PluginJobState, PluginRunState, ReviewStatus, RunState,
+        Word,
+    },
     store::Store,
 };
 
 #[cfg(unix)]
 pub use {
     clock::{ttl as wake_seconds, upcoming},
+    service::pid,
     transport::connect,
 };
 

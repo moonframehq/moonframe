@@ -73,7 +73,7 @@ def main():
         assert sorted(starter[name]) == sorted(expected), name
     # Off in the library, on in the starter: Ghostty needs Zig, and few apps
     # need a street map, LaTeX, live video or what long runs ask of the machine.
-    opt_in = {"accounts", "agent-map", "agent-skill", "audio", "awake", "boards", "calendars", "chat-ui", "connections", "crash", "diagram", "diskmap", "displays", "dock", "documents", "env", "exec", "feeds", "files", "fs", "ghostty", "guard", "hotkey", "html", "http", "launchers", "location", "machine", "map", "math", "mcp-servers", "media", "memories", "messaging", "metrics", "msgvault", "notes", "parakeet", "past", "photo", "pi", "planner", "procs", "projects", "restart", "runs",
+    opt_in = {"accounts", "agent-map", "agent-skill", "audio", "awake", "boards", "calendars", "chat-ui", "connections", "crash", "diagram", "diskmap", "displays", "dock", "documents", "env", "events", "exec", "feeds", "files", "fs", "ghostty", "guard", "hotkey", "html", "http", "launchers", "location", "machine", "map", "math", "mcp-servers", "media", "memories", "messaging", "metrics", "msgvault", "notes", "parakeet", "past", "photo", "pi", "planner", "procs", "projects", "restart", "runs",
               "secrets", "share", "shared", "socket", "speech", "status-item", "storage", "tailscale", "tcp", "terminals", "tinyasr", "torrent", "tracks", "transcripts", "video", "voice", "web-view", "words"}
     expected_defaults = set(library["default"]) | opt_in | {"gpui"}
     assert set(starter["default"]) == expected_defaults, set(starter["default"]) ^ expected_defaults
@@ -95,6 +95,7 @@ def main():
         "docs": "moonframe-docs",
         "documents": "moonframe-documents",
         "env": "moonframe-env",
+        "events": "moonframe-events",
         "feeds": "moonframe-feeds",
         "forge": "moonframe-forge",
         "fs": "moonframe-fs",

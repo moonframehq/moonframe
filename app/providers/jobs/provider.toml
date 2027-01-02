@@ -1,0 +1,10 @@
+# Messages to a plugin at the times it asked for, also those that passed while
+# the app was closed: `provider:jobs` `{ schedule = "sync", every = 3600 }`, then
+# `{ job = { name, run, due, attempt, late, data } }` to its `update`, which
+# answers `{ done = run }` (types.luau). Only a plugin the user allowed `jobs`,
+# which the app checks at each message. The times and runs are kept by the
+# scheduler service (docs/scheduler.md), started with the first job.
+# A native provider: Rust built into the app (crates/moonframe-chat, the `chat`
+# feature). It sleeps until a job is due.
+interval = 60.0
+kind     = "native"

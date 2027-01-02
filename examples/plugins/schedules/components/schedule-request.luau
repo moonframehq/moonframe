@@ -24,9 +24,21 @@ local function sentence(parts: any, plan: any, rule: string, chat: string?): str
 		return `{rule}, {if wakes then ends elseif d.kind == "notify" then "remind you:" else `{ends}:`}`
 	end
 	local check = `{rule}, check {parts.source(plan)}`
-	if d.when == "changed" then return `{check}. If something is new, {ends}` .. (if wakes then "" else ".") end
+	if d.when == "changed" then return `{check}. If {if parts.stream(plan) then "new events came" else "something is new"}, {ends}` .. (if wakes then "" else ".") end
 	if d.when == "failure" then return `{check}. If that fails, {ends}` .. (if wakes then "" else ".") end
 	return `{check} and {ends}` .. (if wakes then "" else ".")
+end
+
+-- Whose events a review lets the schedule read: another plugin may take the
+-- name of the one that published them before.
+local function publisher(parts: any, r: any): { any }
+	if r.operation == "pause" or r.operation == "delete" or not parts.stream(r.plan) then return {} end
+	return {
+		parts.fact("puzzle", "Plugin", if r.package then `Installed at {r.package}` else "Not from an installed plugin: a part of the app, or a mod of your own"),
+		parts.note(if r.plan.delivery.kind == "wake_conversation"
+			then "Several new events wake the chat once, with the newest. What it says is up to the plugin, so the agent gets it as untrusted data."
+			else "Several new events between two checks count as one, and the newest is shown."),
+	}
 end
 
 local function details(plan: any, r: any): Element
@@ -107,6 +119,7 @@ return component {
 		if pin and pin.agent then
 			table.insert(facts, (parts.fact("bot", "Agent", string.upper(string.sub(pin.agent, 1, 1)) .. string.sub(pin.agent, 2) .. (if pin.mode and pin.mode ~= "" then `, in {pin.mode} mode` else ""))))
 		end
+		for _, line in publisher(parts, r) do table.insert(facts, line) end
 		for _, warning in r.warnings or {} do
 			-- The limit on wakes is the same for all: it is no warning.
 			if string.sub(warning, 1, 14) ~= "One agent turn" then table.insert(facts, (parts.note(warning, "warning"))) end

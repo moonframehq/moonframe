@@ -23,22 +23,24 @@ local STATES: { [string]: string } = { paused = "Paused", expired = "Ended", dis
 local function outcome(item: any, delivery: any, chat: string?): (string, string, string?)
 	local kind, sent = delivery.kind, item.deliveries[1]
 	local failed = item.run.state == "failed"
+	-- A check that failed says why itself: it may have delivered nothing.
+	local trouble = if failed then item.run.summary else nil
 	if not sent then
-		if failed then return "Could not check", "danger", nil end
+		if failed then return "Could not check", "danger", trouble end
 		return if delivery.when == "failure" then "Checked, no trouble" else "Nothing new", "muted-foreground", nil
 	end
 	local s = sent.state
 	if s == "completed" then
 		local where = if chat then `“{chat}”` else "a chat that is gone"
 		-- Only a wake runs the chat's agent.
-		return if kind == "notify" then "Told you" elseif kind == "wake_conversation" then `Woke {where}` else `Posted in {where}`, "success", if failed then "The check failed" else nil
+		return if kind == "notify" then "Told you" elseif kind == "wake_conversation" then `Woke {where}` else `Posted in {where}`, "success", if failed then trouble or "The check failed" else nil
 	end
 	if s == "pending" then return "Waits for the chat", "accent", sent.reason end
 	if s == "claimed" or s == "accepted" or s == "authorized" or s == "started" then return "At work", "accent", nil end
 	if s == "canceled" then return "Not sent", "muted-foreground", sent.reason end
 	if s == "expired" then return "Not sent in time", "warning", sent.reason end
 	if s == "unknown" then return "Lost track of it", "warning", sent.reason end
-	return "Did not work", "danger", sent.reason
+	return "Did not work", "danger", sent.reason or trouble
 end
 
 local function history(parts: any, props: Props): Element

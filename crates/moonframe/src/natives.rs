@@ -44,6 +44,7 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
         ("docs", docs),
         ("edit", edit),
         ("env", env),
+        ("events", events),
         ("feeds", feeds),
         ("files", files),
         ("folders", folders),
@@ -52,6 +53,7 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
         ("github", github),
         ("gitlab", gitlab),
         ("history", history),
+        ("jobs", jobs),
         ("launcher_apps", launcher_apps::native),
         ("library", library),
         ("location", location),
@@ -175,6 +177,16 @@ fn calendars() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(feature = "chat")]
+fn jobs() -> Box<dyn Native> {
+    moonframe_chat::jobs()
+}
+
+#[cfg(not(feature = "chat"))]
+fn jobs() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(feature = "connections")]
 #[path = "natives/connections.rs"]
 mod connection_asks;
@@ -186,6 +198,16 @@ fn connections() -> Box<dyn Native> {
 
 #[cfg(not(feature = "connections"))]
 fn connections() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "events")]
+fn events() -> Box<dyn Native> {
+    moonframe_events::native()
+}
+
+#[cfg(not(feature = "events"))]
+fn events() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -658,6 +680,7 @@ fn words() -> Box<dyn Native> {
         feature = "diskmap",
         feature = "docs",
         feature = "documents",
+        feature = "events",
         feature = "feeds",
         feature = "forge",
         feature = "git",
@@ -830,11 +853,13 @@ mod tests {
             "diskmap",
             "docs",
             "edit",
+            "events",
             "feeds",
             "files",
             "git",
             "github",
             "gitlab",
+            "jobs",
             "launcher_apps",
             "library",
             "location",

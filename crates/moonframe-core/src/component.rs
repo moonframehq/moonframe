@@ -28,7 +28,7 @@ use {
     },
     mlua::{Function, Lua, Table, Value},
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         fmt::Write as _,
         path::{Path, PathBuf},
         sync::Arc,
@@ -61,6 +61,25 @@ struct Source {
 /// Components loaded into one Luau state, by name; `false` while one loads,
 /// to catch a component that uses itself.
 const LOADED: &str = "moonframe.components";
+
+/// The files whose code ran in one Luau state as components. The library may
+/// have others of those names by now, while a module that failed to load anew
+/// goes on with these.
+struct Ran(BTreeSet<PathBuf>);
+
+/// Whether `of` holds for each file that ran in this state as a component.
+pub(crate) fn ran_only(lua: &Lua, of: impl Fn(&Path) -> bool) -> bool {
+    lua.app_data_ref::<Ran>()
+        .is_none_or(|ran| ran.0.iter().all(|file| of(file)))
+}
+
+fn note_ran(lua: &Lua, file: &Path) {
+    if let Some(mut ran) = lua.app_data_mut::<Ran>() {
+        ran.0.insert(file.to_owned());
+        return;
+    }
+    lua.set_app_data(Ran(BTreeSet::from([file.to_owned()])));
+}
 
 /// Single-name membership for review. Do not list unrelated dependencies.
 pub(crate) fn has_loaded(lua: &Lua, name: &str) -> Result<bool, Error> {
@@ -324,6 +343,7 @@ impl Library {
             .as_ref()
             .map_err(|error| mlua::Error::runtime(error.to_string()))?;
         loaded.raw_set(name, false)?;
+        note_ran(lua, &source.path);
         let value = vm::shared_text(lua, text, &format!("components/{name}"))
             .set_environment(vm::own_globals(lua)?)
             .eval::<Value>();

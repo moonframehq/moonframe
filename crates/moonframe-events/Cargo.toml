@@ -1,0 +1,24 @@
+[package]
+description            = "Streams of events plugins publish and follow, kept on disk: the `events` native provider"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-events"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+moonframe-bell.workspace      = true
+moonframe-core.workspace      = true
+moonframe-packages.workspace  = true
+moonframe-providers.workspace = true
+rusqlite.workspace            = true
+serde_json.workspace          = true
+tracing.workspace             = true
+
+[dev-dependencies]
+tempfile.workspace = true

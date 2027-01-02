@@ -13,6 +13,8 @@ workspace = true
 
 [features]
 chat-recording = []
+# Plugins' streams of events as sources of schedules.
+events = ["dep:moonframe-events"]
 # Reads what was said for a replay of the window.
 replay = []
 
@@ -41,14 +43,16 @@ zip.workspace                   = true
 
 # Ending a chat: its program and the agent under it, as one process group.
 [target.'cfg(unix)'.dependencies]
-anyhow.workspace    = true
-iana-time-zone      = "0.1"
-libc.workspace      = true
-moonframe-scheduler = { path = "../moonframe-scheduler" }
-nix                 = { features = ["user"], workspace = true }
-rustix              = { features = ["process"], workspace = true }
-sha2.workspace      = true
-ureq.workspace      = true
+anyhow.workspace         = true
+iana-time-zone           = "0.1"
+libc.workspace           = true
+moonframe-bell.workspace = true
+moonframe-events         = { optional = true, workspace = true }
+moonframe-scheduler      = { path = "../moonframe-scheduler" }
+nix                      = { features = ["user"], workspace = true }
+rustix                   = { features = ["process"], workspace = true }
+sha2.workspace           = true
+ureq.workspace           = true
 
 # When a program began, to tell it from a later one of the same number, and
 # whether one listens. Where an open file really is.

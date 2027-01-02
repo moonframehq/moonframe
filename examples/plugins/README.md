@@ -21,6 +21,8 @@ package of its own: one mod, and a provider where it needs one.
 | [Commonplace](commonplace) | Simple | Your notes, journal and wiki from your Commonplace vault, as an app in the activity bar. |
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
 | [Crew](crew) | Simple | Chats you keep to look after one thing each, as faces on Home that say who needs you. |
+| [Cups](cups) | Starter, Simple | The cups you drink today, in the status line. It tells other plugins of each. |
+| [Day Log](day-log) | Starter, Simple | Writes down what Cups says, in the panel on the right: how one plugin follows another's events. |
 | [Disk Map](disk-map) | Simple | A live map of what takes up space on your disk, ready for any chat's window. On from the start. |
 | [Draw It](draw-it) | Simple | Draw a window, and the chat's agent builds it, as an app in the activity bar. |
 | [Feeds](feeds) | Simple | Follow RSS, Atom and JSON feeds in a chat's window, checked every half hour. On from the start. |
@@ -32,6 +34,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Memories](memories) | Simple | Review and edit memories, or learn from past chats. On from the start. |
 | [Memory Usage](memory-usage) | Simple | How much memory Simple and each chat's agent use, in the line under the chat. On from the start. |
 | [Metrics](metrics) | Simple | Simple's own numbers over time: tokens, turns, memory and the actions you use most, as an app in the activity bar. |
+| [Morning Brief](morning-brief) | Simple | Which chats wait for you, told each day at the time you pick. An example of a job. |
 | [Past Chats](past-chats) | Simple | Search, filter and continue every chat you had with an agent across Simple and other apps. On from the start. |
 | [Project Editor](project-editor) | Simple | Project files, a code editor that saves on leave, and a live shell, ready for any chat's window. On from the start. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
@@ -57,8 +60,9 @@ package of its own: one mod, and a provider where it needs one.
 These plugins ship inside Moonframe and Simple, off by default (but those the table
 says are on from the start, until you turn them off): open
 **Plugins…** (or **Settings… → Plugins** in Simple) to install and turn them on.
-[Excalidraw](excalidraw) is the exception: at 4 MB it ships in neither, so link
-it from a checkout as below.
+[Excalidraw](excalidraw) is an exception: at 4 MB it ships in neither. Nor do
+[Cups](cups), [Day Log](day-log) and [Morning Brief](morning-brief), which are
+examples. Link those from a checkout as below.
 
 To develop one in place from a checkout, and take it away again:
 

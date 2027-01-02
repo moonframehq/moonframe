@@ -7,7 +7,9 @@ mod clicks;
 mod client;
 mod delivery;
 mod elsewhere;
+mod events;
 mod form;
+mod plugins;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -16,7 +18,7 @@ mod turn;
 use {
     crate::{Chats, Shared, lock, send, warm::Warm},
     anyhow::{Context, Result, bail, ensure},
-    client::{Home, McpRole, Rpc, read, save},
+    client::{McpRole, Rpc, read, save},
     moonframe_providers::Handle,
     moonframe_reach::Computers,
     serde_json::{Value as V, json},
@@ -29,6 +31,8 @@ use {
         time::Duration,
     },
 };
+
+pub(crate) use client::Home;
 
 /// The guarded mod, and where the shell shows it: the same code as an
 /// instance of its own, with a state of its own. Nothing within it counts.
@@ -92,6 +96,7 @@ impl Bridge {
         let (tx, rx) = mpsc::channel();
         let mut worker = Worker {
             home: home.clone(),
+            streams: events::Streams::start(&home),
             shared,
             host: host.clone(),
             tx: tx.clone(),
@@ -131,6 +136,7 @@ impl Bridge {
 
 struct Worker {
     home: Home,
+    streams: events::Streams,
     shared: Shared,
     host: Handle,
     tx: Sender<Event>,
@@ -298,7 +304,7 @@ impl Worker {
             V::Null
         };
         let done = self.perform(m, op, &mut saved).and_then(|rpc| match rpc {
-            Some(mut rpc) => self.snapshot(&mut rpc, op, saved.clone()),
+            Some((mut rpc, events)) => self.snapshot(&mut rpc, op, saved.clone(), events),
             None => Ok(json!({"enabled":false})),
         });
         done.unwrap_or_else(|error| self.fallback(previous, op, saved, &error))
@@ -331,17 +337,29 @@ impl Worker {
         let op = m["scheduler"].as_str().unwrap_or("refresh");
         let mut saved = V::Null;
         match self.perform(m, op, &mut saved)? {
-            Some(mut rpc) => self.snapshot(&mut rpc, op, saved),
+            Some((mut rpc, events)) => self.snapshot(&mut rpc, op, saved, events),
             None => Ok(json!({"enabled":false})),
         }
     }
 
-    fn perform(&mut self, m: &V, op: &str, saved: &mut V) -> Result<Option<Rpc>> {
+    /// Does `op`. Gives what to read the page with, and why the events of
+    /// plugins were not handed over, if they were not.
+    fn perform(
+        &mut self,
+        m: &V,
+        op: &str,
+        saved: &mut V,
+    ) -> Result<Option<(Rpc, Option<anyhow::Error>)>> {
         if !matches!(op, "refresh" | "feeds") {
             self.refused = None;
         }
         if !self.connect(op == "enable")? {
             return Ok(None);
+        }
+        // Before the rest: an approval counts from the newest event there is.
+        let events = self.streams.sync().err();
+        if let Some(e) = &events {
+            tracing::warn!("scheduler: events not handed over: {e:#}")
         }
         let mut rpc = self.home.rpc(McpRole::Agent)?;
         match op {
@@ -391,11 +409,17 @@ impl Worker {
             },
             _ => bail!("Unknown scheduler operation"),
         }
-        Ok(Some(rpc))
+        Ok(Some((rpc, events)))
     }
 
-    fn snapshot(&mut self, rpc: &mut Rpc, op: &str, saved: V) -> Result<V> {
-        let problem = self.pump().err();
+    fn snapshot(
+        &mut self,
+        rpc: &mut Rpc,
+        op: &str,
+        saved: V,
+        events: Option<anyhow::Error>,
+    ) -> Result<V> {
+        let problem = self.pump().err().or(events);
         // Replayed completion receipts can retire a recovered guard.
         if !lock(&self.shared).scheduler.recovered.is_empty() {
             self.recover_guards()?;
@@ -445,11 +469,12 @@ impl Worker {
         }
         for item in inbox.as_array_mut().context("Missing inbox")? {
             let result = item["result"].take();
-            let message = result["message"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| result.to_string());
-            item["text"] = json!(message.chars().take(4096).collect::<String>());
+            item["text"] = json!(
+                events::inbox_text(&result)
+                    .chars()
+                    .take(4096)
+                    .collect::<String>()
+            );
         }
         data["inbox"] = inbox;
         self.agenda(rpc, &mut data)?;
@@ -508,6 +533,13 @@ impl Worker {
     }
 
     fn settle(&self, r: &V, pin: Option<V>) -> Result<()> {
+        // It hears what comes from here on: approved without knowing the newest
+        // event, one published before would count as new.
+        if self.reads_events_anew(r) {
+            self.streams.sync().context(
+                "The plugin's events could not be read, so nothing was approved. Try again in a moment.",
+            )?;
+        }
         let decision = self.home.admin("approve", json!({"id":r["review_id"]}))?;
         ensure!(
             decision["status"] == "approved",
