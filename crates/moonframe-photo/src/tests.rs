@@ -89,7 +89,9 @@ fn film_responses_are_distinct_and_grain_is_repeatable() {
 #[test]
 fn ignores_extensions_and_flattens_transparency() {
     let temp = tempfile::tempdir().unwrap();
-    let p = temp.path().join("a.png");
+    // macOS reaches its temporary folder through a link, which a photo's path may not hold.
+    let root = temp.path().canonicalize().unwrap();
+    let p = root.join("a.png");
     fs::write(&p, b"invalid").unwrap();
     assert!(files::open(&p).is_err());
     RgbaImage::from_pixel(1, 1, Rgba([1, 2, 3, 0]))
@@ -97,7 +99,7 @@ fn ignores_extensions_and_flattens_transparency() {
         .unwrap();
     assert_eq!(files::open(&p).unwrap().get_pixel(0, 0).0, [255; 3]);
     // EXIF orientation 6 (90 degrees clockwise), in a little-endian JPEG APP1.
-    let jpg = temp.path().join("b.jpg");
+    let jpg = root.join("b.jpg");
     chart(8, 12).save(&jpg).unwrap();
     let mut bytes = fs::read(&jpg).unwrap();
     let exif = b"\xff\xe1\x00\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
@@ -109,7 +111,7 @@ fn ignores_extensions_and_flattens_transparency() {
 #[test]
 fn private_worker_requires_window_tokens_and_grants_and_never_overwrites() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
+    let root = temp.path().canonicalize().unwrap();
     let folder = root.join("providers/photo");
     fs::create_dir_all(&folder).unwrap();
     fs::write(
@@ -126,7 +128,7 @@ fn private_worker_requires_window_tokens_and_grants_and_never_overwrites() {
         Arc::new(move || native(images.clone(), images.with_file_name("state"))),
     );
     let mut workers = Providers::start_with(
-        root.into(),
+        root.clone().into(),
         root.join("build"),
         Arc::new(move |event| {
             if !matches!(event, Event::State { .. }) {
