@@ -3525,6 +3525,9 @@ export type InputProps = {
 	mono: boolean?,
 	-- A password: drawn as bullets, never copied or cut; one line only.
 	secret: boolean?,
+	-- Shown as it is typed, but never kept in a recording of the window: a
+	-- field to paste tokens into.
+	private: boolean?,
 	-- Sent with `files` (paths) and, for a picture, `image = { path, width,
 	-- height }` when files or a picture are pasted into it; text pastes.
 	paste: Data,
@@ -4082,6 +4085,26 @@ export type AwakeState = {
 	-- Whether the display stays on too.
 	display: boolean,
 	-- Why it would not, if it would not.
+	problem: string?,
+}
+
+-- How recording the window stands (`app:record`), in `app.recording`. The
+-- shell shows it for as long as it records.
+export type RecordingState = {
+	state: "off" | "recording" | "paused" | "saving",
+	-- A `clip` is short and made into a film once stopped; a `day` is long and
+	-- leaves out what was said in chats.
+	take: ("clip" | "day")?,
+	-- How much is recorded, without the pauses.
+	seconds: number?,
+	bytes: number?,
+	-- How much of the film is made while `saving`.
+	percent: number?,
+	-- The name of the last film; `app:record` with `show` shows its file.
+	film: string?,
+	-- There is a day recorded that `film` makes a film of.
+	day: boolean?,
+	-- What went wrong last.
 	problem: string?,
 }
 
@@ -4924,6 +4947,8 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
+	-- Nil in a build that cannot record its window.
+	recording: RecordingState?,
 	-- Nil with nothing to offer or tell. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,

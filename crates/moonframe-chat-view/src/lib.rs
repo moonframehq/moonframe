@@ -47,7 +47,10 @@ pub use {
         PlanItem, PlanView, QuestionAsked, QuestionChoice, QueuedView, UsageView, controls,
         never_asks,
     },
-    rows::{DiagramRef, FileChange, Page, QuestionView, Row, ToolGroup, ToolItem, ToolView, page},
+    rows::{
+        DiagramRef, FileChange, Page, QuestionView, Row, ToolGroup, ToolItem, ToolView, page,
+        said_line, said_opening, said_with_files,
+    },
     session::{AgentChoice, PullRequestView, agent_id, agent_label},
     subagents::{
         StepView, SubagentSteps, SubagentView, steps as subagent_steps, stop as stop_subagents,

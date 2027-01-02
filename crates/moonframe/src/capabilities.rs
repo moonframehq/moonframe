@@ -83,6 +83,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "profiler",
         "projects",
         "prose",
+        "replay",
         "restart",
         "runs",
         "sealed",

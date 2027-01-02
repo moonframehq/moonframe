@@ -129,6 +129,8 @@ mod question;
 mod render;
 #[cfg(feature = "capture")]
 mod render_entry;
+#[cfg(all(feature = "replay", target_os = "macos"))]
+mod replay;
 #[cfg(all(
     test,
     feature = "studio",

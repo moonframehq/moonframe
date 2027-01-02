@@ -46,9 +46,29 @@ fn scale_when(duration: Duration, slow: bool) -> Duration {
     }
 }
 
+/// The time of the film this thread makes, which passes with its pictures and
+/// not with the clock.
+#[cfg(all(feature = "replay", target_os = "macos"))]
+mod film {
+    use std::{cell::Cell, time::Instant};
+    thread_local! {
+        pub(super) static TIME: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+}
+
+/// From here on, animations read `time`.
+#[cfg(all(feature = "replay", target_os = "macos"))]
+pub(crate) fn set_film_time(time: Instant) {
+    film::TIME.set(Some(time));
+}
+
 /// The time animations read: the real time, or while slow motion is on,
 /// time that has passed a tenth as fast since it was turned on.
 pub(crate) fn now() -> Instant {
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    if let Some(film) = film::TIME.get() {
+        return film;
+    }
     at(Instant::now(), since())
 }
 
