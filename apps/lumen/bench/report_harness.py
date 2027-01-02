@@ -13,7 +13,9 @@ def report(records):
         raise ValueError("empty journal")
     agents = list(dict.fromkeys(row["app"] for row in records))
     rounds, remainder = divmod(len(records), len(agents))
-    if remainder or len({(row["pace_ms"], row["helper_sha256_prefix"]) for row in records}) != 1:
+    settings = {(row["pace_ms"], "native" if row.get("transport") == "native" else row["helper_sha256_prefix"])
+                for row in records}
+    if remainder or len(settings) != 1:
         raise ValueError("partial round or mixed settings")
     turns = len(records[0]["samples"])
     for i, row in enumerate(records):

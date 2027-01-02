@@ -3,6 +3,7 @@
 import argparse
 import csv
 from contextlib import contextmanager
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -18,12 +19,13 @@ import time
 from compare import LM, READY, Terminal, profile
 
 MODEL = "gpt-5.4"
-APPS = ("lm", "opencode", "pi", "pi-bolt", "codex", "claude")
+DEFAULT_APPS = ("lm", "opencode", "pi", "pi-bolt", "codex", "claude")
+APPS = (*DEFAULT_APPS, "copilot")
 PORT = "http://127.0.0.1:1"
 MOCK = LM.with_name("lm-mock")
 
 
-def isolate(apps):
+def isolate(apps, driver="stream.py"):
     # The sandbox can reach only its own loopback. Mount individual binaries,
     # system libraries and the drivers, never a developer home or credentials.
     args = ["bwrap", "--unshare-net", "--unshare-pid", "--die-with-parent",
@@ -47,15 +49,33 @@ def isolate(apps):
             binary = (binary.parent.parent / "@opencode/cli/bin/opencode.exe").resolve()
         dst = "/target/release/lm" if app == "lm" else f"/clients/{app}"
         args += ["--ro-bind", str(binary), dst]
-    for name in ("compare.py", "stream.py"):
+    if driver == "stream.py" and "copilot" in apps:
+        for name in ("pyte", "wcwidth"):
+            spec = find_spec(name)
+            if not spec:
+                raise RuntimeError("Copilot terminal checks need pyte and wcwidth on PYTHONPATH")
+            args += ["--ro-bind", str(Path(spec.origin).parent), "/bench/" + name]
+    for name in dict.fromkeys(("compare.py", "stream.py", driver)):
         args += ["--ro-bind", str(Path(__file__).resolve().with_name(name)), "/bench/" + name]
-    return subprocess.call([*args, "/usr/bin/python3", "-B", "/bench/stream.py", *sys.argv[1:], "--inside"])
+    return subprocess.call([*args, "/usr/bin/python3", "-B", "/bench/" + driver, *sys.argv[1:], "--inside"])
+
+
+def copilot_env(url):
+    return dict(COPILOT_OFFLINE="true", COPILOT_MODEL=MODEL, COPILOT_PROVIDER_TYPE="openai",
+                COPILOT_PROVIDER_BASE_URL=url, COPILOT_PROVIDER_WIRE_API="responses",
+                COPILOT_PROVIDER_TRANSPORT="http")
 
 
 def client(app, root, port):
     cmd, env = profile(app, root)
     base = f"http://127.0.0.1:{port}"
     url = base + "/v1"
+    if app == "copilot":
+        folder = Path(root, ".copilot")
+        folder.mkdir()
+        (folder / "config.json").write_text(json.dumps({"trustedFolders": [str(root)]}))
+        env.update(copilot_env(url))
+        return [*cmd, "--name", "Terminal study"], env, MODEL
     marker = READY[app]
     if app in ("pi", "pi-bolt"):
         agent = Path(root, ".pi/agent")
@@ -116,8 +136,9 @@ def delivery(pace):
     return ["--paced-ms", str(pace), "--control"] if pace else ["--burst", "--control"]
 
 
-def wait(term, *markers, seconds=6):
-    # Ungated replies can render both markers in the same PTY read.
+def wait(term, *markers, seconds=6, display=None):
+    # A status bar repaint can split a Copilot word over several PTY
+    # writes. Keep the timestamp of the read completing the marker.
     seen = []
     data = bytearray()
     deadline = time.perf_counter() + seconds
@@ -134,10 +155,22 @@ def wait(term, *markers, seconds=6):
         if b"\033[c" in chunk:
             os.write(term.fd, b"\033[?1;2c")
         now = time.monotonic_ns()
-        while markers[len(seen)].encode() in data:
+        if display:
+            screen, decoder = display
+            screen.dirty.clear()
+            decoder.feed(chunk)
+        while markers:
+            marker = markers[len(seen)]
+            if marker.encode() not in data and not (
+                display and len(marker) == 8 and marker.isupper()
+                and any(marker in line for y, line in enumerate(screen.display) if y in screen.dirty)
+            ):
+                break
             seen.append(now)
             if len(seen) == len(markers):
                 return seen
+    if not markers:
+        return seen
     visible = re.sub(rb"\033\[[0-?]*[ -/]*[@-~]", b"", data).decode(errors="replace")
     raise TimeoutError(f"missing {markers[len(seen)]!r}, output: {' '.join(visible.split())[-440:]}")
 
@@ -145,26 +178,39 @@ def wait(term, *markers, seconds=6):
 def run(app, turns, debug, pace):
     with tempfile.TemporaryDirectory(dir=Path.home()) as root, provider(app, turns, pace) as (server, port, script):
         cmd, env, ready = client(app, root, port)
+        display = None
+        if app == "copilot":
+            import pyte
+            class CopilotScreen(pyte.Screen):
+                # The PTY driver handles queries, including private variants.
+                def report_device_status(self, *args, **kwargs):
+                    pass
+
+                def report_device_attributes(self, *args, **kwargs):
+                    pass
+
+            screen = CopilotScreen(92, 30)
+            display = screen, pyte.ByteStream(screen)
         term = Terminal(cmd, env)
         rows = []
         titles = 0
         try:
-            wait(term, ready)
-            term.read(timeout=.4)
+            wait(term, ready, display=display)
+            wait(term, display=display, seconds=.4)
             for i, (prompt, first, tail) in enumerate(script, 1):
                 os.write(term.fd, b"\033[200~" + prompt.encode() + b"\033[201~")
-                wait(term, prompt[-3:])
-                term.read(timeout=.08)
+                wait(term, prompt[-3:], display=display)
+                wait(term, display=display, seconds=.08)
                 start = time.monotonic_ns()
                 os.write(term.fd, b"\r")
                 if pace is None:
-                    shown, = wait(term, first)
+                    shown, = wait(term, first, display=display)
                     server.stdin.write(b"R")
                     server.stdin.flush()
-                    end, = wait(term, tail)
+                    end, = wait(term, tail, display=display)
                 else:
-                    shown, end = wait(term, first, tail, seconds=6 + .012 * pace)
-                term.read(timeout=.35)
+                    shown, end = wait(term, first, tail, seconds=6 + .012 * pace, display=display)
+                wait(term, display=display, seconds=.35)
                 server.stdin.write(b"S")
                 server.stdin.flush()
                 stats = read_report(server)
@@ -190,7 +236,7 @@ if __name__ == "__main__":
     parser.add_argument("--pace-ms", type=int, help="delay per word, 0 for burst, omit for gated")
     parser.add_argument("--turns", type=int, default=3)
     parser.add_argument("--rounds", type=int, default=6)
-    parser.add_argument("apps", nargs="*", default=list(APPS))
+    parser.add_argument("apps", nargs="*", default=list(DEFAULT_APPS))
     args = parser.parse_args()
     if not 1 <= args.turns <= 999 or args.rounds < 1:
         parser.error("expected 1-999 turns and at least one round")

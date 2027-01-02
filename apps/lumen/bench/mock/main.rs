@@ -68,6 +68,13 @@ impl Request {
                 let Some(text) = block.as_str().or_else(|| block.get("text")?.as_str()) else {
                     continue;
                 };
+                // Copilot timestamps each prompt, including those replayed as history.
+                let text = if role == "user" && text.starts_with("<current_datetime>") {
+                    text.split_once("</current_datetime>")
+                        .map_or(text, |(_, prompt)| prompt.trim_start())
+                } else {
+                    text
+                };
                 // ACP can prefix the user message with the host context note.
                 let text = if role == "user" && text.starts_with("<sheprd ") {
                     text.split_once("</sheprd>")
@@ -322,7 +329,7 @@ fn main() -> io::Result<()> {
     if !(1..=999).contains(&count)
         || !matches!(
             app,
-            "lm" | "lumen" | "fx" | "pi" | "pi-bolt" | "codex" | "opencode" | "claude"
+            "lm" | "lumen" | "fx" | "pi" | "pi-bolt" | "codex" | "opencode" | "claude" | "copilot"
         )
     {
         return Err(io::Error::other(

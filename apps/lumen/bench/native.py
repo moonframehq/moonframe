@@ -1,0 +1,215 @@
+"""Persistent native CLI protocols, with no ACP process or terminal."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+import psutil
+
+from stream import client, delivery, isolate, mock_server, read_report
+
+APPS = ("copilot", "pi", "pi-bolt")
+
+
+def timeout(signum, frame):
+    raise TimeoutError("agent failed to reach idle")
+
+
+def send(proc, data, framed=False):
+    payload = json.dumps(data).encode()
+    if framed:
+        payload = f"Content-Length: {len(payload)}\r\n\r\n".encode() + payload
+    else:
+        payload += b"\n"
+    proc.stdin.write(payload)
+    proc.stdin.flush()
+
+
+def receive(proc, framed=False):
+    if not framed:
+        return json.loads(proc.stdout.readline())
+    header = proc.stdout.readline()
+    if not header.startswith(b"Content-Length: "):
+        raise ValueError("expected JSON-RPC frame")
+    length = int(header.split(b":")[1])
+    if not 0 < length <= 16 << 20 or proc.stdout.readline() != b"\r\n":
+        raise ValueError("bad JSON-RPC frame")
+    packet = json.loads(proc.stdout.read(length))
+    if "error" in packet or ("id" in packet and "method" in packet):
+        raise ValueError("unexpected RPC error or client request")
+    return packet
+
+
+def copilot_session(proc, env):
+    # The SDK's session.create needs its own provider registry even when
+    # the CLI process has COPILOT_PROVIDER_* in its environment.
+    model = env["COPILOT_MODEL"]
+    provider = dict(name="fixture", type=env["COPILOT_PROVIDER_TYPE"],
+                    baseUrl=env["COPILOT_PROVIDER_BASE_URL"], wireApi=env["COPILOT_PROVIDER_WIRE_API"],
+                    transport=env["COPILOT_PROVIDER_TRANSPORT"])
+    inference = dict(providers=[provider], models=[dict(provider="fixture", id=model)])
+    params = dict(model="fixture/" + model, inference=inference, workingDirectory=env["HOME"],
+                  streaming=True, requestPermission=True)
+    send(proc, dict(jsonrpc="2.0", id=1, method="session.create", params=params), True)
+    while True:
+        msg = receive(proc, True)
+        if msg.get("id") == 1:
+            return msg["result"]["sessionId"]
+
+
+def copilot_turn(proc, session, i, text):
+    send(proc, dict(jsonrpc="2.0", id=i+1, method="session.send",
+                    params=dict(sessionId=session, prompt=text)), True)
+    accepted = False
+    while True:
+        msg = receive(proc, True)
+        if msg.get("id") == i+1:
+            accepted = "messageId" in msg["result"]
+        if msg.get("method") != "session.event":
+            continue
+        params = msg["params"]
+        if params["sessionId"] != session:
+            raise ValueError("wrong session")
+        event = params["event"]
+        kind = event["type"]
+        if kind == "assistant.message_delta":
+            yield event["data"]["deltaContent"]
+        elif kind == "session.idle":
+            if not accepted or event["data"].get("aborted"):
+                raise ValueError("prompt not completed")
+            return
+        elif kind == "session.error" or kind.startswith("tool.execution"):
+            raise ValueError(kind)
+
+
+def pi_turn(proc, text):
+    send(proc, dict(type="prompt", message=text))
+    accepted = False
+    while True:
+        event = receive(proc)
+        kind = event["type"]
+        if kind == "response":
+            accepted = event["command"] == "prompt" and event["success"]
+        elif kind == "message_update":
+            delta = event["assistantMessageEvent"]
+            if delta["type"] == "text_delta":
+                yield delta["delta"]
+        elif kind == "agent_end":
+            if not accepted or event["messages"][-1].get("stopReason") != "stop":
+                raise ValueError("prompt not completed")
+            return
+        elif kind == "tool_execution_start":
+            raise ValueError(kind)
+
+
+def memory(pid):
+    root = psutil.Process(pid)
+    total = 0
+    for child in [root, *root.children(recursive=True)]:
+        try:
+            with Path(f"/proc/{child.pid}/smaps_rollup").open() as source:
+                fields = {line.split()[0]: int(line.split()[1]) for line in source
+                          if line.startswith(("Pss:", "Swap:"))}
+            if fields["Swap:"]:
+                raise ValueError("swapped session")
+            total += fields["Pss:"]
+        except (ProcessLookupError, FileNotFoundError):
+            if child == root:
+                raise
+    return round(total / 1024, 3)
+
+
+def run(app, turns, pace):
+    with tempfile.TemporaryDirectory(dir=Path.home()) as root, mock_server(
+        app, turns, *delivery(pace)
+    ) as (server, hello):
+        cmd, env, _ = client(app, root, hello["port"])
+        copilot = app == "copilot"
+        if copilot:
+            cmd = [cmd[0], "--headless", "--stdio", "--no-auto-update"]
+        else:
+            cmd += ["--mode", "rpc"]
+        samples = []
+        with subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              start_new_session=True) as proc:
+            try:
+                signal.alarm(15)
+                if copilot:
+                    session = copilot_session(proc, env)
+                else:
+                    send(proc, dict(type="get_state"))
+                    while (reply := receive(proc)).get("type") != "response":
+                        pass
+                    if not reply["success"]:
+                        raise ValueError("Pi failed to initialize")
+                for i, ((text, _, _), answer) in enumerate(zip(hello["script"], hello["answers"], strict=True), 1):
+                    signal.alarm(15 + pace // 80)
+                    parts = []
+                    first = None
+                    start = time.monotonic_ns()
+                    events = copilot_turn(proc, session, i, text) if copilot else pi_turn(proc, text)
+                    for delta in events:
+                        if first is None and delta:
+                            first = time.monotonic_ns()
+                        parts.append(delta)
+                    idle = time.monotonic_ns()
+                    if first is None or "".join(parts) != answer:
+                        raise ValueError(f"unexpected streamed answer on turn {i}")
+                    server.stdin.write(b"S")
+                    server.stdin.flush()
+                    stats = read_report(server)
+                    if stats["turn"] != i or not start < stats["arrived"] <= stats["send_ns"] <= first <= idle:
+                        raise ValueError("invalid request timing or turn count")
+                    sample = dict(turn=i, request_ms=(stats["arrived"]-start)/1e6,
+                                  send_ms=(stats["send_ns"]-start)/1e6,
+                                  first_ms=(first-start)/1e6, idle_ms=(idle-start)/1e6,
+                                  request_bytes=stats["bytes"], tools=stats["tools"],
+                                  server_first_us=stats["first_ns"]/1000, server_span_us=stats["span_ns"]/1000)
+                    if i in (1, 10, 50, turns):
+                        time.sleep(.15)
+                        sample["pss_mib"] = memory(proc.pid)
+                    samples.append(sample)
+                return samples
+            finally:
+                signal.alarm(0)
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--turns", type=int, default=100)
+    parser.add_argument("--pace-ms", type=int, default=0)
+    parser.add_argument("apps", nargs="*", default=APPS)
+    args = parser.parse_args()
+    if not 1 <= args.turns <= 999 or args.rounds < 1 or not 0 <= args.pace_ms <= 1000:
+        parser.error("expected 1–999 turns, positive rounds and 0–1000 ms pacing")
+    if not set(args.apps) <= set(APPS) or len(args.apps) != len(set(args.apps)):
+        parser.error("unknown or repeated app")
+    if not args.inside:
+        sys.exit(isolate(args.apps, "native.py"))
+    if socket.if_nameindex() != [(1, "lo")]:
+        sys.exit("expected isolated loopback")
+    signal.signal(signal.SIGALRM, timeout)
+    versions = {}
+    for app in args.apps:
+        with Path("/clients", app).open("rb") as source:
+            versions[app] = hashlib.file_digest(source, "sha256").hexdigest()[:16]
+    for n in range(args.rounds):
+        offset = n % len(args.apps)
+        for app in args.apps[offset:] + args.apps[:offset]:
+            print(n, app, file=sys.stderr)
+            samples = run(app, args.turns, args.pace_ms)
+            row = dict(round=n, app=app, pace_ms=args.pace_ms, transport="native",
+                       binary_sha256_prefix=versions[app], resources=dict(swapped=False), samples=samples)
+            print(json.dumps(row, separators=(",", ":")), flush=True)

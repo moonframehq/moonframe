@@ -119,3 +119,23 @@ fn host_context_does_not_replace_the_scripted_prompt() {
         json!("<sheprd sum=\"test\">Review example 001</sheprd>\nUnexpected");
     assert!(request.validate(&turns, 0, false).is_err());
 }
+
+#[test]
+fn copilot_replays_timestamped_user_messages_in_order() {
+    let turns = [Turn::new(1, false), Turn::new(2, false)];
+    let stamp = "<current_datetime>2027-01-01T00:00:00Z</current_datetime>\n\n";
+    let mut req: Request = serde_json::from_value(json!({
+        "model":MODEL, "stream":true, "input":[
+            {"role":"user","content":[{"type":"input_text","text":format!(
+                "{stamp}<sheprd sum=\"test\">Context</sheprd>\n{}", turns[0].prompt
+            )}]},
+            {"role":"assistant","content":[{"type":"output_text","text":turns[0].answer}]},
+            {"role":"user","content":[{"type":"input_text","text":format!("{stamp}{}", turns[1].prompt)}]}
+        ]
+    })).unwrap();
+    assert!(!req.validate(&turns, 1, false).unwrap());
+    req.input[2].content[0]["text"] = json!(format!("{stamp}{}", turns[0].prompt));
+    assert!(req.validate(&turns, 1, false).is_err());
+    req.input[2].content[0]["text"] = json!(format!("<current_datetime>{}", turns[1].prompt));
+    assert!(req.validate(&turns, 1, false).is_err());
+}

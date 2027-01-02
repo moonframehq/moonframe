@@ -5,6 +5,10 @@ exclude the terminal emulator, display presentation and model response time.
 The recorded run used an AMD Ryzen 9 9950X3D and the release build of lm.
 Use Python 3.11 or newer and psutil. Run from `apps/lumen`.
 
+For GitHub Copilot CLI, see the [direct CLI comparison](DIRECT.md).
+It runs native headless clients and interactive terminals against the
+Rust fixture without ACP.
+
 For the real Lumen backend and six other agents without a terminal, see
 [Headless harness timing](HARNESS.md). The burst comparison covers 4,900
 turns. A separate paced check exercises incremental delivery.
