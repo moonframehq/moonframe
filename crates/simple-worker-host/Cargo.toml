@@ -1,0 +1,21 @@
+[package]
+description            = "Single-target Simple Worker CLI and stdio MCP server"
+edition.workspace      = true
+license.workspace      = true
+name                   = "simple-worker-host"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+moonkit-exec.workspace = true
+serde.workspace        = true
+serde_json             = { features = ["raw_value"], workspace = true }
+tokio                  = { features = ["io-std", "io-util", "macros", "process", "rt", "sync", "time"], workspace = true }
+
+[dev-dependencies]
+tempfile.workspace = true
