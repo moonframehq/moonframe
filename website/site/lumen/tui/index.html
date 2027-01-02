@@ -36,10 +36,11 @@
       <p class="label">Terminal benchmarks · Linux</p>
       <h1 id="title">Lumen in the <i>terminal.</i></h1>
       <p class="lead">How quickly does a letter come back after you type it? We measured 1,152 keystrokes across six terminal apps.</p>
-      <p>Each app received the same keys, with no shared chat. Only the <a href="https://github.com/moonframehq/moonframe/pull/989">Lumen preview</a> ran with mock data. The other apps opened their own start screens. We never submitted a prompt.</p>
+      <p>In the typing test each app received the same keys, with no shared chat. Only the <a href="https://github.com/moonframehq/moonframe/pull/989">Lumen preview</a> ran with mock data. The other apps opened their own start screens. We measured streaming separately with a shared local server.</p>
       <div class="actions">
         <a class="button" href="trials.csv" download>All 72 runs (CSV) ↓</a>
-        <a href="#sessions">Compare scrollback ↓</a>
+        <a href="#streaming">Streaming ↓</a>
+        <a href="#sessions">Scrollback ↓</a>
       </div>
     </div>
     <div class="comparison">
@@ -62,6 +63,43 @@
           <tr data-app="claude"><th scope="row">Claude Code<small>2.1.358</small></th><td>1.255</td><td>2.309</td><td>88.65</td><td>135.26</td></tr>
           <tr data-app="codex"><th scope="row">Codex<small>0.180.0</small></th><td>1.924</td><td>2.412</td><td>360.16</td><td>173.77</td></tr>
           <tr data-app="opencode"><th scope="row">OpenCode<small>2.7.0</small></th><td>2.808</td><td>8.293</td><td>317.03</td><td>434.51</td></tr>
+        </tbody>
+      </table>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+    </div>
+  </section>
+
+  <section class="spread" id="streaming" aria-labelledby="stream-title">
+    <div>
+      <p class="label">Streaming · Loopback only</p>
+      <h2 id="stream-title">Same prompts, <i>same replies.</i></h2>
+      <p>Six apps sent the same three prompts to a local mock server. On all 108 turns, the server waited until the first paragraph’s marker reached the terminal before sending the second paragraph.</p>
+      <p><strong>Lumen is a control.</strong> Its test client shows the cost of streaming into the preview without agent tools. The other apps run their own agent logic and advertise different tools. No tools ran.</p>
+      <div class="actions">
+        <a href="stream.csv" download class="button">All 108 turns (CSV) ↓</a>
+        <a href="#protocol">Check the protocol ↓</a>
+      </div>
+    </div>
+    <div class="comparison">
+      <fieldset hidden>
+        <legend>Compare streamed responses</legend>
+        <label><input type="radio" name="stream" value="1" checked>First text</label>
+        <label><input type="radio" name="stream" value="2">Tail</label>
+        <label><input type="radio" name="stream" value="3">Request</label>
+        <label><input type="radio" name="stream" value="4">Memory</label>
+      </fieldset>
+      <table id="stream">
+        <caption>Medians of 18 turns per app · Tools offered under each name</caption>
+        <thead>
+          <tr><th scope="col">App</th><th scope="col">First text<br>ms</th><th scope="col">Tail<br>ms</th><th scope="col">Request<br>ms</th><th scope="col">RSS<br>MiB</th></tr>
+        </thead>
+        <tbody>
+          <tr data-app="lm"><th scope="row">Lumen<small>Control · 0 tools</small></th><td>0.73</td><td>0.88</td><td>0.47</td><td>3.00</td></tr>
+          <tr data-app="pi-bolt"><th scope="row">Pi-Bolt<small>6 tools</small></th><td>17.26</td><td>17.78</td><td>1.77</td><td>44.80</td></tr>
+          <tr data-app="pi"><th scope="row">Pi<small>4 tools</small></th><td>18.73</td><td>34.39</td><td>3.09</td><td>96.62</td></tr>
+          <tr data-app="codex"><th scope="row">Codex<small>11 tools</small></th><td>24.01</td><td>33.41</td><td>12.08</td><td>196.85</td></tr>
+          <tr data-app="opencode"><th scope="row">OpenCode<small>10 tools</small></th><td>52.15</td><td>85.33</td><td>28.73</td><td>480.39</td></tr>
+          <tr data-app="claude"><th scope="row">Claude Code<small>13 tools</small></th><td>118.66</td><td>134.08</td><td>15.23</td><td>151.60</td></tr>
         </tbody>
       </table>
       <p class="note" aria-live="polite" aria-atomic="true"></p>
@@ -137,6 +175,13 @@
       <p>We pooled the 192 key timings per app to find the median and the 95th percentile (the 183rd fastest key). Startup and memory are medians across twelve launches. We summed the resident memory of the app and its visible descendants after the typing test. Shared pages can count more than once.</p>
     </details>
     <details>
+      <summary id="protocol">Local streaming protocol and timing</summary>
+      <p>We ran the clients one at a time in a Linux network namespace with only loopback available. Each of six rounds rotated the launch order. Every launch used a fresh home, dummy credentials and a new local server. The model name <code>gpt-5.4</code> was a label. No live model saw a request.</p>
+      <p>Pi, Pi-Bolt, Codex, OpenCode and the Lumen test client used OpenAI Responses. For Claude Code the server translated the same events to the Messages protocol. It checked each scripted user message and prior reply in order. System prompts and tool definitions vary. The CSV records request sizes, tool counts and separate Codex title requests.</p>
+      <p>After typing the prompt, we timed from Enter to the incoming request headers, the first paragraph’s marker and the second paragraph’s marker. The last marker can precede the app returning to idle. We sampled process-tree RSS 350 ms later. These are short conversations with no inference delay. Lumen’s benchmark build has a minimal loopback client and lacks the full agent backend.</p>
+      <div class="downloads"><a href="stream.py" download>Mock server and driver ↓</a><a href="stream.csv" download>Per-turn results ↓</a></div>
+    </details>
+    <details>
       <summary>Matched text and page timing</summary>
       <p>We generated 10,000 numbered 62-character lines. Each exchange contains a one-line user message and a 99-line reply. We wrote local fixtures for Pi, Pi-Bolt, Codex and Claude Code, imported a session for OpenCode and passed the same lines to Lumen’s plain-text reader. We excluded fixture preparation and import time. We rotated launch order over six rounds.</p>
       <p>We waited 500 ms after detecting the final line, sampled process-tree RSS, then sent one page key every 120 ms. After the run, we replayed the terminal output in headless xterm.js. For each key we found the longest consecutive block of matching lines at the end of its window and timed the first output chunk after which that block stayed unchanged.</p>
@@ -150,14 +195,17 @@
     </details>
     <details>
       <summary>Download the drivers and repeat the tests</summary>
-      <p>Use Linux, Python 3.11 or later with <code>psutil</code>, and the CLI versions above on your path. Save all three drivers under <code>bench/</code> and put a local preview build with <code>--history</code> at <code>target/release/lm</code>. Install the <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt Linux x64 release</a> as <code>pi-bolt</code> alongside stock <code>pi</code>. The shared scrollback test also requires Node.js and npm.</p>
-      <div class="downloads"><a href="compare.py" download>compare.py ↓</a><a href="resume.py" download>resume.py ↓</a><a href="scroll.py" download>scroll.py ↓</a><a href="trials.csv" download>trials.csv ↓</a></div>
-      <pre>deps=$(mktemp -d)
+      <p>Use Linux, Python 3.11 or later with <code>psutil</code>, and the CLI versions above on your path. Save all four drivers under <code>bench/</code> and put a local preview build with <code>--history</code> at <code>target/release/lm</code>. Install the <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt Linux x64 release</a> as <code>pi-bolt</code> alongside stock <code>pi</code>. The shared scrollback test also requires Node.js and npm. Streaming needs Bubblewrap, Python with psutil at <code>/usr/bin/python3</code>, and the optional <code>fixture</code> feature in <a href="https://github.com/moonframehq/moonframe/tree/fe056685e7b09cd91460da2e76fd6786c6ae9cb6/apps/lumen">the preview</a>. Run the commands from <code>apps/lumen</code>.</p>
+      <div class="downloads"><a href="compare.py" download>compare.py ↓</a><a href="stream.py" download>stream.py ↓</a><a href="resume.py" download>resume.py ↓</a><a href="scroll.py" download>scroll.py ↓</a><a href="trials.csv" download>trials.csv ↓</a></div>
+      <pre>cargo build --release --locked
+deps=$(mktemp -d)
 npm install --prefix "$deps" --ignore-scripts @xterm/headless@6.0.0
 python3 bench/compare.py --rounds 12 lm opencode pi pi-bolt codex claude &gt; rerun.csv
 NODE_PATH="$deps/node_modules" python3 bench/resume.py &gt; pages.csv
-python3 bench/scroll.py --steps 40000</pre>
-      <p>Run in a disposable environment. The driver uses a temporary home and sets local proxy addresses. Those settings do not guarantee network isolation.</p>
+python3 bench/scroll.py --steps 40000
+cargo build --release --locked --features fixture
+python3 bench/stream.py &gt; turns.csv</pre>
+      <p>Run in a disposable environment. The streaming driver requires a loopback-only network. The separate typing and history drivers use temporary homes and local proxy settings that do not guarantee network isolation.</p>
     </details>
   </section>
 </main>

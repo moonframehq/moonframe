@@ -13,7 +13,7 @@ class Comparison(HTMLParser):
     def __init__(self, table):
         super().__init__()
         self.rows = {}
-        self.shifts = {}
+        self.labels = {}
         self.table = table
         self.active = False
         self.app = None
@@ -31,15 +31,15 @@ class Comparison(HTMLParser):
                     raise ValueError(f"duplicate app: {self.app}")
                 self.rows[self.app] = []
         elif tag == "small" and self.app:
-            self.shifts[self.app] = ""
+            self.labels[self.app] = ""
         elif tag == "td" and self.app:
             self.cell = ""
 
     def handle_data(self, data):
         if self.cell is not None:
             self.cell += data
-        elif self.active and self.app in self.shifts:
-            self.shifts[self.app] += data.strip()
+        elif self.active and self.app in self.labels:
+            self.labels[self.app] += data.strip()
 
     def handle_endtag(self, tag):
         if tag == "tr":
@@ -67,6 +67,27 @@ class TerminalStudy(unittest.TestCase):
                 rss = median(float(row["rss_mib"]) for row in runs)
                 self.assertEqual(cells, [f"{median(keys):.3f}", f"{p95:.3f}", f"{startup:.2f}", f"{rss:.2f}"])
 
+
+    def test_shared_stream(self):
+        table = Comparison("stream")
+        table.feed((TUI / "index.html").read_text())
+        with (TUI / "stream.csv").open(newline="") as source:
+            records = list(csv.DictReader(source))
+        with (TUI / "trials.csv").open(newline="") as source:
+            apps = {row["app"] for row in csv.DictReader(source)}
+        self.assertEqual(set(table.rows), apps)
+        self.assertEqual(len(records), len(apps) * 6 * 3)
+        for app, cells in table.rows.items():
+            rows = [r for r in records if r["app"] == app]
+            self.assertEqual([(int(r["round"]), int(r["turn"])) for r in rows],
+                             [(n, turn) for n in range(6) for turn in (1, 2, 3)])
+            for row in rows:
+                self.assertTrue(0 < float(row["request_ms"]) < float(row["first_ms"]) < float(row["tail_ms"]))
+                self.assertGreater(int(row["request_bytes"]), 0)
+                self.assertEqual(int(row["title_calls"]), int(app == "codex" and row["turn"] == "1"))
+                self.assertIn(row["tools"] + " tools", table.labels[app])
+            self.assertEqual(cells, [f"{median(float(r[key]) for r in rows):.2f}"
+                                     for key in ("first_ms", "tail_ms", "request_ms", "rss_mib")])
 
     def test_paging(self):
         table = Comparison("paging")
@@ -97,7 +118,7 @@ class TerminalStudy(unittest.TestCase):
             p95 = sorted(pages)[math.ceil(len(pages) * .95) - 1]
             self.assertEqual(cells, [f"{median(pages):.3f}", f"{p95:.3f}", f"{median(starts):.2f}",
                                      f"{median(memory):.2f}"])
-            self.assertEqual(table.shifts[app], f"{median(shifts):g} rows")
+            self.assertEqual(table.labels[app], f"{median(shifts):g} rows")
 
 
 if __name__ == "__main__":

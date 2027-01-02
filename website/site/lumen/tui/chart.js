@@ -41,3 +41,9 @@ chart("paging", [
   "Median time from launch to the last page. Session preparation happened before launch.",
   "Median resident memory of the app and its child processes before paging."
 ]);
+chart("stream", [
+  "Median time from Enter until the first paragraph’s marker reached the terminal.",
+  "Median time from Enter until the second paragraph’s marker reached the terminal.",
+  "Median time from Enter until the server received the request headers.",
+  "Median resident memory of the client and its child processes after a turn."
+]);
