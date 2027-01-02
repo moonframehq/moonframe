@@ -136,6 +136,7 @@ impl Providers {
             kept: Kept::default(),
             options,
             write_roots: file_access::WriteRoots::default(),
+            quitting: Default::default(),
         }
     }
 

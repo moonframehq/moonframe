@@ -441,6 +441,31 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("signed:", (ROOT / ".github/workflows/ci.yml").read_text())
         source = (ROOT / "crates/moonframe-providers/src/signed.rs").read_text()
         self.assertIn('option_env!("MOONFRAME_SIGNED_BUILD")', source)
+        # `just signed-app` signs what it builds, so it sets the flag too.
+        self.assertIn("\nexport MOONFRAME_SIGNED_BUILD=1\ncargo build ", (ROOT / "scripts/signed-app.sh").read_text())
+
+    def test_the_signing_certificate_is_in_no_environment(self):
+        # Without the user's startup files, which may set another PATH.
+        for shell, *bare in filter(lambda shell: shutil.which(shell[0]), (("bash", "--norc"), ("zsh", "-f"))):
+            with self.subTest(shell), tempfile.TemporaryDirectory() as folder:
+                programs = {
+                    "pass": 'case $2 in *base64) printf "QUJD\\nREVG\\n" ;; *) echo "it\'s \\$a secret" ;; esac',
+                    "just": 'env; echo "args: $*"; echo "stdin:"; cat',
+                }
+                for name, body in programs.items():
+                    program = Path(folder, name)
+                    program.write_text(f"#!/bin/sh\n{body}\n")
+                    program.chmod(0o755)
+                # Exported by a shell that ran the command as it was before.
+                env = os.environ | {"PATH": f"{folder}:{os.environ['PATH']}", "MACOS_CERTIFICATE_PASSWORD": "it's $a secret"}
+                script = 'eval "$(scripts/signing-env.sh 2>/dev/null)"; signed-app forum'
+                said = subprocess.run([shell, *bare, "-c", script], cwd=ROOT, env=env, check=True, capture_output=True, text=True).stdout
+                seen, given = said.split("stdin:\n")
+                self.assertIn("args: signed-app forum\n", seen)
+                self.assertIn("SIGNING_CERTIFICATE=stdin\n", seen)
+                self.assertNotIn("QUJD", seen)
+                self.assertNotIn("$a secret", seen)
+                self.assertEqual(given, "QUJDREVG\nit's $a secret\n")
 
     def test_every_release_is_a_beta_then_promoted(self):
         for workflow, latest in ((self.RELEASE, "--latest"), (self.PUBLISH_APPS, "--latest=false"), (self.PRODUCT, "--latest=false")):

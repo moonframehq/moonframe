@@ -5,6 +5,7 @@
 -- as the user types it. The agents' SSH and GPG keys are variables too, so
 -- they show here, but Security (components/simple-security) changes them.
 
+local chat_picks: any = use "chat-picks" {}
 local given_to_pill = use "given-to-pill"
 local icon_button = use "icon-button"
 local pill = use "pill"
@@ -176,7 +177,7 @@ local function given(var: any): string
 	elseif var.scope.kind == "folder" then
 		return "Given in one folder"
 	elseif var.scope.kind == "agents" then
-		return `Given only to {table.concat(var.scope.agents or {}, ", ")}`
+		return `Given only to {chat_picks.agent_labels(var.scope.agents or {})}`
 	end
 	return "Given everywhere"
 end
@@ -468,7 +469,7 @@ return component {
 				id = "in-file",
 				tone = "warning",
 				title = "This development build can't use the Keychain",
-				text = "Secrets you add here are kept in a file that any program you run can read. Use a released version of Simple.",
+				text = "Secrets you add here are kept in a file that any program you run can read. Use a released version of Simple, or build one with `just signed-app`.",
 			},
 			trouble and ui.row {
 				gap = "small",

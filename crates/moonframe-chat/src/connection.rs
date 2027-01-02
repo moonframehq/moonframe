@@ -31,6 +31,8 @@ const MOST: usize = 2 * MAX_FRAME_SIZE;
 /// so writing never waits: a pipe holds little, and a program that stopped
 /// reading would keep whoever writes, and the chats they hold, for good.
 pub(crate) struct Line {
+    /// A surviving local worker can outlive the helper that offered it.
+    pub(crate) moltis_paused: bool,
     /// Permissions answered on this connection and still open on the server.
     pub(crate) answered: Vec<PermissionId>,
     closer: End,
@@ -90,6 +92,7 @@ impl Line {
                 }
             })?;
         Ok(Self {
+            moltis_paused: false,
             answered: Vec::new(),
             closer,
             done,

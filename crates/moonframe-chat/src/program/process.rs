@@ -1,7 +1,10 @@
 //! The chat program as a process: started apart from the app, told apart from
 //! a later one of the same number, and ended with all it started.
 
-use std::process::{Child, Command};
+use {
+    serde_json::{Value, json},
+    std::process::{Child, Command},
+};
 
 /// Has `command` start in a process group of its own, so it outlives the app
 /// and ends whole, and with no console window on Windows.
@@ -17,7 +20,7 @@ pub(crate) fn apart(command: &mut Command) {
 }
 
 /// A process, told apart from a later one of the same number by when it began.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Process {
     pub(crate) pid: u32,
     pub(crate) born: String,
@@ -27,6 +30,30 @@ impl Process {
     /// The process `pid`, if it runs and the system says when it began.
     pub(crate) fn of(pid: u32) -> Option<Self> {
         born(pid).map(|born| Self { pid, born })
+    }
+
+    /// What a later launch needs to know it again.
+    pub(crate) fn record(&self) -> Value {
+        json!({ "pid": self.pid, "born": self.born })
+    }
+
+    pub(crate) fn restore(saved: &Value) -> Option<Self> {
+        let pid = saved.get("pid")?.as_u64()?;
+        Some(Self {
+            pid: u32::try_from(pid).ok()?,
+            born: saved.get("born")?.as_str()?.to_owned(),
+        })
+    }
+
+    pub(crate) fn runs(&self) -> bool {
+        Self::of(self.pid).as_ref() == Some(self)
+    }
+
+    /// Ends it as [`end`] does, unless its number is another process's by now.
+    pub(crate) fn end(&self) {
+        if self.runs() {
+            end(self.pid);
+        }
     }
 }
 

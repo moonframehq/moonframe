@@ -62,8 +62,10 @@ mod gallery_load;
 mod growth;
 pub(crate) mod guard;
 mod history;
+mod home;
 mod hub;
 mod icon;
+mod launchers;
 pub(crate) mod links;
 mod listeners;
 mod live;
@@ -110,6 +112,7 @@ pub(crate) use {
     acting::{Which, Windows},
     activity::shortcut_chord,
     fonts::list_ahead as list_fonts_ahead,
+    home::{Start, start_away},
 };
 
 pub use hub::open_main_window;
@@ -179,6 +182,8 @@ pub(crate) struct MoonframeApp {
     themes: Option<WindowHandle<component::Root>>,
     /// Mods open in windows of their own (`window = "<mod>"`), by name.
     mod_windows: HashMap<String, WindowHandle<component::Root>>,
+    /// Those of them that stand alone (`home`), with each one's app id.
+    pub(crate) alone: HashMap<String, String>,
     /// The scratch windows open (`app:window` with a folder), by mod.
     pub(crate) scratch: HashMap<String, scratch_windows::Scratch>,
     /// For each mod window, the mods to tell as it closes, and what.
@@ -241,8 +246,13 @@ pub(crate) struct MoonframeApp {
     quick_inspect: quick_inspect::Shortcut,
     devtools: devtools::Tools,
     _omarchy: Option<RecommendedWatcher>,
-    /// The main window, the one this view draws.
+    /// The main window, the one this view draws; while it is closed, the
+    /// one the app runs from (`home`).
     main_window: WindowId,
+    home: home::Home,
+    /// The room the shell asked for while it had no window.
+    room: Option<moonframe_core::Room>,
+    home_watch: [Subscription; 3],
     /// The mod holding back closing and quitting, if one is.
     close_guard: Option<guard::CloseGuard>,
     awake: crate::awake::Awake,
@@ -276,6 +286,24 @@ impl MoonframeApp {
     /// views the app registered. It joins the app's [`Hub`], installed
     /// first.
     pub(crate) fn new(
+        workspace: Workspace,
+        chrome: Chrome,
+        folders: Folders,
+        backends: Arc<Backends>,
+        views: Registry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let home = home::Home::Main;
+        Self::at(
+            home, workspace, chrome, folders, backends, views, window, cx,
+        )
+    }
+
+    /// The same, for an app that runs from `window` as `home` says.
+    #[allow(clippy::too_many_arguments)]
+    fn at(
+        home: home::Home,
         mut workspace: Workspace,
         chrome: Chrome,
         folders: Folders,
@@ -308,7 +336,7 @@ impl MoonframeApp {
             radius: theme.radius / zoom,
         };
         workspace.set_dark(theme.is_dark());
-        workspace.set_window(main_state(joined.id, chrome.titlebar, window, cx));
+        workspace.set_window(home::home_state(home, joined.id, chrome, window, cx));
         // The app's name, as the menu bar shows it (`app.title`), and what the
         // providers shared before this window opened.
         let title = ("title".to_owned(), Data::from(crate::title()), None);
@@ -317,36 +345,6 @@ impl MoonframeApp {
             std::iter::once(title).chain(shared.map(|(key, (data, input))| (key, data, input))),
         );
         report(&workspace);
-        cx.observe_window_bounds(window, |this, window, cx| {
-            this.record_window("window:resize");
-            this.sync_window(window, cx);
-        })
-        .detach();
-        cx.observe_window_activation(window, |this, window, cx| {
-            // The user may have allowed or refused notifications in the
-            // system's settings while away.
-            if window.is_window_active() {
-                crate::alerts::refresh();
-                this.record_window("window:focus");
-            } else {
-                this.record_window("window:blur");
-            }
-            this.sync_window(window, cx);
-        })
-        .detach();
-        // The system's appearance, which `system` follows as it changes.
-        cx.observe_window_appearance(window, |this, window, cx| {
-            this.system_dark = is_dark(window.appearance());
-            if this.look.appearance == Appearance::System {
-                this.apply_theme(cx);
-            } else {
-                // A window of its own light or dark: only what mods read.
-                this.workspace.set_system_dark(this.system_is_dark());
-                this.flush_after_look(cx);
-            }
-            cx.notify();
-        })
-        .detach();
         workspace.set_luau_waker(luau_mount::wake(cx));
         let messages = deliver_from_views(cx);
         crate::video::deliver_to(window.window_handle().window_id(), messages.clone());
@@ -422,6 +420,7 @@ impl MoonframeApp {
             system_dark: is_dark(window.appearance()),
             themes: None,
             mod_windows: HashMap::new(),
+            alone: HashMap::new(),
             scratch: HashMap::new(),
             window_closed: HashMap::new(),
             hearing_closed: false,
@@ -447,6 +446,9 @@ impl MoonframeApp {
             project,
             defaults,
             main_window: window.window_handle().window_id(),
+            home,
+            room: None,
+            home_watch: Self::home_watch(window, cx),
             close_guard: None,
             awake: Default::default(),
             key_layers: HashMap::new(),
@@ -469,7 +471,7 @@ impl MoonframeApp {
         app.load_zoom(cx);
         // `app.window` at the zoom just loaded, before the views draw.
         app.workspace
-            .set_window(main_state(app.id, app.chrome.titlebar, window, cx));
+            .set_window(home::home_state(home, app.id, chrome, window, cx));
         cx.observe_self(Self::schedule_report).detach();
         app.load_inspect_shortcut(cx);
         app.apply_theme(cx);
@@ -612,11 +614,7 @@ impl MoonframeApp {
         self.share_look(cx);
         show_appearance(appearance);
         crate::host_menus::install_for(&self.workspace, cx);
-        if let Some(path) = &self.settings
-            && let Err(problem) = settings::save(path, &[(settings::APPEARANCE, appearance.name())])
-        {
-            tracing::warn!("cannot save the appearance: {problem}");
-        }
+        self.save_settings(vec![(settings::APPEARANCE, appearance.name())], cx);
         cx.notify();
     }
 
@@ -735,6 +733,7 @@ impl MoonframeApp {
             Command::CheckForUpdates => self.check_for_updates(true, cx),
             Command::ForgetSignIns => self.browsers.forget_sign_ins(window, cx),
             Command::NewWindow => cx.defer(open_main_window),
+            Command::Activate if self.home != home::Home::Main => self.come_forward(cx),
             Command::Activate => {
                 cx.activate(true);
                 window.activate_window();
@@ -744,6 +743,9 @@ impl MoonframeApp {
 
     /// Shares the window's state with the views as `app.window`.
     fn sync_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_main(window) {
+            return;
+        }
         if window.is_window_active() {
             staying::active(window);
             let id = self.id;
@@ -883,27 +885,6 @@ impl MoonframeApp {
         self.workspace
             .app_topic("notification", from, Data::Map(clicked));
         self.flush("notification", cx);
-    }
-
-    /// Brings the app and this main window forward.
-    fn come_forward(&self, cx: &mut Context<Self>) {
-        cx.activate(true);
-        let main = self.main_window;
-        if let Some(window) = cx
-            .windows()
-            .into_iter()
-            .find(|window| window.window_id() == main)
-        {
-            // A panel comes forward under its item.
-            let _ = window.update(cx, |_, window, _| {
-                if panel::is(window) {
-                    panel::show();
-                } else {
-                    staying::keep(window);
-                    window.activate_window();
-                }
-            });
-        }
     }
 
     /// The toast was clicked: when it shows a notification, as a click on

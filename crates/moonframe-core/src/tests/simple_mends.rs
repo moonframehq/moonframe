@@ -42,7 +42,7 @@ struct App {
     busy: bool,
     full: bool,
     /// The hidden chat's status and its answers.
-    quiet: Option<(&'static str, Vec<&'static str>)>,
+    quiet: Option<(&'static str, Vec<Data>)>,
     /// The ids of what was sent, the latest last.
     ids: Vec<String>,
 }
@@ -100,13 +100,10 @@ impl App {
         };
         let shown = map([("title", "Runs".into()), ("status", self.status.into())]);
         let mut chats = vec![chat("a", SHELL, "/mods/window-1", shown)];
-        if let Some((status, answers)) = &self.quiet {
-            let rows = answers
-                .iter()
-                .map(|text| map([("type", "answer".into()), ("text", (*text).into())]));
+        if let Some((status, rows)) = &self.quiet {
             let view = map([
                 ("status", (*status).into()),
-                ("rows", Data::List(rows.collect())),
+                ("rows", Data::List(rows.clone())),
             ]);
             chats.push(chat("q", SHELL, "/simple/mends", view));
         }
@@ -200,7 +197,11 @@ impl App {
     }
 
     fn quiet(&mut self, status: &'static str, answers: &[&'static str]) -> Vec<Data> {
-        self.quiet = Some((status, answers.to_vec()));
+        let rows = answers
+            .iter()
+            .map(|text| map([("type", "answer".into()), ("text", (*text).into())]))
+            .collect();
+        self.quiet = Some((status, rows));
         self.publish();
         self.settle()
     }
@@ -566,7 +567,7 @@ fn begin_change(app: &mut App) -> String {
     editor
 }
 
-fn waiting(app: &mut App) -> String {
+fn prompted(app: &mut App) -> String {
     let editor = begin_change(app);
     let ws = &mut app.ws;
     ws.send(
@@ -607,8 +608,31 @@ fn waiting(app: &mut App) -> String {
         &editor,
         map([("reply", "change-prompt-1".into()), ("ok", true.into())]),
     );
+    editor
+}
+
+fn waiting(app: &mut App) -> String {
+    let editor = prompted(app);
     app.quiet("working", &[]);
     editor
+}
+
+#[test]
+fn change_this_waits_for_the_turn_when_the_prompt_arrives_before_work_starts() {
+    let mut app = App::new();
+    let editor = prompted(&mut app);
+    let user = map([("type", "user".into())]);
+    app.quiet = Some(("idle", vec![user.clone()]));
+    app.publish();
+    assert_eq!(
+        app.ws.slot(&editor).unwrap().state_field("phase"),
+        Some("waiting".into())
+    );
+    app.quiet = Some(("idle", vec![user, map([("type", "turn".into())])]));
+    app.publish();
+    let slot = app.ws.slot(&editor).unwrap();
+    assert_eq!(slot.state_field("phase"), Some(Data::Nil));
+    assert!(matches!(slot.state_field("error"), Some(Data::String(_))));
 }
 
 #[test]

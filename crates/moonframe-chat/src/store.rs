@@ -3,7 +3,7 @@
 use {
     crate::{
         Chat, Chats, Phase, State, attach, bar::Bar, interface::Interface, kept::Kept, lock,
-        program, quick::Quick, recording, remote, wake, warm,
+        program, quick::Quick, quiet, recording, remote, wake, warm,
     },
     herdr_chat_protocol::EndpointId,
     moonframe_providers::Handle,
@@ -12,6 +12,15 @@ use {
 };
 
 impl Chats {
+    /// Shutdown can beat the next publish after ACP reports its session.
+    /// Preserve identity only. Never serialize held commands or approvals.
+    pub(super) fn flush_records(&self, state: &State) {
+        if state.unsaved {
+            self.save(state);
+            state.keep_records();
+        }
+    }
+
     pub(crate) fn save(&self, state: &State) {
         let Some(store) = &self.store else {
             return;
@@ -26,7 +35,8 @@ impl Chats {
                     "folder": chat.folder.as_ref().and_then(|folder| folder.to_str()),
                     "created": chat.created, "pid": chat.pid,
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
-                    "session": chat.session, "favorite": chat.favorite,
+                    "session": chat.session, "thread": chat.thread_id, "favorite": chat.favorite,
+                    "quiet": chat.quiet.as_ref().map(quiet::Tie::record),
                     "given": chat.given, "sheprds": chat.sheprds,
                     "host": chat.host.as_ref().map(remote::Host::record),
                     "ended": match &chat.phase {
@@ -44,32 +54,57 @@ impl Chats {
         if let Some(dir) = store.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let partial = store.with_extension("json.partial");
-        if std::fs::write(
-            &partial,
-            json!({
-                "chats": records, "warm": warm, "bar": state.bar.shared(), "leaving": leaving,
-                "interface": state.interface.shared(),
-                "preferred_agent": state.preferred_agent,
-                "quick": state.quick.record(), "kept": state.kept.record(),
-                "mends": state.versions.mends.record(),
-                "recent_agent": state.default_agent.record(),
-                "shown": state.shown.record(|id| state.chats.iter().any(|chat| chat.id == id)),
-            })
-            .to_string(),
-        )
-        .is_ok()
-        {
-            let _ = std::fs::rename(&partial, store);
+        let records = json!({
+            "profile": crate::models::profile(),
+            "chats": records, "warm": warm, "bar": state.bar.shared(), "leaving": leaving,
+            "interface": state.interface.shared(),
+            "preferred_agent": state.preferred_agent, "recent_agent": state.default_agent.record(),
+            "quick": state.quick.record(), "kept": state.kept.record(),
+            "mends": state.versions.mends.record(),
+            "shown": state.shown.record(|id| state.chats.iter().any(|chat| chat.id == id)),
+        });
+        if let Err(error) = write_records(store, &records) {
+            tracing::warn!("chat: could not save chat identities: {error}");
         }
     }
 
     /// What the last launch saved; null without one.
-    pub(crate) fn saved(&self) -> Value {
+    pub(crate) fn saved(&self) -> Result<Value, String> {
         let store = self.store.as_ref();
         let text = store.and_then(|store| std::fs::read_to_string(store).ok());
-        text.and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        let saved: Value = text
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        if saved
+            .get("profile")
+            .is_some_and(|profile| profile != crate::models::profile())
+        {
+            return Err("These chat records belong to another provider profile.".into());
+        }
+        for record in saved["chats"].as_array().into_iter().flatten() {
+            if record["agent"].as_str().map(moonframe_chat_view::agent_id) != Some("moltis") {
+                continue;
+            }
+            let remote = !record["host"].is_null();
+            let place = record["cwd"].as_str().and_then(remote::Place::of);
+            if remote != place.is_some()
+                || remote
+                    && (record["host"]["id"].as_str().is_none_or(str::is_empty)
+                        || !record["host"]["name"].is_string()
+                        || record["endpoint"].as_str() != place.as_ref().map(remote::Place::key))
+            {
+                return Err("The saved Lumen computer is missing its identity.".into());
+            }
+            if !record["thread"].is_null()
+                && serde_json::from_value::<herdr_chat_protocol::thread::ThreadId>(
+                    record["thread"].clone(),
+                )
+                .is_err()
+            {
+                return Err("The saved Lumen thread ID is invalid.".into());
+            }
+        }
+        Ok(saved)
     }
 
     /// The chats `saved` at the last launch: attached again where their
@@ -81,11 +116,10 @@ impl Chats {
         if let Some(left) = saved.get("warm") {
             warm::end_left(left);
         }
-        let records = saved
-            .get("chats")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let records = saved.get("chats").and_then(Value::as_array);
+        let (left, records): (Vec<Value>, Vec<Value>) =
+            (records.into_iter().flatten().cloned()).partition(quiet::is_left);
+        quiet::end_left(&left);
         let (mut attach_to, mut attach_there) = (Vec::new(), Vec::new());
         let mut state = lock(&self.state);
         let leaving = saved.get("leaving").and_then(Value::as_array);
@@ -93,16 +127,24 @@ impl Chats {
         state.remote.leaving = leaving.filter_map(remote::Leaving::restore).collect();
         state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
         state.interface = Interface::restore(&saved["interface"]);
-        state.preferred_agent = saved["preferred_agent"].as_str().map(str::to_owned);
+        state.preferred_agent = saved["preferred_agent"]
+            .as_str()
+            .map(moonframe_chat_view::agent_id)
+            .map(str::to_owned);
         state.quick = Quick::restore(&saved["quick"]);
         state.kept = Kept::restore(&saved["kept"]);
+        quiet::forget_left(&mut state, &left);
         for record in records {
             let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
-            let (Some(id), Some(owner), Some(agent), Some(cwd)) =
-                (text("id"), text("owner"), text("agent"), text("cwd"))
-            else {
+            let (Some(id), Some(owner), Some(agent), Some(cwd)) = (
+                text("id"),
+                text("owner"),
+                record["agent"].as_str(),
+                text("cwd"),
+            ) else {
                 continue;
             };
+            let agent = moonframe_chat_view::agent_id(agent).to_owned();
             let endpoint =
                 text("endpoint").and_then(|endpoint| endpoint.parse::<EndpointId>().ok());
             // While the app ran, so it waits for the user to resume it.
@@ -116,6 +158,9 @@ impl Chats {
             if running && there.is_some() {
                 attach_there.push(id.clone());
             } else if running && let Some(endpoint) = &endpoint {
+                if agent == "moltis" {
+                    state.setup.checking_moltis.insert(id.clone());
+                }
                 attach_to.push((id.clone(), endpoint.clone()));
             }
             let mut chat = Chat {
@@ -130,6 +175,7 @@ impl Chats {
                 endpoint,
                 host: there,
                 session: text("session"),
+                thread_id: text("thread").and_then(|s| s.parse().ok()),
                 folder: text("folder").map(Into::into),
                 phase: if running {
                     Phase::Reconnecting
@@ -145,6 +191,7 @@ impl Chats {
                     .get("sheprds")
                     .map_or(running, |saved| *saved == Value::Bool(true)),
                 favorite: record.get("favorite") == Some(&Value::Bool(true)),
+                quiet: quiet::Tie::restore(&record["quiet"]),
                 ..Chat::starting(id, owner, agent, cwd)
             };
             // Only a chat the history doesn't have yet is told so by this.
@@ -165,3 +212,17 @@ impl Chats {
         remote::go_on(&self.state);
     }
 }
+
+/// A unique, owner-only file in the same directory, even under a permissive umask.
+fn write_records(store: &std::path::Path, records: &Value) -> std::io::Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(
+        store.parent().unwrap_or_else(|| std::path::Path::new(".")),
+    )?;
+    std::io::Write::write_all(&mut file, &serde_json::to_vec(records)?)?;
+    file.persist(store)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

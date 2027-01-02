@@ -171,9 +171,11 @@ parakeet = ["dep:moonframe-speech", "moonframe-speech/parakeet"]
 # The `past` native provider: the chats the user had with coding agents in
 # other apps, for an app that offers to carry one on (apps/simple).
 past = ["dep:moonframe-past"]
+# Film Lab’s optional JPEG and PNG development worker.
+photo = ["dep:moonframe-photo"]
 # The `mcp` native provider: the user's own MCP servers, which Sheprd's gateway
 # gives every chat, listed and changed by an app (apps/simple).
-mcp-servers = ["dep:moonframe-mcp-servers"]
+mcp-servers = ["dep:moonframe-mcp-servers", "dep:ureq"]
 # `app.displays`, and a mod's window placed with `display` and `fullscreen`.
 # Off by default; the starter turns it on.
 displays = []
@@ -209,6 +211,10 @@ hotkey = []
 # `Moonframe::launcher`: the main window as a launcher one system-wide
 # shortcut shows at once (macOS, Windows, X11). Off by default.
 launcher = ["hotkey", "status-item"]
+# `app:launcher`: the shell installs one of the app's mods as an app of its
+# own, with a name and an icon (macOS, Linux). Off by default; the starter
+# turns it on.
+launchers = ["dep:image"]
 # `ui.html`: HTML documents laid out by litehtml (moonframe-html) off the UI
 # thread and painted by moonframe-html-view, with no JavaScript, no network
 # and bounded input. Off by default; the starter turns it on.
@@ -372,6 +378,8 @@ status-item = []
 # The `system` capability (this machine's load) for providers compiled in
 # with `Portable`; wasm providers have it with `wasm`.
 system = ["moonframe-providers/system"]
+# Simple's optional status widget talks directly to the local Tailscale daemon.
+tailscale = ["dep:reqwest", "tokio", "tokio-maps/macros", "tokio-maps/sync"]
 # The `tcp` capability: wasm providers open TLS or plaintext TCP connections to
 # hosts listed in `[tcp]`. Off by default.
 tcp = ["moonframe-providers/tcp"]
@@ -459,6 +467,7 @@ moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
 moonframe-packages            = { default-features = false, path = "../moonframe-packages" }
 moonframe-past                = { optional = true, workspace = true }
+moonframe-photo               = { optional = true, workspace = true }
 moonframe-pi                  = { optional = true, workspace = true }
 moonframe-planner             = { optional = true, workspace = true }
 moonframe-procs               = { optional = true, workspace = true }
@@ -560,6 +569,7 @@ raw-window-handle.workspace = true
 windows                     = { features = ["ApplicationModel_DataTransfer", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"], workspace = true }
 
 [target.'cfg(unix)'.dependencies]
+reqwest = { optional = true, workspace = true }
 # The signals that ask a window to leave (signals.rs).
 libc.workspace        = true
 signal-hook.workspace = true

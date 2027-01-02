@@ -73,6 +73,8 @@ local function start(planned: any, cwd: string, brief: string, id: string): any
 			mode = planned.mode,
 			settings = if planned.model then { model = planned.model } else nil,
 			context = brief,
+			-- The provider ends it with this window, whatever it is at.
+			quiet = true,
 			id = id,
 		},
 	}
@@ -80,9 +82,8 @@ end
 
 -- What the chat came to: its answer's text, `false` if it can't, nil while
 -- it works.
--- Also tell the owner whether the chat is listed and working. A missing
--- chat after it was listed, or an empty completed turn, ends the request.
-local function status(service: any, id: string, detectEmpty: boolean?): (any, boolean, boolean)
+-- Also tell the owner whether the chat is listed and working.
+local function status(service: any, id: string): ((string | false)?, boolean, boolean)
 	for _, chat in (service and service.chats) or {} do
 		if chat.id ~= id then
 			continue
@@ -102,27 +103,25 @@ local function status(service: any, id: string, detectEmpty: boolean?): (any, bo
 			return nil, true, true
 		end
 		local rows = view.rows or {}
-		local refused = false
+		local over = false
 		for index = #rows, 1, -1 do
 			local row = rows[index]
 			if row.type == "answer" then
 				return (if row.streaming then nil else row.text or ""), true, true
 			elseif row.type == "user" then
-				if detectEmpty then
-					return false, true, false
-				end
 				break
 			end
-			-- Signed out or over its limit, an agent answers nothing: only a
-			-- notice says why, and the chat is idle again.
-			refused = refused or (row.type == "notice" and row.level == "error")
+			-- Every turn ends in one, also of an agent that answered nothing:
+			-- signed out, over its limit, refusing or stopped. A notice alone
+			-- may be from before it was asked.
+			over = over or row.type == "turn"
 		end
-		return (if refused then false else nil), true, false
+		return (if over then false else nil), true, false
 	end
 	return nil, false, false
 end
 
-local function answer(service: any, id: string): any
+local function answer(service: any, id: string): (string | false)?
 	return (status(service, id))
 end
 
@@ -133,7 +132,7 @@ return component {
 	category = "Simple",
 	icon = "message-square",
 	description = "The functions that start a chat nobody sees, in a mode that never acts, and read its answer; it draws nothing.",
-	when = "Inside `simple-ideas`, `learn-chats` and `learn-year` only.",
+	when = "Inside Simple’s ideas, memories, window repairs and Change this.",
 	props = {},
 	example = { shows = true },
 

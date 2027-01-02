@@ -119,10 +119,10 @@ the message box. Its built-in server runs as `omp acp`.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
-  few the agent picked for you. At each launch it asks one, in a chat no list
+  few the agent picked for you. As a window opens it asks one, in a chat no list
   shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
   recent chats and what it already knows of you; it uses no tools, and the
-  chat ends once it answered (`components/simple-ideas.luau`).
+  chat ends once it answered, or with its window (`components/simple-ideas.luau`).
 - The bookmark over a chat's window saves that UI under a name, and goes back
   to how the window was: each turn that changed it is kept as a version, named
   by what you asked, with what was ticked in it then. Going back needs no
@@ -455,6 +455,36 @@ the message box. Its built-in server runs as `omp acp`.
 - **Work on This in a Chat**, on an opened item, puts it in a new chat's box
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
+- **File → Install Configuration Set…** opens a TOML file for review.
+  Start with the [team example](configuration-set.example.toml), replace the
+  addresses, and remove anything you want to leave alone. Send the file
+  or host it at a direct HTTPS URL and share a link like
+  `simple://configure?url=https%3A%2F%2Fconfig.example.org%2Fteam.toml`.
+  Recipients can also copy the HTTPS URL and choose **File → Install
+  Configuration from Copied URL…**. Simple confirms the address before
+  downloading, shows the changes, and waits for **Install**. It fetches the
+  file once without credentials or redirects. For a site that requires login,
+  download the file in a browser and open it locally.
+  Keep credentials out of both the file and the link, including URL paths.
+  Usernames and passwords in HTTPS addresses, query strings, fragments,
+  commands, and secret fields are rejected.
+  - `repositories` adds plugin catalogs over HTTPS or SSH. Open Plugins to
+    fetch them with your own Git credentials and choose which plugins to
+    install. Sealed builds cannot add repositories.
+  - Each `[[mcp]]` names an HTTPS server available to all local chats. Use
+    `auth = "oauth"` (default, optional public `client_id`), `"bearer"`,
+    `"header"` (supply the header name as `header`), or `"none"`. Sign in
+    on your own computer. After installation, Simple opens **Finish
+    connecting** for missing sign-ins. Check the destination beside each
+    form before you enter a key or continue in your browser. Existing
+    sign-ins and disabled servers do not require credentials again.
+  - `[preferences]` accepts `appearance` (system, light, dark), `zoom`
+    (0.8 to 2), `light_theme` and `dark_theme` (installed theme names), and
+    `show_unread_count` (true or false). Listed preferences replace local
+    values. Omitted settings, other repositories and existing sign-ins stay.
+  - Reinstalling keeps identical sources and disabled servers. Resolve a
+    conflicting name locally before trying again. Storage errors can leave
+    earlier sections installed. Fix the error and retry the same file.
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has six pages. They cover how a
   new chat opens from other apps (macOS), what shows on the left
@@ -674,13 +704,22 @@ top bar and status line join it as a frame.
   that app or saved UI. Anyone can make a link, so a link only opens what is
   there: it never starts a chat, sends a prompt or changes a setting, and an
   id that isn't there does nothing.
+- **Install as App…** (macOS, Linux), in a saved UI's menu and the top bar of
+  an app, puts it in the system's list of apps with a name and an icon: a
+  symbol on a color, or a picture of yours (components/install-app). Opening
+  it shows its window alone, without the chats, and closing Simple's own
+  window leaves it open. It is a launcher only: it opens `simple://window/<id>`
+  and holds no copy, so it shows the UI as you last saved it, and it never
+  starts an agent. On Linux it is an app of its own to the desktop; on macOS
+  its window is under Simple's Dock icon. **Uninstall App** takes it away, as
+  deleting the saved UI does.
 
 What is kept, and what you took off, is the same in every window of Simple.
 
 ## The navigation
 
 The activity bar is one way to have the left of the window. **Settings,
-Interface** picks which shows, for every window:
+Interface** picks which shows, for every window, under **Sidebar**:
 
 | Navigation | What shows on the left |
 | --- | --- |
@@ -729,11 +768,11 @@ you have open together, all of them live:
 | [Beside](../../examples/plugins/beside) | next to each other, as many as fit |
 | another plugin's | where the plugin puts each ([A layout](#a-layout)) |
 
-Turn one on in **Plugins…**, then pick it in **Settings, Interface** for every
-window, or for the chat shown with the layout button at the top right. The chats
-you open then have a tab each at the top: click one, or the chat itself, to make
-it the current one. A tab's × closes the chat there; it stays in Earlier Chats.
-Six are open at most, and four show whole at once.
+Turn one on in **Plugins…**, then pick it in **Settings, Interface**, under
+**Open chats**, for every window, or for the chat shown with the layout button
+at the top right. The chats you open then have a tab each at the top: click one,
+or the chat itself, to make it the current one. A tab's × closes the chat there;
+it stays in Earlier Chats. Six are open at most, and four show whole at once.
 
 - Two chats can have different layouts. The current one's holds: what you picked
   for it, else what its agent asked for, else the one you were in as you clicked

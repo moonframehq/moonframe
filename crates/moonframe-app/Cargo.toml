@@ -80,6 +80,7 @@ default = [
   "hotkey",
   "html",
   "http",
+  "launchers",
   "location",
   "machine",
   "map",
@@ -94,6 +95,7 @@ default = [
   "notes",
   "parakeet",
   "past",
+  "photo",
   "pi",
   "planner",
   "procs",
@@ -110,6 +112,7 @@ default = [
   "status-item",
   "storage",
   "studio",
+  "tailscale",
   "tcp",
   "terminals",
   "tinyasr",
@@ -196,6 +199,7 @@ herdr-core     = ["moonframe/herdr-core"]
 hotkey         = ["moonframe/hotkey"]
 html           = ["moonframe/html"]
 http           = ["moonframe/http"]
+launchers      = ["moonframe/launchers"]
 machine        = ["moonframe/machine"]
 map            = ["moonframe/map"]
 map-benchmark  = ["moonframe/map-benchmark"]
@@ -211,6 +215,7 @@ msgvault       = ["moonframe/msgvault"]
 notes          = ["moonframe/notes"]
 parakeet       = ["moonframe/parakeet"]
 past           = ["moonframe/past"]
+photo          = ["moonframe/photo"]
 pi             = ["moonframe/pi"]
 planner        = ["moonframe/planner"]
 procs          = ["moonframe/procs"]
@@ -232,6 +237,7 @@ storage        = ["moonframe/storage"]
 studio         = ["moonframe/studio"]
 syntax         = ["moonframe/syntax"]
 system         = ["moonframe/system"]
+tailscale      = ["moonframe/tailscale"]
 tcp            = ["moonframe/tcp"]
 terminal       = ["moonframe/terminal"]
 terminals      = ["moonframe/terminals"]

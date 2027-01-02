@@ -197,7 +197,7 @@ local function bar(state: State, service: any): any
 	elseif phase then
 		local watch: any = nil
 		if phase == "waiting" then
-			local answer, listed, busy = quiet.status(service, state.quiet, true)
+			local answer, listed, busy = quiet.status(service, state.quiet)
 			if answer ~= nil or (state.listed and not listed) or (state.busy and not busy) then
 				watch = history_watch { id = "answered", msg = { answered = state.quiet, ok = type(answer) == "string" and answer ~= "" } }
 			elseif listed and (not state.listed or (busy and not state.busy)) then

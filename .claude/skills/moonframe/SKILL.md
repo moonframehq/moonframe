@@ -1744,6 +1744,15 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   when it is not drawn. A received mod starts from the `state.json` beside its
   folder. With `sketch = true` the answer also has `sketch`, the window as a
   small picture made of data (Simple's `ui-sketch` draws it).
+- `app:launcher`, from the shell alone (macOS, Linux; the `launchers`
+  feature): a mod as an app of its own in the system's list of apps.
+  `{ install = "<mod>", id, name, icon, color, props?, size?, reply? }` (or a
+  `picture` the user picked in place of `icon` and `color`),
+  `{ remove = "<mod>", reply? }`, `{ list = true, reply? }`; the reply has `ok`,
+  `error` and `list`. Opening it shows the copy `ui.mount { "<mod>", id, props }`
+  draws in the shell, in a window that stays when the main one closes and opens
+  without it (`app.window.hidden` is true for the shell meanwhile). The app
+  needs `schemes`, and wants `single_instance = true`, in its moonframe.toml.
 - `app:window-restore`, `msg` `{ mod, id, state }`, from the shell alone: that
   mounted copy starts again from what `app:window-state` answered, as when a
   window goes back to an earlier version. Without a `state` it starts as new.
@@ -2851,8 +2860,9 @@ return mod {
 		},
 		-- What it should know to choose: plain data, with the ids commands take.
 		tells = function(state, app) return { notes = state.titles } end,
-		-- What the user is asked before a command with `asks`.
-		question = function(state, app, command, id) return `Delete "{state.titles[id]}"?` end,
+		-- What the user is asked before a command with `asks`, and what the
+		-- button that agrees does: never "OK" or "Yes".
+		question = function(state, app, command, id) return `Delete "{state.titles[id]}"?`, "Delete" end,
 	},
 	...
 }
@@ -2860,10 +2870,14 @@ return mod {
 
 - `agents = true` alone is `{ view = true }`: enough for a mod whose controls
   have labels. Commands are for what takes several clicks or has no control.
-- `asks = true` for what deletes, sends or spends: the app shows the user a
-  dialog first, whatever the agent may do unasked. A control in the view says
+- `asks = true` only for what cannot be taken back: what deletes for good, sends
+  or spends, or gives an agent more reach. The app shows the user a card first,
+  whatever the agent may do unasked: over the window, or in the agent's own
+  chat while the shell shows it (`app.question` in `types/moonframe.d.luau`). Never for what harms nothing or can be
+  undone, such as a setting or a delete with an undo. A control in the view says
   it with its question, `ui.button { "Delete", msg = "delete", asks = "Delete
-  3 photos?" }`: a key or menu that sends the same message asks the same.
+  3 photos?" }`: a key or menu that sends the same message asks the same. The
+  card's button says what the control's label does.
 - The user sees each `act` before it is done: the agent's own pointer goes to
   the element, which scrolls into view and is outlined. Nothing is needed of
   the mod. A click or key of theirs in that view pauses the agent, and a pill
@@ -3713,10 +3727,13 @@ attaches again. It remembers 24 chats, or `[settings] keep` (at most 200),
 then drops the oldest ended ones; with too much to share at once, those not
 in focus come without `rows`, or without `view`. Only `[settings] starters` drive chats, each obeying the
 mod that started it: `{ start = "<agent>", cwd?, load?, context?, mode?,
-settings? = { [id] = value }, auto_accept?, servers? = { ["<server>"] = false } }`
+settings? = { [id] = value }, auto_accept?, servers? = { ["<server>"] = false },
+quiet? }`
 (the model, effort and mode it opens with, ids from `controls`, the rest as
 last picked; `servers`, in a `cwd` ending in `*`, which of the user's MCP servers
-the chat gets, saved before it answers), `{ warm
+the chat gets, saved before it answers; `quiet = true`, for one no view shows:
+it ends with the window that started it or as the app quits, and only runs on
+this computer), `{ warm
 = "<agent>", .. }` (the same but `load` and `context`: starts the agent
 ahead, unseen, and the next `start` that asks for just that takes it with no
 wait; ended after ten minutes unused; `agent-chat`'s `warm = true` sends it), `{

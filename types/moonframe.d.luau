@@ -3746,6 +3746,7 @@ export type VideoProps = {
 	style: Style?,
 	state: string?,
 	source: string,
+	still: boolean?,
 	id: string?,
 	-- Device pixels per picture pixel, 1 being 100 %; nil fits it.
 	zoom: number?,
@@ -4926,6 +4927,12 @@ export type App = {
 	-- Nil with nothing to offer or tell. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,
+	-- While the app asks the user for the agent of the chat that writes
+	-- `window` ("window-3"). A shell that shows that chat gives the card its
+	-- place there with `use "app-question"`; where none does, or not all of
+	-- it shows, the card goes over the window. The app draws it, and only the
+	-- user can answer it.
+	question: { window: string, height: number }?,
 	-- Whether the user lets the app post notifications (`app:notify`);
 	-- nil until the system says, read again as a window comes forward.
 	notifications: NotificationPermission?,
@@ -5522,6 +5529,32 @@ export type WindowMsg =
 	}
 	| { close: string, id: string? }
 
+-- What `{ to = "app:launcher", msg = ... }` asks, from the shell alone: the
+-- mod `install` as an app of its own in the system's list of apps (Linux and
+-- macOS), called `name` (one line, up to 60 characters), with an `icon` in
+-- white on a tile of `color` (`"#rrggbb"`), or a `picture` the user picked.
+-- Opening it shows the copy `ui.mount { "<mod>", id = ..., props = ... }` of
+-- the shell draws, in a window that needs no main window and stays when that
+-- closes; it opens at `size`. The app needs `schemes` in its moonframe.toml,
+-- as a launcher opens the link `<scheme>://window/<mod>`: one for a mod with
+-- no launcher reaches `app/url`, as any other link. Asked again, it changes
+-- the one there. `reply` comes back with `ok`, and `error` when it did not
+-- work; for `list`, with `list`: `{ mod, name, icon?, color? }` each.
+export type LauncherMsg =
+	{
+		install: string,
+		id: string,
+		name: string,
+		icon: string?,
+		color: string?,
+		picture: string?,
+		props: Data?,
+		size: { width: number, height: number }?,
+		reply: Data?,
+	}
+	| { remove: string, reply: Data? }
+	| { list: true, reply: Data? }
+
 -- What the Developer tools (mods/devtools, and only it) ask with
 -- `{ to = "app:devtools", msg = ... }`: where they show; a Luau file of the
 -- app's folders to read (answered with `text`) or save (with `ok`, or
@@ -5543,6 +5576,7 @@ export type DevtoolsMsg =
 -- `"app:sound"` (`msg` `"default"` or a sound file's path),
 -- `"app:icon"` (`msg` `"default"` or an image file's path: the app's icon
 -- in the Dock, changed at once until the app quits; macOS only),
+-- `"app:launcher"` (`msg` a `LauncherMsg`),
 -- `"app:notify"` (`msg` a `NotifyMsg`), `"app:pick"` (`msg` a `PickMsg`),
 -- `"app:desktop"` (`msg` a `DesktopMsg`),
 -- `"app:pick-block"` (`msg` a `PickBlockMsg`),
@@ -6097,8 +6131,9 @@ export type TabKind = {
 -- One thing an agent working in the app may ask of a mod. `msg` arrives in
 -- `update`; with `value` (what to pass, in words) the agent's text comes with
 -- it as a field's `change` does: `{ msg = msg, value = text }`, or `value`
--- set in a table `msg`. With `asks = true` the app asks the user each time, in
--- a dialog of its own: for what deletes, sends, or spends.
+-- set in a table `msg`. With `asks = true` the app asks the user each time, on
+-- a card of its own: only for what cannot be taken back (deletes for good,
+-- sends, spends) or gives an agent more reach.
 export type AgentCommand = {
 	-- a-z, 0-9 and _.
 	name: string,
@@ -6161,6 +6196,8 @@ export type AgentToolCall = {
 -- see its controls and point at them, and no more. `tells`
 -- returns what they should know, as data. `question` words what the user is
 -- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
+-- With it, name what the button that agrees does ("Delete"): up to 24
+-- characters. Without, or in a window an agent wrote, it is "Allow".
 -- `plugins`, in main.luau only: turn the app's plugins on (the app asks the
 -- user first) and off, and change the installed ones.
 export type AgentAccess<State> = {
@@ -6169,7 +6206,7 @@ export type AgentAccess<State> = {
 	plugins: boolean?,
 	tools: { AgentTool }?,
 	tells: ((state: State, app: App) -> any)?,
-	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
+	question: ((state: State, app: App, command: string, value: string?) -> ...string?)?,
 }
 
 export type Mod<State> = {
@@ -6462,7 +6499,7 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
-	read setup: { read card: any, read waits: string?, read later: boolean? }?,
+	read setup: { read card: any, read waits: string?, read agent: string?, read chat: string?, read later: boolean? }?,
 	read empty: any,
 	read above: { any }?,
 	read tools: any,
@@ -6503,6 +6540,7 @@ type UseAnswerRowProps = {
 	read undo_label: string?,
 	read to: string?,
 }
+type UseAppQuestionProps = { read id: string?, read question: { read window: string, read height: number } }
 type UseAudioClipProps = {
 	read peaks: { number }?,
 	read progress: number?,
@@ -7053,6 +7091,7 @@ type UseChatToolsProps = {
 type UseChatToolsState = any
 type UseChatWaitingProps = {
 	read view: any,
+	read agent: string?,
 	read chat: string?,
 	read plan_open: boolean?,
 	read plan_toggle: any,
@@ -9459,6 +9498,7 @@ type UseSignInProps = {
 	read methods: { UseSignInMethod }?,
 	read to: string?,
 	read account: string?,
+	read binding: string?,
 	read done: any,
 	read dismiss: any,
 }
@@ -10100,6 +10140,7 @@ type UseVerticalBarProps = {
 }
 type UseVideoViewerProps = {
 	read source: string,
+	read still: boolean?,
 	read zoom: number?,
 	read center: { number }?,
 	read change: any,
@@ -10300,6 +10341,7 @@ type UseProps = {
 	["agent-run"]: UseAgentRunProps,
 	["ahead-behind"]: UseAheadBehindProps,
 	["answer-row"]: UseAnswerRowProps,
+	["app-question"]: UseAppQuestionProps,
 	["audio-clip"]: UseAudioClipProps,
 	["audio-meter"]: UseAudioMeterProps,
 	["avatar-stack"]: UseAvatarStackProps,

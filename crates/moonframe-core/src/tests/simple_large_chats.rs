@@ -4,7 +4,7 @@
 
 use {
     super::*,
-    crate::{AppLayer, Roots, SHELL},
+    crate::{AppLayer, Persist as _, Roots, SHELL},
 };
 
 const IDEAS: &str = "shell/simple-ideas#ideas";
@@ -223,17 +223,17 @@ fn no_other_mod_can_have_ideas_start_an_agent() {
     assert_eq!(told(&mut ws).len(), 1);
 }
 
-/// One whose agent only said, in a notice of `level`, why it did not answer.
-fn noticed(id: &str, level: &str) -> Data {
-    let row = |kind: &str| {
+/// An idle chat that answered nothing, with a row for each of `kinds`.
+fn silent(id: &str, kinds: &[&str]) -> Data {
+    let row = |kind: &&str| {
         Data::map([
-            ("type", kind.into()),
-            ("key", kind.into()),
-            ("level", level.into()),
+            ("type", (*kind).into()),
+            ("key", (*kind).into()),
+            ("level", "error".into()),
             ("text", "Claude needs you to sign in".into()),
         ])
     };
-    let rows = Data::List(vec![row("user"), row("notice")]);
+    let rows = Data::List(kinds.iter().map(row).collect());
     let view = Data::map([("status", "idle".into()), ("rows", rows)]);
     Data::map([
         ("id", id.into()),
@@ -256,19 +256,105 @@ fn started(ws: &mut Workspace, id: &str) {
 }
 
 #[test]
-fn ideas_end_a_chat_whose_agent_refused_to_answer() {
-    let user = tempfile::tempdir().unwrap();
-    let mut ws = simple(user.path());
-    // One another launch left ends too.
-    publish(&mut ws, vec![noticed("old", "error")]);
-    let asked = told(&mut ws);
-    assert_eq!(asked[0].get("close"), Some(&"old".into()), "{asked:?}");
-    started(&mut ws, "new");
-    // It may still answer after a warning.
-    publish(&mut ws, vec![noticed("new", "warning")]);
-    assert_eq!(told(&mut ws), []);
-    publish(&mut ws, vec![noticed("new", "error")]);
-    assert_eq!(told(&mut ws), [Data::map([("close", "new".into())])]);
+fn ideas_end_a_chat_whose_turn_ended_without_an_answer() {
+    // Signed out, it says so; refusing or over its limit, it may say nothing.
+    for ended in [
+        &["user", "notice", "turn"][..],
+        &["user", "turn"],
+        &["user", "thought", "turn"],
+        // A long turn, whose first rows are not shared.
+        &["thought", "turn"],
+    ] {
+        let user = tempfile::tempdir().unwrap();
+        let mut ws = simple(user.path());
+        // One another version left ends too.
+        publish(&mut ws, vec![silent("old", ended)]);
+        let asked = told(&mut ws);
+        assert_eq!(asked[0].get("close"), Some(&"old".into()), "{asked:?}");
+        // Nobody else would end it, however its window goes.
+        assert_eq!(asked[1].get("quiet"), Some(&true.into()), "{asked:?}");
+        started(&mut ws, "new");
+        // Something went wrong as it started, but it has yet to be asked.
+        for working in [&["notice"][..], &["notice", "user"]] {
+            publish(&mut ws, vec![silent("new", working)]);
+            assert_eq!(told(&mut ws), [], "{working:?}");
+        }
+        publish(&mut ws, vec![silent("new", ended)]);
+        let closed = Data::map([("close", "new".into())]);
+        assert_eq!(told(&mut ws), [closed], "{ended:?}");
+    }
+}
+
+/// The ideas alone, in a shell that stops drawing them at any message.
+fn ideas_alone() -> tempfile::TempDir {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple/components");
+    let shell = r#"
+local simple_ideas = use "simple-ideas"
+return mod {
+  init = function() return { gone = false } end,
+  update = function(state) state.gone = true; return state end,
+  view = function(state)
+    return ui.column { not state.gone and simple_ideas { id = "ideas", found = "ideas" } }
+  end,
+}
+"#;
+    let dir = app(&[]);
+    write(dir.path(), "main.luau", shell);
+    for name in ["simple-ideas", "simple-once", "quiet-chat"] {
+        let file = format!("{name}.luau");
+        let source = fs::read_to_string(from.join(&file)).unwrap();
+        write(dir.path(), &format!("components/{file}"), &source);
+    }
+    dir
+}
+
+#[test]
+fn ideas_no_longer_drawn_end_the_chat_they_asked() {
+    // Before the provider says which chat it is, there is none to name.
+    for (answered, closed) in [
+        (true, vec![Data::map([("close", "new".into())])]),
+        (false, vec![]),
+    ] {
+        let dir = ideas_alone();
+        let mut ws = Workspace::open(dir.path().to_owned(), false);
+        publish(&mut ws, vec![]);
+        assert_eq!(told(&mut ws).len(), 1);
+        if answered {
+            started(&mut ws, "new");
+        }
+        ws.send(SHELL, SHELL, "drop".into());
+        assert!(ws.slot(IDEAS).is_none());
+        assert_eq!(told(&mut ws), closed);
+    }
+}
+
+#[test]
+fn ideas_end_the_chat_the_last_launch_asked() {
+    let run = |step: &str| Data::map([("step", step.into()), ("chat", "old".into())]);
+    // The first is as it was kept before a run had steps.
+    for (run, closes) in [
+        (Data::from("old"), true),
+        (run("started"), true),
+        (run("prompted"), true),
+        (Data::map([("step", "starting".into())]), false),
+    ] {
+        let dir = ideas_alone();
+        let memory = Memory::default();
+        let kept = Data::map([
+            ("launch", Data::Integer(3)),
+            ("asked", Data::Integer(3)),
+            ("run", run.clone()),
+        ]);
+        memory.save_state(&format!("mod:{IDEAS}"), &kept);
+        let mut ws = Workspace::open_with(dir.path(), false, Some(Box::new(memory)));
+        let closed = Data::map([("close", "old".into())]);
+        assert_eq!(told(&mut ws).contains(&closed), closes, "{run:?}");
+        // This one asks anew.
+        publish(&mut ws, vec![]);
+        let asked = told(&mut ws);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert!(asked[0].get("start").is_some(), "{asked:?}");
+    }
 }
 
 #[test]

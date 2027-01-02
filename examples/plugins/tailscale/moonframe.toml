@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads local Tailscale status and changes the connection when you use the switch"
+description = "See and switch your Tailscale connection in the status line, and copy this device’s IP"
+miniature   = '{"mark":[{"icon":{"name":"network","ink":"success"}}]}'
+title       = "Tailscale"
