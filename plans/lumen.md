@@ -347,6 +347,44 @@ variability and rerun noisy regressions on the same machine.
 | 100 scripted turns including startup | Under 300 ms and at least as fast as Pi in the matched comparison |
 | Streaming and cancellation | First fragment visible before tail release, no lost fragments under backpressure, no replay after cancellation. With stdout stalled, exit within one second of SIGINT. |
 
+### Optimized ACP measurements
+
+The [seven-agent study][optimized-study] used the Moonkit performance patch
+`a0a5ab83` in the Sheprd helper. All [700 chats][optimized-csv] completed
+on disk across two Linux VM boots. Lumen finished ahead of Pi-Bolt in
+49 of 50 paired rounds on each boot. The [replay archive][optimized-replay]
+includes the patch and raw trials.
+
+| Agent | Median startup plus 100 turns | Idle PSS | Tools offered |
+| --- | ---: | ---: | ---: |
+| Lumen | 585 ms | 31.1 MiB | 23 |
+| Pi-Bolt | 941 ms | 75.9 MiB | 6 |
+| Pi | 1,089 ms | 156.4 MiB | 4 |
+| Claude Code | 1,520 ms | 175.5 MiB | 13 |
+| fx | 2,058 ms | 47.6 MiB | 16 |
+| Codex | 3,779 ms | 214.7 MiB | 13 |
+| OpenCode | 5,033 ms | 524.4 MiB | 10 |
+
+[Tool counts][inventory] come from the first provider request in separate
+probes. Agents can group operations under one entry. No tools ran during
+timing. Scripted replies measure harness overhead, excluding live inference
+and terminal rendering.
+
+A [separate experiment][matched-csv] ran 40 rounds with five configurations
+on the same two boots. The six-tool Lumen build offered the same operations
+as Pi-Bolt (read, write, edit, shell, grep and find). Implementations and
+descriptions differ. With six tools, Lumen took 521 ms versus 950 ms for
+Pi-Bolt. With tools off, the medians were 502 ms and 941 ms respectively.
+Lumen won all 40 pairs in each comparison. The [replay package][matched-replay]
+also includes the full Lumen control, which took 579 ms in this experiment.
+
+[optimized-study]: https://github.com/moonframehq/moonframe/blob/56061a2bb920c224ae9afc741ccab85aeeb99e4d/docs/lumen/benchmark.png
+[optimized-csv]: https://github.com/moonframehq/moonframe/blob/56061a2bb920c224ae9afc741ccab85aeeb99e4d/website/site/lumen/study/runs.csv
+[optimized-replay]: https://github.com/moonframehq/moonframe/blob/56061a2bb920c224ae9afc741ccab85aeeb99e4d/website/site/lumen/study/replay.zip
+[inventory]: https://github.com/moonframehq/moonframe/blob/56061a2bb920c224ae9afc741ccab85aeeb99e4d/website/site/lumen/tools/catalog.json
+[matched-csv]: https://github.com/moonframehq/moonframe/blob/56061a2bb920c224ae9afc741ccab85aeeb99e4d/website/site/lumen/tools/runs.csv
+[matched-replay]: https://github.com/moonframehq/moonframe/blob/56061a2bb920c224ae9afc741ccab85aeeb99e4d/website/site/lumen/tools/replay.zip
+
 ### Historical ACP measurements
 
 Agent columns show median milliseconds for startup and 100 scripted turns.
