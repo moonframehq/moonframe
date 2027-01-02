@@ -4,7 +4,8 @@
 //!   `problem` and `version_problem`;
 //! - `{ app_review = id, updated }` is answered with what it was last exported
 //!   with (`title`, `version`, `icon?`, `color?`, `build`, `published?`) and
-//!   what the window had saved, as `parts` (`{ name, text, more? }`);
+//!   what the window had saved, as `parts` (`{ name, text, more? }`), with
+//!   `parts_more`, how many others there are, when that is too many to list;
 //! - `{ app_preview = id, updated, title, version, icon, color?, picture,
 //!   values }` takes that revision, checks it and opens it, in a store of its
 //!   own. `picture` is the PNG `app:launcher` drew, `values` `"built-in"` or
@@ -422,8 +423,10 @@ fn review(shared: &Shared, id: &str, revision: Option<u64>) -> Result<Value, Str
     if Some(saved.updated) != revision {
         return Err("This UI changed. Reopen Saved UIs and try again.".to_owned());
     }
+    let (parts, more) = parts(&saved);
     let mut answer = json!({
-        "title": saved.name, "version": "1.0", "build": 1, "parts": parts(&saved),
+        "title": saved.name, "version": "1.0", "build": 1, "parts": parts,
+        "parts_more": (more > 0).then_some(more),
     });
     if let Some(app) = &saved.app {
         answer["title"] = json!(app.look.title);
@@ -442,11 +445,15 @@ fn review(shared: &Shared, id: &str, revision: Option<u64>) -> Result<Value, Str
     Ok(answer)
 }
 
-/// Each part of the window with its values, as they would be sent.
-fn parts(saved: &Saved) -> Vec<Value> {
-    let parts = saved.state.as_ref().and_then(Value::as_object);
-    let parts = parts.into_iter().flatten().take(MAX_PARTS);
-    parts
+/// Each part of the window with its values, as they would be sent, and how
+/// many more would be that are not listed.
+fn parts(saved: &Saved) -> (Vec<Value>, usize) {
+    let Some(parts) = saved.state.as_ref().and_then(Value::as_object) else {
+        return (Vec::new(), 0);
+    };
+    let listed = parts
+        .iter()
+        .take(MAX_PARTS)
         .map(|(key, value)| {
             let text = serde_json::to_string_pretty(value).unwrap_or_default();
             let mut shown: String = text.chars().take(MAX_PART).collect();
@@ -461,7 +468,8 @@ fn parts(saved: &Saved) -> Vec<Value> {
                 "text": shown, "more": (more > 0).then_some(more),
             })
         })
-        .collect()
+        .collect();
+    (listed, parts.len().saturating_sub(MAX_PARTS))
 }
 
 /// One preview or export of a saved UI, on a thread.

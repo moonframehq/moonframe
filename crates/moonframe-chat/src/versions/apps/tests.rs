@@ -332,6 +332,22 @@ fn saved_values_go_only_when_chosen() {
 }
 
 #[test]
+fn a_review_tells_of_the_values_it_does_not_list() {
+    let saved = |parts: usize| {
+        let state = (0..parts).map(|part| (format!("#shown/part-{part}"), json!(part)));
+        Saved {
+            state: Some(Value::Object(state.collect())),
+            ..Saved::default()
+        }
+    };
+    let (listed, more) = parts(&saved(MAX_PARTS));
+    assert_eq!((listed.len(), more), (MAX_PARTS, 0));
+    let (listed, more) = parts(&saved(MAX_PARTS + 3));
+    assert_eq!((listed.len(), more), (MAX_PARTS, 3));
+    assert_eq!(parts(&Saved::default()), (Vec::new(), 0));
+}
+
+#[test]
 fn only_what_the_last_preview_showed_can_be_exported() {
     let studio = studio();
     let old = studio.preview("saved-1");

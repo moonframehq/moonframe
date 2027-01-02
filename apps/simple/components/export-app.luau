@@ -90,8 +90,11 @@ local function file_name(name: string): string
 	return `{if trimmed == "" then "App" else trimmed}.dmg`
 end
 
-local function parts(list: { Part }, height: number): Element
+local function parts(list: { Part }, more: number?, height: number): Element
 	local rows: { any } = {}
+	if more then
+		table.insert(rows, ui.text { `This UI has more saved values than fit here. {more} parts are not listed, and would be in the app too.`, size = "small", tone = "warning", wrap = true })
+	end
 	for _, part in list do
 		table.insert(rows, ui.column {
 			gap = "none",
@@ -384,7 +387,7 @@ return component {
 					radio_group { options = VALUES, selected = state.values, event = "values" },
 					there and checkbox { checked = state.as_new, label = "Export as New App, with data of its own", msg = "as-new" },
 					state.values == "saved" and ui.row { ui.button { if state.reviewing then "Hide the Saved Values" else "Look Through the Saved Values", icon = if state.reviewing then "chevron-down" else "chevron-right", small = true, variant = "ghost", msg = "review" } },
-					state.values == "saved" and state.reviewing and state.review and parts(state.review.parts or {}, math.clamp(room - 490, 70, 200)),
+					state.values == "saved" and state.reviewing and state.review and parts(state.review.parts or {}, state.review.parts_more, math.clamp(room - 490, 70, 200)),
 				},
 			},
 			ui.text { PRIVATE, size = "small", tone = "muted", wrap = true },
