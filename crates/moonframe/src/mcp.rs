@@ -10,6 +10,7 @@
 //!   moonframe mcp diagrams [--dir FOLDER] [--agent NAME] [--run ID]
 //!   moonframe mcp edit [--dir FOLDER] [--agent NAME]
 //!   moonframe mcp cabinet --dir FOLDER --token TOKEN
+//!   moonframe mcp gmail --socket PATH
 //!   moonframe mcp location --socket PATH
 //!   moonframe mcp memories --socket PATH --agent NAME --window NAME
 //!   moonframe mcp msgvault --socket PATH --window NAME
@@ -169,6 +170,11 @@ fn run<const WITH_SCHEDULER: bool>(words: &[String]) -> ExitCode {
                 },
             }
         },
+        #[cfg(feature = "gmail")]
+        Some("gmail") => at_socket("gmail", words, |socket| {
+            let (input, output) = (std::io::stdin(), std::io::stdout());
+            moonframe_gmail::mcp::serve(socket, input.lock(), output.lock())
+        }),
         #[cfg(feature = "location")]
         Some("location") => at_socket("location", words, |socket| {
             let (input, output) = (std::io::stdin(), std::io::stdout());
@@ -193,6 +199,7 @@ fn run<const WITH_SCHEDULER: bool>(words: &[String]) -> ExitCode {
                 (cfg!(feature = "diagram"), "diagrams"),
                 (cfg!(feature = "tracks"), "edit"),
                 (cfg!(feature = "fs"), "cabinet"),
+                (cfg!(feature = "gmail"), "gmail"),
                 (cfg!(feature = "location"), "location"),
                 (cfg!(feature = "memories"), "memories"),
                 (cfg!(feature = "env"), "ssh"),
@@ -390,7 +397,7 @@ fn plugin(words: &[&str]) -> ExitCode {
 }
 
 /// Runs the server `name`, which asks the app at the `--socket` it takes.
-#[cfg(any(feature = "calendars", feature = "location"))]
+#[cfg(any(feature = "calendars", feature = "gmail", feature = "location"))]
 fn at_socket(
     name: &str,
     mut words: std::slice::Iter<'_, String>,
@@ -509,6 +516,8 @@ pub(crate) fn offer() {
         servers.extend(moonframe_accounts::servers(&exe, window));
         #[cfg(feature = "boards")]
         servers.extend(moonframe_boards::servers(&exe, window, _numbered));
+        #[cfg(feature = "gmail")]
+        servers.extend(moonframe_gmail::servers(&exe));
         #[cfg(feature = "msgvault")]
         servers.extend(moonframe_msgvault::servers(&exe, window));
         servers

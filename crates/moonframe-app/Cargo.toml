@@ -185,6 +185,7 @@ forge     = ["moonframe/forge"]
 fs        = ["moonframe/fs"]
 ghostty   = ["moonframe/ghostty"]
 git       = ["moonframe/git"]
+gmail     = ["moonframe/gmail"]
 location  = ["moonframe/location"]
 # `app.memories`, what the user and their agents asked to remember, for
 # `use "memories"`, and the tools `moonframe mcp memories` gives agents.

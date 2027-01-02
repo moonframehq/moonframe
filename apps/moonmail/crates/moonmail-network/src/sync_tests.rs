@@ -5,6 +5,9 @@ use {
     std::cell::RefCell,
 };
 
+/// A folder whose message 3 has nothing in it.
+const WITH_EMPTY: &str = "With an empty one";
+
 type FetchHook = Box<dyn FnMut(&str, u32)>;
 
 struct MultiFolder {
@@ -76,6 +79,9 @@ impl IncomingMail for MultiFolder {
         self.fetched.push((folder.clone(), uid));
         if let Some(hook) = &mut self.on_fetch {
             hook(&folder, uid);
+        }
+        if folder == WITH_EMPTY && uid == 3 {
+            return Ok(Some(Vec::new()));
         }
         Ok(Some(
             format!(
@@ -314,5 +320,45 @@ fn completed_focus_request_does_not_override_later_mailbox_schedules()
         !server.fetched.iter().any(|(name, _)| name == "Archive"),
         "later automatic pass must honor Archive's manual schedule"
     );
+    Ok(())
+}
+
+#[test]
+fn a_message_that_cannot_be_read_is_skipped_and_counted()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let account = Account::fastmail("me@example.com")?;
+    for managed in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let mut archive = Archive::open(dir.path())?;
+        let blobs = FileBlobs::new(dir.path());
+        let writer = moonmail_store::ArchiveWriter::start(dir.path())?;
+        let mut store = if managed {
+            SyncStore::managed(dir.path(), writer.handle())?
+        } else {
+            SyncStore::direct(&mut archive)
+        };
+        let mut server = MultiFolder {
+            folders: vec![(folder(WITH_EMPTY, None), 3)],
+            current: String::new(),
+            fetched: Vec::new(),
+            on_fetch: None,
+        };
+        let result = synchronize_prioritized(
+            &mut server,
+            &account,
+            &mut store,
+            &blobs,
+            |_| {},
+            || false,
+            || false,
+            || None,
+            |_| {},
+            &mut Pass::all(),
+        );
+        assert!(matches!(result, Err(SyncError::Incomplete(1))));
+        drop(store);
+        drop(archive);
+        assert_eq!(Archive::open(dir.path())?.total()?, 2, "managed: {managed}");
+    }
     Ok(())
 }

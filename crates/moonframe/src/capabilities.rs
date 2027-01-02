@@ -51,6 +51,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "fs",
         "ghostty",
         "git",
+        "gmail",
         "guard",
         "herdr-core",
         "hotkey",

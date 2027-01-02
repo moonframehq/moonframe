@@ -1,0 +1,5 @@
+[plugin]
+access      = "Your Gmail, with an app password you make for it, to keep a copy on this computer. It can't change anything there"
+description = "Search your Gmail from a chat, from a copy kept on this computer (prototype)"
+miniature   = '{"mark":[{"icon":{"name":"mail","ink":"muted-foreground"}},{"bar":{"width":0.2,"ink":"muted-foreground/40"}}]}'
+title       = "Gmail"

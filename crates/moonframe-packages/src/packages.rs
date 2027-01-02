@@ -511,6 +511,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         &["accounts"],
     ),
     (
+        "gmail",
+        include_str!("../../../examples/plugins/gmail/providers/gmail/provider.toml"),
+        &["managers"],
+    ),
+    (
         "location",
         include_str!("../../../examples/plugins/location/providers/location/provider.toml"),
         &["components"],

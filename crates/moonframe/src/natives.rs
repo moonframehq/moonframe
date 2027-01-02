@@ -51,6 +51,7 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
         ("git", git),
         ("github", github),
         ("gitlab", gitlab),
+        ("gmail", gmail),
         ("history", history),
         ("launcher_apps", launcher_apps::native),
         ("library", library),
@@ -137,6 +138,16 @@ fn agent_skill() -> Box<dyn Native> {
 #[cfg(feature = "audio")]
 fn audio() -> Box<dyn Native> {
     moonframe_audio::native()
+}
+
+#[cfg(feature = "gmail")]
+fn gmail() -> Box<dyn Native> {
+    moonframe_gmail::native()
+}
+
+#[cfg(not(feature = "gmail"))]
+fn gmail() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "msgvault")]
@@ -661,6 +672,7 @@ fn words() -> Box<dyn Native> {
         feature = "feeds",
         feature = "forge",
         feature = "git",
+        feature = "gmail",
         feature = "location",
         feature = "media",
         feature = "memories",
@@ -835,6 +847,7 @@ mod tests {
             "git",
             "github",
             "gitlab",
+            "gmail",
             "launcher_apps",
             "library",
             "location",

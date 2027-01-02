@@ -50,7 +50,7 @@ pub fn address(name: &str) -> PathBuf {
 /// An error unless the folder of `path` is a real one, the user's, and closed
 /// to all others.
 #[cfg(unix)]
-fn private(path: &Path) -> std::io::Result<()> {
+pub(crate) fn private(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt as _;
     let folder = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     let found = std::fs::symlink_metadata(folder)?;

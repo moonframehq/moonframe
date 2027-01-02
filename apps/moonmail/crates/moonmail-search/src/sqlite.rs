@@ -83,6 +83,17 @@ impl SqliteIndex {
         Self::initialize(connection)
     }
 
+    /// From here on, what is deleted is overwritten: neither its text nor its
+    /// words stay in the file until SQLite happens to use their place again.
+    pub fn delete_securely(&self) -> Result<()> {
+        self.connection.pragma_update(None, "secure_delete", "ON")?;
+        self.connection.execute(
+            "INSERT INTO documents_fts(documents_fts, rank) VALUES('secure-delete', 1)",
+            [],
+        )?;
+        Ok(())
+    }
+
     /// Run a non-blocking `PRAGMA wal_checkpoint(PASSIVE)` on this connection.
     pub fn wal_checkpoint_passive(&self) -> Result<()> {
         moonkit_sqlite::checkpoint(&self.connection, CheckpointMode::Passive)?;

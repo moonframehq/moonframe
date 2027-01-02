@@ -504,7 +504,7 @@ impl RustImap {
                     };
                     tracing::warn!(mechanism, response, "IMAP authentication failed");
                     match error {
-                        imap::Error::No(_) => Error::LoginRejected,
+                        imap::Error::No(no) => Error::login_refused(&no.information),
                         e => Error::Imap(e),
                     }
                 })?
@@ -512,7 +512,7 @@ impl RustImap {
             client
                 .login(account.imap_login(), secret.value.expose_secret())
                 .map_err(|(error, _)| match error {
-                    imap::Error::No(_) => Error::LoginRejected,
+                    imap::Error::No(no) => Error::login_refused(&no.information),
                     e => Error::Imap(e),
                 })?
         };

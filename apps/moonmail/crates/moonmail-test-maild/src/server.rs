@@ -30,6 +30,10 @@ pub struct Config {
     /// Make `SEARCH HEADER` return no results, as Stalwart 0.15.5 does for
     /// `HEADER Message-ID`, so clients must find messages another way.
     pub header_search_misses: bool,
+    /// Advertise Archive as `\All`, as Gmail does All Mail.
+    pub all_mail: bool,
+    /// Answer every LOGIN with `NO` and these words.
+    pub login_refusal: Option<String>,
     /// Opt-in limits; defaults match the small test fixture bounds.
     pub max_messages: usize,
     pub max_bytes: usize,
@@ -49,6 +53,8 @@ impl Default for Config {
             ports: [0; 4],
             server_sent: false,
             header_search_misses: false,
+            all_mail: false,
+            login_refusal: None,
             max_messages: MAX_MESSAGES,
             max_bytes: MAX_BYTES,
             max_message_bytes: MAX_MESSAGE,
@@ -73,6 +79,7 @@ pub(crate) struct Shared {
     pub tls: Arc<ServerConfig>,
     pub limits: Limits,
     pub disable_idle: bool,
+    pub login_refusal: Option<String>,
     pub io_timeout: Duration,
     stop: AtomicBool,
     sockets: Mutex<BTreeMap<u64, TcpStream>>,
@@ -148,6 +155,7 @@ impl Server {
             }
         };
         let mut store = Store::with_limits(config.server_sent, config.header_search_misses, limits);
+        store.all_mail = config.all_mail;
         let corpus_manifest = if config.seed_corpus > 0 {
             corpus::seed(&mut store, config.seed_corpus)?
         } else {
@@ -180,6 +188,7 @@ impl Server {
                 tls: Arc::new(tls),
                 limits,
                 disable_idle: config.disable_idle,
+                login_refusal: config.login_refusal,
                 io_timeout: config.io_timeout,
                 stop: AtomicBool::new(false),
                 sockets: Mutex::new(BTreeMap::new()),

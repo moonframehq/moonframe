@@ -8,9 +8,13 @@ pub enum Error {
     },
     #[error("IMAP authentication rejected; check the account credentials")]
     LoginRejected,
+    /// Says nothing about the password: too many connections or downloads, or
+    /// a fault of the server's.
+    #[error("The mail server takes no sign-in for now; try again later")]
+    LoginUnavailable,
     #[error("Sync cancelled; durable completed work is retained")]
     Cancelled,
-    #[error("Sync is incomplete: {0} messages exceed the 64 MiB download limit")]
+    #[error("Sync is incomplete: {0} messages exceed the 64 MiB download limit or can't be read")]
     IncompleteSync(usize),
     #[error(transparent)]
     Blocked(#[from] crate::BlockedError),
@@ -78,6 +82,31 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
+    /// What a `NO` to a sign-in means. Servers tell a passing refusal by a
+    /// response code (RFC 5530), or, as Gmail does at its limits, in words
+    /// alone. Anything else is taken for a refused password.
+    pub(crate) fn login_refused(information: &str) -> Self {
+        let said = information.to_ascii_lowercase();
+        let passing = [
+            // keep-sorted start
+            "[inuse]",
+            "[limit]",
+            "[overquota]",
+            "[serverbug]",
+            "[unavailable]",
+            "bandwidth",
+            "temporar",
+            "too many",
+            "try again later",
+            // keep-sorted end
+        ];
+        if passing.iter().any(|words| said.contains(words)) {
+            Self::LoginUnavailable
+        } else {
+            Self::LoginRejected
+        }
+    }
+
     /// Extract a typed service block (e.g. Microsoft `AdminConsent` or
     /// `SmtpAuthOff`) from any wrapped error variant.
     pub fn blocked(&self) -> Option<&crate::BlockedError> {
@@ -183,5 +212,27 @@ mod tests {
         assert!(!Error::Cancelled.retryable_sync());
         assert!(!Error::Invalid("Reconnect required").retryable_sync());
         assert!(!Error::Store(moonmail_store::Error::Invalid("disk failure")).retryable_sync());
+    }
+
+    #[test]
+    fn only_a_refused_password_is_a_refused_password() {
+        for passing in [
+            "[UNAVAILABLE] Temporary authentication failure",
+            "[ALERT] Too many simultaneous connections. (Failure)",
+            "[OVERQUOTA] Account exceeded command or bandwidth limits.",
+            "[ALERT] Account exceeded command or bandwidth limits.",
+        ] {
+            let error = Error::login_refused(passing);
+            assert!(matches!(error, Error::LoginUnavailable), "{passing}");
+        }
+        for refused in [
+            "",
+            "authentication failed",
+            "[AUTHENTICATIONFAILED] Invalid credentials (Failure)",
+            "[ALERT] Application-specific password required",
+        ] {
+            let error = Error::login_refused(refused);
+            assert!(matches!(error, Error::LoginRejected), "{refused}");
+        }
     }
 }

@@ -81,6 +81,10 @@ pub(crate) fn serve(wire: &mut Wire, shared: &Shared) -> Result {
             CommandBody::Login { username, password }
                 if wire.encrypted && session.account.is_none() =>
             {
+                if let Some(refusal) = &shared.login_refusal {
+                    wire.send(format!("{tag} NO {refusal}\r\n"))?;
+                    continue;
+                }
                 let user = std::str::from_utf8(username.as_ref()).unwrap_or_default();
                 if ACCOUNTS.contains(&user) && password.declassify().as_ref() == PASSWORD.as_bytes()
                 {
@@ -366,6 +370,11 @@ fn execute(command: &Command<'_>, session: &mut Session, shared: &Shared) -> Res
                 let all = matches!(pattern, b"*" | b"%");
                 let mut listed = false;
                 for (folder, role) in FOLDERS {
+                    let role = if store.all_mail && folder == "Archive" {
+                        "\\All"
+                    } else {
+                        role
+                    };
                     if all || pattern.eq_ignore_ascii_case(folder.as_bytes()) {
                         write!(out, "* {kind} ({role}) \"/\" \"{folder}\"\r\n")?;
                         listed = true;

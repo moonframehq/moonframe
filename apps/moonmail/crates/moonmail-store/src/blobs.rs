@@ -117,6 +117,16 @@ impl BlobStore for FileBlobs {
 }
 
 impl FileBlobs {
+    /// Delete this file, which no message kept here has any more. Returns
+    /// whether there was one.
+    pub fn remove(&self, hash: &str) -> Result<bool, BlobError> {
+        match fs::remove_file(self.path(hash)?) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Delete this file once msgvault returns the same bytes for `hash`.
     /// Returns whether a file was released.
     pub fn release(&self, hash: &str) -> Result<bool, BlobError> {

@@ -9323,6 +9323,7 @@ dependencies = [
  "moonframe-frames",
  "moonframe-fs",
  "moonframe-git",
+ "moonframe-gmail",
  "moonframe-history",
  "moonframe-html",
  "moonframe-html-view",
@@ -9799,6 +9800,31 @@ dependencies = [
  "sheprd-github",
  "sheprd-vcs",
  "tempfile",
+]
+
+[[package]]
+name = "moonframe-gmail"
+version = "1.11.0"
+dependencies = [
+ "chrono",
+ "imap",
+ "moonframe-connections",
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "moonmail-core",
+ "moonmail-mime",
+ "moonmail-network",
+ "moonmail-search",
+ "moonmail-store",
+ "moonmail-test-maild",
+ "native-tls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
