@@ -20,6 +20,7 @@ pub(super) struct Config {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum Update {
+    // keep-sorted start
     Delta {
         text: String,
     },
@@ -28,6 +29,7 @@ pub(super) enum Update {
         path: String,
         success: bool,
     },
+    // keep-sorted end
 }
 
 struct Direct<F> {

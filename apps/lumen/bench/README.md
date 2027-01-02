@@ -13,6 +13,19 @@ For the separate Lumen ACP worker and six other agents without a terminal, see
 [Headless harness timing](HARNESS.md). The burst comparison covers 4,900
 turns. A separate paced check exercises incremental delivery.
 
+## Live history during a reply
+
+```sh
+cargo build --release --locked --features headless,fixture --bins
+python3 bench/hidden.py
+```
+
+The local Rust fixture pauses the seventh reply after its first paragraph.
+The driver types a draft and pages up in a 92×30 PTY. It releases the rest
+of the reply and counts bytes for 250 ms. The pinned page should emit zero
+bytes. End must then reveal the final paragraph. The draft keeps the input
+hint from changing on completion.
+
 ## Input and startup
 
 ```sh

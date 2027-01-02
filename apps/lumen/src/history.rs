@@ -16,9 +16,11 @@ use pager::Pager;
 
 #[derive(Clone, Copy, Debug)]
 enum Move {
+    // keep-sorted start
     End,
     Rows(isize),
     Start,
+    // keep-sorted end
 }
 
 pub(super) struct Page {

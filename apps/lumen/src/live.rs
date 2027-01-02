@@ -21,17 +21,21 @@ struct Request {
 }
 
 pub(super) enum Event {
+    // keep-sorted start
+    Finished(Result<String, String>),
     Ready,
     Update(Update),
-    Finished(Result<String, String>),
+    // keep-sorted end
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Role {
+    // keep-sorted start
     Assistant,
     Error,
     Tool,
     User,
+    // keep-sorted end
 }
 
 pub(super) struct Chat {
@@ -43,6 +47,7 @@ pub(super) struct Chat {
     pub destination: String,
     pub rows: VecDeque<(Role, String, bool)>,
     width: usize,
+    page: usize,
     pub scroll: usize,
     bytes: usize,
     running: bool,
@@ -97,6 +102,7 @@ impl Chat {
             rows: VecDeque::new(),
             scroll: 0,
             width: 80,
+            page: 1,
             bytes: 0,
             running: false,
             streamed: false,
@@ -113,8 +119,8 @@ impl Chat {
         self.running
     }
 
-    pub fn navigate(&mut self, code: KeyCode, height: u16) -> bool {
-        let page = usize::from(height.saturating_sub(9).max(1));
+    pub fn navigate(&mut self, code: KeyCode) -> bool {
+        let page = self.page;
         let max = self.rows.len().saturating_sub(page);
         let before = self.scroll;
         self.scroll = match code {
@@ -158,18 +164,27 @@ impl Chat {
         true
     }
 
-    pub fn receive(&mut self, event: Event) {
+    /// Apply every update, but only request a frame for a visible change.
+    pub fn receive(&mut self, event: Event, draft_empty: bool) -> bool {
         match event {
-            Event::Ready => self.ready = true,
+            Event::Ready => {
+                self.ready = true;
+                true
+            },
             Event::Update(Update::Delta { text }) => {
-                self.append(Role::Assistant, &text, !self.streamed);
+                if !text.contains(|ch: char| !ch.is_control() || matches!(ch, '\n' | '\t')) {
+                    return false;
+                }
+                let changed = self.append(Role::Assistant, &text, !self.streamed);
                 self.streamed = true;
+                changed
             },
             Event::Update(Update::Tool {
                 name,
                 path,
                 success,
             }) => {
+                self.streamed = false;
                 self.append(
                     if success {
                         Role::Tool
@@ -178,29 +193,30 @@ impl Chat {
                     },
                     &format!("{name}  {path}"),
                     true,
-                );
-                self.streamed = false;
+                )
             },
             Event::Finished(result) => {
+                // The History footer hides progress, but an empty draft shows a busy hint.
+                let status_changed = self.scroll == 0 || (self.running && draft_empty);
                 self.running = false;
                 self.stop = None;
-                match result {
+                let changed = match result {
                     Ok(text) if !self.streamed && !text.is_empty() => {
                         self.append(Role::Assistant, &text, true)
                     },
                     Err(err) => self.append(Role::Error, &err, true),
-                    _ => {},
-                }
+                    _ => false,
+                };
+                changed || status_changed
             },
         }
     }
 
-    pub fn resize(&mut self, columns: u16) {
+    pub fn resize(&mut self, columns: u16, height: u16) {
+        self.page = usize::from(height.saturating_sub(9).max(1));
         let width = usize::from(columns.saturating_sub(6).max(1));
-        if self.width == width {
-            return;
-        }
-        if columns < 40 {
+        if self.width == width || columns < 40 {
+            self.scroll = self.scroll.min(self.rows.len().saturating_sub(self.page));
             return;
         }
         self.width = width;
@@ -212,10 +228,10 @@ impl Chat {
         for (role, text, start) in rows {
             self.append(role, &text, start);
         }
-        self.scroll = scroll.min(self.rows.len().saturating_sub(1));
+        self.scroll = scroll.min(self.rows.len().saturating_sub(self.page));
     }
 
-    fn append(&mut self, role: Role, text: &str, start: bool) {
+    fn append(&mut self, role: Role, text: &str, start: bool) -> bool {
         let text = clean(text);
         let previous = self.rows.len();
         for (index, part) in text.split('\n').enumerate() {
@@ -240,7 +256,11 @@ impl Chat {
         while self.rows.len() > 8192 || self.bytes > 2 * 1024 * 1024 {
             self.bytes -= self.rows.pop_front().unwrap().1.len();
         }
-        self.scroll = self.scroll.min(self.rows.len().saturating_sub(1));
+        // A pinned page stays still until eviction removes one of its rows.
+        let max = self.rows.len().saturating_sub(self.page);
+        let changed = self.scroll == 0 || self.scroll > max;
+        self.scroll = self.scroll.min(max);
+        changed
     }
 }
 
@@ -277,20 +297,61 @@ mod tests {
     #[test]
     fn reflows_unicode_and_preserves_scroll_while_streaming() {
         let mut chat = chat();
-        chat.resize(40);
+        chat.resize(40, 13);
         let text = "界".repeat(30);
         chat.append(Role::Assistant, &text, true);
         assert_eq!(chat.rows.len(), 2);
-        chat.resize(90);
+        chat.resize(90, 13);
         assert_eq!(chat.rows[0].1, text);
-        chat.append(Role::Assistant, "\n\nsecond", false);
+        chat.append(Role::Assistant, "\n\nsecond\na\nb", false);
         chat.scroll = 1;
         chat.append(Role::Assistant, "\nthird\x1b", false);
         assert_eq!(chat.scroll, 2);
         assert_eq!(chat.rows.back().unwrap().1, "third");
-        chat.resize(40);
+        chat.resize(40, 13);
         assert_eq!(chat.rows[2].1, "");
         assert_eq!(chat.rows[3].1, "second");
+    }
+
+    #[test]
+    fn history_only_redraws_when_visible_rows_or_the_hint_change() {
+        let mut chat = chat();
+        chat.resize(92, 30);
+        chat.running = true;
+        let delta = |text: &str| Event::Update(Update::Delta { text: text.into() });
+        assert!(chat.receive(delta(&"row\n".repeat(40)), true));
+        assert!(chat.navigate(KeyCode::PageUp));
+        for _ in 0..100 {
+            assert!(!chat.receive(delta("more\n"), true));
+        }
+        assert!(!chat.receive(
+            Event::Update(Update::Tool {
+                name: "read_file".into(),
+                path: "notes".into(),
+                success: true,
+            }),
+            true
+        ));
+        assert!(chat.receive(Event::Finished(Ok("done".into())), true));
+        assert!(chat.navigate(KeyCode::End));
+        assert_eq!(chat.rows.back().unwrap().1, "done");
+        assert!(!chat.receive(delta("\x1b"), true));
+        assert!(chat.receive(delta("visible"), true));
+    }
+
+    #[test]
+    fn eviction_redraws_only_once_it_reaches_the_pinned_page() {
+        let mut chat = chat();
+        chat.resize(92, 30);
+        chat.append(Role::Assistant, &"row\n".repeat(8191), true);
+        chat.navigate(KeyCode::Home);
+        chat.navigate(KeyCode::PageDown);
+        assert!(!chat.append(Role::Assistant, &"new\n".repeat(21), false));
+        assert!(chat.append(Role::Assistant, "more\n", false));
+        chat.running = true;
+        assert!(!chat.receive(Event::Finished(Ok(String::new())), false));
+        chat.resize(92, 9000);
+        assert_eq!(chat.scroll, 0);
     }
 
     #[test]
@@ -307,7 +368,7 @@ mod tests {
         assert!(rx.try_recv().is_ok());
         assert!(!chat.submit(&mut draft));
         assert_eq!(draft, "later");
-        chat.receive(Event::Finished(Err("Stopped".into())));
+        chat.receive(Event::Finished(Err("Stopped".into())), false);
         assert!(!chat.busy());
     }
 }

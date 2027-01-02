@@ -6,10 +6,12 @@ use crate::{
 
 #[derive(Clone, Copy)]
 pub(super) enum Layout {
+    // keep-sorted start
     Bare,
     Dusk,
     Paper,
     Studio,
+    // keep-sorted end
 }
 
 impl Layout {

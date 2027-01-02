@@ -5,12 +5,23 @@ import tempfile
 import json
 import select
 import socket
+import subprocess
+import sys
 import unittest
 
 import stream
 
 
 class Streaming(unittest.TestCase):
+    def test_startup_comparison_validates_all_apps_before_launch(self):
+        result = subprocess.run(
+            [sys.executable, "-B", Path(__file__).with_name("compare.py"), "lm", "unknown-client"],
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown app", result.stderr)
+        self.assertEqual(result.stdout, "")
+
     def test_profiles_only_use_the_fixture_for_generation(self):
         from unittest.mock import patch
         for app in stream.APPS:

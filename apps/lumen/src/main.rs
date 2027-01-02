@@ -308,6 +308,7 @@ impl Preview {
 }
 
 enum Message {
+    // keep-sorted start
     #[cfg(feature = "fixture")]
     Fixture(io::Result<Option<String>>),
     History(u64, io::Result<history::Page>),
@@ -315,6 +316,7 @@ enum Message {
     Layout(Option<usize>),
     #[cfg(feature = "headless")]
     Live(live::Event),
+    // keep-sorted end
 }
 
 fn main() -> io::Result<()> {
@@ -451,7 +453,7 @@ fn run(
     let mut interacted = false;
     #[cfg(feature = "headless")]
     if let Some(chat) = &mut preview.live {
-        chat.resize(size.0);
+        chat.resize(size.0, size.1);
     }
     if file.is_some() {
         preview
@@ -471,8 +473,11 @@ fn run(
             },
             #[cfg(feature = "headless")]
             Message::Live(event) => {
-                if let Some(chat) = &mut preview.live {
-                    chat.receive(event);
+                let Some(chat) = &mut preview.live else {
+                    continue;
+                };
+                if !chat.receive(event, preview.draft.is_empty()) || size.0 < 40 || size.1 < 13 {
+                    continue;
                 }
             },
             Message::History(generation, page) => {
@@ -516,7 +521,7 @@ fn run(
                             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                                 preview.edit(Some(ch.encode_utf8(&mut [0; 4])))
                             },
-                            _ => chat.navigate(key.code, size.1),
+                            _ => chat.navigate(key.code),
                         };
                         if !changed {
                             continue;
@@ -567,7 +572,7 @@ fn run(
                     size = (w, h);
                     #[cfg(feature = "headless")]
                     if let Some(chat) = &mut preview.live {
-                        chat.resize(w);
+                        chat.resize(w, h);
                     }
                     if preview.history.open {
                         preview.history.navigate(KeyCode::Null, size);

@@ -155,6 +155,8 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("apps", nargs="*", default=list(READY))
     args = parser.parse_args()
+    if not set(args.apps) <= set(READY):
+        parser.error("unknown app")
     rows = []
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["round", "app", "launch_ms", "rss_mib", "idle_bytes",
