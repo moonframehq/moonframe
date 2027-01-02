@@ -1,0 +1,32 @@
+{
+ "order": 5,
+ "title": "Explore a Raspberry Pi in 3D",
+ "kind": "Raspberry Pi",
+ "icon": "circuit-board",
+ "mod": "pi-board",
+ "reply": "Pick a port to see its plug, or search the header by pin number or signal.",
+ "next": {
+  "label": "Plan my wiring",
+  "prompt": "Help me wire a project on my Raspberry Pi. Ask which board and parts I have, then make a pin map and a connection checklist for them.",
+  "placeholder": "Or describe your project"
+ },
+ "shown": 1,
+ "steps": [
+  {
+   "ask": "Show me around a Raspberry Pi 5. Where do the cables go, and how do I find the right pins for a sensor?",
+   "answer": "Drag the board to turn it and scroll to zoom. Pick a port to see its plug, or open **GPIO** and search for a signal like **SDA**. The numbers on the header are physical pin numbers. Choose **Pi 500+** to open its case, or **EEPROM** to try a boot order.\n\nThis is an offline model from [Pi Utility](https://github.com/Cosmo/pi-utility). It doesn't read or change your hardware."
+  }
+ ],
+ "tries": [
+  { "label": "Find I²C", "ask": "Where are the I²C data and clock pins?", "answer": "On the main I²C bus, physical **pin 3** is SDA (GPIO 2) and **pin 5** is SCL (GPIO 3).", "set": { "focus": "i2c" } },
+  { "label": "Connect HDMI", "ask": "Where does the first monitor go?", "answer": "Use **micro HDMI 0**, the display socket closer to USB-C power.", "set": { "focus": "hdmi" } },
+  { "label": "Open Pi 500+", "ask": "Where does the SSD fit inside a Pi 500+?", "answer": "The M.2 slot is under the keyboard. Press **Insert SSD** to see the drive slide into place.", "set": { "focus": "keyboard" } },
+  { "label": "Boot order", "ask": "Can I try starting from an SSD first?", "answer": "Drag **NVMe SSD** to the top of the list, or use the arrows. These settings only affect the preview.", "set": { "focus": "boot" } },
+  { "label": "Whole board", "ask": "Show me the whole board again.", "answer": "Here are the ports together, with the GPIO header at the top.", "set": { "focus": "board" } }
+ ],
+ "tried": 5,
+ "picture": {
+  "width": 206, "height": 104,
+  "marks": "0,0,206,104,secondary/60;41,12,124,80,#228459;52,13,73,9,#24262c;55,14,67,2,#edc568;55,19,67,2,#edc568;52,26,17,19,#ced4d8;79,31,24,15,#202329;77,52,28,23,#d3d0c8;116,35,18,18,#272930;143,15,26,20,#b8b9bc;143,40,26,20,#c8ccd3;137,65,32,23,#a2a5ac;53,83,13,11,#d9d9dd;73,84,10,11,#d9d9dd;93,84,10,11,#d9d9dd;110,68,5,20,#999088;120,68,5,20,#999088;19,44,18,1,muted-foreground;172,25,17,1,muted-foreground;172,50,17,1,muted-foreground;172,76,17,1,muted-foreground"
+ }
+}
