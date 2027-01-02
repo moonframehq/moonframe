@@ -118,17 +118,17 @@ class Session(unittest.TestCase):
         layout.parent.mkdir()
         layout.write_text("Studio\n")
         env = dict(HOME=str(self.home), XDG_CONFIG_HOME=str(self.home), TERM="xterm-256color")
-        with fixture(answer("REPLY_OK")) as (server, url, requests):
+        # Serve in the background: macOS buffers little terminal output, so an
+        # unread frame can block the app before it asks for the models.
+        with replay(answer("REPLY_OK")) as (url, requests):
             command = [str(self.lm), "--chat", "--model", "gpt-demo-fast", "--base-url", url]
             with closing(Terminal(command, env)) as term:
                 # Synchronize on actual paints, including the async layout and model list.
                 term.read(b"LUMEN")
                 os.write(term.fd, b"/model\r")
-                server.handle_request()
-                self.assertEqual(requests, [], "slash command reached the provider as a prompt")
                 term.read(b"gpt-demo-review")
+                self.assertEqual(requests, [], "slash command reached the provider as a prompt")
                 os.write(term.fd, b"\x1b[B\rhello\r")
-                server.handle_request()
                 term.read(b"REPLY_OK")
                 self.assertEqual([r["model"] for r in requests], ["gpt-demo-review"])
                 self.assertIn("hello", json.dumps(requests[0]["input"]))
