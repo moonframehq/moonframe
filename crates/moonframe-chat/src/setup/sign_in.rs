@@ -354,3 +354,27 @@ fn site(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
+
+impl Chats {
+    /// Passes one of `setup`'s messages about signing in on to a chat.
+    pub(crate) fn sign_in_to_chat(
+        &self,
+        from: &str,
+        action: &'static str,
+        message: &Value,
+    ) -> Result<Option<Value>, String> {
+        let id = crate::commands::chat_of(action, message).unwrap_or_default();
+        let mut state = lock(&self.state);
+        let prompt = state.chat(id).and_then(|chat| chat.transcript.as_ref());
+        let asked = commands(
+            action,
+            message,
+            prompt.and_then(|transcript| transcript.auth.as_ref()),
+        )?;
+        let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+        for command in asked {
+            crate::commands::send(&mut state, from, id, command, (reply.clone(), action))?;
+        }
+        Ok(None)
+    }
+}

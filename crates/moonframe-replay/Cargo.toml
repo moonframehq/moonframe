@@ -1,0 +1,20 @@
+[package]
+description            = "The log a Moonframe window is replayed from: what it was drawn from, and the pointer"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-replay"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde      = { features = ["derive"], workspace = true }
+serde_json = { workspace = true }
+zstd       = { workspace = true }
+
+[dev-dependencies]
+tempfile.workspace = true

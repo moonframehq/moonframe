@@ -1,0 +1,17 @@
+/*
+  Strict-Transport-Security: max-age=31536000
+
+/img/*
+  Cache-Control: public, max-age=604800
+
+# The tour film and its posters; render.sh rewrites them in place.
+/film/*
+  Cache-Control: public, max-age=604800
+
+# Social cards are named by a hash of their bytes, so they never change in place.
+/social/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# For coding agents; Markdown served as UTF-8 text.
+/llms.txt
+  Content-Type: text/plain; charset=utf-8

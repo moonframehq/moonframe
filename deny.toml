@@ -88,7 +88,7 @@ allow-git = [
   "https://github.com/moonframehq/gpui-maps",
   "https://github.com/moonframehq/moonkit",
   "https://github.com/moonframehq/tinyasr",
-  "https://github.com/penso/herdr-gpui",
+  "https://github.com/sheprd-labs/sheprd",
   "https://github.com/tobi/disktree",
   "https://github.com/uzaaft/libghostty-rs",
 ]

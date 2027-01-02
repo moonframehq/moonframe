@@ -23,6 +23,7 @@ const NONE: Grants = Grants {
     poke_chats: false,
     pages: false,
     trail: false,
+    host: crate::Granted::NONE,
 };
 const READS: Grants = Grants {
     read_chats: true,

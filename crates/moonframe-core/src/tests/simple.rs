@@ -805,6 +805,8 @@ fn a_chat_from_telegram_gets_the_brief_with_the_first_prompt_typed_here() {
         .agent_command(SHELL, "show_chat", Some("4:a"), false)
         .unwrap();
     ws.send(&to, &to, msg);
+    let opened = Data::map([("reply", "open-past:a".into()), ("ok", true.into())]);
+    ws.send(SHELL, SHELL, opened);
     ws.take_outbox();
     let prompt = |ws: &mut Workspace| {
         let send = Data::map([("msg", "send".into()), ("value", "go on".into())]);

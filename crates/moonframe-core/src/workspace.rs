@@ -21,6 +21,7 @@ mod context;
 mod diagnose;
 mod explain;
 mod gallery;
+pub(crate) mod handover;
 mod history;
 mod incremental;
 mod kept;
@@ -43,6 +44,7 @@ mod text;
 mod trail;
 mod waiting;
 mod windows;
+mod witness;
 // keep-sorted end
 
 pub use {
@@ -61,6 +63,7 @@ pub use {
     incremental::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
     preview::InertView,
     waiting::{TabsJob, WaitingTabs},
+    witness::{Witness, Witnessed, WitnessedLook},
 };
 pub(crate) use {scope::read_style, sent_state::SentState};
 
@@ -188,6 +191,8 @@ pub struct Workspace {
     outbox: Vec<(String, String, Data)>,
     /// What instances no longer drawn sent as they left, to deliver next.
     left: Vec<(String, String, Data)>,
+    /// What those instances might send the app's providers, until it is.
+    departed: BTreeMap<String, Option<limited::Standing>>,
     /// What modules asked of the app itself (`to = "app:<what>"`), with
     /// who asked, for the app to carry out.
     requests: Vec<(String, Request)>,
@@ -195,6 +200,12 @@ pub struct Workspace {
     returning: Option<(String, Option<Data>)>,
     /// Where state outlives the app; nothing is saved without it.
     persist: Option<Box<dyn Persist>>,
+    /// Who hears what the window is drawn from.
+    witness: Option<witness::Watching>,
+    /// The keys of `host` the last one who heard knew of.
+    heard: Vec<String>,
+    /// It only shows what was recorded.
+    replayed: Option<witness::Replayed>,
     /// What instances start from next (`app:window-restore`), by key.
     returned: sent_state::Returned,
     /// The last value published on each topic (`to = "topic:<name>"`).
@@ -344,6 +355,11 @@ pub const DEMO: &str = "demo:";
 /// window, and is never saved.
 pub(crate) fn scratch(name: &str) -> bool {
     crate::entries::is_scratch(name)
+}
+
+fn temporary(key: &str) -> bool {
+    key.strip_prefix(crate::entries::TRYOUT)
+        .is_some_and(|rest| rest.starts_with(':'))
 }
 
 /// A module and what it last drew. A module that fails to load keeps
@@ -509,6 +525,7 @@ impl Workspace {
             trace: Default::default(),
             outbox: Vec::new(),
             left: Vec::new(),
+            departed: BTreeMap::new(),
             requests: Vec::new(),
             returning: None,
             appearance: (Appearance::System, BTreeMap::new()),
@@ -517,6 +534,9 @@ impl Workspace {
                 .map(|persist| crate::persist::saved_topics(&**persist))
                 .unwrap_or_default(),
             persist,
+            witness: None,
+            heard: Vec::new(),
+            replayed: None,
             returned: sent_state::Returned::default(),
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
@@ -535,6 +555,9 @@ impl Workspace {
     /// The state `module` saved in an earlier run, or the one it was sent
     /// with.
     fn restore(&self, module: &str) -> Option<Data> {
+        if temporary(module) {
+            return self.sent_state(module);
+        }
         if scratch(module) {
             return None;
         }
@@ -546,14 +569,17 @@ impl Workspace {
 
     /// Saves every module's state that changed since it was last saved.
     fn save(&mut self) {
-        let Some(persist) = &self.persist else {
+        self.witness_look();
+        let (persist, watched) = (&self.persist, self.witness.is_some());
+        if persist.is_none() && !watched {
             return;
-        };
+        }
+        let mut told = Vec::new();
         let slots = std::iter::once((SHELL, &mut self.shell))
             .chain(
                 self.mods
                     .iter_mut()
-                    .filter(|(name, _)| !scratch(name))
+                    .filter(|(name, _)| !scratch(name) && !temporary(name))
                     .map(|(name, slot)| (name.as_str(), slot)),
             )
             // A preview's instances are as passing as the preview, and a
@@ -563,6 +589,8 @@ impl Workspace {
                     .iter_mut()
                     .filter(|(key, mounted)| {
                         !mounted.owner.starts_with(DEMO)
+                            && !temporary(key)
+                            && !temporary(&mounted.owner)
                             && !scratch(&mounted.owner)
                             && !scratch(key)
                     })
@@ -578,9 +606,17 @@ impl Workspace {
                 None => continue,
             };
             if slot.saved.as_ref() != Some(&state) {
-                persist.save_state(&state_key(name), &state);
+                if let Some(persist) = persist {
+                    persist.save_state(&state_key(name), &state);
+                }
+                if watched {
+                    told.push((name.to_owned(), state.clone()));
+                }
                 slot.saved = Some(state);
             }
+        }
+        for (name, state) in told {
+            self.witness_state(&name, &state);
         }
     }
 
@@ -713,6 +749,7 @@ impl Workspace {
     pub fn clear_host(&mut self, key: &str, problem: Option<Error>) {
         self.versions.sources.remove(key);
         self.host.remove(key);
+        self.witness_host(key);
         match problem {
             Some(problem) => self.host_problems.insert(key.to_owned(), problem),
             None => self.host_problems.remove(key),
@@ -727,6 +764,9 @@ impl Workspace {
     /// every provider's topic. A name ending in `*` stands for every
     /// provider it starts. A provider no one wants need not start.
     pub fn wanted_providers(&self) -> Option<BTreeSet<String>> {
+        if self.replayed.is_some() {
+            return Some(BTreeSet::new());
+        }
         let mut wanted = BTreeSet::new();
         let slots = std::iter::once(&self.shell)
             .chain(self.mods.values())

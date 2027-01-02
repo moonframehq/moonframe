@@ -127,6 +127,26 @@ CREATE TABLE IF NOT EXISTS pinned (
 );
 ";
 
+/// What the user calls a chat, over the title its agent gave it, which `was`
+/// keeps for when they no longer do. As the hosts, no part of [`VERSION`].
+const NAMES: &str = "
+CREATE TABLE IF NOT EXISTS names (
+    chat INTEGER PRIMARY KEY REFERENCES chats (n) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    was TEXT NOT NULL
+);
+";
+
+/// Retain the private ACP thread even when the active set evicts a chat.
+/// Older histories can still resume their saved native sessions.
+const MOLTIS: &str = "
+CREATE TABLE IF NOT EXISTS moltis (
+    chat INTEGER PRIMARY KEY REFERENCES chats (n) ON DELETE CASCADE,
+    profile TEXT NOT NULL,
+    thread TEXT
+);
+";
+
 /// Which plugin sent a message (`app:poke-chat`). As the hosts, no part of
 /// [`VERSION`].
 const POKES: &str = "
@@ -152,6 +172,7 @@ pub(crate) struct Record {
     pub(super) host: Option<(String, String)>,
     pub(super) created: u64,
     pub(super) session: Option<String>,
+    pub(super) thread_id: Option<herdr_chat_protocol::thread::ThreadId>,
     pub(super) favorite: bool,
     pub(super) asleep: bool,
     /// It is from before the history, which may lack what was said in it.
@@ -170,6 +191,7 @@ impl Record {
             host: (chat.host.as_ref()).map(|host| (host.id.clone(), host.name.clone())),
             created: chat.created,
             session: chat.session.clone(),
+            thread_id: chat.thread_id,
             favorite: chat.favorite,
             asleep: matches!(&chat.phase, crate::Phase::Ended(why) if why == crate::wake::ASLEEP),
             old: chat.past.old,
@@ -216,6 +238,8 @@ impl Db {
         sqlite.execute_batch(HOSTS)?;
         sqlite.execute_batch(PINNED)?;
         sqlite.execute_batch(UNBRIEFED)?;
+        sqlite.execute_batch(NAMES)?;
+        sqlite.execute_batch(MOLTIS)?;
         sqlite.execute_batch(POKES)?;
         Ok(Self { sqlite })
     }
@@ -294,6 +318,19 @@ impl Db {
                 i64::from(!record.old),
             ],
         )?;
+        if record.agent == "moltis" {
+            self.run(
+                "INSERT INTO moltis (chat, profile, thread)
+                 SELECT n, ?2, ?3 FROM chats WHERE id = ?1
+                 ON CONFLICT (chat) DO UPDATE SET thread = ?3
+                 WHERE thread IS NOT ?3 AND profile = ?2",
+                params![
+                    record.id,
+                    crate::models::profile(),
+                    record.thread_id.map(|id| id.to_string())
+                ],
+            )?;
+        }
         if let Some((id, name)) = &record.host {
             self.run(
                 "INSERT INTO hosts (chat, id, name)

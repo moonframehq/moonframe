@@ -183,16 +183,16 @@ class PlanTests(unittest.TestCase):
         catalogue = (repo / "app/components/app-recipes.luau").read_text()
         self.assertLessEqual(set(re.findall(r'plugin\s*=\s*"([\w-]+)"', catalogue)), plugins.keys())
         tools = {
-            "agent-desk", "audio-studio", "commonplace", "data-sources", "documents", "downloads",
+            "agent-desk", "audio-studio", "commonplace", "data-sources", "documents", "downloads", "film-lab",
             "launcher", "live-instruments", "planner", "video-studio", "window-manager",
         }
         self.assertTrue(tools.isdisjoint(base.entries["mods"]))
         enabled = Plan(repo / "app", app, [*packages, *(plugins[name] for name in sorted(tools))])
         self.assertLessEqual(tools, enabled.entries["mods"].keys())
-        providers = {"audio", "data_sources", "edit", "launcher_apps", "library", "notes", "planner", "signalbench", "torrent"}
+        providers = {"audio", "data_sources", "edit", "launcher_apps", "library", "notes", "photo", "planner", "signalbench", "torrent"}
         self.assertTrue(providers.isdisjoint(base.chosen["providers"]))
         self.assertLessEqual(providers, enabled.chosen["providers"])
-        self.assertLessEqual({"audio", "documents", "hotkey", "notes", "planner", "torrent", "tracks"}, enabled.chosen["features"])
+        self.assertLessEqual({"audio", "documents", "hotkey", "notes", "photo", "planner", "torrent", "tracks"}, enabled.chosen["features"])
 
     def simple_without(self, plugin):
         repo = Path(__file__).resolve().parent.parent
@@ -227,6 +227,19 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn("schedules", plan.entries["mods"])
         self.assertNotIn("schedule-week", plan.chosen["components"])
         self.assertIn("chat", plan.chosen["providers"])
+
+    def test_simple_seals_tailscale_only_when_enabled(self):
+        repo = Path(__file__).resolve().parent.parent
+        app = repo / "apps/simple"
+        packages = local_packages(app)
+        base = Plan(repo / "app", app, packages)
+        plugins = {Path(path).name: (app / path).resolve() for path in base.metadata["plugins"]}
+        self.assertNotIn("tailscale", base.chosen["features"])
+        self.assertNotIn("tailscale", base.chosen["providers"])
+        enabled = Plan(repo / "app", app, [*packages, plugins["tailscale"]])
+        self.assertIn("tailscale", enabled.entries["mods"])
+        self.assertIn("tailscale", enabled.chosen["providers"])
+        self.assertIn("tailscale", enabled.chosen["features"])
 
     def test_simple_can_be_sealed_with_voice_on(self):
         repo = Path(__file__).resolve().parent.parent

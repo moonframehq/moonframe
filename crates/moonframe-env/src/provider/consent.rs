@@ -18,34 +18,77 @@ pub struct Question {
     pub title: &'static str,
     pub action: &'static str,
     pub note: &'static str,
-    pub rows: Vec<String>,
-    /// Public request identifier, never proof of approval.
-    pub commit: Option<u64>,
+    pub body: Body,
+}
+
+/// What the user approves, all of it shown and escaped.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Body {
+    /// Bytes to inspect line by line. The id is a public request
+    /// identifier, never proof of approval.
+    Commit { id: u64, rows: Vec<String> },
+    /// What is done with a key, and who gets it.
+    Key(Vec<Field>),
+}
+
+/// A label and its values, one a line: names joined into one text could
+/// pass for others.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Field {
+    pub label: &'static str,
+    pub values: Vec<String>,
+}
+
+impl Field {
+    pub(super) fn new<'a>(label: &'static str, values: impl IntoIterator<Item = &'a str>) -> Self {
+        let values = values.into_iter().map(escaped).collect();
+        Self { label, values }
+    }
+
+    pub(super) fn given_to(scope: &Scope, within: Option<&str>) -> Self {
+        match scope {
+            Scope::Agents(names) => Self::new("Agents", names.iter().map(String::as_str)),
+            Scope::Everywhere => Self::new("Given to", ["All agents in every folder"]),
+            Scope::Folder(_) => Self::new("Chats in this folder and below", within),
+        }
+    }
+}
+
+/// How the native dialog ended. Only the user's own Cancel is a refusal: a
+/// dialog that expired, or that no window could show, was never answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Approved,
+    Cancelled,
+    Unanswered,
 }
 
 impl Question {
-    pub(super) fn key(action: &'static str, note: &'static str, key: &GpgKey) -> Self {
-        let mut rows = rows(format!("Email  {}\nKey  {}", key.email, key.fingerprint).as_bytes());
-        rows.push(String::new());
+    pub(super) fn key(
+        action: &'static str,
+        note: &'static str,
+        key: &GpgKey,
+        more: impl IntoIterator<Item = Field>,
+    ) -> Self {
         Self {
-            title: "Agent signing key",
+            title: "GPG key for agents",
             action,
             note,
-            rows,
-            commit: None,
+            body: Body::Key(
+                [
+                    Field::new("Email", [key.email.as_str()]),
+                    Field::new("Fingerprint", [key.shown().as_str()]),
+                ]
+                .into_iter()
+                .chain(more)
+                .collect(),
+            ),
         }
     }
+}
 
-    pub(super) fn scope(mut self, name: &str, scope: &Scope, within: Option<&str>) -> Self {
-        let text = match scope {
-            Scope::Agents(names) => format!("Agents  {names:?}"),
-            Scope::Everywhere => "All agents in every folder".to_owned(),
-            Scope::Folder(_) => format!("Chat folder and below  {:?}", within.unwrap_or_default()),
-        };
-        self.rows
-            .extend(rows(format!("Variable  {name}\n{text}").as_bytes()));
-        self
-    }
+fn escaped(text: &str) -> String {
+    text.as_bytes().escape_ascii().to_string()
 }
 
 /// ASCII with explicit line endings, backslashes, control and non-ASCII
@@ -69,15 +112,18 @@ pub(super) fn rows(data: &[u8]) -> Vec<String> {
     lines
 }
 
+const UNANSWERED: &str = "The confirmation closed without an answer. Try again.";
+const GONE: &str = "This commit is no longer waiting for approval. Commit again to be asked again.";
+
 pub struct SigningPrompt {
     pub question: Arc<Question>,
     pub deadline: Instant,
-    pub finish: Box<dyn FnOnce(bool) + Send>,
+    pub finish: Box<dyn FnOnce(Answer) + Send>,
 }
 
 pub(super) struct Waiting {
     question: Arc<Question>,
-    answer: mpsc::Receiver<bool>,
+    answer: mpsc::Receiver<Answer>,
     deadline: Instant,
     message: Value,
     from: String,
@@ -126,9 +172,9 @@ impl Env {
         if self.waiting.is_some() {
             return fail("Finish the open signing dialog first");
         }
-        let budget = match question.commit {
-            Some(id) => self.pending.iter().find(|p| p.id == id)?.left(),
-            None => crate::gpg::REVIEW,
+        let budget = match question.body {
+            Body::Commit { id, .. } => self.pending.iter().find(|p| p.id == id)?.left(),
+            Body::Key(_) => crate::gpg::REVIEW,
         };
         let deadline = Instant::now() + budget;
         let question = Arc::new(question);
@@ -145,8 +191,8 @@ impl Env {
         show(SigningPrompt {
             question,
             deadline,
-            finish: Box::new(move |approved| {
-                let _ = send.send(approved);
+            finish: Box::new(move |answer| {
+                let _ = send.send(answer);
                 wake.wake();
             }),
         });
@@ -157,10 +203,12 @@ impl Env {
         let Some(waiting) = &self.waiting else {
             return;
         };
-        let yes = match waiting.answer.try_recv() {
-            Err(mpsc::TryRecvError::Empty) if !waiting.left().is_zero() => return,
-            Ok(true) => !waiting.left().is_zero(),
-            _ => false,
+        let late = waiting.left().is_zero();
+        let answer = match waiting.answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) if !late => return,
+            Ok(Answer::Approved) if late => Answer::Unanswered,
+            Ok(answer) => answer,
+            Err(_) => Answer::Unanswered,
         };
         let Some(waiting) = self.waiting.take() else {
             return;
@@ -172,18 +220,24 @@ impl Env {
             origin,
             ..
         } = waiting;
-        let result = if let Some(id) = question.commit {
-            self.decide_commit(id, yes)
-        } else if !yes {
-            Some(answer_to(
-                &message,
-                json!({"error":"Signing action cancelled"}),
-            ))
-        } else {
-            self.process(&message, &mut Gate {
+        let result = match (&question.body, answer) {
+            (Body::Commit { id, .. }, Answer::Approved) => self.sign_commit(*id),
+            (Body::Commit { id, .. }, Answer::Cancelled) => {
+                self.decline_commit(*id);
+                None
+            },
+            (Body::Key(_), Answer::Approved) => self.process(&message, &mut Gate {
                 asked: None,
                 allowed: Some(question),
-            })
+            }),
+            (Body::Key(_), Answer::Cancelled) => {
+                Some(answer_to(&message, json!({"cancelled":true})))
+            },
+            (Body::Commit { id, .. }, Answer::Unanswered) if !self.awaits(*id) => {
+                Some(answer_to(&message, json!({"error":GONE})))
+            },
+            // Nothing was decided: a commit still waits, until its time is up.
+            (_, Answer::Unanswered) => Some(answer_to(&message, json!({"error":UNANSWERED}))),
         };
         if let Some(answer) = result.and_then(|v| moonframe_providers::from_json(&v).ok()) {
             host.send_to_origin(origin, &from, answer);

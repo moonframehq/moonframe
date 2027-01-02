@@ -24,7 +24,7 @@ export type Edge = "none" | "all" | "top" | "bottom" | "left" | "right"
 export type Border = boolean | Edge
 export type Direction = "row" | "column"
 export type Variant = "normal" | "primary" | "ghost" | "outline" | "danger"
-export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-plugins" | "show-themes" | "inspect" | "inspect-layout" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "forget-sign-ins" | "new-window" | "activate" | BrowserCommand
+export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-plugins" | "show-themes" | "inspect" | "pick-element" | "inspect-layout" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "forget-sign-ins" | "new-window" | "activate" | BrowserCommand
 -- Run on the `ui.browser` the control's `browser` key names.
 export type BrowserCommand = "browser-back" | "browser-forward" | "browser-reload" | "browser-stop" | "browser-open"
 
@@ -3525,6 +3525,9 @@ export type InputProps = {
 	mono: boolean?,
 	-- A password: drawn as bullets, never copied or cut; one line only.
 	secret: boolean?,
+	-- Shown as it is typed, but never kept in a recording of the window: a
+	-- field to paste tokens into.
+	private: boolean?,
 	-- Sent with `files` (paths) and, for a picture, `image = { path, width,
 	-- height }` when files or a picture are pasted into it; text pastes.
 	paste: Data,
@@ -3746,6 +3749,7 @@ export type VideoProps = {
 	style: Style?,
 	state: string?,
 	source: string,
+	still: boolean?,
 	id: string?,
 	-- Device pixels per picture pixel, 1 being 100 %; nil fits it.
 	zoom: number?,
@@ -4081,6 +4085,26 @@ export type AwakeState = {
 	-- Whether the display stays on too.
 	display: boolean,
 	-- Why it would not, if it would not.
+	problem: string?,
+}
+
+-- How recording the window stands (`app:record`), in `app.recording`. The
+-- shell shows it for as long as it records.
+export type RecordingState = {
+	state: "off" | "recording" | "paused" | "saving",
+	-- A `clip` is short and made into a film once stopped; a `day` is long and
+	-- leaves out what was said in chats.
+	take: ("clip" | "day")?,
+	-- How much is recorded, without the pauses.
+	seconds: number?,
+	bytes: number?,
+	-- How much of the film is made while `saving`.
+	percent: number?,
+	-- The name of the last film; `app:record` with `show` shows its file.
+	film: string?,
+	-- There is a day recorded that `film` makes a film of.
+	day: boolean?,
+	-- What went wrong last.
 	problem: string?,
 }
 
@@ -4923,6 +4947,8 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
+	-- Nil in a build that cannot record its window.
+	recording: RecordingState?,
 	-- Nil with nothing to offer or tell. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,
@@ -6499,7 +6525,7 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
-	read setup: { read card: any, read waits: string?, read later: boolean? }?,
+	read setup: { read card: any, read waits: string?, read agent: string?, read chat: string?, read later: boolean? }?,
 	read empty: any,
 	read above: { any }?,
 	read tools: any,
@@ -7091,6 +7117,7 @@ type UseChatToolsProps = {
 type UseChatToolsState = any
 type UseChatWaitingProps = {
 	read view: any,
+	read agent: string?,
 	read chat: string?,
 	read plan_open: boolean?,
 	read plan_toggle: any,
@@ -10139,6 +10166,7 @@ type UseVerticalBarProps = {
 }
 type UseVideoViewerProps = {
 	read source: string,
+	read still: boolean?,
 	read zoom: number?,
 	read center: { number }?,
 	read change: any,

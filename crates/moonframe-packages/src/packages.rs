@@ -42,7 +42,7 @@ pub use {
     create::git_init,
     install::{install, installed, link, link_shipped},
     manifest::{App, valid_name, valid_scheme},
-    permissions::granting_declared,
+    permissions::{declare as declare_permissions, granting_declared},
     replaced::REPLACES_FILE,
     source::beside,
     unasked::UNASKED_FILE,
@@ -524,6 +524,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "speech",
         include_str!("../../../app/providers/speech/provider.toml"),
         &["recorders"],
+    ),
+    (
+        "tailscale",
+        include_str!("../../../examples/plugins/tailscale/providers/tailscale/provider.toml"),
+        &["writers"],
     ),
     (
         "usage",

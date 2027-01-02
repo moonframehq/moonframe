@@ -138,8 +138,11 @@ impl Movie {
                 self.writer.finishWritingWithCompletionHandler(&done);
             }
         });
-        told.recv_timeout(PATIENCE)
-            .map_err(|_| "the video never finished".to_owned())?;
+        if told.recv_timeout(PATIENCE).is_err() {
+            // Letting go of an encoder that is stuck waits for it, forever.
+            std::mem::forget(self);
+            return Err("the video never finished".to_owned());
+        }
         // SAFETY: a plain read.
         if unsafe { self.writer.status() } == AVAssetWriterStatus::Completed {
             Ok(())

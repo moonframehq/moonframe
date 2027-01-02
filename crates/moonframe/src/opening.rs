@@ -32,12 +32,22 @@ pub(crate) fn window<V: Render + 'static>(
     then: impl FnOnce(Opened<V>, &mut App) + 'static,
     cx: &mut App,
 ) {
-    cx.default_global::<Opening>().pending += 1;
     let opening = cx.open_window(options, build);
+    after(opening, then, cx);
+}
+
+/// Hands `then` what `work` comes to, and counts as a window still opening
+/// until it has: for what one needs read before it opens.
+pub(crate) fn after<T: 'static>(
+    work: impl Future<Output = T> + 'static,
+    then: impl FnOnce(T, &mut App) + 'static,
+    cx: &mut App,
+) {
+    cx.default_global::<Opening>().pending += 1;
     cx.spawn(async move |cx| {
-        let opened = opening.await;
+        let done = work.await;
         cx.update(|cx| {
-            then(opened, cx);
+            then(done, cx);
             settle(cx);
         });
     })

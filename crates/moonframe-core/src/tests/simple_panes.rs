@@ -78,11 +78,28 @@ fn beside(ws: &Workspace) -> Vec<String> {
         })
         .unwrap();
     let mut out = Vec::new();
-    if let Some(view) = frame.and_then(|key| ws.slot(&key)?.view()) {
+    let Some(frame) = frame else {
+        return out;
+    };
+    if let Some(view) = ws.slot(&frame).and_then(|slot| slot.view()) {
         view.mounts(&mut |node| {
-            if let Node::Instance(instance) = node {
+            let Node::Instance(instance) = node else {
+                return;
+            };
+            // The window itself is in the picker of what to change in it.
+            let picker = InstanceOf::Component("change-this".to_owned());
+            let inner = (instance.of == picker)
+                .then(|| ws.slot(&instance.key(&frame))?.view())
+                .flatten();
+            let Some(inner) = inner else {
                 out.push(instance.id.clone());
-            }
+                return;
+            };
+            inner.mounts(&mut |node| {
+                if let Node::Instance(instance) = node {
+                    out.push(instance.id.clone());
+                }
+            });
         });
     }
     out

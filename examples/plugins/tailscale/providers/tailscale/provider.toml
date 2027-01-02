@@ -1,0 +1,5 @@
+kind    = "native"
+publish = "latest"
+
+[settings]
+writers = ["tailscale"]

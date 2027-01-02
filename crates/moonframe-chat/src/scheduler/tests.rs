@@ -350,3 +350,25 @@ fn failed_subscription_retries_without_an_event_and_stop_interrupts_backoff() {
     drop(tx);
     assert!(next_event(&rx, None).is_none());
 }
+
+#[test]
+fn chat_delivery_persists_job_id_and_delivery_id_in_messages() -> Result<()> {
+    let (_folder, worker) = worker(conversation());
+    let pin = json!({"chat":"1-1","kind":"chat"});
+    let start_by = (chrono::Utc::now() + chrono::TimeDelta::minutes(5)).to_rfc3339();
+    let auth = json!({
+        "start_by": start_by,
+        "delivery": {"kind":"chat"},
+        "result": {"message":"Posted update."},
+    });
+    let published = worker.execute(&pin, &auth, "deliv-1", "job-42", json!({}))?;
+    assert_eq!(published.as_deref(), Some("deliv-1"));
+    let saved = read(&worker.home.dir.join("messages"))?;
+    let list = saved.as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["job_id"], "job-42");
+    assert_eq!(list[0]["delivery_id"], "deliv-1");
+    assert_eq!(list[0]["chat"], "1-1");
+    assert_eq!(list[0]["result"]["message"], "Posted update.");
+    Ok(())
+}

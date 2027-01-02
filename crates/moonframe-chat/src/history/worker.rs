@@ -546,8 +546,32 @@ impl Worker {
                 self.changed = true;
                 json!({ "chat": value })
             },
+            "about_chat" => self.db.about(&ask.owner, named()?)?,
+            "rename_chat" => {
+                let id = named()?;
+                let name = message.get("name").and_then(Value::as_str);
+                let name = name.ok_or("`name` is a string, empty for none")?;
+                let title = self.db.rename(&ask.owner, id, name)?;
+                let answer =
+                    json!({ "chat": id, "title": title.text(), "named": title.is_given() });
+                let mut state = lock(&self.shared);
+                if let Some(chat) = state.chat_mut(id) {
+                    chat.call(title);
+                    state.dirty = true;
+                }
+                drop(state);
+                self.changed = true;
+                answer
+            },
             "new_folder" => {
-                let id = self.db.new_folder(named()?)?;
+                let name = named()?;
+                let id = match message.get("chat") {
+                    None => self.db.new_folder(name)?,
+                    Some(Value::String(chat)) => {
+                        self.db.new_folder_of(&ask.owner, chat, name, now)?
+                    },
+                    Some(_) => return Err("`chat` is a chat's id".into()),
+                };
                 self.changed = true;
                 json!({ "folder": pages::folder_name(id) })
             },
@@ -598,10 +622,12 @@ impl Worker {
     /// `then` before any may leave memory for it. False where there is none.
     fn load(&self, id: &str, then: impl FnOnce(&mut crate::State)) -> Result<bool> {
         let found = self.db.one(
-            "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
-                hosts.id, hosts.name, pinned.folder, unbriefed.chat IS NOT NULL
+            "SELECT n, owner, agent, cwd, created, session, favorite, asleep,
+                coalesce(names.was, title), hosts.id, hosts.name, pinned.folder, names.name,
+                unbriefed.chat IS NOT NULL
              FROM chats LEFT JOIN hosts ON hosts.chat = n LEFT JOIN pinned ON pinned.chat = n
                 LEFT JOIN unbriefed ON unbriefed.chat = n
+                LEFT JOIN names ON names.chat = n
              WHERE chats.id = ?",
             [id],
             |row| {
@@ -610,13 +636,20 @@ impl Worker {
                 } else {
                     "the chat had ended"
                 };
-                let mut chat = Chat::starting(id.to_owned(), row.get(1)?, row.get(2)?, row.get(3)?);
+                let agent: String = row.get(2)?;
+                let mut chat = Chat::starting(
+                    id.to_owned(),
+                    row.get(1)?,
+                    moonframe_chat_view::agent_id(&agent).to_owned(),
+                    row.get(3)?,
+                );
                 chat.created = time(row.get(4)?);
                 chat.session = row.get(5)?;
                 chat.favorite = row.get(6)?;
-                chat.unbriefed = row.get(12)?;
+                chat.unbriefed = row.get(13)?;
                 chat.phase = Phase::Ended(why.to_owned());
                 chat.past.title = row.get(8)?;
+                chat.past.name = row.get(12)?;
                 let host: (Option<String>, Option<String>) = (row.get(9)?, row.get(10)?);
                 chat.folder = row.get::<_, Option<String>>(11)?.map(Into::into);
                 chat.host = host.0.zip(host.1).map(|(id, name)| Host::new(id, name));
@@ -629,6 +662,27 @@ impl Worker {
         let Some((n, mut chat)): Option<(i64, Chat)> = found else {
             return Ok(false);
         };
+        if chat.agent == "moltis"
+            && (chat.host.is_some() != remote::Place::of(&chat.cwd).is_some()
+                || chat.host.as_ref().is_some_and(|host| host.id.is_empty()))
+        {
+            return Err("The saved Lumen computer is missing its identity.".into());
+        }
+        if chat.agent == "moltis"
+            && let Some((profile, thread)) = self.db.one(
+                "SELECT profile, thread FROM moltis WHERE chat = ?",
+                [n],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )?
+        {
+            if profile != crate::models::profile() {
+                return Err("This Lumen chat belongs to another provider profile.".into());
+            }
+            chat.thread_id = thread
+                .map(|s| s.parse())
+                .transpose()
+                .map_err(|_| "Invalid saved Lumen thread ID.")?;
+        }
         chat.recall(self.db.messages(n)?);
         if chat.host.is_some() {
             chat.show_kept_window();

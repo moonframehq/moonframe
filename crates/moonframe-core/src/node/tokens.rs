@@ -228,6 +228,8 @@ tokens! {
         /// Starts Inspect Element for the mod that asked: the pick, or
         /// Escape, comes back to it on the topic `app/inspect`.
         Inspect = "inspect",
+        /// Return just the element label, owner and location without creating a report.
+        PickElement = "pick-element",
         /// Pick a public layout target owned by the requester. Sends a
         /// minimal app/inspect reply without producing a selection report.
         InspectLayout = "inspect-layout",
@@ -257,4 +259,13 @@ tokens! {
         /// Opens the page's address in the system browser.
         Open = "browser-open",
     }
+}
+
+/// What the caller of the interactive inspector asked to receive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PickMode {
+    #[default]
+    Report,
+    Element,
+    Layout,
 }

@@ -177,6 +177,7 @@ ship only their selected components.
 | `herdr-core` | herdr-core state storage and, with `terminal`, persistent terminals. |
 | `video` | `ui.video`: live frames from another process in a 16-bit, colour-managed Metal view (macOS). Off by default. See [Live video](video.md). |
 | `media` | The `media` native provider: previews an edit document into `ui.video` with its sound, and exports it to .mp4, through Moonframe's media engine. Off by default. See [Media](media.md). |
+| `photo` | The private `photo` provider for [Film Lab](../examples/plugins/film-lab). Indexes selected folders, develops photos with a spectral CPU or Metal renderer and exports tagged PNGs. Off by default in the library. |
 | `agent-map` | `ui.agent_map`: agent sessions over time, laid out and drawn in Rust for thousands of them, or with `show = "list"` what they said to each other. Off by default; the starter has it. |
 | `agent-skill` | The `agent_skill` native provider (`app.agent_skill`): copies the skill an app ships beside its `provider.toml` to `~/.claude/skills` and `~/.agents/skills`, once a mod in `writers` asks, and keeps it up to date; a copy the user edited is left alone. Off by default; the starter has it. See crates/moonframe-agent-skill. |
 | `runs` | The `runs` native provider: when each Claude Code, Codex and Pi session on this computer worked and which one started it, and what they said to each other, read from their logs, and when those on the user's other computers worked, as an installed Sheprd tells (`sheprd traces runs`), as `ui.agent_map` takes it. An app ships `providers/runs/provider.toml` with the mod that shows it in `readers`. Off by default. |
@@ -441,6 +442,93 @@ app](wasm-providers.md#compile-it-into-the-app)). `Handle::host_call` and
 `Handle::system_load` give any native provider the capabilities its
 provider.toml declares.
 
+### An app's own permissions
+
+A plugin the user installs can read what every provider publishes and send any
+of them messages, but for [what Moonframe guards itself](plugins.md#your-chats).
+Where that would let it read or do too much in your app, declare permissions
+of your own, once, as the app starts:
+
+```rust
+use moonframe::{Data, HostPermission, HostPermissions, Needs};
+
+fn needs(message: &Data) -> Needs {
+    match message.get("kind") {
+        Some(Data::String(kind)) if &**kind == "find" => Needs::Nothing,
+        Some(Data::String(kind)) if &**kind == "open" => Needs::Click("index.open"),
+        // The app's own mods only.
+        _ => Needs::Never,
+    }
+}
+
+let permissions = HostPermissions::new([
+    HostPermission {
+        name: "index.read",
+        title: "Read your index",
+        icon: "eye",
+        what: "Read the names of your files. It could send them to a website.",
+    },
+    HostPermission {
+        name: "index.open",
+        title: "Open files",
+        icon: "file",
+        what: "Open a file when you click something it drew.",
+    },
+])
+.reading("index", "index.read")
+.sending("index", needs);
+
+moonframe::Moonframe::new("notes")
+    .native("index", Index::default)
+    .permissions(permissions)
+```
+
+- A plugin lists the ones it wants in its `moonframe.toml`, beside
+  Moonframe's. The user is asked in the words of `what`, so say there what
+  could go wrong. Changing `what` asks everyone again.
+- Without a permission `.reading` names for a provider, a plugin gets
+  `{ private = true }` as its `app.<name>`, hears nothing on
+  `provider/<name>`, and can't read what the app draws. Named twice, either
+  permission does.
+- `Needs::Click` also takes the user's own click in what the plugin drew: a
+  timer, a provider's news and an agent's press don't count.
+- A component runs for whoever drew it, so one of the app's gives a plugin
+  nothing more. A refused message is the mod's error.
+- A plugin's mod must be `guarded` (`true` or `"package"`) to send what takes a
+  permission, so no other plugin can have it do so. So must each mod it draws
+  with `ui.mount` that sends such a thing.
+- What a plugin was allowed to read it can give away: to a website, or to
+  another plugin its mod answers. Moonframe shows it to no one else, but can't
+  hold what the plugin's own code passes on, so let `what` say so. A plugin
+  that reads should be `guarded` as well, so no other can ask it.
+- The app's own mods, those it ships turned on, and the user's need none, and
+  are trusted with what they do for others. One that sends a guarded provider
+  what another mod told it, or publishes what it read there, lends that mod its
+  leave, click and all: set `guarded = true` on it, or `"package"` if only the
+  app's own should message it. One that is left open for plugins should take
+  only what any of them may ask for.
+- Start the names with your app's (`notes.read`): Moonframe's own are taken.
+  32 at most.
+
+### The Plugins page in your own Settings
+
+An app with a Settings window of its own can show Moonframe's Plugins page in
+it: the list, each plugin's switch and settings, and installing from a Git
+repository.
+
+```rust
+moonframe::Moonframe::new("notes").plugins_in_settings(|plugin, cx| {
+    // Open Settings on its Plugins page; keep `plugin` for `show`.
+})
+
+// In that window, whose root is `gpui_kit::component::Root`:
+let page = moonframe::PluginsPage::new(window, cx); // none in a sealed build
+page.update(cx, |page, cx| page.show(plugin, window, cx));
+```
+
+**Plugins…** and a plugin that opens its settings then go to your window. Call
+`hide` as you turn to another page and keep this one, so nothing hidden runs.
+
 ### Connections
 
 With the `connections` feature the app has **Settings…** (⌘,): what it is
@@ -693,6 +781,20 @@ first window keeps its mods' state across launches and its terminals in
 herdr-core or tmux: another starts from each mod's `init`, saves nothing,
 and its terminals are local shells that end with it. The app quits when its
 last window closes.
+
+When each window shows something of its own (another account, another
+project), the host keeps that by the window's number:
+
+- `moonframe::open_main_window_with(options, setup, opened, cx)` opens one at
+  `options.bounds`, its mods starting from the front window's state with
+  `like_front`. `setup` runs in it before it draws, with its number, and
+  `opened` once it is open, or with `None` when it could not open.
+- `ViewInit::window()` is the number of the window a view is made in, and
+  `host.origin().window()` inside `Native::receive` that of the one a message
+  came from.
+- `Handle::publish_json_to(window, value)` shares `app.<name>` in that window
+  alone, so its mods read it as they would any provider's. A window that opens
+  later starts without it: publish to each as it opens.
 
 ## Check, run, ship
 

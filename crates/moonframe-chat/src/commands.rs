@@ -65,6 +65,8 @@ pub(crate) const ACTIONS: &[&str] = &[
     "read",
     "read_chat",
     "move",
+    "about_chat",
+    "rename_chat",
     "new_folder",
     "rename_folder",
     "delete_folder",
@@ -119,7 +121,7 @@ pub(crate) fn command(
                 .to_owned(),
         },
         "agent" => {
-            let name = text("agent").unwrap_or_default();
+            let name = moonframe_chat_view::agent_id(text("agent").unwrap_or_default());
             Command::SetAgent {
                 agent: serde_json::from_value::<Agent>(json!(name))
                     .map_err(|_| format!("`{name}` is not an agent the chat knows"))?,
@@ -224,6 +226,29 @@ pub(crate) fn context_of(message: &Value) -> Result<Option<String>, String> {
     }
 }
 
+impl State {
+    /// A draft may arrive before or after the worker's initial snapshot.
+    /// In either order, recheck it on the provider tick before delivery.
+    pub(super) fn submit(
+        &mut self,
+        host: &moonframe_providers::Handle,
+        from: &str,
+        id: &str,
+        command: Command,
+        reply: (Value, &'static str),
+    ) -> Result<Option<Value>, String> {
+        if matches!(command, Command::Cancel) && self.cancel_start(host, id, owner(from)) {
+            return Ok(Some(json!({})));
+        }
+        let prompt = matches!(command, Command::Prompt { .. });
+        let result = send(self, from, id, command, reply)?;
+        if prompt && self.chat(id).is_some_and(Chat::pinned) {
+            host.wake();
+        }
+        Ok(result)
+    }
+}
+
 /// Sends `command` from `from` to chat `id`, or holds it while the chat is not
 /// ready for it; answered when the program acknowledges it.
 pub(crate) fn send(
@@ -244,6 +269,7 @@ pub(super) fn queue(
     command: Command,
     (reply, action): (Value, &'static str),
 ) -> Result<CommandId, String> {
+    state.check_moltis_command(id, &command)?;
     let (command, answered) = auto::mark(state, id, command);
     let suggests = state.suggests;
     let waits = hold::waits(state, id, &command);
@@ -252,6 +278,7 @@ pub(super) fn queue(
         .chat_mut(id)
         .filter(|chat| chat.owner == owner(from))
         .ok_or_else(|| "no such chat".to_owned())?;
+    crate::subagents::validate_stop(chat, &command, waits)?;
     let command_id = CommandId::random();
     let prompts = matches!(
         &command,

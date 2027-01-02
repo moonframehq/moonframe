@@ -313,6 +313,7 @@ impl Chats {
         }
         let id = text("chat").unwrap_or_default().to_owned();
         let mut state = lock(&self.state);
+        state.require_moltis_if_local(&id)?;
         let there = state
             .chat(&id)
             .filter(|chat| chat.owner == owner)

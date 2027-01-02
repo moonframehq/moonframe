@@ -368,7 +368,7 @@ fn a_prompt_waits_for_the_window_where_it_can_be_taken_back() {
     assert!(rig.hub.ask("test", Ask::Leave));
     // As the provider's own tick has it: what the chat holds goes first.
     crate::versions::watch(&rig.chats.state, &rig.host);
-    rig.chats.send_held();
+    rig.chats.send_held(&rig.host);
     rig.tick();
     assert!(lock(&rig.chats.state).pending.is_empty());
     rig.ask("Another");

@@ -9,6 +9,7 @@
 
 type Props = {
 	source: string,
+	still: boolean?,
 	zoom: number?,
 	center: { number }?,
 	change: any,
@@ -63,6 +64,7 @@ return component {
 	when = "Previewing a camera or scanner, or inspecting a full-resolution frame, with an engine writing a frame ring (`ui.video`). The mod keeps `zoom` and `center`. For a picture in a file use `image-viewer`.",
 	props = {
 		["source"] = "the frame ring's name, as the engine made it",
+		["still"] = "an immutable frame, replaced by changing source",
 		["zoom"] = "device pixels per picture pixel (1 is 100 %); nil fits it",
 		["center"] = "the point of the picture in the middle, { x, y } fractions of it",
 		["change"] = "message sent as the view changes, with `zoom` (nil when fitted), `center` and `viewed = true` added",
@@ -203,6 +205,7 @@ return component {
 				ui.video {
 					id = props.id,
 					source = props.source,
+					still = props.still,
 					zoom = zoom,
 					center = props.center,
 					color = props.color :: any,
