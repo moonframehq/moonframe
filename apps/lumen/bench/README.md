@@ -48,6 +48,28 @@ to the first terminal escape sequence. This excludes terminal painting.
 | Cached wrap offsets | 0.169 | 0.751 |
 | e43262f51 | 22.409 | 26.706 |
 
+## Long headless sessions
+
+Run `python3 -B bench/session_memory.py /tmp/lm-before target/release/lm`
+on Linux with the same builds as the resize comparison. A local Python
+Responses fixture supplies 120 replies of 48,000 ASCII bytes each. The
+driver checks every reply and records the client's resident memory after
+each sampled turn. These numbers exclude the fixture and measure the
+whole client process, including the allocator and runtime.
+
+| Turn | e43262f51 RSS (KiB) | 862f60fec RSS (KiB) |
+| ---: | ---: | ---: |
+| 1 | 7,832 | 8,136 |
+| 25 | 11,168 | 10,384 |
+| 50 | 12,752 | 9,408 |
+| 100 | 17,672 | 10,504 |
+| 120 | 19,612 | 9,388 |
+
+In this paired run, provider input at turn 120 contained two messages
+before the change and 20 after it. The client now retains the compacted
+conversation and limits committed history to 2 MiB or 4,096 messages.
+RSS varies across runs. The history limit applies to serialized messages.
+
 ## Input and startup
 
 ```sh
