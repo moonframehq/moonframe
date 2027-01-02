@@ -9308,6 +9308,7 @@ dependencies = [
  "moonframe-boards",
  "moonframe-calendars",
  "moonframe-chat",
+ "moonframe-collections",
  "moonframe-connections",
  "moonframe-core",
  "moonframe-diagram",
@@ -9576,6 +9577,21 @@ dependencies = [
  "serde",
  "serde_json",
  "sheprd-chat-protocol",
+]
+
+[[package]]
+name = "moonframe-collections"
+version = "1.11.0"
+dependencies = [
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

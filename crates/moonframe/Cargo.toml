@@ -120,6 +120,11 @@ default = [
   "wasm",
   # keep-sorted end
 ]
+# The `collections` native provider (`app.collections`) and
+# `moonframe mcp collections`: SQLite-backed structured workspace records
+# shared across a plugin's mods and its permitted agents. Off by default;
+# the starter turns it on.
+collections = ["dep:moonframe-collections"]
 # What the app is connected to (`Moonframe::connections`): the Settings window
 # that shows who may read each, the `connections` native provider and the
 # `connect-card` it feeds. Off by default; the starter turns it on.
@@ -453,6 +458,7 @@ moonframe-audio               = { optional = true, workspace = true }
 moonframe-boards              = { optional = true, workspace = true }
 moonframe-calendars           = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
+moonframe-collections         = { optional = true, workspace = true }
 moonframe-connections         = { optional = true, workspace = true }
 moonframe-core.workspace      = true
 moonframe-diagram             = { optional = true, workspace = true }

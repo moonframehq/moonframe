@@ -500,6 +500,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-colors`](#chat-colors) | Data | In the instructions of an agent whose answers `chat-markdown` (or `agent-chat`) draws: `INSTRUCTIONS .. "\n\n" .. chat_colors {}`. Not where the answer is kept as a file or drawn by `ui.markdown`, which shows the marks as written; `chat_markdown { plain = answer }` takes them out of one you save. |
 | [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
 | [`chat-connect`](#chat-connect) | Data | `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there. |
+| [`chat-context`](#chat-context) | Data | Inside `agent-chat` only. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
 | [`chat-decided`](#chat-decided) | Data | `agent-chat` draws it once `app.chat.deciding` is over; use it in a composer of your own that holds prompts back so. |
@@ -528,8 +529,11 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
 | [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
+| [`clip-controls`](#clip-controls) | Data | Inside `clip-editor` only. |
+| [`clip-cut`](#clip-cut) | Data | Inside `clip-editor` only. |
 | [`clip-editor`](#clip-editor) | Data | Show or make a video: a recording of what an agent changed, a demo cut from several. Beside a chat, give it the whole window. For frames another process makes live use `video-viewer`; for sound use `audio-clip`. Needs the `media` provider (macOS), and the mod that draws it in that provider's `components`. |
 | [`clip-notes`](#clip-notes) | Data | Notes on moments of a video. `clip-editor` draws it already. |
+| [`clip-stage`](#clip-stage) | Data | Inside `clip-editor` only. |
 | [`cluster-map`](#cluster-map) | Data | Many things (tens to hundreds) in a few groups, where how much, how lately and what touches what matter more than exact figures: the work of agents by project, files by module, people by team. The same data always draws the same map. For parts of a system and what flows between them use `system-map`; for exact figures use `table` or `bar-chart`; for a diagram someone edits use `diagram-board`. |
 | [`code-view`](#code-view) | Data | Show code or a log read-only: a file at a line, a snippet in a comment, a test's output. For changes use `diff-view`; for a live shell use `terminal`. |
 | [`comment-card`](#comment-card) | Data | Comments in a pull request conversation, review threads, notes left by agents or people. Stack them in a column. For a numbered review note with a remove button use `note-card`; for events in order use `timeline`. |
@@ -2424,11 +2428,14 @@ activity_timeline {
 | `empty` | an element in place of the empty chat's title and suggestions, such as a welcome |
 | `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
 | `host_modes` | the same for each other computer, by its id; `modes` where one is left out |
+| `icon` | optional Lucide icon shown over the empty chat's heading |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `no_agents` | leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself |
+| `note` | optional visible note shown in the empty chat before the first message |
+| `pin` | live surface context chip over the field: { id?, icon?, label, text?, by?, msg? }; extra `text` shows visibly under the chips, removable with ×, merged into context as untrusted app data when the user sends |
 | `placeholder` | the composer's grey text |
 | `recipes` | add layout ideas matching the first local prompt to the brief |
 | `remember_agent` | remember local picks and successful handoffs in `app.chat.preferred_agent` |
@@ -2438,6 +2445,7 @@ activity_timeline {
 | `setup` | { card, waits?, agent?, chat?, later? }: an element scoped to the agent and chat in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays; with `later`, the card waits until a prompt was held back so, or its button under the field is pressed |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
+| `subtitle` | optional muted line under the empty chat's heading |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
 | `suggestions` | chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = "parent" } sends the mod `msg` instead |
 | `title` | the empty chat's heading (default "Ask the agent") |
@@ -2808,6 +2816,18 @@ local chat_connect = use "chat-connect"
 chat_connect { setup = { later = true } }
 ```
 
+#### `chat-context`
+
+**Chat Context.** Functions that combine pinned surface context chips and suggested messages for `agent-chat`; draws nothing.
+
+**When:** Inside `agent-chat` only.
+
+```lua
+local chat_context = use "chat-context"
+
+chat_context { shows = true }
+```
+
 #### `chat-controls`
 
 **Chat Controls.** What an agent's chat runs with: dropdowns for its mode, model, effort and other settings, and a button for whether it asks before acting. Works on a running chat and on one not started yet.
@@ -2912,19 +2932,22 @@ chat_earlier { shows = true }
 
 #### `chat-empty`
 
-**Chat Empty.** An agent chat before its first prompt: its title, why none can start, and prompts to pick; centered, or just over the field when `compact`.
+**Chat Empty.** An agent chat before its first prompt: its title, optional subtitle and role note, why none can start, and prompts to pick; centered, or just over the field when `compact`.
 
 **When:** `agent-chat` draws it; use it over a composer of your own.
 
 | Prop | Meaning |
 | --- | --- |
 | `compact` | at the bottom left, for a small window |
-| `icon` | over the heading, unless `compact` |
+| `hero` | show `icon` over the heading even in `compact` mode |
+| `icon` | over the heading, unless `compact` without `hero` |
+| `note` | optional visible note (such as a persona's starting role instructions) shown before the user sends |
 | `reason` | why no chat can start |
+| `subtitle` | optional muted line under the heading, such as a persona's role |
 | `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt?, icon? }; one with a `msg` (and `to`) sends that instead |
 | `title` | the heading (default "Ask the agent"); "" for none |
 
-**Styles:** `.chat-empty-compact` `.chat-empty-icon`
+**Styles:** `.chat-empty-compact` `.chat-empty-icon` `.chat-empty-note`
 
 ```lua
 local chat_empty = use "chat-empty"
@@ -2934,19 +2957,23 @@ chat_empty { icon = "message-square", suggestions = { "What does this app do?", 
 
 #### `chat-files`
 
-**Chat Files.** The files attached to a message being written, as chips with an × each, after the one a new chat starts from.
+**Chat Files.** The files and pinned context chips attached to a message being written, with an × each, after the one a new chat starts from.
 
 **When:** Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it.
 
 | Prop | Meaning |
 | --- | --- |
 | `files` | their paths; the × of the one at `index` sends `{ unfile = index }` |
+| `pin` | live surface context chip, { id?, icon?, label, text?, by?, msg? }; extra `text` beyond `label` shows visibly under the chips so nothing reaches the agent unread |
+| `pin_open` | true while the pinned context popover is open |
 | `start` | one more chip before them, { icon?, label, msg }; its × sends `msg` to the parent of the module that draws it |
+
+**Styles:** `.agent-chat-pin` `.agent-chat-pin-detail` `.chat-pin-popover`
 
 ```lua
 local chat_files = use "chat-files"
 
-chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
+chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" }, pin = { by = "Studio", icon = "film", id = "cut-5", label = "Cut 05 · 0:44:07", text = "Film: JD · Film\nCut: Cut 05\nTimecode: 0:44:07" } }
 ```
 
 #### `chat-held`
@@ -3344,6 +3371,42 @@ local chat_working = use "chat-working"
 chat_working { activities = { { call_id = "a", detail = "Reading lib.rs", kind = "subagent", label = "Explore the chat crates", running_for = "1m 05s", stoppable = true }, { call_id = "b", kind = "shell", label = "npm run dev", running_for = "3m 12s", stoppable = false } }, open = true, step = "Running cargo test", working = true, working_for = "42s" }
 ```
 
+#### `clip-controls`
+
+**Clip Controls.** Transport bar, editorial review controls (frame step, SMPTE, speed, loop, mute, Comment, Compare), and beat/marker strip for `clip-editor`.
+
+**When:** Inside `clip-editor` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `at` | playhead position in seconds |
+| `fps` | frame rate |
+| `frame` | integer frame index at playhead |
+| `length` | total cut length in seconds |
+| `playing` | whether playback is running |
+| `ready` | whether the cut is ready to play |
+| `review` | true shows frame stepping, SMPTE timecode, speed picker, loop, mute, and Comment/Compare buttons |
+
+**Styles:** `.clip-controls-markers` `.clip-controls-review`
+
+```lua
+local clip_controls = use "clip-controls"
+
+clip_controls { active_marker = "b02", at = 44.25, busy = false, fps = 24, frame = 1062, length = 184, markers = { { from = 44.25, id = "b02", label = "B02 - The embrace", to = 52 } }, muted = false, plain = true, playing = false, rate = 1, ready = true, redo = 0, review = true, saving = false, selected = 0, tracks = false, undo = 0 }
+```
+
+#### `clip-cut`
+
+**Clip Cut.** Pure cut-model helpers for `clip-editor` (shots, titles, music, timeline edits, undo history); draws nothing.
+
+**When:** Inside `clip-editor` only.
+
+```lua
+local clip_cut = use "clip-cut"
+
+clip_cut { shows = true }
+```
+
 #### `clip-editor`
 
 **Clip Editor.** A video to watch, trim, mark up and save. One clip has a thin strip to trim it; several clips, titles or music have a timeline. It fills the space it gets.
@@ -3353,10 +3416,15 @@ chat_working { activities = { { call_id = "a", detail = "Reading lib.rs", kind =
 | Prop | Meaning |
 | --- | --- |
 | `clips` | instead of `path`: the shots in order, { path, from?, to?, name? }, `from` and `to` in the file's seconds; a file may come several times |
+| `compare` | optional second cut to compare side by side: { label?, path } (renders as a synchronized still beside the active video) |
 | `id` | an id of its own in the window |
+| `markers` | named beats or scenes, { { id, label, from, to? } }: adds a marker selector with In/Out loop controls |
 | `media` | stands in for `app.media`, for a preview |
 | `music` | a sound file under it all: { path, volume? = 0.3, at?, from?, length? }, `at` in the cut's seconds, `from` in the file's; or a list of these |
+| `on_comment` | message template sent to the parent mod when a frame note is added, with `{ at, frame, fps, timecode, shot?, marker?, note, mark?, still? }` merged |
+| `on_moment` | message template sent to the parent mod on pause, seek, frame step, or marker pick with `{ at, frame, fps, timecode, shot?, marker? }` merged |
 | `path` | the video file, an absolute path (.mp4, .mov, .mkv), for one played whole |
+| `review` | true adds editorial review controls: frame stepping, SMPTE timecode, fps/frame readout, playback speed, loop, mute, Comment, and Compare |
 | `timeline` | true opens on the timeline even for one clip |
 | `title` | what it shows: its saved file's name, and said with the notes |
 | `titles` | words over the picture: { text, at, length? = 3 }, `at` in the cut's seconds |
@@ -3389,6 +3457,29 @@ clip_editor { id = "demo", title = "The calculator",
 local clip_notes = use "clip-notes"
 
 clip_notes { notes = { { at = 4, mark = { height = 0.2, width = 0.3, x = 0.6, y = 0.1 }, path = "/Users/you/clips/calculator.mp4", source = 6, text = "Make the total larger" } }, title = "The calculator" }
+```
+
+#### `clip-stage`
+
+**Clip Stage.** The video frame of `clip-editor`: live playback, poster, draw-to-circle note overlay, or side-by-side comparison still.
+
+**When:** Inside `clip-editor` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `active` | whether the media provider is playing this editor's cut |
+| `at` | playhead position in seconds |
+| `height` | stage height in pixels |
+| `playing` | whether playback is running |
+| `ready` | whether the cut is ready to play |
+| `width` | stage width in pixels |
+
+**Styles:** `.clip-stage-divider` `.clip-stage-tag`
+
+```lua
+local clip_stage = use "clip-stage"
+
+clip_stage { active = false, at = 0, height = 180, holding = false, playing = false, ready = false, trouble = "Preview", width = 320 }
 ```
 
 #### `cluster-map`

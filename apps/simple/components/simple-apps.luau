@@ -79,12 +79,15 @@ return component {
 			end
 			listed[name] = true
 			local kind = kinds[name]
+			local props_table = if kind and type(kind.props) == "table" then kind.props else nil
 			local found = {
 				id = name,
 				title = if kind then kind.title else name,
 				icon = (kind and kind.icon) or "layout-grid",
 				kept = kept,
 				chat = of[name],
+				agents = if props_table and type(props_table.agents) == "table" then props_table.agents else nil,
+				topbar = props_table ~= nil and (props_table.topbar == "own" or props_table.topbar == true),
 				dot = name == "schedules" and schedules_dot,
 			}
 			all[name] = found

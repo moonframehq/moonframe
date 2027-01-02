@@ -49,6 +49,25 @@ return component {
 
 	build = function(props: Props)
 		local found = props.app
+		local middle: any
+		if found.topbar and type(found.id) == "string" then
+			middle = ui.row {
+				class = "app-bar-slot",
+				grow = true,
+				height = 40,
+				align = "center",
+				gap = "none",
+				style = { clip = true },
+				ui.mount { found.id, id = "topbar", props = { topbar = true, app = found.id, title = found.title } },
+			}
+		else
+			middle = ui.row {
+				grow = true,
+				align = "center",
+				justify = "center",
+				ui.text { found.title, size = "small", tone = "muted", truncate = true },
+			}
+		end
 		return ui.row {
 			class = "simple-bar",
 			drag = true,
@@ -59,9 +78,7 @@ return component {
 			props.trail and simple_trail { trail = props.trail },
 			props.back and props.back.title and not props.trail and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, asks = false, msg = { go = { back = true } } },
 			props.chats_button and (props.trail or not (props.back and props.back.title)) and ui.button { "Chats", icon = "arrow-left", small = true, variant = "ghost", tooltip = "Back to the chats", asks = false, msg = { activity = false } },
-			ui.spacer(),
-			ui.text { found.title, size = "small", tone = "muted", truncate = true },
-			ui.spacer(),
+			middle,
 			-- The same one as `simple-bar`'s, so it stays open from one to the other.
 			update_button { id = "update", update = props.update },
 			props.accounts and account_asks { accounts = props.accounts, chats = props.chats or {}, live = props.live or {} },

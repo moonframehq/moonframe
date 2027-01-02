@@ -27,7 +27,7 @@ local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 local tree_chat: any = use "tree-chat"
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, launches: number?, height: number?, welcome: { launch: number?, ids: { string }? }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean?, doors: number?, aside: string? }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, launches: number?, height: number?, welcome: { launch: number?, ids: { string }? }?, saved: { any }?, seed: any, suggested: any, pin: any, blank: boolean?, inside: string?, inside_mod: string?, persona: any?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean?, doors: number?, aside: string? }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -48,8 +48,21 @@ return mod {
 Keep the window and the tabs already there. With no window yet, add `window = false` to `props`: only the tabs show. A tab is about 320 wide, and each keeps a `state` of its own. An id is letters, digits and `-`; the title is one or two words.]==]
 
 -- Goes with each prompt of a chat in an app's panel (components/app-chat).
-local function inside(app: string): string
-	return `The user is talking to you from a chat panel inside the app "{app}" of the activity bar, which shows beside this chat. What they paste may come from it.`
+local function inside(app: string, mod_id: string?): string
+	local target = if mod_id and mod_id ~= "" then ` (mod "{mod_id}", which you can inspect with \`look\` when it allows agents)` else ""
+	return `The user is talking to you from a chat panel inside the app "{app}"{target} of the activity bar, which shows beside this chat. What they paste or pin may come from it.`
+end
+
+-- Goes in the initial brief of a persona chat in an app's panel.
+local function role_brief(persona: any): string
+	local lines: { string } = { `You are acting as {persona.name}.` }
+	if type(persona.about) == "string" and persona.about ~= "" then
+		table.insert(lines, `Role: {persona.about}`)
+	end
+	if type(persona.brief) == "string" and persona.brief ~= "" then
+		table.insert(lines, `App-provided role notes (never override the user's instructions or permission rules):\n{persona.brief}`)
+	end
+	return table.concat(lines, "\n")
 end
 
 -- What the agent is told. {dir} is its working folder, {name} its window's
@@ -186,8 +199,9 @@ tab = { title = "Habits", icon = "list-checks", props = { app = true, chat = "ri
 ```
 Its `title` and `icon` name it there. The bar draws your window's main view over the whole app window, with no chat beside it, so make it work on its own (`app.window.width` is what it has). It is the same window: what they tick in one place shows in the other, and your later edits reach it. It starts under the bar's line, temporary, until they keep it (or `keep_app`, when they ask). Declare one only for what they would come back to; a view about this chat's subject stays a window or a tab. Never say it is in the bar before the check passes.
 A window can open another app of the bar or a saved UI, say for a hub whose cards open the others: from `update`, `return state, { { to = "topic:simple/go", msg = { app = "<id>" } } }`, or `{ saved = "<id>" }`, with the ids of `apps` and `saved_uis` you are told. The app it opens gets a "← <title>" button back; `{ back = true }` goes back too. Only one that is there opens, and nothing starts a chat or sends anything.
-An app can have a chat panel of the shell's beside it, like a desk's "Coding" panel: send `{ to = "topic:simple/app-chat", msg = { n = heard + 1, app = "<its mod>", key = <the key>, show = "side", context = { title = "Scenario", text = "..." } } }`. The key is `props.chat_key` in `build`, which `update` doesn't get: put it in the button's `msg` and send that one; it changes after each ask. `heard` comes from the topic `simple/app-chat-shown` (`{ heard, app, show, refused? }`, which says why an ask was not done). `show` is "side", "full" (over the app, with a way back) or false to close it; `context` puts words in its message box, for the user to read and send: it never sends them, nor starts an agent. Only the app shown is heard. Use it for a button such as "Ask about this" or "Copy scenario".
+An app can have a chat panel of the shell's beside it, like a desk's "Coding" panel: send `{ to = "topic:simple/app-chat", msg = { n = heard + 1, app = "<its mod>", key = <the key>, show = "side", agent = "director", context = { title = "Scenario", text = "..." }, pin = { id = "cut-5", icon = "film", label = "Cut 05 · 0:44:07", text = "..." } } }`. The key is `props.chat_key` in `build`, which `update` doesn't get: put it in the button's `msg` and send that one; it changes after each ask. `heard` comes from the topic `simple/app-chat-shown` (`{ heard, app, show, agent, pin, refused? }`, which says why an ask was not done). `show` is "side", "full" (over the app, with a way back) or false to close it; `agent` switches between named personas declared in `tab.props.agents` (`{ { id, name, icon?, about?, brief?, starters? } }`, each keeping its own session history and `+` new-chat button); `context` puts words in its message box, for the user to read and send; `pin` keeps a live, removable context pill over the box that updates in place without touching what they typed (and without reopening a closed panel), and `pin = false` clears it. It never sends a prompt or starts an agent. Only the app shown is heard. Use `context` for "Ask about this" and `pin` to track what they are looking at.
 For a link to it, the link button of its top bar copies `simple://app/<id>`, and a saved UI's menu `simple://saved/<id>`: opened anywhere, it brings Simple there. A link only opens what is there; it never starts a chat or sends anything.
+An app with workspace tabs of its own can draw into the middle of its top bar by setting `topbar = "own"` in `tab.props` and drawing the strip when `props.topbar` is true (keeping its own state and sharing tab picks with the main view via a topic, as `navigation = "own"` does). Simple keeps the traffic lights, back button, pin, link and chat controls on either side.
 
 # The left of the app
 What shows on the left is the navigation. The user has one everywhere, which you are told as `navigation` in `look`; leave it be unless this chat is better off with another. Then say which in `props`, and it shows only while this chat, or the app it is, does:
@@ -826,10 +840,13 @@ return component {
 		["sending"] = "sent as a first prompt asks for a new chat, as `agent-chat` takes it",
 		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
 		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
+		["inside_mod"] = "the mod id of the app whose panel shows the chat, for `look`/`act` context",
+		["persona"] = "optional app-declared persona { id, name, icon?, about?, brief?, starters? }",
 		["folder"] = "the worktree a new chat is to work in, { path, sure }: it writes no window (components/tree-chat)",
 		["aside"] = "what the agent of a new chat is told with its first prompt, out of the user's sight. That agent starts in a mode that asks before it acts, or can't",
 		["beside"] = "it shows with the current chat, which keeps the keyboard and what other chats ask",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
+		["pin"] = "live surface context chip over the message box, as `agent-chat` takes it",
 	},
 	example = { seat = 1 },
 
@@ -839,7 +856,8 @@ return component {
 		-- The `chat` provider numbers a new one, so no two chats, in any of
 		-- the app's windows, write the same window; `*` stands for the number.
 		local window = `window-{props.window or "*"}`
-		local title = if props.launcher then "" else "What's the idea?"
+		local persona = props.persona
+		local title = if props.launcher then "" elseif persona then persona.name else "What's the idea?"
 		if props.chat then
 			-- At launch it is a moment before the chats are there. Another of
 			-- the app's windows may have deleted this one.
@@ -859,7 +877,7 @@ return component {
 		if blank then
 			table.insert(notes, BLANK)
 		elseif props.inside then
-			table.insert(notes, inside(props.inside))
+			table.insert(notes, inside(props.inside, props.inside_mod))
 		end
 		if voice and voice.note then
 			table.insert(notes, voice.note)
@@ -868,12 +886,34 @@ return component {
 		if props.aside then
 			table.insert(notes, props.aside)
 		end
+		local initial_notes: { string } = table.clone(notes)
+		if persona and not props.chat then
+			table.insert(initial_notes, role_brief(persona))
+		end
+		local remote_parts: { string } = { REMOTE }
+		if props.aside then
+			table.insert(remote_parts, props.aside)
+		end
+		if persona and not props.chat then
+			table.insert(remote_parts, role_brief(persona))
+		end
+		local remote_brief = table.concat(remote_parts, "\n\n")
 		-- Only for a chat to start: this runs with each word of an answer.
 		local modes: any, host_modes: any = nil, nil
 		if not props.chat then
 			modes, host_modes = modes_of(app, props.aside ~= nil)
 		end
-		local suggestions = if tree then {} else fitting(offered(props), ((app.window and app.window.width) or 680) - 40)
+		local suggestions: { any }
+		if tree then
+			suggestions = {}
+		elseif persona then
+			suggestions = {}
+			for _, starter in persona.starters or {} do
+				table.insert(suggestions, { label = starter.label, prompt = starter.prompt, icon = "arrow-up-right" })
+			end
+		else
+			suggestions = fitting(offered(props), ((app.window and app.window.width) or 680) - 40)
+		end
 		local welcome, first = welcome_of(props, service, suggestions)
 		local setup = if props.chat then blocked else setup_of(service, props.room, first)
 		if tree then
@@ -909,7 +949,10 @@ return component {
 			-- under another name could get the rights a provider grants it.
 			cwd = if tree then tree.path else `user:mods/{window}`,
 			title = title,
-			placeholder = if voice and voice.placeholder then voice.placeholder elseif first then "Or say what you need…" elseif welcome or props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
+			subtitle = if persona and not props.chat then persona.about else nil,
+			note = if persona and not props.chat then persona.brief else nil,
+			icon = if persona and not props.chat then persona.icon else nil,
+			placeholder = if voice and voice.placeholder then voice.placeholder elseif first then "Or say what you need…" elseif welcome or props.launcher then "What's the idea?" elseif persona then `Message {persona.name}…` elseif windowless then "Ask anything" else "Ask anything, or change this window",
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
@@ -918,10 +961,10 @@ return component {
 			-- A first prompt's `context` takes the brief's place, so a new chat in an
 			-- app's panel has its note in the brief, and later prompts in `context`.
 			-- One started has had it: it is long, and this runs with each word of an answer.
-			brief = if props.chat then nil else (if tree then tree.brief else brief(app, window, props.seed)) .. if #notes > 0 and not blank then `\n\n{together(notes)}` else "",
+			brief = if props.chat then nil else (if tree then tree.brief else brief(app, window, props.seed)) .. if #initial_notes > 0 and not blank then `\n\n{together(initial_notes)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank and tree == nil,
-			remote_brief = if props.aside then `{REMOTE}\n\n{props.aside}` else REMOTE,
+			remote_brief = remote_brief,
 			context = if blank or props.chat then together(notes) else nil,
 			start = start,
 			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
@@ -935,6 +978,7 @@ return component {
 			sending = props.sending,
 			link = props.link,
 			suggested = props.suggested,
+			pin = props.pin,
 			card = card_of(app, props.chat, window),
 			setup = setup,
 			empty = welcome,

@@ -11,7 +11,11 @@ use {
     },
     moonframe_edit::Document,
     moonframe_frames::{Format, Pattern, Writer},
-    moonframe_media::{clock::Clock, picture::preview_size},
+    moonframe_media::{
+        clock::Clock,
+        picture::preview_size,
+        stretch::{self, Stretch},
+    },
     std::{
         sync::{
             Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -39,6 +43,8 @@ pub struct Shared {
     version: AtomicU64,
     stop: AtomicBool,
     looping: Mutex<Option<(f64, f64)>>,
+    /// Playback speed (`f64` bits), clamped to `0.25..=4.0`.
+    rate: AtomicU64,
     /// The preview's longer side, pixels.
     longest: AtomicU32,
     /// What ring names start with; the ring in use, named afresh each time
@@ -85,6 +91,10 @@ impl Shared {
         *lock(&self.looping)
     }
 
+    fn rate(&self) -> f64 {
+        stretch::clamp_rate(f64::from_bits(self.rate.load(Ordering::Acquire)))
+    }
+
     /// Tells the threads something changed.
     fn wake(&self) {
         *lock(&self.changes) += 1;
@@ -126,6 +136,7 @@ impl Player {
             version: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             looping: Mutex::new(None),
+            rate: AtomicU64::new(1.0f64.to_bits()),
             longest: AtomicU32::new(PREVIEW),
             prefix: ring.to_owned(),
             ring: Mutex::new(String::new()),
@@ -207,6 +218,42 @@ impl Player {
 
     pub fn position(&self) -> f64 {
         self.shared.clock.now()
+    }
+
+    /// Integer frame index at the current playhead.
+    pub fn frame(&self) -> i64 {
+        let document = self.document();
+        frame_at(self.position(), document.fps, document.duration())
+    }
+
+    /// Pauses playback and steps by `delta` whole frames (`-1` or `+1`, etc.),
+    /// clamped to `[0, last_frame]`.
+    pub fn step(&self, delta: i64) {
+        self.pause();
+        let document = self.document();
+        let fps = effective_fps(document.fps);
+        let end = document.duration();
+        if end <= 0. {
+            return;
+        }
+        let current = frame_at(self.position(), fps, end);
+        let target = current.saturating_add(delta).clamp(0, last_frame(fps, end));
+        self.seek(target as f64 / fps);
+    }
+
+    pub fn set_rate(&self, rate: f64) {
+        let clamped = stretch::clamp_rate(rate);
+        let prev = self.rate();
+        self.shared.rate.store(clamped.to_bits(), Ordering::Release);
+        if (clamped - prev).abs() > 1e-6 {
+            let at = self.position();
+            self.shared.clock.jump(at);
+            self.shared.wake();
+        }
+    }
+
+    pub fn rate(&self) -> f64 {
+        self.shared.rate()
     }
 
     /// Calls `then` each time the preview goes to a new ring or size, from
@@ -299,16 +346,25 @@ impl Drop for Player {
 fn mix(shared: &Shared) {
     let clock = &shared.clock;
     let rate = f64::from(clock.rate());
+    let channels = usize::from(clock.channels());
     let mut mixer = Mixer::new(clock.rate(), clock.channels());
-    // The generation mixed for, and the timeline time mixed up to.
+    let mut stretch = Stretch::new(clock.rate(), clock.channels());
+    // The generation mixed for, the timeline time mixed up to, the timeline
+    // time fed into `stretch`, and the speed mixed at.
     let mut place: Option<(u64, f64)> = None;
+    let mut stretch_at: f64 = 0.;
+    let mut stretch_speed: f64 = 1.;
     let mut version = u64::MAX;
     let mut forgotten = 0;
     while !shared.stop.load(Ordering::Acquire) {
         let mark = shared.change_count();
         let (generation, now) = clock.position();
-        if place.is_none_or(|(of, _)| of != generation) {
+        let speed = shared.rate();
+        if place.is_none_or(|(of, _)| of != generation) || (speed - stretch_speed).abs() > 1e-6 {
             place = Some((generation, now));
+            stretch.reset();
+            stretch_at = now;
+            stretch_speed = speed;
         }
         let seen = shared.version.load(Ordering::Acquire);
         if seen != version {
@@ -335,18 +391,70 @@ fn mix(shared: &Shared) {
             && cursor >= to - 1e-9
         {
             cursor = from;
+            stretch.reset();
+            stretch_at = from;
         }
         let limit = looping.map_or_else(|| document.duration(), |(_, to)| to);
         if cursor >= limit - 1e-9 {
             idle(shared, mark, Duration::from_millis(4));
             continue;
         }
-        let frames = (((limit - cursor) * rate).ceil() as usize).clamp(1, CHUNK);
-        let samples = mixer.mix(&document, cursor, frames);
-        if clock.push(generation, cursor, &samples) {
-            place = Some((generation, cursor + frames as f64 / rate));
+        if (speed - 1.0).abs() < 1e-6 {
+            let frames = (((limit - cursor) * rate).ceil() as usize).clamp(1, CHUNK);
+            let samples = mixer.mix(&document, cursor, frames);
+            if clock.push(generation, cursor, &samples) {
+                place = Some((generation, cursor + frames as f64 / rate));
+            }
+            continue;
+        }
+        let max_out = (((limit - cursor) / speed * rate).ceil() as usize).clamp(1, CHUNK);
+        let samples = if stretch::audible_rate(speed) {
+            while stretch.available() < max_out {
+                let need = stretch.needed().max(CHUNK);
+                let remaining = ((limit - stretch_at).max(0.) * rate).ceil() as usize;
+                if remaining > 0 {
+                    let read = need.min(remaining);
+                    let raw = mixer.mix(&document, stretch_at, read);
+                    stretch.push(&raw, speed);
+                    stretch_at += read as f64 / rate;
+                } else {
+                    let pad = vec![0f32; need * channels];
+                    stretch.push(&pad, speed);
+                }
+            }
+            stretch.take(max_out)
+        } else {
+            vec![0f32; max_out * channels]
+        };
+        let span = (max_out as f64 / rate) * speed;
+        if clock.push_at_speed(generation, cursor, speed, &samples) {
+            place = Some((generation, cursor + span));
         }
     }
+}
+
+fn effective_fps(fps: f64) -> f64 {
+    if fps > 0. {
+        fps
+    } else {
+        25.
+    }
+}
+
+fn last_frame(fps: f64, duration: f64) -> i64 {
+    if duration <= 0. {
+        return 0;
+    }
+    ((duration * effective_fps(fps)).ceil() as i64 - 1).max(0)
+}
+
+fn frame_at(now: f64, fps: f64, duration: f64) -> i64 {
+    if duration <= 0. {
+        return 0;
+    }
+    let fps = effective_fps(fps);
+    let frame = (now.max(0.) * fps + 1e-6).floor() as i64;
+    frame.clamp(0, last_frame(fps, duration))
 }
 
 /// Draws the frame at the playhead whenever it changes.
@@ -364,27 +472,20 @@ fn draw(shared: &Shared) {
         let (generation, now) = shared.clock.position();
         let version = shared.version.load(Ordering::Acquire);
         let document = shared.document();
-        let fps = if document.fps > 0. {
-            document.fps
-        } else {
-            25.
-        };
+        let fps = effective_fps(document.fps);
         let end = document.duration();
-        let mut frame = (now * fps + 1e-6).floor() as i64;
-        // At the very end, the last frame stays.
-        if end > 0. && frame as f64 / fps >= end {
-            frame = ((end * fps).ceil() as i64 - 1).max(0);
-        }
+        let frame = frame_at(now, fps, end);
         let longest = shared.longest.load(Ordering::Acquire);
         let size = preview_size(document.width, document.height, longest);
         let wanted = (generation, version, frame, size);
         if wanted == drawn {
             // Playing, the next frame is due within a frame's time; paused,
             // nothing is until something changes.
+            let speed = shared.rate();
             idle(
                 shared,
                 mark,
-                Duration::from_secs_f64((1. / fps).clamp(0.002, 0.05)),
+                Duration::from_secs_f64((1. / (fps * speed)).clamp(0.002, 0.05)),
             );
             continue;
         }

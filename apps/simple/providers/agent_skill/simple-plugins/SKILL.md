@@ -27,7 +27,7 @@ Take the first line that does the job. Most plugins are Luau alone.
 
 | It needs | Make | Read |
 | --- | --- | --- |
-| A view, clicks, notes or settings of its own, dates, timers, the list of chats | a mod in Luau | [reference/luau.md](reference/luau.md) |
+| A view, clicks, notes or settings of its own, dates, timers, the list of chats, multi-surface workspace (custom nav, top tabs, named agents, editorial video review), or shared structured records (`provider:collections`) | a mod in Luau | [reference/luau.md](reference/luau.md) |
 | A web API, kept data, secrets, heavy work on data | a mod and a Wasm provider in Rust, sandboxed | also [reference/wasm.md](reference/wasm.md) |
 | A command line tool or a script on this computer | a mod and a process provider, which runs with the user's access | also [reference/process.md](reference/process.md) |
 

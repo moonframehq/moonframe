@@ -208,3 +208,57 @@ A plugin with more to set than fits its view has a second mod with
 `settings-...`). It opens from the gear beside the plugin in **Plugins…**. Keep
 each setting in one place: the page sends changes to the mod or the provider
 that uses it.
+
+## Multi-surface studio apps
+
+An `activity` mod can build a full multi-surface workspace in pure Luau (see
+`examples/plugins/studio` for a working reference):
+
+- **Own left navigation**: set `tab.props.navigation = "own"` (and optional
+  `navigation_width`, 48–400). Simple mounts the mod with `props.navigation = true`
+  while the app is open, and restores the user's usual navigation when they leave.
+- **Own top workspace tabs**: set `tab.props.topbar = "own"`. Simple mounts the
+  mod inside its top bar with `props.topbar = true` (40 px tall), keeping the
+  window buttons, back button, pin, link, and chat toggle intact.
+- **Named personas and session history**: declare `tab.props.agents`:
+
+  ```lua
+  agents = {
+    { id = "director", name = "Director", icon = "clapperboard", about = "Visual storytelling", brief = "...", starters = { "Work through the story arc" } },
+    { id = "editor", name = "Editor", icon = "scissors", about = "Pacing and cuts", brief = "..." },
+  }
+  ```
+
+  Simple draws a persona switcher, starter hero, and per-persona session history
+  in the side chat panel (`app-chat`). Switch or open from the main view
+  (`props.shown`) using `props.chat_key` on `topic:simple/app-chat`:
+  `{ n = heard + 1, app = "<mod>", key = props.chat_key, show = "side", agent = "director" }`.
+- **Live context chips (`pin`)**: attach a removable live pill above the chat
+  composer without overwriting what the user typed or reopening a closed panel:
+  `{ n = heard + 1, app = "<mod>", key = props.chat_key, pin = { id = "moment", icon = "film", label = "Cut 05 · 0:44", text = "..." } }`
+  (send `pin = false` to clear). Subscribe to `simple/app-chat-shown` to read
+  `{ heard, app, show, agent, pin, refused }`.
+- **Editorial video review**: embed built-in `use "clip-editor"` with
+  `review = true`, `markers = { { id, label, from, to? } }`, optional
+  `compare = { label, path }`, and `on_moment` / `on_comment` message templates
+  to feed playhead moments and frame notes straight into `pin` or `collections`.
+
+## Shared structured records (`provider:collections`)
+
+Simple ships a SQLite-backed `collections` provider for structured workspace
+records (`project`, `film`, `cut`, `beat`, `comment`, or any custom `kind`)
+scoped automatically to your mod's own namespace — no custom Rust or Wasm
+provider required:
+
+- **Watch live**: send `{ to = "provider:collections", msg = { watch = true } }`
+  (or a filter table `{ watch = { kind = "beat", parent = "p1" } }`) from each
+  mounted surface (`props.shown`, `props.navigation`, `props.topbar`). `update`
+  hears `{ collections = { namespace, revision, items, truncated } }` immediately
+  and again on every write from any view or permitted agent.
+- **Write**:
+  - `{ put = { kind = "beat", id = "b02", parent = "p1", title = "The embrace", status = "open", tags = {}, data = { from = 44 } } }`
+  - `{ patch = { id = "b02", status = "resolved", data = { note = "tighter" } } }`
+  - `{ delete = "b02" }`, `{ get = "b02" }`, `{ list = { kind = "beat" } }`
+- **Share with an agent chat**: send `{ grant = { chat = "window-N" } }` (or
+  `{ revoke = "window-N" }`) to expose scoped `collection_*` MCP tools to that
+  chat; agent writes push live to all watching views on the next frame.

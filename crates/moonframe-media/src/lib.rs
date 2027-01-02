@@ -18,6 +18,7 @@ pub mod clock;
 mod native;
 pub mod peaks;
 pub mod picture;
+pub mod stretch;
 pub mod timeline;
 // keep-sorted end
 

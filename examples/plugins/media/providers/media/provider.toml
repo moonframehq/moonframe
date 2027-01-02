@@ -6,14 +6,15 @@ kind = "native"
 publish = "latest"
 
 [settings]
-# These components must be drawn directly by the chat or saved window.
-# Media opens the app's own files, exports in Movies/Simple, and what the
-# user gave this window or the chat. Anything else needs a system pick.
+# Only the built-in `clip-editor` (from a chat's window, a saved one, or an
+# installed plugin mod; confined entries `received:*` and `scratch:*` never
+# match) and `media-library` (from a chat or saved window) may ask. Media
+# opens the app's own files, exports in Movies/Simple, and what the user gave
+# this window or the chat. Anything else needs a system pick.
 components = [
   # keep-sorted start
-  "saved-*/clip-editor",
+  "**/clip-editor",
   "saved-*/media-library",
-  "window-*/clip-editor",
   "window-*/media-library",
   # keep-sorted end
 ]

@@ -41,6 +41,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
 | [Usage](usage) | Starter, Simple | Your AI plans' usage in the status line, in the look you pick. |
 | [Video Editor](media) | Simple | Play, trim, annotate and export videos in a chat's window. On from the start. |
+| [Studio](studio) | Simple | Multi-surface film review workshop with custom navigation, workspace tabs, editorial video controls, Director & Editor personas, live pinned context chips, and shared collections. |
 | [Report Issue](report-issue) | Simple | A bug report or feature idea on GitHub, filled in with your versions, system and last error, from the line under the chat or `⌘K`. On from the start. |
 | [GitHub PR](github-pr) | Simple | Pull request status, CI checks, review state, and quick actions for the active worktree, in the panel on the right. |
 | [Prompt Shortcuts](prompt-shortcuts) | Simple | One-click reusable dev prompts dropped into the chat message box, from the line under the chat. |

@@ -6522,6 +6522,7 @@ type UseAgentChatProps = {
 	read suggestions: { any }?,
 	read start: any,
 	read chip: { read icon: string?, read label: string, read msg: any }?,
+	read pin: { read id: string?, read icon: string?, read label: string, read text: string?, read by: string?, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
 	read setup: { read card: any, read waits: string?, read agent: string?, read chat: string?, read later: boolean? }?,
@@ -6531,6 +6532,9 @@ type UseAgentChatProps = {
 	read voice: any,
 	read no_agents: boolean?,
 	read title: string?,
+	read subtitle: string?,
+	read note: string?,
+	read icon: string?,
 	read started: any,
 	read link: any,
 	read to: string?,
@@ -7014,13 +7018,17 @@ type UseChatDecidedProps = {}
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
 	read title: string?,
+	read subtitle: string?,
+	read note: string?,
 	read icon: IconName?,
+	read hero: boolean?,
 	read reason: string?,
 	read suggestions: { UseChatEmptySuggestion }?,
 	read compact: boolean?,
 }
 type UseChatFilesChip = any
-type UseChatFilesProps = { read files: { string }, read start: UseChatFilesChip? }
+type UseChatFilesPin = any
+type UseChatFilesProps = { read files: { string }, read start: UseChatFilesChip?, read pin: UseChatFilesPin?, read pin_open: boolean? }
 type UseChatMachineProps = {
 	read hosts: { any }?,
 	read picked: string?,
@@ -7166,6 +7174,35 @@ type UseChoiceCardsProps = {
 	read event: string?,
 	read to: string?,
 }
+type UseClipControlsMarker = any
+type UseClipControlsProps = {
+	read at: number,
+	read length: number,
+	read fps: number,
+	read frame: number,
+	read ready: boolean,
+	read active: boolean?,
+	read playing: boolean,
+	read tracks: boolean,
+	read plain: boolean,
+	read undo: number,
+	read redo: number,
+	read selected: number,
+	read saving: boolean,
+	read busy: boolean,
+	read export_state: any?,
+	read review: boolean?,
+	read rate: number?,
+	read muted: boolean?,
+	read looping: { read from: number, read to: number }?,
+	read compare_label: string?,
+	read comparing: boolean?,
+	read markers: { UseClipControlsMarker }?,
+	read active_marker: string?,
+	read loop_in: number?,
+	read loop_out: number?,
+	read menu: string?,
+}
 type UseClipEditorShot = any
 type UseClipEditorTitle = any
 type UseClipEditorMusic = any
@@ -7173,6 +7210,8 @@ type UseClipEditorCut = any
 type UseClipEditorMark = any
 type UseClipEditorNote = any
 type UseClipEditorStill = any
+type UseClipEditorMarker = any
+type UseClipEditorCompare = any
 type UseClipEditorProps = {
 	read id: string?,
 	read path: string?,
@@ -7181,6 +7220,11 @@ type UseClipEditorProps = {
 	read titles: { any }?,
 	read music: any,
 	read timeline: boolean?,
+	read review: boolean?,
+	read markers: { UseClipEditorMarker }?,
+	read compare: UseClipEditorCompare?,
+	read on_moment: any?,
+	read on_comment: any?,
 	read media: any,
 	read to: string?,
 }
@@ -7194,6 +7238,31 @@ type UseClipNoticeProps = {
 	read title: string?,
 	read message: string?,
 	read actions: { UseClipNoticeAction }?,
+}
+type UseClipStageMark = any
+type UseClipStageStill = any
+type UseClipStageProps = {
+	read id: string?,
+	read title: string?,
+	read width: number,
+	read height: number,
+	read ready: boolean,
+	read active: boolean,
+	read playing: boolean,
+	read at: number,
+	read media: any,
+	read poster: UseClipStageStill?,
+	read trouble: string?,
+	read install: any?,
+	read wants: string?,
+	read later: boolean?,
+	read holding: boolean,
+	read held: UseClipStageStill?,
+	read mark: UseClipStageMark?,
+	read words: string?,
+	read comparing: boolean?,
+	read compare_label: string?,
+	read compare_still: UseClipStageStill?,
 }
 type UseClipStripProps = {
 	read width: number,
@@ -10420,9 +10489,11 @@ type UseProps = {
 	["checks"]: UseChecksProps,
 	["chips"]: UseChipsProps,
 	["choice-cards"]: UseChoiceCardsProps,
+	["clip-controls"]: UseClipControlsProps,
 	["clip-editor"]: UseClipEditorProps,
 	["clip-notes"]: UseClipNotesProps,
 	["clip-notice"]: UseClipNoticeProps,
+	["clip-stage"]: UseClipStageProps,
 	["clip-strip"]: UseClipStripProps,
 	["cluster-map"]: UseClusterMapProps,
 	["code-view"]: UseCodeViewProps,

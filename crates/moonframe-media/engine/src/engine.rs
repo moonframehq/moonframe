@@ -97,6 +97,10 @@ impl Engine {
                     self.word(word);
                 } else if let Some(at) = number("seek").or(number("scrub")) {
                     self.player.seek(at);
+                } else if let Some(delta) = number("step") {
+                    self.player.step(delta.round() as i64);
+                } else if let Some(rate) = number("rate") {
+                    self.player.set_rate(rate);
                 } else if let Some(range) = fields.get("loop") {
                     let from = range.get("from").and_then(Value::as_f64);
                     let to = range.get("to").and_then(Value::as_f64);
@@ -159,6 +163,7 @@ impl Engine {
                 (self.clip, self.cut) = (None, Value::Null);
                 self.player.pause();
                 self.player.set_loop(None);
+                self.player.set_rate(1.);
                 self.player.set_document(Document::default());
                 self.player.seek(0.);
                 self.open = false;
@@ -172,6 +177,7 @@ impl Engine {
     fn clip(&mut self, asked: &Value) {
         let path = asked["path"].as_str().unwrap_or_default();
         self.player.pause();
+        self.player.set_rate(1.);
         self.clip = Some((path.to_owned(), Instant::now()));
         self.cut = Value::Null;
         match probe::probe(path) {
@@ -202,6 +208,7 @@ impl Engine {
         if !same {
             self.player.pause();
             self.player.set_loop(None);
+            self.player.set_rate(1.);
         }
         self.clip = Some((id.to_owned(), Instant::now()));
         if !same || self.cut != cut || !self.open {
@@ -383,8 +390,10 @@ impl Engine {
             "clip": self.clip.as_ref().map(|(name, _)| input::path(name)),
             "playing": self.player.playing(),
             "playhead": round(self.player.position()),
+            "frame": self.player.frame(),
             "duration": round(document.duration()),
             "fps": document.fps,
+            "rate": self.player.rate(),
             "loop": self.player.looping().map(|(from, to)| json!({ "from": from, "to": to })),
             "volume": self.player.volume(),
             "preview": {

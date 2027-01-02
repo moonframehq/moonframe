@@ -141,9 +141,76 @@ fn a_listed_component_only_plays_a_clip() {
     assert_eq!(ask(player, clip), (false, true, 0));
     // A still waits for the engine; a word to play does not.
     assert_eq!(ask(player, json!("play")), (false, true, 0));
+    for control in [
+        json!({ "rate": 1.5 }),
+        json!({ "step": 1 }),
+        json!({ "scrub": 2.0 }),
+        json!({ "loop": { "from": 0.5, "to": 2.5 } }),
+        json!({ "peaks": { "path": path, "rate": 50 } }),
+    ] {
+        assert_eq!(ask(player, control.clone()), (false, true, 0), "{control}");
+    }
     let still = json!({ "still": { "path": path, "at": 1 } });
     assert_eq!(ask(player, still), (false, true, 1));
     assert_eq!(ask(player, json!("close")), (false, false, 1));
+}
+
+#[test]
+fn wildcard_clip_editor_allows_plugins_and_isolates_their_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap();
+    let path = real.join("cut.mp4");
+    std::fs::write(&path, "").unwrap();
+    moonframe_providers::given::give("studio#shown/studio-film#film/clip-editor#main", &path);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let events: moonframe_providers::Events = {
+        let seen = Arc::clone(&seen);
+        Arc::new(move |event| seen.lock().unwrap().push(event))
+    };
+    let host = Handle::new("media", std::path::Path::new("."), Data::Nil, events);
+    let mut relay = Relay {
+        components: ["**/clip-editor"].into_iter().collect(),
+        retry: Some(Instant::now() + Duration::from_secs(60)),
+        ..Relay::default()
+    };
+    let clip = json!({ "clip": { "path": path } });
+    let mut ask = |from: &str, message: Value| {
+        relay.receive(&host, from, from_json(&message).unwrap());
+        std::mem::take(&mut *seen.lock().unwrap())
+    };
+    // Installed plugin drawing built-in clip-editor (even inside a helper component) works.
+    assert!(
+        ask(
+            "studio#shown/studio-film#film/clip-editor#main",
+            clip.clone()
+        )
+        .is_empty()
+    );
+    // Another plugin does not get studio's picked file: asked to pick its own.
+    let other_reply = ask("other#shown/clip-editor#a", clip.clone());
+    assert!(matches!(
+        &other_reply[..],
+        [Event::Sent { to, msg, .. }]
+            if to == "other#shown/clip-editor#a" && to_json(msg)["media"]["ask"].is_array()
+    ));
+    // Confined mods (`received:`, `scratch:`, `acme:`) and non-leaf senders are refused.
+    for denied in [
+        "studio",
+        "studio#shown/clip-editor#main/evil#x",
+        "received:c1#shown/clip-editor#a",
+        "scratch:notes/clip-editor#a",
+        "acme:studio#shown/clip-editor#a",
+    ] {
+        let reply = ask(denied, clip.clone());
+        assert!(
+            matches!(
+                &reply[..],
+                [Event::Sent { to, msg, .. }]
+                    if to == denied && to_json(msg)["media"]["error"].as_str().unwrap().contains("askers")
+            ),
+            "{denied}: {reply:?}"
+        );
+    }
 }
 
 #[test]

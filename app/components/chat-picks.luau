@@ -206,9 +206,10 @@ local function prompt(state: any, props: any, chat: string, agent: string?, draf
 		table.insert(deliveries, { ticket = ticket, chat = chat, prompt = draft.prompt, files = draft.files })
 		state.deliveries = deliveries
 	end
+	local ctx = if draft.has_context then draft.context else props.context
 	return {
 		prompt = draft.prompt, files = if #draft.files > 0 then draft.files else nil,
-		typed = draft.typed, context = props.context, chat = chat, id = ticket,
+		typed = draft.typed, context = ctx, chat = chat, id = ticket,
 	}
 end
 

@@ -23,8 +23,9 @@ struct Queue {
     played: u64,
     /// Frames queued since the clock began, `played` included.
     queued: u64,
-    /// `(frame, time)`: the timeline time of a queued frame, in order.
-    marks: VecDeque<(u64, f64)>,
+    /// `(frame, time, speed)`: the timeline time and playback speed of a
+    /// queued frame, in order.
+    marks: VecDeque<(u64, f64, f64)>,
     generation: u64,
 }
 
@@ -54,7 +55,7 @@ impl Clock {
                 samples: VecDeque::new(),
                 played: 0,
                 queued: 0,
-                marks: VecDeque::from([(0, 0.)]),
+                marks: VecDeque::from([(0, 0., 1.)]),
                 generation: 0,
             }),
             gate: Mutex::new(()),
@@ -87,15 +88,15 @@ impl Clock {
     }
 
     fn time(&self, queue: &Queue, frame: u64) -> f64 {
-        let (at, time) = queue
+        let (at, time, speed) = queue
             .marks
             .iter()
             .rev()
-            .find(|(at, _)| *at <= frame)
+            .find(|(at, ..)| *at <= frame)
             .or(queue.marks.front())
             .copied()
-            .unwrap_or((0, 0.));
-        time + frame.saturating_sub(at) as f64 / f64::from(self.rate)
+            .unwrap_or((0, 0., 1.));
+        time + (frame.saturating_sub(at) as f64 / f64::from(self.rate)) * speed
     }
 
     /// Seconds queued and not played yet.
@@ -108,12 +109,23 @@ impl Clock {
     /// unless a seek has started a newer generation since the mixer read
     /// it. Whether they were taken.
     pub fn push(&self, generation: u64, at: f64, samples: &[f32]) -> bool {
+        self.push_at_speed(generation, at, 1., samples)
+    }
+
+    /// Like [`Clock::push`], advancing the timeline at `speed` timeline
+    /// seconds per wall-clock second while these samples play.
+    pub fn push_at_speed(&self, generation: u64, at: f64, speed: f64, samples: &[f32]) -> bool {
+        let speed = if speed.is_finite() && speed > 0. {
+            speed
+        } else {
+            1.
+        };
         let mut queue = self.lock();
         if queue.generation != generation {
             return false;
         }
         let frame = queue.queued;
-        queue.marks.push_back((frame, at));
+        queue.marks.push_back((frame, at, speed));
         queue.samples.extend(samples);
         queue.queued += (samples.len() / usize::from(self.channels)) as u64;
         true
@@ -127,7 +139,7 @@ impl Clock {
         queue.queued = queue.played;
         let frame = queue.played;
         queue.marks.clear();
-        queue.marks.push_back((frame, at));
+        queue.marks.push_back((frame, at, 1.));
         queue.generation += 1;
         queue.generation
     }
@@ -152,7 +164,7 @@ impl Clock {
             && queue
                 .marks
                 .get(1)
-                .is_some_and(|(at, _)| *at <= queue.played)
+                .is_some_and(|(at, ..)| *at <= queue.played)
         {
             queue.marks.pop_front();
         }
@@ -280,5 +292,21 @@ mod tests {
         assert!(close(clock.now(), 0.5));
         clock.play(&mut out);
         assert!(close(clock.now(), 0.5));
+    }
+
+    #[test]
+    fn speed_scales_timeline_advancement_and_loops() {
+        let clock = Clock::new(10, 1);
+        let generation = clock.jump(1.);
+        assert!(clock.push_at_speed(generation, 1., 2.0, &[0.; 10]));
+        assert!(clock.push_at_speed(generation, 0.5, 0.5, &[0.; 10]));
+        clock.pause(false);
+        let mut out = [0.; 5];
+        clock.play(&mut out);
+        assert!(close(clock.now(), 2.0), "0.5 s at 2x = +1.0 s");
+        clock.play(&mut out);
+        assert!(close(clock.now(), 0.5), "wrapped onto second mark");
+        clock.play(&mut out);
+        assert!(close(clock.now(), 0.75), "0.5 s at 0.5x = +0.25 s");
     }
 }

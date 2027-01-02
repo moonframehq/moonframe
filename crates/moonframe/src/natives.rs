@@ -34,6 +34,7 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
         #[cfg(not(feature = "chat"))]
         ("chat", chat),
         ("clock", moonframe_providers::clock::native),
+        ("collections", collections),
         ("connections", connections),
         ("data_sources", data_sources::native),
         // The demo gallery's (examples/demo): it opens apps on this binary.
@@ -175,6 +176,15 @@ fn calendars() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(feature = "collections")]
+fn collections() -> Box<dyn Native> {
+    moonframe_collections::native()
+}
+
+#[cfg(not(feature = "collections"))]
+fn collections() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
 #[cfg(feature = "connections")]
 #[path = "natives/connections.rs"]
 mod connection_asks;
@@ -212,6 +222,10 @@ fn location() -> Box<dyn Native> {
 /// The files the provider `name`, built into the app, keeps for the user in
 /// a place of its own.
 pub(crate) fn kept_files(name: &str) -> Vec<std::path::PathBuf> {
+    #[cfg(feature = "collections")]
+    if name == "collections" {
+        return moonframe_packages::space::database(&moonframe_collections::file()).into();
+    }
     #[cfg(feature = "memories")]
     if name == "memories" {
         return moonframe_packages::space::database(&moonframe_memories::file()).into();
@@ -653,6 +667,7 @@ fn words() -> Box<dyn Native> {
         feature = "boards",
         feature = "calendars",
         feature = "chat",
+        feature = "collections",
         feature = "connections",
         feature = "diagram",
         feature = "diskmap",
@@ -824,6 +839,7 @@ mod tests {
             "calendars",
             "chat",
             "clock",
+            "collections",
             "connections",
             "data_sources",
             "diagrams",

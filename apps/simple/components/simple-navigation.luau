@@ -125,7 +125,19 @@ return component {
 			local own = props_of(kind_of(id))
 			if table.find(plugins, id) then
 				return { id = id, mod = id, width = math.clamp(tonumber(own.width) or WIDTH, LEAST, MOST) }
-			elseif own.navigation == "own" and (string.match(id, "^window%-%d+$") or (id == mod and string.match(id, "^saved%-%d+$"))) then
+			elseif
+				own.navigation == "own"
+				and (
+					string.match(id, "^window%-%d+$")
+					or (
+						id == mod
+						and (
+							string.match(id, "^saved%-%d+$")
+							or table.find((app.regions and app.regions.activity) or {}, id) ~= nil
+						)
+					)
+				)
+			then
 				return { id = id, mod = id, own = true, width = math.clamp(tonumber(own.navigation_width) or WIDTH, LEAST, MOST) }
 			end
 			return nil

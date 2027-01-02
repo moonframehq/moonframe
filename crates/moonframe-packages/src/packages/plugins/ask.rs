@@ -121,6 +121,7 @@ fn replacing(name: &str) -> String {
     }
     if name.starts_with("components/") {
         let what = match name {
+            "components/clip-editor" => "play and save videos for you",
             "components/feed-reader" => "follow feeds for you, at any web address",
             _ => "know where you are",
         };
