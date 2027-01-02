@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raspberry Pi 5</title>
+<link rel="stylesheet" href="style.css">
+<nav aria-label="Explore the board"></nav>
+<main>
+  <header>
+    <h1>Raspberry Pi 5</h1>
+    <select id="pages" aria-label="Choose a view"></select>
+    <button id="out" aria-label="Zoom out">−</button>
+    <button id="in" aria-label="Zoom in">+</button>
+    <button id="reset">Reset view</button>
+  </header>
+  <div id="stage">
+    <canvas aria-label="Drag to rotate the Raspberry Pi. Scroll to zoom."></canvas>
+    <div id="labels"></div>
+    <div id="status">Loading board…</div>
+  </div>
+  <section>
+    <div id="gpio" hidden>
+      <input type="search" aria-label="Find a pin" placeholder="Find a pin, GPIO or signal">
+      <div id="pins"></div>
+    </div>
+    <div id="boot" hidden>
+      <strong>Boot order</strong>
+      <p>Drag a drive to change the order. This preview never writes to your Pi.</p>
+      <ol></ol>
+      <label>EEPROM version <select>
+        <option>Recommended release</option>
+        <option>Previous release</option>
+        <option>Latest release</option>
+      </select></label>
+      <div><output aria-live="polite"></output><button id="restore">Restore defaults</button></div>
+    </div>
+    <div id="detail">
+      <div aria-live="polite"><strong></strong><p></p><div id="signals"></div></div>
+      <button id="lid" hidden>Open case</button>
+      <button id="plug" hidden>Connect</button>
+    </div>
+  </section>
+</main>
+<script src="moonframe.js"></script>
+<script src="models.js"></script>
+<script src="render.js"></script>
+<script src="signals.js"></script>
+<script src="startup.js"></script>
+<script src="board.js"></script>
+</html>
