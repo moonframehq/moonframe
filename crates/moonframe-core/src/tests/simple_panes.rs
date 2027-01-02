@@ -78,14 +78,28 @@ fn beside(ws: &Workspace) -> Vec<String> {
         })
         .unwrap();
     let mut out = Vec::new();
-    if let Some(view) = frame.and_then(|key| ws.slot(&key)?.view()) {
-        view.mounts(&mut |node| {
-            if let Node::Instance(instance) = node {
-                out.push(instance.id.clone());
-            }
-        });
+    if let Some(key) = frame {
+        copies(ws, &key, &mut out);
     }
     out
+}
+
+/// The copies `owner` draws. The chat's own window is inside the picker that
+/// changes it (`components/change-this`).
+fn copies(ws: &Workspace, owner: &str, out: &mut Vec<String>) {
+    let Some(view) = ws.slot(owner).and_then(|slot| slot.view()) else {
+        return;
+    };
+    view.mounts(&mut |node| {
+        let Node::Instance(instance) = node else {
+            return;
+        };
+        if instance.of == InstanceOf::Component("change-this".to_owned()) {
+            copies(ws, &instance.key(owner), out);
+            return;
+        }
+        out.push(instance.id.clone());
+    });
 }
 
 fn says(ws: &Workspace, copy: &str) -> String {
