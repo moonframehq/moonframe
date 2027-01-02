@@ -1,11 +1,12 @@
 // Keep the full comparisons readable in the HTML when scripts are disabled.
-const metrics = [
-  ["ms", "Startup plus 100 turns", 0],
-  ["ms", "100 turns after startup", 0],
-  ["ms", "Process tree CPU time including startup", 0],
-  ["MiB", "Idle RAM after 100 turns, shared pages apportioned", 1],
-  ["MiB", "Storage writes charged to the process tree by Linux", 2],
-];
+const metrics = {
+  total: ["ms", "Startup plus 100 turns", 0],
+  turns: ["ms", "100 turns after startup", 0],
+  cpu: ["ms", "Process tree CPU time including startup", 0],
+  memory: ["MiB", "Idle RAM after 100 turns, shared pages apportioned", 1],
+  writes: ["MiB", "Storage writes charged to the process tree by Linux", 2],
+  payload: ["MiB", "Request bodies sent over 100 turns, including history and tool definitions", 2],
+};
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -25,7 +26,7 @@ function setupComparison(comparison) {
 
   function showMetric(animate) {
     const index = choices.findIndex(choice => choice.checked);
-    const [unit, description, digits] = metrics[index];
+    const [unit, description, digits] = metrics[choices[index].value];
     const format = new Intl.NumberFormat("en-US", {minimumFractionDigits: digits});
     // The two storage settings share a scale, even when one has zero writes.
     const max = Math.max(...all.map(entry => entry.values[index])) || 1;

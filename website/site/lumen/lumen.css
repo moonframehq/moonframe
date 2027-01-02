@@ -10,15 +10,15 @@ section { border-bottom:1px solid var(--ink) }
 .hero img { width:100%; height:auto }
 .actions { margin:28px 0 0 }
 
-#benchmarks { display:grid; grid-template-columns:36% 57%; gap:0 7% }
-#benchmarks, #fit { padding:clamp(32px,4vw,56px) 0 }
+.benchmark { display:grid; grid-template-columns:36% 57%; gap:0 7% }
+.benchmark, #fit { padding:clamp(32px,4vw,56px) 0 }
 h2 { margin:14px 0 22px; line-height:.98 }
 .intro p:not(.label), .columns p { font-size:18px; line-height:1.46; text-wrap:pretty }
 .intro p+p { margin-top:12px }
 .intro strong { font-weight:normal; color:var(--rust); white-space:nowrap }
 .comparison { align-self:center; min-width:0 }
 fieldset { border:1px solid var(--rule); border-radius:6px; padding:3px; min-width:0 }
-fieldset:not([hidden]) { display:grid; grid-template-columns:repeat(4,1fr) }
+fieldset:not([hidden]) { display:grid; grid-template-columns:1.3fr 1.3fr .8fr .8fr 1fr }
 label { position:relative; text-align:center; font:550 14px/42px var(--sans); border-radius:4px }
 label:has(:checked) { background:var(--ink); color:var(--paper) }
 label:has(:focus-visible) { outline:3px solid var(--rust); outline-offset:2px }
@@ -30,6 +30,9 @@ caption { text-align:left; padding:18px 0 6px }
 thead th { font-weight:normal }
 tbody th { width:1%; text-align:left; white-space:nowrap; font:550 15px var(--sans); padding-right:18px }
 .language { display:inline-block; max-width:none; vertical-align:-3px; margin-right:8px }
+.tool-count { display:block; margin:2px 0 0 25px; font:400 12px/1.2 var(--sans); color:var(--muted) }
+.benchmark td { height:52px }
+.benchmark thead th:first-child { text-align:left }
 .languages { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:14px; font:13px/1.4 var(--sans); color:var(--muted) }
 .languages .language { margin-right:5px }
 tr { border-bottom:1px solid var(--rule) }
@@ -55,7 +58,7 @@ details a { margin-right:20px; display:inline-block; padding:6px 0; text-decorat
 h3 { font-size:clamp(24px,2.26vw,29px); margin:10px 0 12px }
 .availability { margin-top:32px; padding-left:16px; border-left:3px solid var(--rust) }
 @media (max-width:900px) {
-  #benchmarks { grid-template-columns:38% 57%; column-gap:5% }
+  .benchmark { grid-template-columns:38% 57%; column-gap:5% }
   .intro p:not(.label), .columns p { font-size:17px }
   .chart td::before { width:calc(100% - 96px) }
   .actions { gap:16px }
@@ -66,7 +69,7 @@ h3 { font-size:clamp(24px,2.26vw,29px); margin:10px 0 12px }
   .hero img { max-width:460px; justify-self:center; margin-top:18px }
   .hero h1 { font-size:clamp(88px,22vw,115px) }
   .actions { margin:20px 0 0; font-size:14px }
-  #benchmarks, .columns { display:block }
+  .benchmark, .columns { display:block }
   h2 br { display:none }
   .comparison { margin-top:22px }
   h3 { margin:22px 0 6px }
@@ -76,6 +79,8 @@ h3 { font-size:clamp(24px,2.26vw,29px); margin:10px 0 12px }
 }
 @media (max-width:510px) {
   .language { width:15px; height:15px; margin-right:6px }
+  .tool-count { font-size:11px; margin-left:21px }
+  .benchmark td { height:46px }
   .languages { font-size:12px; gap:8px 14px }
   label, caption, .note { font-size:12px }
   tbody th { font-size:13px; padding-right:10px }
@@ -112,7 +117,10 @@ h3 { font-size:clamp(24px,2.26vw,29px); margin:10px 0 12px }
 }
 @media (max-width:390px) {
   #session-log fieldset:not([hidden]) { grid-template-columns:1.4fr 1.4fr .8fr .8fr 1fr }
-  #session-log label { font-size:11px }
+  label { font-size:11px }
+  .benchmark table:not(.chart) { font-size:10px }
+  .benchmark table:not(.chart) tbody th { white-space:normal; font-size:11px; padding-right:3px }
+  .benchmark table:not(.chart) .tool-count { margin-left:0 }
   .storage table:not(.chart) { font-size:10px }
   #log-comparison table:not(.chart) tbody th { white-space:normal; width:72px }
   .storage table:not(.chart) tbody th { font-size:11px; padding-right:4px }

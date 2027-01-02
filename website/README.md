@@ -38,7 +38,15 @@ The [Lumen benchmarks](site/lumen/) link to an offline [interactive study](site/
 The replay ZIP includes the raw observations, functional checks, evaluator patch,
 checksums and instructions. Apply the patch before running the Sheprd evaluator.
 It gives Pi and Pi-Bolt distinct entries while using the same Pi RPC bridge.
-Only the selected executable is mounted for each chat.
+Only the selected executable is mounted for each chat. Build the helper
+separately using the included Moonkit and Sheprd patches.
+
+The [matched-tool study](site/lumen/tools/) runs after each main batch on
+the same boot. Its replay ZIP includes the tool inventory, the six-tool
+build patch, both raw batches and an offline verifier. Run `python3 -B verify.py`
+in the extracted directory. Refresh the inventory and results with the main
+study so the binaries and boot IDs stay aligned. Tool counts are first-request
+observations from separate probes. Timed chats never invoke a tool.
 
 The icons show each harness's main source language, including TypeScript for
 the ahead-of-time compiled Pi-Bolt. The Rust, TypeScript and Zig marks come

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the Lumen study and homepage against the recorded rounds in headless Chrome."""
 import csv
+import gzip
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ LUMEN = SITE / "lumen"
 STUDY = LUMEN / "study"
 BOLT = LUMEN / "pi-bolt"
 LOG = LUMEN / "session-log"
+TOOLS = LUMEN / "tools"
 TASKS = ("stream", "cancel", "tool", "resume")
 BUILD_NAMES = {"new": "Lumen (log)", "old": "Lumen (snapshot)"}
 NAMES = {"claude": "Claude Code", "opencode": "OpenCode", "fx": "fx"}
@@ -33,16 +35,17 @@ LANGUAGES = {
 CHROME = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")
 
 # Use a disposable copy so the published page needs no testing hooks.
-PROBE = """
+PROBE = r"""
 <script>
 window.addEventListener("load", () => {
+  const label = th => th.innerText.split(/\s*\n\s*/).join(" · ");
   const read = table => {
     const rows = [...table.tBodies[0].rows];
     return {
       values: rows.map(row => [
-        row.cells[0].innerText, [...row.querySelectorAll("td:not([hidden])")].map(td => td.innerText)
+        label(row.cells[0]), [...row.querySelectorAll("td:not([hidden])")].map(td => td.innerText)
       ]),
-      lowest: rows.filter(row => row.classList.contains("lowest")).map(row => row.cells[0].innerText).sort()
+      lowest: rows.filter(row => row.classList.contains("lowest")).map(row => label(row.cells[0])).sort()
     };
   };
   document.querySelectorAll("details").forEach(el => el.open = true);
@@ -66,7 +69,7 @@ window.addEventListener("load", () => {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const icons = [...document.querySelectorAll("tbody th")].map(th => {
     const img = th.querySelector("img");
-    return [th.innerText, img?.naturalWidth && img.alt];
+    return [label(th).split(" · ")[0], img?.naturalWidth && img.alt];
   });
   parent.postMessage({width: innerWidth, overflow, results, summary, checks, initialMotion, moved, reduced, icons}, "*");
 });
@@ -162,6 +165,28 @@ class LumenChart(unittest.TestCase):
         )
         self.assertIn("total_ms", result)
 
+    def test_matched_tools(self):
+        with tempfile.TemporaryDirectory() as tmp, ZipFile(TOOLS / "replay.zip") as archive:
+            for line in archive.read("SHA256SUMS").decode().splitlines():
+                digest, name = line.split()
+                self.assertEqual(hashlib.sha256(archive.read(name)).hexdigest(), digest, name)
+            for name in ("runs.csv", "catalog.json"):
+                self.assertEqual(archive.read(name), (TOOLS / name).read_bytes())
+            archive.extractall(tmp)
+            subprocess.run(
+                [sys.executable, "-B", "-O", "verify.py"], cwd=tmp, check=True, capture_output=True, timeout=10
+            )
+            boots = list(dict.fromkeys(row["boot"] for row in self.rows))
+            logs = sorted(Path(tmp).glob("control-*.jsonl.gz"))
+            self.assertEqual(len(boots), len(logs))
+            for batch, boot in enumerate(boots, 1):
+                with gzip.open(Path(tmp) / f"control-{batch}.jsonl.gz", "rt") as stream:
+                    meta = json.loads(next(stream))
+                self.assertEqual(meta["boot"], boot)
+                self.assertNotEqual(meta["hashes"]["six"], self.config["helper_sha256"])
+                for agent, digest in self.config["binary_sha256"].items():
+                    self.assertEqual(meta["hashes"][agent], digest)
+
     def test_bolt_replay(self):
         result = subprocess.check_output(
             [sys.executable, "-B", "replay.py"], cwd=BOLT, text=True, timeout=10
@@ -235,17 +260,16 @@ class LumenChart(unittest.TestCase):
                 self.assertEqual(round(100 * reduction), 63)
 
     @staticmethod
-    def chart(groups, *, writes=True):
+    def chart(groups, *, traffic=False):
         metrics = [("total_ms", "ms", 0), ("elapsed_ms", "ms", 0), ("cpu_ms", "ms", 0), ("idle_mib", "MiB", 1)]
-        if writes:
-            metrics.append(("write_bytes", "MiB", 2))
+        metrics.append(("prompt_bytes" if traffic else "write_bytes", "MiB", 2))
         result = []
         order = list(groups)
         for key, unit, digits in metrics:
             medians = {}
             for name, group in groups.items():
                 value = median(float(row[key]) for row in group)
-                if key == "write_bytes":
+                if key.endswith("_bytes"):
                     value /= 1024**2
                 # Highlight ties at the precision readers see.
                 medians[name] = round(value, digits)
@@ -257,7 +281,25 @@ class LumenChart(unittest.TestCase):
         return result
 
     def test_homepage(self):
-        charts = {"study": self.chart(self.groups, writes=False)}
+        def label(name, count):
+            setting = f"{count} tools" if count else "Tools off"
+            return f"{name} · {setting}"
+
+        catalog = json.loads((TOOLS / "catalog.json").read_text())
+        self.assertEqual(set(catalog), set(self.config["agents"]))
+        agents = {}
+        for agent, tools in catalog.items():
+            name = NAMES.get(agent, agent.title())
+            agents[label(name, len(tools["names"]))] = self.groups[name]
+        profiles = {}
+        with (TOOLS / "runs.csv").open(newline="") as f:
+            for row in csv.DictReader(f):
+                name = "Lumen" if row["case"].startswith("lumen") else "Pi-Bolt"
+                profiles.setdefault(label(name, int(row["tools"])), []).append(row)
+        charts = {
+            "study": self.chart(agents, traffic=True),
+            "tool-comparison": self.chart(profiles, traffic=True),
+        }
         with (LOG / "runs.csv").open(newline="") as f:
             trials = [row for row in csv.DictReader(f) if row["boot"] == "2"]
         for mode in ("tmpfs", "disk"):
@@ -268,6 +310,10 @@ class LumenChart(unittest.TestCase):
                 agent = row["agent"]
                 by_agent.setdefault(BUILD_NAMES.get(agent, agent.title()), []).append(row)
             charts["log-comparison/" + mode] = self.chart(by_agent)
+        pairs = {}
+        for row in self.rows:
+            pairs.setdefault((row["boot"], row["run"]), {})[row["agent"]] = float(row["total_ms"])
+        wins = sum(pair["lumen"] < pair["pi-bolt"] for pair in pairs.values())
         html = (LUMEN / "index.html").read_text()
         html = html.replace('href="/', f'href="{SITE.as_uri()}/').replace('src="/', f'src="{SITE.as_uri()}/')
         html = html.replace("<head>", f'<head><base href="{LUMEN.as_uri()}/">')
@@ -276,6 +322,7 @@ class LumenChart(unittest.TestCase):
             self.assertEqual(values["initialMotion"], 0)
             self.assertEqual(values["moved"], not values["reduced"])
             self.assertIn(f"All {len(self.rows)} chats completed", values["summary"])
+            self.assertIn(f"{wins} of {len(pairs)} paired rounds", values["summary"])
             total = len(self.groups) * len(TASKS)
             self.assertEqual(values["checks"], f"{total} of {total} checks passed.")
 
