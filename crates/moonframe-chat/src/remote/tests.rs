@@ -258,7 +258,12 @@ fn a_start_there_takes_an_agent_that_is_there_in_its_own_mode() {
             "modes": { "claude": "default", "codex": "read-only" } });
         chats.ask(&start, "start").unwrap()
     };
-    let mode = |ask: &Ask| ask.settings.clone().unwrap_or_default();
+    let mode = |ask: &Ask| {
+        ask.settings
+            .as_ref()
+            .map(|s| s.encoded.clone())
+            .unwrap_or_default()
+    };
     // Not looked at yet: the one preferred.
     let first = ask("");
     assert_eq!(first.agent, "claude");

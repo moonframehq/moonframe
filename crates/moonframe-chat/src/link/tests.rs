@@ -1,3 +1,5 @@
+mod lumen;
+
 use {
     super::*,
     crate::{Chat, State},
@@ -20,6 +22,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         signing_birth: None,
         endpoint: None,
         session: None,
+        thread_id: None,
         phase: Phase::Reconnecting,
         context: None,
         fresh: false,
@@ -89,6 +92,7 @@ fn chat(id: &str, writer: Option<Line>) -> Chat {
         signing_birth: None,
         endpoint: None,
         session: None,
+        thread_id: None,
         phase: Phase::Live,
         context: None,
         fresh: false,

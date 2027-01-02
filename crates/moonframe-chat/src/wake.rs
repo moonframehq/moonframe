@@ -19,12 +19,26 @@ impl Chats {
         if !self.wakes || self.program.is_none() {
             return;
         }
-        let asleep = lock(&self.state).chat(id).is_some_and(|chat| {
+        let mut state = lock(&self.state);
+        let checking = state.setup.checking_moltis.contains(id);
+        let asleep = state.chat(id).is_some_and(|chat| {
             chat.owner == owner
                 && chat.session.is_some()
-                && matches!(&chat.phase, Phase::Ended(why) if why == ASLEEP)
+                && (checking || matches!(&chat.phase, Phase::Ended(why) if why == ASLEEP))
         });
-        if asleep && let Err(error) = self.resume(host, owner, id) {
+        if !asleep {
+            return;
+        }
+        if checking || state.moltis_paused(id) {
+            if (checking || state.setup.first_look())
+                && !state.setup.wake_moltis.iter().any(|(_, chat)| chat == id)
+            {
+                state.setup.wake_moltis.push((owner.into(), id.into()));
+            }
+            return;
+        }
+        drop(state);
+        if let Err(error) = self.resume(host, owner, id) {
             tracing::warn!("chat: cannot resume {id}: {error}");
         }
     }

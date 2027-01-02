@@ -155,6 +155,7 @@ mod kept;
 mod launch;
 mod link;
 mod missing;
+mod models;
 mod offers;
 mod output;
 mod own;
@@ -185,13 +186,12 @@ mod words;
 // keep-sorted end
 
 pub use copies::{Fill, set_copy_fill};
-use program::end_chat;
-
 use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},
     link::attach,
     moonframe_core::Data,
     moonframe_providers::{Components, Handle, Mods, Native, owner, to_json},
+    program::end_chat,
     serde_json::{Value, json},
     std::{
         collections::HashMap,
@@ -233,6 +233,7 @@ pub(crate) struct Chat {
     pub(crate) signing_birth: Option<u64>,
     pub(crate) endpoint: Option<EndpointId>,
     pub(crate) session: Option<String>,
+    pub(crate) thread_id: Option<herdr_chat_protocol::thread::ThreadId>,
     pub(crate) phase: Phase,
     /// The context `start` gave, put before the first prompt.
     pub(crate) context: Option<String>,
@@ -241,7 +242,7 @@ pub(crate) struct Chat {
     pub(crate) fresh: bool,
     pub(crate) validation: Option<versions::repair::Run>,
     /// The settings `start` picked, encoded, for a session not opened yet.
-    pub(crate) settings: Option<String>,
+    pub(crate) settings: Option<offers::Launch>,
     /// The names of the MCP servers its program was started with: an agent may
     /// have others of its own, under any name.
     pub(crate) given: Vec<String>,
@@ -283,6 +284,7 @@ impl Chat {
             signing_birth: None,
             endpoint: None,
             session: None,
+            thread_id: None,
             phase: Phase::Starting,
             context: None,
             fresh: false,
@@ -307,9 +309,7 @@ impl Chat {
 
 /// A command sent and not yet acknowledged: whom to answer.
 pub(crate) struct Pending {
-    /// The chat it went to: answered with an error if it goes first.
     pub(crate) chat: String,
-    /// Who sent it, and so gets the answer: a mod or an instance it drew.
     pub(crate) to: String,
     pub(crate) reply: Value,
     pub(crate) action: &'static str,
@@ -343,14 +343,14 @@ pub(crate) struct State {
     pub(crate) shown: shown::Shown,
     /// Something changed since the last publish.
     pub(crate) dirty: bool,
+    frames: publish::Frames,
     /// A chat shows a clock that moves, so it is shared again each second,
     /// and when it last was (Unix ms).
     pub(crate) ticking: bool,
     pub(crate) published_ms: u64,
     /// The chats' records changed since they were last saved.
     pub(crate) unsaved: bool,
-    /// The provider was dropped (a reload, the app quitting): connections
-    /// end, the chats' programs keep running for the next attach.
+    /// The provider went away. Its chat programs may still be running.
     pub(crate) detached: bool,
     /// Agents change their own windows without asking (`builds`).
     pub(crate) builds: bool,
@@ -476,6 +476,7 @@ pub struct Chats {
     closing_notes: Vec<std::sync::mpsc::Receiver<()>>,
     copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
+    models: models::Management,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
     state: Shared,
@@ -589,7 +590,7 @@ impl Native for Chats {
             Some(store) => Some(PathBuf::from(store)),
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
-        let saved = self.saved();
+        let saved = self.saved()?;
         lock(&self.state).default_agent =
             recent::DefaultAgent::restore(&settings["agent"], &saved["recent_agent"]);
         lock(&self.state).shown = shown::Shown::restore(&saved["shown"]);
@@ -646,28 +647,29 @@ impl Native for Chats {
         Ok(())
     }
 
+    fn next_tick(&self) -> Option<std::time::Duration> {
+        lock(&self.state).frames.wait(std::time::Instant::now())
+    }
+
     fn tick(&mut self, host: &Handle) {
         // Before anything starts the next turn.
         versions::watch(&self.state, host);
-        self.send_held();
+        self.send_held(host);
         self.tick_remote(host);
         self.drive_autos();
         #[cfg(unix)]
         self.tick_scheduler(host);
         self.tick_history(host);
         self.tick_setup(host);
-        {
-            let mut state = lock(&self.state);
-            if state.ticking && now_ms().saturating_sub(state.published_ms) >= 1000 {
-                state.dirty = true;
-            }
-        }
         self.cool();
-        self.publish(host);
+        self.publish_tick(host);
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        if let Some(request) = message.get("models") {
+            return self.manage_models(host, from, request);
+        }
         if self.heard_note(host, from, &message) {
             return;
         }
@@ -734,6 +736,7 @@ impl Drop for Chats {
         self.stop_note();
         let mut state = lock(&self.state);
         state.detached = true;
+        self.flush_records(&state);
         state.stop_active_share();
         state.teams.stop();
         state.hang_up();
@@ -921,7 +924,7 @@ impl Chats {
                     {
                         return lock(&self.state).handoff(from, id, agent, reply);
                     }
-                    let sent = self.command(from, id, command, reply, action);
+                    let sent = lock(&self.state).submit(host, from, id, command, (reply, action));
                     self.runs_told(id, sent.is_ok(), ran);
                     sent
                 })
@@ -932,6 +935,7 @@ impl Chats {
 
     /// Sends `command` from `from` to chat `id`, or holds it (see `hold`)
     /// while the chat is not ready for it; answered when the program acknowledges it.
+    #[cfg(test)]
     fn command(
         &self,
         from: &str,

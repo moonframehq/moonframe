@@ -65,6 +65,34 @@ fn default((chats, host, seen): &mut (Chats, Handle, Seen)) -> String {
 const ALL: &[&str] = &["claude", "codex", "pi"];
 
 #[test]
+fn a_recent_lumen_choice_survives_a_helper_downgrade() {
+    // The provider profile is write-once for the process. Run this fixture
+    // alone so neither its outcome nor other tests depend on execution order.
+    const CHILD: &str = "MOONFRAME_TEST_RECENT_LUMEN";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "recent::tests::a_recent_lumen_choice_survives_a_helper_downgrade",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    moonframe_providers::set_profile("simple");
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = launch(dir.path(), "recent", &["codex", "lumen"], || {
+        vec![Agent::Moltis]
+    });
+    assert_eq!(default(&mut first), "moltis");
+    drop(first);
+    let mut older = launch(dir.path(), "recent", &["codex", "moltis"], NOT_ASKED);
+    assert_eq!(default(&mut older), "moltis");
+}
+
+#[test]
 fn a_first_run_starts_with_the_agent_used_last_and_so_do_the_next_launches() {
     let dir = tempfile::tempdir().unwrap();
     // The one used last is not installed.

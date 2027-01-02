@@ -7,6 +7,22 @@ use {
     serde::Serialize,
 };
 
+/// The existing chat store, plugins and older helpers use this key for Lumen.
+pub fn agent_id(name: &str) -> &str {
+    match name {
+        "lumen" => "moltis",
+        _ => name,
+    }
+}
+
+/// Older helpers and saved transcripts still supply the original display name.
+pub fn agent_label(label: &str) -> &str {
+    match label {
+        "Moltis" | "moltis" | "lumen" => "Lumen",
+        _ => label,
+    }
+}
+
 /// The most pull requests a view lists.
 const MAX_PULL_REQUESTS: usize = 64;
 
@@ -50,7 +66,7 @@ pub(crate) fn agents(transcript: &Transcript) -> Vec<AgentChoice> {
         .available
         .iter()
         .map(|agent| AgentChoice {
-            id: agent.name(),
+            id: agent.wire_name(),
             name: agent.display_name(),
             current: harnesses.current == Some(*agent),
         })
