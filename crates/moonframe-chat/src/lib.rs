@@ -81,7 +81,8 @@
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
 //!   chats to send to someone, and theirs (see `copies`).
-//! - `history`, `search`, `open_past`, `viewing`, `read`, `move`, the folders'
+//! - `history`, `search`, `open_past`, `viewing`, `read`, `move`,
+//!   `about_chat`, `rename_chat`, the folders'
 //!   and `keep_chats`: every chat there was, for an app that keeps them (see
 //!   `history`).
 //! - `{ focus = chat, wake?, beside? }`: a chat a view shows, `beside` the one
@@ -98,9 +99,10 @@
 //! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id,
 //! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
-//! asks?, unread, view?, host?, sign_in?, sheprds? }`, with `status` `"starting" "live" "reconnecting" "ended"
+//! name?, asks?, unread, view?, host?, sign_in?, sheprds? }`, with `status` `"starting" "live" "reconnecting" "ended"
 //! "failed"`, `waiting` while its agent asks something, `asks` what kind of
-//! thing (`"question"`, one with choices, or `"permission"`), `unread` once
+//! thing (`"question"`, one with choices, or `"permission"`), `name` what the
+//! user calls it, also its `view`'s title, `unread` once
 //! a turn ended while no window showed it, until one does (only in an app
 //! that keeps a history), and `view` what a view draws (see
 //! moonframe-chat-view's `ChatView`): whole for the chats shown, its last

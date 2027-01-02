@@ -2,7 +2,10 @@
 //! heard of, and what was said before that its agent does not tell again.
 
 use {
-    super::said::{self, Said},
+    super::{
+        names::Title,
+        said::{self, Said},
+    },
     crate::{Chat, Phase, export::session},
     herdr_chat_protocol::{Agent, EntryId, EntryKind, SessionInfo, Status, Transcript},
     std::sync::OnceLock,
@@ -13,6 +16,8 @@ pub(crate) struct Past {
     /// The chat is from before the app kept a history.
     pub(crate) old: bool,
     pub(super) stands: Stands,
+    /// What the user calls it, over whatever its agent does.
+    pub(crate) name: Option<String>,
     /// The title last kept.
     pub(super) title: Option<String>,
     /// What was said before what the agent tells, shown over it: all that is
@@ -58,6 +63,18 @@ impl Chat {
             return self.transcript.as_ref();
         }
         Some(self.past.drawn.get_or_init(|| self.join()))
+    }
+
+    /// It is called `title` now; its agent's holds until that says another.
+    pub(super) fn call(&mut self, title: Title) {
+        match title {
+            Title::Given(name) => self.past.name = Some(name),
+            Title::Agents(title) => {
+                self.past.name = None;
+                self.past.title = Some(title);
+                self.past.drawn = OnceLock::new();
+            },
+        }
     }
 
     /// Shows `words`, all that was kept, where the agent tells less; whether
