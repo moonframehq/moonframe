@@ -6,6 +6,7 @@ import unittest
 from plan import RELEASED, ROOT, plan
 
 sys.path.insert(0, str(ROOT / "website/tools"))
+import cloudflare  # noqa: E402
 import downloads  # noqa: E402
 
 GITHUB = "https://github.com/moonframehq/moonframe/releases"
@@ -78,8 +79,19 @@ class Downloads(unittest.TestCase):
         self.assertEqual(len(used), 6)
         self.assertLessEqual(used, set(links))
 
+    def test_the_links_come_before_wildcards(self):
+        """Cloudflare refuses a deploy with over 100 rules from the first wildcard on."""
+        committed = (Path(ROOT) / "website/site/_redirects").read_text()
+        links = [f"/download/app-{n}/mac https://example.com/{n} 302" for n in range(150)]
+        rules = cloudflare.exact_first(committed + "\n".join(links) + "\n").splitlines()
+        wild = ["*" in rule.split()[0] for rule in rules]
+        self.assertEqual(wild, sorted(wild))
+        self.assertLess(sum(wild), 100)
+        self.assertLessEqual(set(links), set(rules))
+        self.assertIn("/docs/*", [rule.split()[0] for rule in rules])
+
     def test_a_change_to_the_links_runs_these_tests(self):
-        for name in ("apps", "downloads"):
+        for name in ("apps", "cloudflare", "downloads"):
             self.assertTrue(plan([f"website/tools/{name}.py"])["planner"], name)
 
 
