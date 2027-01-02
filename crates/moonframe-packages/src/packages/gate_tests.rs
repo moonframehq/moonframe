@@ -170,6 +170,32 @@ fn an_app_opened_from_a_folder_names_its_trusted_mods() {
     assert!(trusted.contains(&"desk".to_owned()), "{trusted:?}");
 }
 
+#[test]
+fn each_component_on_the_path_to_the_specialist_library_is_protected() {
+    let dir = tempfile::tempdir().unwrap();
+    let trusted = writers_over(
+        &dir.path().join("user"),
+        &[repository().join("apps/simple")],
+    );
+    for name in ["agent-chat", "specialist-library"] {
+        let package = dir.path().join(name);
+        tests::write(
+            &package,
+            &format!("components/{name}.luau"),
+            "return component {}",
+        );
+        let contents = Contents::read(&package, name).unwrap();
+        let prompt = format!("components/{name}:");
+        let asked = plugins::asks(&contents, &trusted);
+        assert!(
+            asked
+                .iter()
+                .any(|line| line.what.starts_with(&prompt) && line.what.contains("specialists")),
+            "{asked:?}"
+        );
+    }
+}
+
 /// Simple lets the reader its windows draw follow feeds: a package's own
 /// `feed-reader` is asked about, in words of its own.
 #[test]

@@ -72,7 +72,7 @@ fn only_the_guarded_composer_receives_the_inventory() {
     let host = Handle::new(
         "agent_skill",
         dir.path(),
-        from_json(&json!({"library":["shell/agent-chat/specialist-library"]})).unwrap(),
+        from_json(&json!({"components":["shell/agent-chat/specialist-library"]})).unwrap(),
         Arc::new(move |event| tx.send(event).unwrap()),
     );
     let request = json!({"library":"list","ticket":"mine"});

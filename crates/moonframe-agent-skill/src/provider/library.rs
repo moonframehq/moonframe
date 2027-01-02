@@ -154,7 +154,7 @@ impl Source {
 
 impl Folders {
     pub(super) fn library(&self, host: &Handle, from: &str, message: &Value) {
-        if !Components::from_settings(host.settings(), "library").allows(from) {
+        if !Components::from_settings(host.settings(), "components").allows(from) {
             return;
         }
         let mut answer = self
