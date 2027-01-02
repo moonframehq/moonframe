@@ -1,10 +1,17 @@
-use super::*;
+use {
+    super::*,
+    crate::{Platform, WindowState},
+};
 
-#[test]
-fn only_reviewed_instructions_join_a_saved_window() {
-    const SHARE: &str = "shell/apps-page#apps/saved-uis#saved/share-ui#saved-1";
+const SHARE: &str = "shell/apps-page#apps/saved-uis#saved/share-ui#saved-1";
+
+fn share_dialog(platform: Platform) -> (tempfile::TempDir, Workspace) {
     let user = folder();
     let mut ws = launch(user.path(), &Memory::default());
+    ws.set_window(WindowState {
+        platform,
+        ..Default::default()
+    });
     ws.send(SHELL, SHELL, "show-saved".into());
     settle(&mut ws);
     let card = map([
@@ -22,6 +29,32 @@ fn only_reviewed_instructions_join_a_saved_window() {
     );
     ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
     ws.send(SAVED, SAVED, map([("act", "share".into())]));
+    (user, ws)
+}
+
+#[test]
+fn windows_can_save_a_copy_without_offering_workflow_attachments() {
+    let (_user, mut ws) = share_dialog(Platform::Windows);
+    assert!(!text(&ws, SHARE).contains("Attach a workflow"));
+    ws.send(SHARE, SHARE, "save".into());
+    let requests = ws.take_requests();
+    assert!(matches!(&requests[..], [(_, Request::Pick(_))]));
+    let path = r"C:\out\Trip.simple";
+    ws.send(
+        SHARE,
+        SHARE,
+        map([("picked", true.into()), ("path", path.into())]),
+    );
+    let sent = settle(&mut ws);
+    let copy = find(&sent, "send_ui");
+    assert_eq!(copy.get("to"), Some(&path.into()));
+    assert!(copy.get("attachment").is_none());
+}
+
+#[test]
+fn only_reviewed_instructions_join_a_saved_window() {
+    let (_user, mut ws) = share_dialog(Platform::Macos);
+    assert!(text(&ws, SHARE).contains("Attach a workflow"));
     ws.send(
         SHARE,
         SHARE,
