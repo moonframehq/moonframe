@@ -1,4 +1,4 @@
-/* moonframe.dev's home page (index.html). The docs pages keep their own styles. */
+/* moonframe.dev's library page (library/index.html). The docs pages keep their own styles. */
 
 :root {
   --paper:#f6eedc; --paper2:#eee2c8; --ink:#2a1a10; --ink2:#4a3426; --dim:#6e5a4a; --rule:#2a1a1022; --acc:#a33a14; --acc-hi:#d9541f;
@@ -322,3 +322,6 @@ h2 code.h2-code { font-size:.8em }
 #cbrowser { border:0; box-shadow:none }
 .gs-apps .gs-what b { font:inherit; font-weight:600 }
 .lb-how a { color:#f2b33d }
+
+.library-nav { display:flex; flex-wrap:wrap; justify-content:center; gap:10px 22px; padding-top:14px; font:500 13px var(--sans); color:var(--ink2) }
+.library-nav a:hover { color:var(--acc); text-decoration:underline }

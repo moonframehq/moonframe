@@ -72,7 +72,7 @@
       const code = c.code;
       // Captured at 2x; a component without one points at the app. Its pixel
       // size (data/components.js) keeps the preview's exact room before it loads.
-      const shot = `img/components/${encodeURIComponent(c.name)}.webp`;
+      const shot = `/img/components/${encodeURIComponent(c.name)}.webp`;
       const none = `<div class="cb-none"><b>${esc(c.title)}</b>Shown live in the app's Components window. Run <code>just run</code>, then Components › ${esc(c.category)} › ${esc(c.title)}.</div>`;
       const prev = c.shot
         ? `<img src="${shot}" srcset="${shot} 2x" style="width:${c.shot[0] / 2}px;aspect-ratio:${c.shot[0]} / ${c.shot[1]}" alt="${esc(c.title)} in the Components window">`

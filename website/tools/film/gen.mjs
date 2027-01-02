@@ -106,7 +106,7 @@ const S = {
 };
 // The order the film plays them in. Each starts 0.2s before the previous one
 // ends, so they cross-fade; PLACE maps film time back onto a scene's clock.
-// The chapter times in website/site/index.html and film/chapters.vtt follow it.
+// The chapter times in website/site/library/index.html and film/chapters.vtt follow it.
 const ORDER = ["intro", "ask", "inspect", "devtools", "agents", "live", "comps", "term", "sandbox", "apps", "outro"];
 const PLACE = {};
 {

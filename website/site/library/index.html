@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moonframe library · Native apps in Rust and Luau</title>
+<!-- social -->
+<meta name="description" content="Native desktop apps in Rust, with every panel in Luau. Ask for a change and watch the running app reshape itself: no rebuild, no restart.">
+<link rel="canonical" href="https://moonframe.dev/library/">
+<meta name="theme-color" content="#f6eedc">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Moonframe">
+<meta property="og:url" content="https://moonframe.dev/library/">
+<meta property="og:title" content="Moonframe library · Native apps in Rust and Luau">
+<meta property="og:description" content="Native desktop apps in Rust, with every panel in Luau. Ask for a change and watch the running app reshape itself: no rebuild, no restart.">
+<meta property="og:image" content="https://moonframe.dev/social/library-ccd231fbda.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Moonframe. Malleable software: the Moonframe window over a striped sunset, beside the prompt &#x27;Make busy CPU bars warmer&#x27;, applied live with its state kept.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Moonframe library · Native apps in Rust and Luau">
+<meta name="twitter:description" content="Native desktop apps in Rust, with every panel in Luau. Ask for a change and watch the running app reshape itself: no rebuild, no restart.">
+<meta name="twitter:image" content="https://moonframe.dev/social/library-ccd231fbda.png">
+<meta name="twitter:image:alt" content="Moonframe. Malleable software: the Moonframe window over a striped sunset, beside the prompt &#x27;Make busy CPU bars warmer&#x27;, applied live with its state kept.">
+<!-- /social -->
+<link rel="alternate" type="text/markdown" title="Moonframe for coding agents" href="/llms.txt">
+<link rel="stylesheet" href="/header.css">
+<link rel="stylesheet" href="/home.css">
+<body>
+<div class="site-head">
+  <header class="site-mast">
+    <span>Open source · MIT</span>
+    <a class="site-brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+    <a class="site-repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
+  </header>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="/simple/">Simple</a>
+    <a href="/lumen/">Lumen</a>
+    <a href="/apps/">All apps</a>
+    <span class="div" aria-hidden="true"></span>
+    <a href="/library/" aria-current="page">Library</a>
+    <a href="/docs/">Docs</a>
+  </nav>
+</div>
+<div class="wrap">
+  <nav class="library-nav" aria-label="Library">
+    <a href="/vision/">Vision</a>
+    <a href="#tour">Tour</a>
+    <a href="#components">Components</a>
+    <a href="#apps">Examples</a>
+    <a href="#get-started">Get started</a>
+  </nav>
+
+  <section class="hero">
+    <div class="head">
+      <p class="kicker">The native desktop app factory</p>
+      <h1>Malleable<br><i>software.</i></h1>
+      <p class="deck">Ask for a change and watch the running app reshape itself. Moonframe makes native desktop apps in Rust, drawn by GPUI by default or the <a href="#renderers">experimental Rune renderer</a>. Every panel, toolbar and status bar is a Luau file you or an agent can change while the app runs. Start from its own app, or build whole new ones and ship each as a standalone release. No rebuild, no restart, and your terminals keep running.</p>
+      <div class="start"><a class="btn" href="#get-started">Get started</a><a class="btn o" href="https://github.com/moonframehq/moonframe">★ Star on GitHub</a><a class="btn o discord" href="https://discord.gg/pGrNdJU6k4"><span class="icon" aria-hidden="true"></span>Join the Discord</a></div>
+    </div>
+
+    <div class="stage">
+      <div class="agent">
+        <div class="tab"><b>agent</b> · ~/code/my-app<span class="st">● window live</span></div>
+        <div class="log" id="log"></div>
+        <div class="prompt"><span id="typed"></span><span class="caret"></span></div>
+      </div>
+      <div class="win" id="win">
+        <div class="tbar"><i></i><i></i><i></i><span class="pill">zsh</span><span class="pill g">browser</span><span class="pill g">+</span></div>
+        <div class="body">
+          <div class="panel"><div class="ph">Explorer</div>
+            <div class="it">app</div><div class="it">crates</div><div class="it">mods</div><div class="it f">main.luau</div><div class="it f">style.luau</div><div class="it r">Cargo.toml</div><div class="it">README.md</div>
+          </div>
+          <div class="panel"><div class="term"><span class="p">❯</span> cargo test<br><span class="d">running 214 tests</span><br><span class="d">test result: ok. 214 passed</span><br><span class="p">❯</span> tail -f server.log<br><span class="d" id="tail">GET /health 200 1ms</span></div></div>
+          <div class="panel"><div class="ph">Changes</div><div class="it sel f" id="chg">nothing yet</div><div class="diff" id="diff"></div></div>
+        </div>
+        <div class="sbar" id="sbar">
+            <span class="w" id="w-branch"><span class="br">⎇ main</span><span>+3</span></span>
+          <span class="w" id="w-cpu">CPU <span class="spark" id="spark"></span><span id="cpu">12%</span></span>
+          <span class="w" id="w-mem">MEM <span class="meter"><i></i></span>46%</span>
+          <span class="w" id="w-net">↓ 53K ↑ 1.2M</span>
+        </div>
+        <span class="uptime" id="uptime">terminal up 00:00 · never restarted</span>
+        <div class="toast" id="toast"><i></i>Reloaded · state kept</div>
+      </div>
+    </div>
+    <p class="cap"><b>Fig. 1</b> An illustration of the loop. The code the agent writes follows the real status bar mods in <code>app/mods/</code>.</p>
+  </section>
+
+  <section id="vision" class="pillars-teaser">
+    <div class="pillars-head">
+      <div>
+        <p class="kicker">Moonframe v2 · Where it's going</p>
+        <h2>Five ideas <i>we're building toward.</i></h2>
+        <p class="lead">Live reload was only the beginning. Next, we want native apps you can question, edit without losing your place, connect to each other, and arrange on screens you can pull down.</p>
+      </div>
+      <a class="btn" href="/vision/">Read the v2 vision →</a>
+    </div>
+    <div class="pillars-grid">
+      <a class="p-card" href="/vision/#p1"><span>I</span><b>Change the app, keep your work</b><p>Ask why something looks the way it does, preview an edit, and undo the layout without losing open folders or drafts.</p></a>
+      <a class="p-card" href="/vision/#p2"><span>II</span><b>Apps that work together</b><p>Go beyond drag-and-drop: embed one app's live controls inside another window, share a shelf, and restore the session.</p></a>
+      <a class="p-card" href="/vision/#p3"><span>III</span><b>Meridian screens</b><p>Pull one workspace down like a shade to peek at another behind it, or split the screen and use both at once.</p></a>
+      <a class="p-card" href="/vision/#p4"><span>IV</span><b>Local data &amp; Tailor</b><p>Build native dashboards from local files and apps, and let tools quietly suggest fixes for habits you repeat.</p></a>
+      <a class="p-card" href="/vision/#p5"><span>V</span><b>One UI, every native host</b><p>Write the interface once in Luau and run it natively on GPUI, Rune, Swift (MoonKit), and Android (MoonKotlin).</p></a>
+    </div>
+  </section>
+
+  <section id="tour">
+    <p class="kicker">The tour</p>
+    <h2>Moonframe in <i>a minute.</i></h2>
+    <p class="lead">An app that changes when you ask it to, the inspector, the Developer tools, coding agents, the live Luau underneath, components, terminals, the sandbox, and the apps built on it.</p>
+    <figure class="film">
+      <div class="screen">
+        <video class="full" controls playsinline preload="none" poster="/film/film-poster.webp" aria-label="A one-minute tour of Moonframe">
+          <source src="/film/film.mp4" type="video/mp4">
+          <track kind="chapters" src="/film/chapters.vtt" srclang="en" label="Chapters" default>
+        </video>
+        <video class="preview" muted loop playsinline preload="none" poster="/film/loop-poster.webp" aria-hidden="true" hidden>
+          <source src="/film/loop.mp4" type="video/mp4">
+        </video>
+        <button class="play" type="button" hidden><i></i>Watch the tour<span>1:04</span></button>
+        <button class="hold" type="button" aria-pressed="false" hidden>Pause preview</button>
+      </div>
+      <ol class="chapters">
+        <li><button type="button" data-t="4.3"><time>0:04</time>Send feedback</button></li>
+        <li><button type="button" data-t="12.4"><time>0:12</time>Inspect Element</button></li>
+        <li><button type="button" data-t="17.8"><time>0:18</time>Developer tools</button></li>
+        <li><button type="button" data-t="22.2"><time>0:22</time>Coding agents</button></li>
+        <li><button type="button" data-t="27.4"><time>0:27</time>Under the hood</button></li>
+        <li><button type="button" data-t="36.6"><time>0:37</time>Components</button></li>
+        <li><button type="button" data-t="42.0"><time>0:42</time>Batteries included</button></li>
+        <li><button type="button" data-t="48.2"><time>0:48</time>The sandbox</button></li>
+        <li><button type="button" data-t="52.8"><time>0:53</time>Whole apps</button></li>
+      </ol>
+      <figcaption class="cap"><b>Fig. 2</b> A stylised tour, drawn from the app's own screenshots and code, not a screen recording. The agent's steps are illustrative.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <p class="kicker">How you work</p>
+    <h2>Describe it, and see it <i>while it's being built.</i></h2>
+    <div class="three">
+      <div><span class="num">I</span><h3>Run it once</h3><p>Clone the starter and open the window. You won't need to close it again.</p><pre>git clone https://github.com/moonframehq/moonframe
+cd moonframe &amp;&amp; mise install
+just run</pre></div>
+      <div><span class="num">II</span><h3>Prompt, and watch</h3><p>Ask your agent for a panel, a widget, a whole screen. Each file it saves redraws the window in place, with state and terminals kept. A mistake shows as a small warning mark, never a blank window.</p><pre class="prompts"><span class="q">› a CPU sparkline in the status bar</span>
+<span class="q">› move changes to the left</span>
+<span class="q">› a warmer dark theme</span></pre></div>
+      <div><span class="num">III</span><h3>Ship it</h3><p>Build a <code>.app</code>, a Linux prefix or a Windows zip, signed and attested.</p><pre>just bundle
+just install   # into /Applications</pre></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="inspect">
+      <div>
+        <p class="kicker">Inspect anything</p>
+        <h2>Point at it. <i>Ask for a change.</i></h2>
+        <p class="lead">Inspect Element picks any part of the window, like a browser's developer tools, and tells your agent which file and line drew it.</p>
+        <ol class="loop">
+          <li><span><b>Inspect.</b> <kbd>⌥⌘I</kbd>, then click. The selection is saved where the agent reads it.</span></li>
+          <li><span><b>Ask.</b> "Add a list of branches here." The bundled skill tells it where that belongs.</span></li>
+          <li><span><b>Check.</b> <code>just check</code> and <code>just types</code> catch mistakes first.</span></li>
+          <li><span><b>Watch.</b> The window redraws in place, sandboxed throughout.</span></li>
+        </ol>
+      </div>
+      <div class="shot">
+        <div class="frame"><img src="/img/window.webp" alt="The Moonframe window"><div class="pick"></div></div>
+        <div class="chat">
+          <div class="m u">add a list of branches here</div>
+          <div class="m a">Adding a <code>ui.list</code> fed by the <code>git</code> provider to the explorer. ✓ <code>just check</code> passed</div>
+          <div class="t">Illustration · reloaded, state kept</div>
+        </div>
+      </div>
+    </div>
+    <div class="mockfig">
+      <img src="/img/mockups.webp" alt="Mockups tab">
+      <div><p class="kicker">Mockups</p><h3>See it before it's made.</h3><p>Ask for "three takes on the status bar" and they're drawn live, side by side, in a tab of your window. <b>Pick</b> one; nothing real changes until then.</p></div>
+    </div>
+    <div class="mockfig devfig">
+      <div><p class="kicker">Developer tools</p><h3>Edit it where it's drawn.</h3><p><kbd>⌥⌘J</kbd> docks the pick beside the window: the element and what holds it, its mod's Luau in a code editor at the line that drew it, the mod's live state, and your agent sessions. <b>⌘S</b> saves, and the window reloads in place. On in every build until you turn Developer Mode off.</p></div>
+      <img src="/img/devtools.webp" alt="The Developer tools docked beside the window, on the Source tab at the picked line" loading="lazy">
+    </div>
+  </section>
+
+  <section id="components">
+    <div class="comp-head">
+      <div><p class="kicker">Components</p><h2>A whole catalogue, <i>ready to</i> <code class="h2-code">use</code>.</h2>
+        <p class="lead">Calendars, tables, command palettes, charts, chat, diffs, kanban columns and more. Browse them in the app's Components window with a live preview, the Luau to paste, and Copy for agent.</p></div>
+      <div class="big-num">142</div>
+    </div>
+    <div class="comp-main" id="cbrowser"></div>
+    <p class="cap"><b>Fig. 2</b> The Components window, here in the page: click any of the 142. Names, descriptions, props and code come from <code>app/components</code>; each preview is a capture of the app, which shows them all live.</p>
+    <div class="comp-strip" id="cstrip">
+      <div><img src="/img/c-week-calendar.webp" alt=""><p><b>Week calendar.</b> Day, week and month, with events.</p></div>
+      <div><img src="/img/c-palette.webp" alt=""><p><b>Command palette.</b> Spotlight, classic, compact or cards.</p></div>
+      <div><img src="/img/c-table.webp" alt=""><p><b>Table.</b> Sortable, filterable, paged.</p></div>
+      <div><img src="/img/c-notification-drawer.webp" alt=""><p><b>Notification drawer.</b> Behind a bell, with a badge.</p></div>
+    </div>
+  </section>
+
+  <section id="apps">
+    <div class="plates-head">
+      <div><p class="kicker">The plates</p><h2>Every one of these is <i>built on Moonframe.</i></h2>
+        <p class="lead">Whole apps install beside the starter as profiles, each with its own shell, mods, menus, icon and theme, and bundle into a standalone release. <a class="collection-link" href="/apps/">Browse the desktop collection →</a></p></div>
+      <div class="big-num" id="app-count"></div>
+    </div>
+    <div class="plates" id="plates"></div>
+    <div class="installbar"><span><b>Install one from git.</b> Packages ship source only, so everything they run can be read first.</span><pre>moonframe app install github.com/owner/some-app</pre></div>
+  </section>
+
+  <section id="renderers">
+    <p class="kicker">Two renderers · the same Luau</p>
+    <h2>GPUI by default. <i>Rune, experimentally.</i></h2>
+    <p class="lead">Your mods, components and stylesheet build one checked tree. <a href="https://www.gpui.rs">GPUI</a> draws it in the apps we ship. The experimental <a href="https://github.com/anomalyco/rune">Rune</a> backend draws that same Luau in a separate build that links no GPUI.</p>
+    <div class="renderer-shots">
+      <figure>
+        <a class="renderer-shot" href="/img/full/rune-emberline.png" data-command="just rune-app emberline"><img src="/img/rune-emberline.webp" width="2960" height="2080" loading="lazy" alt="Emberline's dark CRM dashboard on Rune, with pipeline figures, revenue bars and lead statuses"></a>
+        <figcaption class="cap"><b>Emberline on Rune.</b> Leads and revenue, with sample data. <code>just rune-app emberline</code></figcaption>
+      </figure>
+      <figure>
+        <a class="renderer-shot" href="/img/full/rune-audience.png" data-command="just rune-app audience"><img src="/img/rune-audience.webp" width="3200" height="2360" loading="lazy" alt="Inkwell's light newsletter dashboard on Rune, with subscriber growth and audience sources"></a>
+        <figcaption class="cap"><b>Inkwell on Rune.</b> Newsletter analytics, with sample data. <code>just rune-app audience</code></figcaption>
+      </figure>
+    </div>
+    <p class="cap">Captured with Rune's own headless renderer from the unmodified example apps. <a href="https://github.com/moonframehq/moonframe/blob/main/website/tools/rune-shots.md">Capture commands →</a></p>
+    <div class="renderer-notes">
+      <div><h3>Try it from source</h3><p>From a checkout with <code>mise install</code> complete. The renderer is chosen at build time; installed apps and published releases use GPUI.</p><pre>just rune           # the starter on Rune
+just rune-gallery   # live component demos
+just rune-app       # list example apps</pre></div>
+      <div><h3>Experimental means in progress</h3><p>Rune has live reload, providers, saved state, profiles and terminals. Layouts can differ; named themes, animations, separate mod windows and much of the CLI are still missing. <a href="https://github.com/moonframehq/moonframe#what-draws-the-window">Backend guide →</a> · <a href="https://github.com/moonframehq/moonframe/blob/main/docs/rune-coverage.md">Component coverage →</a></p></div>
+    </div>
+  </section>
+
+  <section>
+    <p class="kicker">What you get · the default GPUI build</p>
+    <h2>Rust underneath, <i>nothing hidden on top.</i></h2>
+    <div class="cols">
+      <div><h3>Rust, with GPUI or Rune</h3><p>Rust checks every element tree Luau returns and owns everything that touches the machine. GPUI is the default renderer; <a href="#renderers">Rune is experimental</a>.</p></div>
+      <div><h3>Laid out in Luau</h3><p>A shell places regions and mods fill them. Each mod is one file with its own state, <code>init</code>, <code>update</code> and <code>view</code>, like an Elm program.</p></div>
+      <div><h3>A stylesheet</h3><p>Colors, corners, shadows, spacing, fonts and animations, by type and class, with hover states and transitions.</p></div>
+      <div><h3>Themes</h3><p>Bundled color schemes reach the window, its controls and the terminals.</p></div>
+      <div><h3>Terminals</h3><p>Your login shell on alacritty_terminal or Ghostty's libghostty-vt.</p></div>
+      <div><h3>Providers</h3><p>Sandboxed WebAssembly (WASM), plain processes or Rust built into the app publish JSON that views read as <code>app.&lt;name&gt;</code>. One Rust provider <a href="https://docs.moonframe.dev/wasm-providers/#how-the-two-builds-compare">builds both ways</a>: sandboxed, or compiled in to run real work about 2.4 times faster. <a href="https://docs.moonframe.dev/wasm-providers/">Build a WASM provider →</a></p></div>
+      <div><h3>Sandboxed by default</h3><p>Luau mods and WASM providers get no files, network or processes, with a memory cap and an instruction budget. Building a provider from source still runs Cargo as you, so <a href="https://github.com/moonframehq/moonframe#what-runs-with-what-access">read what it builds</a> first.</p></div>
+      <div><h3>Your folder over the app</h3><p><code>~/.config/moonframe</code> holds your own mods and stylesheet; updates never touch it.</p></div>
+      <div><h3>A library</h3><p>Or skip the starter and host Moonframe in your own Rust app.</p></div>
+      <div><h3>Performance study</h3><p>How fast does a row turn blue in a folder of 10,000 files? <a href="/benchmarks/finder/">Compare Cabinet with macOS Finder →</a></p></div>
+    </div>
+  </section>
+
+  <p class="pull">“Clone it, rename it, and build anything, by hand or by asking an agent while the app runs.”</p>
+
+  <div class="getstarted" id="get-started">
+    <p class="kicker">Get started</p>
+    <h2>Where are you <i>starting from?</i></h2>
+    <p class="lead gs-docs">Install Moonframe, try one of the apps built on it, or build your own below. The <a href="/docs/">documentation</a> goes further: how mods, providers and apps fit together, where things go, and each platform.</p>
+
+    <div class="gs-brew">
+      <div><b>The app, in one line</b><p>Moonframe.app in /Applications and the <code>moonframe</code> command. macOS 13 or later; Linux and Windows on the <a href="https://github.com/moonframehq/moonframe/releases">releases page</a>.</p></div>
+      <button class="copy" title="Copy the command"><code>brew install moonframehq/tap/moonframe</code><span>Copy</span></button>
+    </div>
+
+    <div class="gs-brew gs-apps" id="install-apps">
+      <div><b>Or just one app</b><p>Pick a standalone Moonframe app to see its install command and what it needs.</p>
+        <div class="gs-pick" id="app-pick" role="group" aria-label="App to install"></div>
+        <p class="gs-what" id="app-what"></p>
+        <p class="gs-else">Each release's <a href="https://github.com/moonframehq/moonframe/releases?q=apps-v&amp;expanded=true">apps release</a> includes macOS <code>.dmg</code> disk images, Windows <code>.exe</code> installers (and portable zips), and Linux <code>.tar.gz</code> archives—every app checks GitHub releases for updates automatically.</p></div>
+      <button class="copy" title="Copy the command"><code id="app-cmd">brew install moonframehq/tap/moonframe-folio</code><span>Copy</span></button>
+    </div>
+
+    <div class="gs-brew gs-agent" id="agents">
+      <div><b>Or hand it to your agent</b><p>Paste this into Claude Code, Codex or any coding agent, in your project. <a href="/llms.txt">llms.txt</a> tells it how to tell a Rust crate from a new app, what to run, and how to check its work.</p></div>
+      <button class="copy" title="Copy the prompt"><code>Use Moonframe for this project: read https://moonframe.dev/llms.txt and follow it.</code><span>Copy</span></button>
+    </div>
+
+    <p class="gs-or">or build with it</p>
+
+    <div class="gs-cards">
+      <button class="gs-card" data-p="app"><span class="n">I</span><span class="q">“I installed it.”</span><b>Make the app yours</b><p>Ask an agent to change anything in <code>~/.config/moonframe</code>; add mods and whole apps.</p></button>
+      <button class="gs-card on" data-p="new"><span class="n">II</span><span class="q">“I'm starting fresh.”</span><b>Build a new app</b><p>Clone the starter and rename it. Everything is yours to change.</p></button>
+      <button class="gs-card" data-p="lib"><span class="n">III</span><span class="q">“I have a Rust project.”</span><b>Give it a Moonframe window</b><p>Depend on the crate; your Rust becomes providers and views.</p></button>
+    </div>
+
+    <div class="gs-path" data-p="app">
+      <h3>Make the app <i>yours.</i></h3>
+      <ol class="steps">
+      <li><span class="num">I</span><div><h3>Open it</h3><p>Turn on <b>Developer Mode</b> in the app menu for Inspect Element, Components and reloads.</p></div><button class="copy" title="Copy the command"><code>open -a Moonframe</code><span>Copy</span></button></li>
+      <li><span class="num">II</span><div><h3>Ask an agent to change it</h3><p>It opens in a tab of the window, in your folder; you watch it work as the window changes. Updates never touch your folder.</p></div><button class="copy" title="Copy the command"><code>moonframe pane new --agent claude "add a clock to the status bar"</code><span>Copy</span></button></li>
+      <li><span class="num">III</span><div><h3>Add a mod from git</h3><p>Source only, so you can read it first.</p></div><button class="copy" title="Copy the command"><code>moonframe mod install owner/repo</code><span>Copy</span></button></li>
+      <li><span class="num">IV</span><div><h3>Or a whole app</h3><p>Runs beside the starter as its own profile.</p></div><button class="copy" title="Copy the command"><code>moonframe app install owner/some-app</code><span>Copy</span></button></li>
+      </ol>
+      <p class="needs">The app offers to copy its skills into your folder, so the agent knows how to build in it. More on <a href="https://github.com/moonframehq/moonframe#working-with-an-agent">working with an agent</a>, <a href="https://github.com/moonframehq/moonframe#mods-from-git">mods from git</a> and <a href="https://github.com/moonframehq/moonframe#whole-apps-as-profiles">apps as profiles</a>.</p>
+    </div>
+
+    <div class="gs-path on" data-p="new">
+      <h3>Four commands <i>to a running window.</i></h3>
+      <ol class="steps">
+      <li><span class="num">I</span><div><h3>Clone the starter</h3><p>Name the folder after your app.</p></div><button class="copy" title="Copy the command"><code>git clone https://github.com/moonframehq/moonframe my-app</code><span>Copy</span></button></li>
+      <li><span class="num">II</span><div><h3>Step inside</h3><p>Everything else runs from here.</p></div><button class="copy" title="Copy the command"><code>cd my-app</code><span>Copy</span></button></li>
+      <li><span class="num">III</span><div><h3>Install the toolchain</h3><p>mise fetches Rust, and Zig for the Ghostty terminal.</p></div><button class="copy" title="Copy the command"><code>mise install</code><span>Copy</span></button></li>
+      <li><span class="num">IV</span><div><h3>Open the window</h3><p>Then ask your agent for anything; the window changes as it saves.</p></div><button class="copy" title="Copy the command"><code>just run</code><span>Copy</span></button></li>
+      </ol>
+      <p class="needs">You need <a href="https://rustup.rs">rustup</a>, <a href="https://github.com/casey/just">just</a> and <a href="https://mise.jdx.dev">mise</a>. Developed on macOS; CI builds Linux and Windows too. More in the <a href="https://github.com/moonframehq/moonframe#quick-start">quick start</a>.</p>
+    </div>
+
+    <div class="gs-path" data-p="lib">
+      <h3>Your crate, <i>Moonframe's window.</i></h3>
+      <ol class="steps">
+      <li><span class="num">I</span><div><h3>Write the app folder</h3><p>From your crate's root: <code>app/</code>, Luau types and the agent skills. It never touches <code>Cargo.toml</code> or <code>src/</code>.</p></div><button class="copy" title="Copy the command"><code>moonframe init . --name my-app</code><span>Copy</span></button></li>
+      <li><span class="num">II</span><div><h3>Depend on it</h3><p>Also add the <code>opt-level = 2</code> lines <code>init</code> printed: GPUI and Luau are slow unoptimised. <code>Cargo.lock</code> pins the commit.</p></div><button class="copy" title="Copy the command"><code>cargo add moonframe --git https://github.com/moonframehq/moonframe</code><span>Copy</span></button></li>
+      <li class="gs-wide"><span class="num">III</span><div><h3>Hand it main, last</h3><p>Your own setup first, then end <code>main</code> with Moonframe. Your Rust publishes data as a provider, plain or <code>async</code> on tokio. The async one also needs <code>reqwest</code> and <code>tokio</code>:</p><pre class="gs-deps">[dependencies]
+reqwest = { version = "0.12", features = ["json"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }</pre></div>
+        <div class="gs-pair">
+          <div class="gs-code"><header>Sync · src/main.rs<button>Copy</button></header><pre>use moonframe::{Data, Handle, Moonframe, Native};
+
+#[derive(Default)]
+struct Vault { unread: i64 }
+
+impl Native for Vault {
+    fn start(&amp;mut self, host: &amp;Handle) -&gt; Result&lt;(), String&gt; {
+        self.tick(host);
+        Ok(())
+    }
+
+    // Every `interval` seconds of its provider.toml.
+    fn tick(&amp;mut self, host: &amp;Handle) {
+        host.publish(Data::map([("unread", self.unread.into())]));
+    }
+
+    // A mod sent { read = true } to "provider:vault".
+    fn receive(&amp;mut self, host: &amp;Handle, _from: &amp;str, msg: Data) {
+        if msg.get("read").and_then(Data::as_bool) == Some(true) {
+            self.unread = 0;
+            self.tick(host);
+        }
+    }
+}
+
+fn main() -&gt; std::process::ExitCode {
+    // 1. Your own setup first: config, flags.
+    //    (Moonframe sets up logging itself.)
+
+    // 2. Moonframe last: run() holds the main thread
+    //    until the window closes.
+    Moonframe::new("my-app")
+        .app_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/app"))
+        .native("vault", Vault::default)
+        .run()
+}</pre></div>
+          <div class="gs-code"><header>Async, on tokio · src/main.rs<button>Copy</button></header><pre>use moonframe::{AsyncNative, Handle, Moonframe};
+
+const URL: &amp;str = "https://api.open-meteo.com/v1/forecast\
+    ?latitude=48.85&amp;longitude=2.35&amp;current=temperature_2m";
+
+#[derive(Default)]
+struct Weather { client: reqwest::Client }
+
+impl AsyncNative for Weather {
+    // start and receive do nothing unless you write them.
+    async fn tick(&amp;mut self, host: &amp;Handle) {
+        match self.client.get(URL).send().await {
+            Ok(reply) =&gt; {
+                let json = reply.json().await.unwrap_or_default();
+                host.publish_json(&amp;json);
+            },
+            Err(error) =&gt; host.fail(error.to_string()),
+        }
+    }
+}
+
+// run() takes the multi-thread runtime it is called in.
+#[tokio::main]
+async fn main() -&gt; std::process::ExitCode {
+    // 1. Your own setup first: pools, clients, on tokio.
+
+    // 2. Moonframe last. Views await tokio work
+    //    with moonframe::on_runtime.
+    Moonframe::new("my-app")
+        .app_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/app"))
+        .native_async("weather", Weather::default)
+        .run()
+}</pre></div>
+        </div></li>
+      <li class="gs-wide"><span class="num">IV</span><div><h3>Start it, and draw it</h3><p>A provider runs once its folder says how often, and Luau reads what it publishes as <code>app.&lt;name&gt;</code>. The async <code>weather</code> gets the same folder, with <code>interval = 600.0</code>.</p></div>
+        <div class="gs-pair">
+          <div class="gs-code"><header>provider.toml<button>Copy</button></header><pre># app/providers/vault/provider.toml
+# Shared as app.vault, from .native("vault", ...).
+kind     = "native"
+interval = 5.0   # seconds between ticks</pre></div>
+          <div class="gs-code"><header>Luau<button>Copy</button></header><pre>-- app/main.luau, or any mod's view
+view = function(state, app)
+	local vault = app.vault or { unread = 0 }
+	return ui.row {
+		ui.text { `{vault.unread} unread` },
+		ui.button {
+			"Mark read",
+			msg = { read = true },
+			to = "provider:vault",
+		},
+	}
+end,</pre></div>
+        </div></li>
+      <li><span class="num">V</span><div><h3>Run it</h3><p>Edit <code>app/</code> while it runs; it reloads live.</p></div><button class="copy" title="Copy the command"><code>cargo run</code><span>Copy</span></button></li>
+      </ol>
+      <p class="needs">See it done in <a href="https://github.com/moonframehq/moonframe/tree/main/apps/msgvault">msgvault</a>, a mail archive reader on the library. More in <a href="https://github.com/moonframehq/moonframe/blob/main/docs/library.md">the library guide</a>.</p>
+    </div>
+  </div>
+
+  <section id="experimental">
+    <p class="kicker">Experimental apps</p>
+    <h2>Real apps, <i>still being built.</i></h2>
+    <p class="lead">Two apps in progress on Moonframe, rough edges included. Read how they're made, or follow along.</p>
+    <div class="exp-row" data-id="moonmux">
+      <button class="exp-shot" type="button" aria-label="View the Moonmux screenshot full size"><img src="/img/moonmux.webp" width="2800" height="1762" loading="lazy" alt="The Moonmux window: spaces and agents on the left, a tab split into three terminal panes, and the Files panel on the right"></button>
+      <div class="exp-text"><img src="/img/moonmux-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmux</h3><p>A workspace for terminals and coding agents. Every shell and agent keeps running when the window closes.</p><ul><li>Spaces, split panes and an agents sidebar</li><li>Files and Changes panels</li><li>Terminals kept in herdr-core or tmux</li></ul><a class="exp-link" href="https://github.com/moonframehq/moonframe/tree/main/apps/moonmux">Source on GitHub ↗</a></div>
+    </div>
+    <div class="exp-row flip" data-id="moonmail">
+      <button class="exp-shot" type="button" aria-label="View the Moonmail screenshot full size"><img src="/img/moonmail.webp" width="1100" height="619" loading="lazy" alt="Moonmail with Correspondence, message reader, and human-in-the-loop Send approval card"></button>
+      <div class="exp-text"><img src="/img/moonmail-icon.png" width="64" height="64" loading="lazy" alt=""><h3>Moonmail</h3><p>A multi-platform, local-first mail and calendar client built on Moonframe for GPUI and Rune, with Correspondence, native JMAP &amp; IMAP, Message Safety, and built-in agents.</p><ul><li>MailMate, Mail.app and Moonmail layouts with Correspondence</li><li>JMAP, IMAP/SMTP, wildcard *@domain identities and Calendars</li><li>Message Safety header checks and built-in ACP &amp; MCP agents</li></ul><a class="exp-link" href="/moonmail/">Explore Moonmail →</a> &nbsp;·&nbsp; <a class="exp-link" href="https://github.com/moonframehq/moonframe/tree/main/apps/moonmail">GitHub ↗</a></div>
+    </div>
+  </section>
+
+  <footer>
+    <div><span class="name"><img src="/img/icon.png" alt="">Moonframe</span>Native desktop apps in Rust, shaped live in Luau.<br>MIT licensed.</div>
+    <div><b>Learn</b><a href="/vision/">v2 Vision</a><a href="/docs/">Docs</a><a href="https://github.com/moonframehq/moonframe#quick-start">Quick start</a><a class="wide" href="#components">Components</a><a href="/lumen/#terminals">Terminal benchmarks</a></div>
+    <div><b>Build</b><a href="https://github.com/moonframehq/moonframe#mods-from-git">Mods from git</a><a href="https://github.com/moonframehq/moonframe#whole-apps-as-profiles">Apps as profiles</a><a href="https://github.com/moonframehq/moonframe/blob/main/docs/library.md">The library</a><a href="/llms.txt">For agents</a></div>
+    <div><b>Project</b><a href="https://github.com/moonframehq/moonframe">GitHub</a><a href="https://github.com/moonframehq/moonframe/issues">Issues</a><a href="https://github.com/moonframehq/moonframe/blob/main/LICENSE">License</a><a href="/lumen/">Lumen preview</a></div>
+  </footer>
+</div>
+
+<div class="lb" id="lb">
+  <button class="x" aria-label="Close">✕</button><button class="prev" aria-label="Previous">‹</button><button class="next" aria-label="Next">›</button>
+  <div class="lb-frame"><img class="lo" id="lb-lo" alt=""><img class="hi" id="lb-hi" alt=""><div class="lb-bar" id="lb-bar"><i></i></div></div>
+  <div class="lb-cap"><span id="lb-cap"></span><span class="lb-pct" id="lb-pct"></span><button class="lb-link" id="lb-link" title="Copy a link that opens this app" hidden>Copy link</button></div>
+  <p class="lb-how" id="lb-how" hidden></p>
+  <button class="lb-cmd" id="lb-cmd" title="Copy the command" hidden><code></code><span>Copy</span></button>
+</div>
+
+<script src="/data/components.js"></script>
+<script src="/components-browser.js"></script>
+<script src="/data/releases.js"></script>
+<script src="/home.js"></script>
+<script src="/app-links.js"></script>
+<script src="/film.js"></script>
+</body>
+</html>

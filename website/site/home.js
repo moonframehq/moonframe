@@ -1,4 +1,4 @@
-// moonframe.dev's home page: components, plates, the viewer, the install
+// moonframe.dev's library page: components, plates, the viewer, the install
 // pickers, the hero demo and the copy buttons.
 mountComponents(document.getElementById("cbrowser"), "agent-run");
 
@@ -81,7 +81,7 @@ function roman(n) {
 }
 document.getElementById("app-count").textContent = APPS.length;
 document.getElementById("plates").innerHTML = APPS.map(([id, title, d], i) =>
-  `<figure class="plate" id="app-${id}" data-i="${i}"><img src="img/${id}.webp" alt="${title}" loading="lazy"><p><span>PL. ${roman(i + 1)}</span><b>${appLink(id, title)}.</b> ${d[0].toUpperCase() + d.slice(1)}.</p></figure>`).join("");
+  `<figure class="plate" id="app-${id}" data-i="${i}"><img src="/img/${id}.webp" alt="${title}" loading="lazy"><p><span>PL. ${roman(i + 1)}</span><b>${appLink(id, title)}.</b> ${d[0].toUpperCase() + d.slice(1)}.</p></figure>`).join("");
 
 // Plates open full size. The thumbnail shows at once, blurred; the full PNG
 // streams in behind it with a progress bar, then fades over it.
@@ -114,7 +114,7 @@ function loadFull(url, onProgress) {
   return d.promise.finally(() => d.listeners.delete(onProgress));
 }
 // A set of images the viewer steps through: { lo, full, caption }.
-const PLATES = APPS.map(([id, title, d, needs]) => ({ id, lo:`img/${id}.webp`, full:`img/full/${id}.png`,
+const PLATES = APPS.map(([id, title, d, needs]) => ({ id, lo:`/img/${id}.webp`, full:`/img/full/${id}.png`,
   caption:`<b>${title}</b> ${d[0].toUpperCase() + d.slice(1)}.`,
   // A released app installs on its own. The others run from a clone: link the
   // example in place, then open its profile. The link refuses a profile that
@@ -125,7 +125,7 @@ const PLATES = APPS.map(([id, title, d, needs]) => ({ id, lo:`img/${id}.webp`, f
     : `<b>Run ${title}</b> from a clone of the repository, with Moonframe installed.${needs ? ` ${needs}` : ""}` }));
 const SHOTS = [["week-calendar","Week calendar","Day, week and month, with events"],["palette","Command palette","Spotlight, classic, compact or cards"],
   ["table","Table","Sortable, filterable, paged"],["notification-drawer","Notification drawer","Behind a bell, with a badge"]]
-  .map(([id, title, d]) => ({ lo:`img/c-${id}.webp`, full:`img/full/c-${id}.png`, caption:`<b>${title}</b> ${d}.` }));
+  .map(([id, title, d]) => ({ lo:`/img/c-${id}.webp`, full:`/img/full/c-${id}.png`, caption:`<b>${title}</b> ${d}.` }));
 let lbSet = PLATES;
 async function openPlate(i, set = lbSet) {
   lbSet = set; lbIndex = (i + set.length) % set.length; const token = ++lbToken;
@@ -160,7 +160,7 @@ async function openPlate(i, set = lbSet) {
 function closePlate() { lb.classList.remove("on"); document.body.style.overflow = ""; lbToken++; lb.dispatchEvent(new CustomEvent("plate")); }
 document.getElementById("plates").addEventListener("click", e => { if (e.target.closest("a")) return; const f = e.target.closest(".plate"); if (f) openPlate(+f.dataset.i, PLATES); });
 [...document.querySelectorAll("#cstrip img")].forEach((img, i) => img.onclick = () => openPlate(i, SHOTS));
-const EXPERIMENTAL = [...document.querySelectorAll(".exp-row")].map(row => ({ lo:`img/${row.dataset.id}.webp`, full:`img/full/${row.dataset.id}.png`,
+const EXPERIMENTAL = [...document.querySelectorAll(".exp-row")].map(row => ({ lo:`/img/${row.dataset.id}.webp`, full:`/img/full/${row.dataset.id}.png`,
   caption:`<b>${row.querySelector("h3").textContent}</b> ${row.querySelector("p").textContent}` }));
 document.querySelectorAll(".exp-shot").forEach((shot, i) => shot.onclick = () => openPlate(i, EXPERIMENTAL));
 const rendererShots = [...document.querySelectorAll(".renderer-shot")];
