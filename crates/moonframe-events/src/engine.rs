@@ -3,7 +3,7 @@
 
 use {
     crate::{
-        event::{Event, State},
+        event::{Event, State, kept_as},
         keys, kinds,
         log::{Added, Log},
         pull, push,
@@ -191,11 +191,11 @@ impl Engine {
     /// How a source stands, in a word, and what is wrong with it.
     pub fn status(&self, live: &Live) -> (&'static str, Option<String>) {
         let source = &live.source;
-        let connected = self.connected(source);
+        let connected = self.connected(live);
         let trouble = live.error.clone().or_else(|| match source.via {
             Via::Relay if !connected => self.relay.error.clone(),
             Via::Ntfy if !connected => {
-                let stream = self.streams.get(&source.server);
+                let stream = self.streams.get(self.channel(live));
                 stream.and_then(|one| one.error.clone())
             },
             _ => None,
@@ -254,6 +254,7 @@ impl Engine {
     pub fn take(&mut self, source: &str, events: Vec<Event>, now: u64) -> Result<(), String> {
         for mut event in events {
             source.clone_into(&mut event.source);
+            event.id = kept_as(source, &event.id);
             // A clock that is wrong elsewhere puts nothing in our future.
             event.at = event.at.min(now);
             // It is opened in a browser, and came from elsewhere.
@@ -455,9 +456,15 @@ impl Engine {
             .iter_mut()
             .find(|live| live.source.id == id)
             .ok_or("No such source.")?;
-        live.private.token = Some(value.trim().to_owned()).filter(|token| !token.is_empty());
+        let mut private = live.private.clone();
+        private.token = Some(value.trim().to_owned()).filter(|token| !token.is_empty());
+        store::keep_private(id, &private)?;
+        live.private = private;
         (live.due, live.error) = (0, None);
-        store::keep_private(id, &live.private)?;
+        if live.source.kind == Kind::Ntfy {
+            // An open stream goes on with the token it was opened with.
+            self.reopen_streams();
+        }
         self.changed = true;
         Ok(())
     }
@@ -505,3 +512,8 @@ pub(crate) fn encoded(text: &str) -> String {
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 #[path = "engine_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#[path = "apart_tests.rs"]
+mod apart_tests;

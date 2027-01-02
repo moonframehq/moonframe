@@ -16,21 +16,21 @@ use {
 };
 
 /// 2026-07-01 08:00 UTC.
-const NOW: u64 = 1_782_892_800;
+pub(super) const NOW: u64 = 1_782_892_800;
 const HOUR: u64 = 3600;
 
 #[derive(Default)]
-struct Desk {
-    kept: RefCell<BTreeMap<String, Value>>,
-    secrets: RefCell<BTreeMap<String, Value>>,
+pub(super) struct Desk {
+    pub(super) kept: RefCell<BTreeMap<String, Value>>,
+    pub(super) secrets: RefCell<BTreeMap<String, Value>>,
     /// Requests, by method, with the id each was given.
-    asked: RefCell<Vec<(String, u64, Value)>>,
-    ids: Cell<u64>,
+    pub(super) asked: RefCell<Vec<(String, u64, Value)>>,
+    pub(super) ids: Cell<u64>,
     /// The disk is full.
-    full: Cell<bool>,
+    pub(super) full: Cell<bool>,
     /// Asked with the GitHub account: path and tag.
-    read: Arc<Mutex<Vec<(String, String)>>>,
-    signed_out: Cell<bool>,
+    pub(super) read: Arc<Mutex<Vec<(String, String)>>>,
+    pub(super) signed_out: Cell<bool>,
 }
 
 impl Host for Desk {
@@ -85,7 +85,7 @@ impl Host for Desk {
 
 impl Desk {
     /// The newest request made by `method` whose address holds `part`.
-    fn last(&self, method: &str, part: &str) -> Option<(u64, Value)> {
+    pub(super) fn last(&self, method: &str, part: &str) -> Option<(u64, Value)> {
         let asked = self.asked.borrow();
         let found = asked
             .iter()
@@ -110,13 +110,13 @@ impl SignedIn for Account {
 }
 
 /// An app run on `desk`: what it holds ends with it, what it kept does not.
-struct App {
-    desk: Rc<Desk>,
-    console: Engine,
+pub(super) struct App {
+    pub(super) desk: Rc<Desk>,
+    pub(super) console: Engine,
 }
 
 impl App {
-    fn start(desk: &Rc<Desk>, now: u64) -> Self {
+    pub(super) fn start(desk: &Rc<Desk>, now: u64) -> Self {
         let console = enter(desk.clone(), || {
             let signed = Arc::new(AtomicBool::new(!desk.signed_out.get()));
             Engine::start("relay.test", Box::new(Account(desk.read.clone(), signed))).unwrap()
@@ -131,36 +131,36 @@ impl App {
         app
     }
 
-    fn run<R>(&mut self, call: impl FnOnce(&mut Engine) -> R) -> R {
+    pub(super) fn run<R>(&mut self, call: impl FnOnce(&mut Engine) -> R) -> R {
         enter(self.desk.clone(), || call(&mut self.console))
     }
 
-    fn at(&mut self, now: u64) -> Value {
+    pub(super) fn at(&mut self, now: u64) -> Value {
         self.run(|console| {
             console.go_on(now);
             published(console, "", now)
         })
     }
 
-    fn say(&mut self, said: &Value, now: u64) -> Value {
+    pub(super) fn say(&mut self, said: &Value, now: u64) -> Value {
         self.run(|console| console.say("window-7", said, now))
             .unwrap();
         self.at(now)
     }
 
-    fn add(&mut self, wanted: &Value, now: u64) -> String {
+    pub(super) fn add(&mut self, wanted: &Value, now: u64) -> String {
         let id = self.run(|console| console.add(wanted, now)).unwrap();
         self.at(now);
         id
     }
 
-    fn told(&mut self, told: &Value, now: u64) -> Value {
+    pub(super) fn told(&mut self, told: &Value, now: u64) -> Value {
         self.run(|console| console.answered(told, now));
         self.at(now)
     }
 
     /// Answers the newest request to an address with `part` in it.
-    fn answer(&mut self, part: &str, body: &Value, now: u64) -> Value {
+    pub(super) fn answer(&mut self, part: &str, body: &Value, now: u64) -> Value {
         let read = self
             .desk
             .read
@@ -190,7 +190,7 @@ impl App {
     }
 
     /// Opens the ntfy stream, or says a message on it.
-    fn ntfy(&mut self, message: &Value, now: u64) -> Value {
+    pub(super) fn ntfy(&mut self, message: &Value, now: u64) -> Value {
         let (id, args) = self.desk.last("stream", "ntfy.sh").unwrap();
         self.told(
             &json!({ "id": id, "tag": args["tag"], "status": 200, "data": message.to_string() }),
@@ -211,7 +211,13 @@ impl App {
         }
     }
 
-    fn deliver(&mut self, source: &str, headers: &[(&str, &str)], body: &[u8], now: u64) -> u16 {
+    pub(super) fn deliver(
+        &mut self,
+        source: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        now: u64,
+    ) -> u16 {
         let live = self
             .console
             .sources
@@ -278,7 +284,7 @@ fn run(id: u64, conclusion: Option<&str>, at: u64) -> Value {
     })
 }
 
-fn states(out: &Value, list: &str) -> Vec<String> {
+pub(super) fn states(out: &Value, list: &str) -> Vec<String> {
     let all = out[list].as_array().unwrap();
     all.iter()
         .map(|one| text(one, "state").to_owned())
@@ -291,7 +297,7 @@ fn github(app: &mut App, now: u64) -> String {
     app.add(&from_str(GITHUB).unwrap(), now)
 }
 
-fn said(id: &str, topic: &str, at: u64, message: &str) -> Value {
+pub(super) fn said(id: &str, topic: &str, at: u64, message: &str) -> Value {
     json!({ "id": id, "time": at, "event": "message", "topic": topic, "message": message })
 }
 
@@ -329,7 +335,14 @@ fn a_run_is_named_by_its_pull_request_only_where_it_is_of_one() {
     assert_eq!(app.at(NOW)["lines"][0]["title"], "tap main");
     (one["id"], one["event"]) = (json!(2), json!("pull_request"));
     app.github(&source, &one, NOW);
-    assert_eq!(app.console.log.get("gh:2:1").unwrap().title, "tap #9");
+    assert_eq!(
+        app.console
+            .log
+            .get(&kept_as(&source, "gh:2:1"))
+            .unwrap()
+            .title,
+        "tap #9"
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@
 use {
     crate::{
         engine::{Engine, Live},
-        event::State,
+        event::{State, kept_as},
         kinds,
         signed::SignedIn,
         source::{Ask, Kind, Since},
@@ -187,8 +187,7 @@ impl Engine {
             self.pulling = None;
             return;
         };
-        let pushed =
-            self.connected(&self.sources[index].source) && self.sources[index].source.heard > 0;
+        let pushed = self.connected(&self.sources[index]) && self.sources[index].source.heard > 0;
         let signed = self.signs(&self.sources[index]);
         let (Some(pulling), live) = (&mut self.pulling, &mut self.sources[index]) else {
             return;
@@ -277,8 +276,9 @@ impl Engine {
         };
         pulling.cut |= out.cut;
         for id in &out.gone {
-            if self.log.remove(id) {
-                store::drop_event(id);
+            let id = kept_as(&source.id, id);
+            if self.log.remove(&id) {
+                store::drop_event(&id);
                 self.changed = true;
             }
         }

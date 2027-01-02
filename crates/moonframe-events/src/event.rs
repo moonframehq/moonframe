@@ -38,7 +38,8 @@ pub enum Heard {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Event {
     /// The same for the same happening however often and whichever way it is
-    /// heard: what makes hearing it twice harmless.
+    /// heard: what makes hearing it twice harmless. Once kept it begins with
+    /// its source ([`kept_as`]), as two services may number theirs alike.
     pub id: String,
     /// The source it came through.
     pub source: String,
@@ -55,6 +56,9 @@ pub struct Event {
     /// Which of several is meant, as one computer of a rule's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member: Option<String>,
+    /// Which one exactly, where several may share the name `member` gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
     /// `value` is out of a hundred.
@@ -74,6 +78,11 @@ pub struct Event {
     pub heard: Heard,
 }
 
+/// The id an event of `source` is kept under.
+pub fn kept_as(source: &str, id: &str) -> String {
+    format!("{source}#{id}")
+}
+
 fn once() -> u32 {
     1
 }
@@ -90,6 +99,7 @@ impl Event {
             title: thing.clone(),
             thing,
             member: None,
+            key: None,
             value: None,
             percent: false,
             text: String::new(),
@@ -98,5 +108,10 @@ impl Event {
             until: None,
             heard: Heard::Push,
         }
+    }
+
+    /// What tells it from its thing's others.
+    pub fn who(&self) -> Option<&str> {
+        self.key.as_deref().or(self.member.as_deref())
     }
 }

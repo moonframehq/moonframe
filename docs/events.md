@@ -79,8 +79,9 @@ delivery too.
 - An event is on disk before its webhook is answered. A full disk answers 503.
 - The place reading goes on from moves only after all pages were read and kept.
   One cut short starts again from the same place.
-- Each event has an id made of the service's own: a run and its attempt, an
-  alert and when it began. A push and a reading of the same thing are one.
+- Each event has an id made of its source and the service's own: a run and its
+  attempt, an alert and when it began. A push and a reading of the same thing
+  are one, and two sources never write over each other.
 
 ### How long you can be away
 
@@ -93,6 +94,9 @@ delivery too.
 | Webhook | nothing | nothing | the same |
 
 Past those the log has a gap, and says from when to when.
+
+Each ntfy token is used for its own source's topic only. On a server of your
+own, a source without one uses the token of another source there.
 
 ### What can still be lost
 

@@ -99,7 +99,7 @@ pub struct Pulled {
     pub events: Vec<Event>,
     /// Ids of events to take out, as a run that was skipped after all.
     pub gone: Vec<String>,
-    /// All the service holds as wrong, by thing and member, when it told.
+    /// All the service holds as wrong, by thing and which of several, when it told.
     pub active: Option<BTreeSet<(String, Option<String>)>>,
     pub next: Option<Ask>,
     /// The service had more than is read at once.

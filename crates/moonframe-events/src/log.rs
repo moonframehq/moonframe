@@ -37,6 +37,13 @@ fn origin(id: &str) -> &str {
     id.split(':').next().unwrap_or(id)
 }
 
+/// What an event is about: its source, thing, and which of several.
+type Whose<'a> = (&'a str, &'a str, Option<&'a str>);
+
+fn whose(one: &Event) -> Whose<'_> {
+    (&one.source, &one.thing, one.who())
+}
+
 fn close(a: u64, b: u64) -> bool {
     a.abs_diff(b) <= CLOSE
 }
@@ -106,7 +113,7 @@ impl Log {
                 && close(one.at, event.at)
                 && (one.state == event.state
                     && one.thing == event.thing
-                    && (one.member == event.member || event.member.is_none())
+                    && (one.who() == event.who() || event.who().is_none())
                     // Records may not say which alert it was of, or how it stood.
                     || event.heard == Heard::Pull && event.state == State::Info && one.title == event.title)
         });
@@ -120,7 +127,8 @@ impl Log {
     }
 
     /// Takes out what is over the limit: passes first, never what still
-    /// stands as wrong.
+    /// stands as wrong. The pass that ended a failure goes after it, as the
+    /// failure would stand again without it.
     pub fn trim(&mut self, now: u64) -> Vec<String> {
         let over = self.events.len().saturating_sub(MOST);
         if over == 0 {
@@ -131,12 +139,20 @@ impl Log {
             .into_iter()
             .map(|one| one.id.clone())
             .collect();
-        let mut old: Vec<&Event> = self
-            .events
-            .values()
-            .filter(|one| !open.contains(&one.id))
-            .collect();
-        old.sort_by_key(|one| (one.state.is_bad(), one.at));
+        let mut ends: BTreeSet<&str> = BTreeSet::new();
+        let mut failed: BTreeSet<Whose<'_>> = BTreeSet::new();
+        let mut old: Vec<&Event> = self.events.values().collect();
+        old.sort_by_key(|one| (one.at, !one.state.is_bad()));
+        for one in &old {
+            if one.state.is_bad() {
+                failed.insert(whose(one));
+            } else if one.state == State::Ok && failed.remove(&whose(one)) {
+                ends.insert(&one.id);
+            }
+        }
+        old.retain(|one| !open.contains(&one.id));
+        // Stable: of one time, a failure still comes before its end.
+        old.sort_by_key(|one| one.state.is_bad() || ends.contains(one.id.as_str()));
         let gone: Vec<String> = old.iter().take(over).map(|one| one.id.clone()).collect();
         gone.iter().for_each(|id| drop(self.events.remove(id)));
         gone
@@ -145,18 +161,13 @@ impl Log {
     /// The events that stand as wrong: of each thing's members, the newest
     /// that says how it stands, where that is bad.
     pub fn standing(&self, now: u64) -> Vec<&Event> {
-        let mut newest: BTreeMap<(&str, &str, Option<&str>), &Event> = BTreeMap::new();
+        let mut newest: BTreeMap<Whose<'_>, &Event> = BTreeMap::new();
         for one in self.events.values() {
             // What runs again is as it was until it ends.
             if matches!(one.state, State::Run | State::Info) {
                 continue;
             }
-            let key = (
-                one.source.as_str(),
-                one.thing.as_str(),
-                one.member.as_deref(),
-            );
-            let held = newest.entry(key).or_insert(one);
+            let held = newest.entry(whose(one)).or_insert(one);
             // Of two at once, that it is fine: a problem that lasts is said again.
             if (one.at, !one.state.is_bad()) > (held.at, !held.state.is_bad()) {
                 *held = one;
@@ -180,7 +191,7 @@ impl Log {
         for one in self.standing(read) {
             if one.source != source
                 || one.seen + CLOSE > read
-                || active.contains(&(one.thing.clone(), one.member.clone()))
+                || active.contains(&(one.thing.clone(), one.who().map(str::to_owned)))
             {
                 continue;
             }
@@ -304,7 +315,7 @@ fn again(kept: &mut Event, event: Event) -> Added {
 /// When the trouble `one` stands for began: failures in a row are one.
 fn began(past: &[&&Event], one: &Event) -> u64 {
     past.iter()
-        .filter(|other| other.member == one.member && other.at <= one.at)
+        .filter(|other| other.who() == one.who() && other.at <= one.at)
         .filter(|other| !matches!(other.state, State::Run | State::Info))
         .take_while(|other| other.state.is_bad())
         .map(|other| other.at)

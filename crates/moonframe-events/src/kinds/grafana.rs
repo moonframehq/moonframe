@@ -64,8 +64,8 @@ pub fn unpack(said: &str) -> Value {
     })
 }
 
-/// What tells an alert from the others of its rule, by the labels people use
-/// for it, else by all it has.
+/// What an alert is called among the others of its rule, by the labels people
+/// use for it, else by all it has. Several may be called the same: [`key`].
 fn member(labels: &Map<String, Value>) -> Option<String> {
     const NAMES: &[&str] = &[
         "instance",
@@ -81,7 +81,10 @@ fn member(labels: &Map<String, Value>) -> Option<String> {
     ];
     let named = NAMES.iter().find_map(|name| labels.get(*name)?.as_str());
     if let Some(name) = named.filter(|name| !name.is_empty()) {
-        return Some(short(name, 60));
+        const PARTS: &[&str] = &["mountpoint", "container", "disk", "device"];
+        let part = PARTS.iter().find_map(|part| labels.get(*part)?.as_str());
+        let part = part.filter(|part| *part != name).unwrap_or("");
+        return Some(short(&format!("{name} {part}"), 60));
     }
     let rest: Vec<&str> = labels
         .iter()
@@ -92,6 +95,20 @@ fn member(labels: &Map<String, Value>) -> Option<String> {
         .filter_map(|(_, value)| value.as_str())
         .collect();
     Some(short(&rest.join(" "), 60)).filter(|rest| !rest.is_empty())
+}
+
+/// Which alert of its rule it is, by all its labels: the webhook, the records
+/// and the list of what fires have the same ones, but number it differently.
+fn key(labels: &Map<String, Value>) -> Option<String> {
+    let mut all: Vec<(&str, &str)> = labels
+        .iter()
+        .filter(|(name, _)| {
+            !matches!(name.as_str(), "alertname" | "grafana_folder") && !name.starts_with("__")
+        })
+        .filter_map(|(name, value)| Some((name.as_str(), value.as_str()?)))
+        .collect();
+    all.sort_unstable();
+    (!all.is_empty()).then(|| crate::keys::digest(&format!("{all:?}")))
 }
 
 /// The number the alert is about. A rule's last step is a 0 or a 1 that says
@@ -132,6 +149,7 @@ fn alert(one: &Value, state: State, at: u64, base: &str) -> Event {
     let id = format!("g:{}:{began}:{word}", text(one, "fingerprint"));
     let mut event = Event::new(id, at, state, short(rule, 120));
     event.member = member(labels);
+    event.key = key(labels);
     event.value = value(&one["values"]);
     let summary = text(&one["annotations"], "summary");
     event.percent = summary.contains('%');
@@ -197,7 +215,19 @@ fn labels(said: &str, rule: &str) -> Map<String, Value> {
         .split_once('{')
         .and_then(|(_, rest)| rest.rsplit_once("} - "))
         .map_or("", |(inside, _)| inside);
-    let pairs = inside.split(", ").filter_map(|pair| pair.split_once('='));
+    let named = |pair: &str| {
+        let name = pair.split_once('=').map_or("", |(name, _)| name);
+        !name.is_empty() && (name.bytes()).all(|one| one.is_ascii_alphanumeric() || one == b'_')
+    };
+    let mut pairs: Vec<String> = Vec::new();
+    for part in inside.split(", ") {
+        // A comma in a value is no end of it.
+        match pairs.last_mut().filter(|_| !named(part)) {
+            Some(last) => last.push_str(&format!(", {part}")),
+            None => pairs.push(part.to_owned()),
+        }
+    }
+    let pairs = pairs.iter().filter_map(|pair| pair.split_once('='));
     pairs
         .map(|(key, value)| (key.to_owned(), json!(value)))
         .collect()
@@ -279,7 +309,7 @@ pub fn pulled(since: &Since<'_>, step: &str, body: &Value) -> Result<Pulled, Str
         active: Some(
             events
                 .iter()
-                .map(|one| (one.thing.clone(), one.member.clone()))
+                .map(|one| (one.thing.clone(), one.who().map(str::to_owned)))
                 .collect(),
         ),
         events,
