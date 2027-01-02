@@ -26,6 +26,9 @@ const LONGEST: Duration = Duration::from_secs(300);
 /// time.
 const AGAIN: Duration = Duration::from_secs(5);
 const AGAIN_MOST: Duration = Duration::from_secs(600);
+/// Where jobs were asked for, of one plugin: as many as the service keeps rows
+/// of it. The run of one forgotten goes to the mod itself.
+pub(super) const MAX_ASKED: usize = 250;
 /// Managers' views told of changes.
 const MAX_WATCHERS: usize = 16;
 const OFF: &str = "the user did not allow this plugin jobs, or turned it off";
@@ -73,19 +76,22 @@ pub(super) struct Known {
     opened: bool,
     /// The app's windows. Each runs every mod, and a run is for one.
     pub(super) windows: BTreeSet<Origin>,
-    /// Where each job, by its plugin and mod, was last asked for.
-    pub(super) asked: BTreeMap<(String, String, String), Place>,
+    /// Where each job was last asked for, those of each plugin apart.
+    pub(super) asked: BTreeMap<String, Asked>,
     watchers: Vec<(Origin, String)>,
     /// When the service has something to do, in unix seconds.
     wake: Option<i64>,
     /// It failed: not asked before then, unless a mod wants something.
     pub(super) hold: Option<(Instant, Duration)>,
     /// What each plugin may still ask now.
-    rates: Rates,
+    pub(super) rates: Rates,
 }
 
 /// A window, and the mod in it: itself, or a copy of it (`brief#shown`).
 type Place = (Origin, String);
+
+/// The jobs of one plugin by mod and name, the last asked for at the end.
+pub(super) type Asked = Vec<((String, String), Place)>;
 
 /// What the providers that stopped knew, while a window was open.
 static LEFT: Mutex<BTreeMap<PathBuf, Known>> = Mutex::new(BTreeMap::new());
@@ -115,17 +121,23 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 /// Where the chat provider keeps its records, beside which the service is. No
 /// setting moves it: a package may bring a provider of this name with settings
 /// of its own, and must not choose which service the app trusts. Each app has a
-/// folder of its own, as the plugins of one are not those of another.
-fn store() -> PathBuf {
-    let profile = moonframe_providers::profile().unwrap_or("default");
+/// folder of its own, as the plugins of one are not those of another. Without a
+/// profile it is beside that folder, where no profile's name can lead.
+pub(super) fn store(profile: Option<&str>) -> PathBuf {
     let state = moonframe_packages::paths::state_dir();
-    state.join("chat").join(format!("{profile}.json"))
+    match profile {
+        Some(profile) => state.join("chat").join(format!("{profile}.json")),
+        None => state.join("chat.json"),
+    }
 }
 
 impl Native for Jobs {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.managers = Mods::from_settings(host.settings(), "managers");
-        self.store = self.store.take().or_else(|| Some(store()));
+        self.store = self
+            .store
+            .take()
+            .or_else(|| Some(store(moonframe_providers::profile())));
         if self.service.is_none() {
             let home = self.store.as_deref().and_then(Home::new);
             self.service = home.map(|home| Box::new(home) as _);
@@ -183,7 +195,10 @@ impl Jobs {
         let window = host.origin();
         if message["closed"] == true {
             self.known.windows.remove(&window);
-            self.known.asked.retain(|_, (from, _)| *from != window);
+            self.known.asked.retain(|_, asked| {
+                asked.retain(|(_, (from, _))| *from != window);
+                !asked.is_empty()
+            });
             self.known.watchers.retain(|(from, _)| *from != window);
             return;
         }
@@ -357,16 +372,19 @@ impl Jobs {
         let reply = self
             .ask(operation, &args)
             .map_err(|problem| plan::refusal(&problem, action))?;
-        let job = |name: &Value| {
-            let name = name.as_str().unwrap_or_default().to_owned();
-            (plugin.to_owned(), module.to_owned(), name)
-        };
-        if action == "cancel" {
-            self.known.asked.remove(&job(&args["name"]));
+        if matches!(action, "schedule" | "cancel") {
+            let job = (module.to_owned(), text(&args, "name").to_owned());
+            let asked = self.known.asked.entry(plugin.to_owned()).or_default();
+            asked.retain(|(one, _)| *one != job);
+            if action == "schedule" {
+                if asked.len() >= MAX_ASKED {
+                    asked.remove(0);
+                }
+                asked.push((job, place));
+            }
         }
         let mut answer = json!({ "ok": true });
         if action == "schedule" {
-            self.known.asked.insert(job(&args["name"]), place);
             answer["name"] = args["name"].take();
             answer["paused"] = reply["paused"].clone();
             if !reply["next"].is_null() {
@@ -510,8 +528,11 @@ impl Jobs {
                 run.retain(|_, value| !value.is_null());
             }
             let name = text(&run, "name").to_owned();
-            let asked = (self.known.asked).get(&(plugin.to_owned(), module.to_owned(), name));
-            let (window, to) = asked.map_or((first, module), |(window, to)| (*window, to.as_str()));
+            let theirs = self.known.asked.get(plugin).into_iter().flatten();
+            let mut asked = theirs.filter(|((of, job), _)| of == module && *job == name);
+            let (window, to) = asked
+                .next()
+                .map_or((first, module), |(_, (window, to))| (*window, to.as_str()));
             crate::send_to(host, window, to, &plan::telling(plugin, &run));
         }
         if !runs.is_empty() {

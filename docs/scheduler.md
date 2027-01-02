@@ -156,7 +156,8 @@ The jobs of any other stop, and are deleted after 30 days, except those the user
 paused or deleted: a plugin that comes back later does not undo that.
 
 The service is always in the app's own state folder. No provider setting moves
-it, and two apps never share one.
+it, and two apps never share one. An app that runs without a profile keeps its
+jobs in `chat.schedules` there, beside the `chat` folder of the profiles.
 
 Two copies of an app may run on one profile. Each run says which process has it,
 so a copy that opens takes up only the runs of one that is gone. Each tells the
