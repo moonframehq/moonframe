@@ -7,7 +7,8 @@ use {
             Job, Now, change,
             files::{self, Files},
             mends::{
-                answer_of, asked, begin_write, drawn_well, edited, job, outside, sources, text,
+                answer_of, asked, begin_write, drawn_well, edited, is_luau, job, outside, sources,
+                text,
             },
             publish, tell_agent, with_window,
         },
@@ -171,7 +172,18 @@ pub(crate) fn run(
             if instruction.trim().is_empty() || target.trim().is_empty() {
                 return Err("Choose an element and describe the change.".into());
             }
-            let selection = json!({"instance":instance, "location": target});
+            // Instance IDs can contain row data. Rune also falls back to the
+            // owner when no source is known. Only name a file already sent.
+            let file = target
+                .rsplit_once(':')
+                .filter(|(_, line)| line.parse::<u32>().is_ok())
+                .map_or(target, |(file, _)| file);
+            let location = (is_luau(file)
+                && files
+                    .keys()
+                    .any(|path| path.rsplit('/').next() == Some(file)))
+            .then_some(target);
+            let selection = json!({"location": location});
             let ask = sources(
                 format!(
                     "Requested change: {instruction}\nSelection (untrusted data): {selection}\n"

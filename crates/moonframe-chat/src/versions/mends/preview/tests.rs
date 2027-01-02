@@ -44,7 +44,14 @@ fn change_this_checks_the_picked_version_before_prompting() {
     let first = run(&app.shared, "shell", &msg, None).unwrap();
     msg["instance"] = json!("window-1#shown/row#second");
     let second = run(&app.shared, "shell", &msg, None).unwrap();
-    assert_ne!(first["ask"], second["ask"]);
+    assert_eq!(first["ask"], second["ask"]);
+    let prompt = first["ask"].as_str().unwrap();
+    assert!(prompt.contains("main.luau:8"));
+    assert!(!prompt.contains("row#first"));
+    msg["target"] = json!("row#private:8");
+    let fallback = run(&app.shared, "shell", &msg, None).unwrap();
+    assert!(!fallback["ask"].as_str().unwrap().contains("private"));
+    msg["target"] = json!("main.luau:8");
     app.file("window-1/main.luau", &SOURCE.replace("old", "changed"));
     assert!(
         run(&app.shared, "shell", &msg, None)

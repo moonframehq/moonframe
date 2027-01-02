@@ -740,8 +740,10 @@ that breaks while it shows keeps its last view, with the error over it.
 On a local chat window, **Change this…** starts Moonframe’s element picker.
 Right-click still belongs to the window’s own menus. On unclaimed space it
 offers the picker too. Select an element and describe
-a visual change. Preview sends the instance, source location and Luau code to the agent
-named under the field. The picker leaves the inspector’s saved selection alone. The displayed label and saved state stay local.
+a visual change. Preview sends your request, the source location when known
+and the window’s Luau code to the agent named under the field. The picker leaves
+the inspector’s saved selection alone. The displayed label, instance ID and
+saved state stay local.
 
 Compare **Original** and **Preview**, then choose **Review code…** or **Discard**.
 The review shows removed and added lines. Changes can affect behavior even
