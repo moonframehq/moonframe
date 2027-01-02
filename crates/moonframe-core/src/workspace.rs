@@ -354,6 +354,11 @@ pub(crate) fn scratch(name: &str) -> bool {
     crate::entries::is_scratch(name)
 }
 
+fn temporary(key: &str) -> bool {
+    key.strip_prefix(crate::entries::TRYOUT)
+        .is_some_and(|rest| rest.starts_with(':'))
+}
+
 /// A module and what it last drew. A module that fails to load keeps
 /// running its previous version, so a broken edit shows its error beside
 /// the last good view instead of blanking the window.
@@ -546,6 +551,9 @@ impl Workspace {
     /// The state `module` saved in an earlier run, or the one it was sent
     /// with.
     fn restore(&self, module: &str) -> Option<Data> {
+        if temporary(module) {
+            return self.sent_state(module);
+        }
         if scratch(module) {
             return None;
         }
@@ -567,7 +575,7 @@ impl Workspace {
             .chain(
                 self.mods
                     .iter_mut()
-                    .filter(|(name, _)| !scratch(name))
+                    .filter(|(name, _)| !scratch(name) && !temporary(name))
                     .map(|(name, slot)| (name.as_str(), slot)),
             )
             // A preview's instances are as passing as the preview, and a
@@ -577,6 +585,8 @@ impl Workspace {
                     .iter_mut()
                     .filter(|(key, mounted)| {
                         !mounted.owner.starts_with(DEMO)
+                            && !temporary(key)
+                            && !temporary(&mounted.owner)
                             && !scratch(&mounted.owner)
                             && !scratch(key)
                     })

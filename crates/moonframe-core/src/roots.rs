@@ -674,7 +674,7 @@ impl Roots {
                 "providers"
                     if matches!(
                         entry.namespace.as_str(),
-                        crate::entries::RECEIVED | crate::entries::SCRATCH
+                        crate::entries::RECEIVED | crate::entries::TRYOUT | crate::entries::SCRATCH
                     ) =>
                 {
                     continue;

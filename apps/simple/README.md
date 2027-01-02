@@ -739,6 +739,29 @@ one yours everywhere only by asking you first (`set_navigation`). One that is no
 longer there, or whose file does not load at launch, gives way to the icons; one
 that breaks while it shows keeps its last view, with the error over it.
 
+## Change this
+
+On a local chat window, **Change this…** starts Moonframe’s element picker.
+Right-click still belongs to the window’s own menus. On unclaimed space it
+offers the picker too. Select an element and describe
+a visual change. Preview sends your request, the source location when known
+and the window’s Luau code to the agent named under the field. The picker leaves
+the inspector’s saved selection alone. The displayed label, instance ID and
+saved state stay local.
+
+Compare **Original** and **Preview**, then choose **Review code…** or **Discard**.
+The review shows removed and added lines. Changes can affect behavior even
+when the preview looks right. Choose **Apply code** only if you trust those changes.
+The preview is a confined copy, so actions requiring outside access may be
+unavailable. Edits made inside the copy are temporary. Apply keeps the live
+window’s data and creates a version. **Undo** reverses the change while it’s
+still current. If another edit lands first, pick again.
+
+Run `simple config change_this false` to remove both the toolbar button and
+the right-click fallback for this profile. Run `simple config change_this true`
+to restore them. The default is on. For a linked app, use
+`moonframe --profile simple config change_this false`.
+
 ## The layout
 
 Simple shows one chat at a time. A plugin can add a layout, which shows several

@@ -730,6 +730,7 @@ impl MoonframeApp {
             Command::ShowPlugins => self.show_plugins(cx),
             Command::ShowThemes => self.show_themes(cx),
             Command::Inspect => self.inspect_for(from, cx),
+            Command::PickElement => self.begin_inspect(from, moonframe_core::PickMode::Element, cx),
             Command::InspectLayout => self.inspect_layout_for(from, cx),
             Command::CheckForUpdates => self.check_for_updates(true, cx),
             Command::ForgetSignIns => self.browsers.forget_sign_ins(window, cx),
