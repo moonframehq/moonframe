@@ -30,7 +30,7 @@ mod sign_in;
 pub(crate) use sign_in::{commands, of_chat};
 
 use {
-    crate::{Chats, State, lock},
+    crate::{Chats, State, lock, recent},
     herdr_chat_protocol::Agent,
     install::Install,
     moonframe_providers::Handle,
@@ -66,6 +66,8 @@ pub(crate) struct Tools {
     signed_in: fn(Agent) -> bool,
     login: sign_in::Login,
     save_key: fn(Agent, &str) -> Result<(), String>,
+    /// The agents used on this computer, the last one first (see `recent`).
+    pub(crate) used: fn() -> Vec<Agent>,
 }
 
 impl Default for Tools {
@@ -82,6 +84,7 @@ impl Default for Tools {
                     .map(drop)
                     .map_err(|error| error.to_string())
             },
+            used: recent::used,
         }
     }
 }
@@ -91,6 +94,9 @@ pub(crate) struct Setup {
     pub(crate) tools: Tools,
     /// Whether the last look for agents that ended could tell.
     looked: Option<bool>,
+    /// Saved local sockets whose first connection has yet to finish.
+    pub(crate) checking_moltis: std::collections::HashSet<String>,
+    pub(crate) wake_moltis: Vec<(String, String)>,
     /// Looks begun, and the newest that ended: more begun is one running.
     looks: u64,
     ended: u64,
@@ -108,6 +114,10 @@ impl Setup {
         self.looks
     }
 
+    pub(super) fn superseded(&self, number: u64) -> bool {
+        number <= self.ended || number < self.looks
+    }
+
     /// The look `number` ended, having found `agents`, or not being able to
     /// tell; whether what is shared changed.
     pub(crate) fn looked(
@@ -116,7 +126,7 @@ impl Setup {
         agents: Option<&[String]>,
         installable: Vec<&'static str>,
     ) -> bool {
-        if number <= self.ended {
+        if self.superseded(number) {
             return false;
         }
         self.ended = number;
@@ -138,6 +148,11 @@ impl Setup {
             self.sign_in = Some(SignIn::offer(agent));
         }
         changed
+    }
+
+    /// Whether agents are being looked for and no look ended yet.
+    pub(crate) fn first_look(&self) -> bool {
+        self.looked.is_none() && self.looking()
     }
 
     fn looking(&self) -> bool {
@@ -265,16 +280,35 @@ impl Chats {
 
     /// After what setting up did on its threads: an agent just installed is
     /// looked for.
-    pub(crate) fn tick_setup(&self, host: &Handle) {
-        let looks = {
+    pub(crate) fn tick_setup(&mut self, host: &Handle) {
+        let changed = self.models.changed();
+        let (looks, wakes) = {
             let mut state = lock(&self.state);
+            if state.moltis_available() {
+                self.models.refresh(&mut state, changed);
+            } else {
+                self.models.suspend();
+            }
             let State { setup, dirty, .. } = &mut *state;
             let next = setup.looks + 1;
             let looks = setup.install.as_mut().is_some_and(|job| job.look(next));
             *dirty |= looks;
-            looks
+            let wakes = if setup.first_look() {
+                Vec::new()
+            } else {
+                setup
+                    .wake_moltis
+                    .extract_if(.., |(_, id)| !setup.checking_moltis.contains(id))
+                    .collect()
+            };
+            (looks, wakes)
         };
-        if looks {
+        for (owner, id) in wakes {
+            if lock(&self.state).shown.rank(&id).is_some() {
+                self.wake(host, &owner, &id);
+            }
+        }
+        if changed || looks {
             self.look_for_agents(host);
         }
     }

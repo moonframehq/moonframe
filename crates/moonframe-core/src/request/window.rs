@@ -265,7 +265,7 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
 }
 
 /// What `size` takes, for one that is something else.
-fn size_usage() -> String {
+pub(super) fn size_usage() -> String {
     format!(
         "`size` is {{ width, height }}, width {}–{} and height {}–{}",
         MOD_WINDOW_WIDTH.start(),
@@ -276,7 +276,7 @@ fn size_usage() -> String {
 }
 
 /// `{ width, height }` within what a mod's window may ask for.
-fn window_size(value: &Data) -> Option<(f32, f32)> {
+pub(super) fn window_size(value: &Data) -> Option<(f32, f32)> {
     let Data::Map(fields) = value else {
         return None;
     };

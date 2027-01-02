@@ -10,8 +10,8 @@ use {
         suggest, text, tool, unframe,
     },
     herdr_chat_protocol::{
-        ATTACHED, Agent, Author, Entry, EntryId, EntryKind, Guest, HandedOver, NoticeLevel, Tool,
-        Transcript, TurnEnd,
+        ATTACHED, Activity, ActivityKind, ActivityState, Agent, Author, Entry, EntryId, EntryKind,
+        Guest, HandedOver, NoticeLevel, Tool, ToolKind, ToolStatus, Transcript, TurnEnd,
     },
     plan::{Piece, Plan, Steps},
     serde::Serialize,
@@ -141,15 +141,17 @@ pub struct ToolGroup {
     pub key: String,
     /// `Read 3 files, ran 2 commands`, or the one call's own title.
     pub title: String,
-    /// `"running"` while any call runs, `"failed"` when the last one
-    /// failed, else `"done"`.
+    /// `"running"` while any call runs, otherwise the last call’s
+    /// outcome (`"done"`, `"stopped"` or `"failed"`).
     pub status: &'static str,
     /// The turn is working on it now: nothing came after it yet. A view
     /// shows it open while it is live and folds it once it is not.
     pub live: bool,
-    /// Its calls, and how many of them failed.
+    /// Its calls, counting stopped children separately from failures.
     pub count: usize,
     pub failed: usize,
+    #[serde(skip_serializing_if = "crate::is_zero")]
+    pub stopped: usize,
     /// The title of the call running now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<String>,
@@ -197,7 +199,7 @@ pub struct ToolView {
     /// "switch_mode" "subagent" "other"`.
     pub kind: &'static str,
     pub title: String,
-    /// `"pending" "running" "done" "failed"`.
+    /// `"pending" "running" "done" "failed" "stopped"`.
     pub status: &'static str,
     /// The end of its output, or a sub-agent's running step.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -248,7 +250,7 @@ pub(crate) fn kept(transcript: &Transcript, working: bool, limits: &Limits) -> K
     let over = plan.pieces.len().saturating_sub(limits.rows);
     let hidden = over.next_multiple_of(step).min(plan.pieces.len());
     let (before, shown) = plan.pieces.split_at(hidden);
-    let build = |piece: &Piece| piece_row(&plan, piece, limits);
+    let build = |piece: &Piece| piece_row(&plan, piece, &transcript.activities, limits);
     let rows: Vec<Row> = shown.iter().map(build).collect();
     let last = rows
         .iter()
@@ -272,27 +274,40 @@ pub struct Page {
 /// with may lack its start: it is left for the page before, unless it is all
 /// there is.
 pub fn page(entries: &[Entry], before: EntryId, cut: bool, limits: &Limits) -> Page {
-    let plan = Plan::new(entries, false);
-    let older = |piece: &Piece| plan.first(piece).is_some_and(|id| id < before);
-    let end = plan.pieces.partition_point(older);
-    let partial = cut && end > 1 && matches!(plan.pieces.first(), Some(Piece::Group { .. }));
-    let start = end.saturating_sub(limits.rows).max(usize::from(partial));
-    Page {
-        rows: plan.pieces[start..end]
-            .iter()
-            .map(|piece| piece_row(&plan, piece, limits))
-            .collect(),
-        more: start > 0,
+    Page::with_activities(entries, &[], before, cut, limits)
+}
+
+impl Page {
+    /// Like [`page`], with the activity reports still available for these calls.
+    pub fn with_activities(
+        entries: &[Entry],
+        activities: &[Activity],
+        before: EntryId,
+        cut: bool,
+        limits: &Limits,
+    ) -> Self {
+        let plan = Plan::new(entries, false);
+        let older = |piece: &Piece| plan.first(piece).is_some_and(|id| id < before);
+        let end = plan.pieces.partition_point(older);
+        let partial = cut && end > 1 && matches!(plan.pieces.first(), Some(Piece::Group { .. }));
+        let start = end.saturating_sub(limits.rows).max(usize::from(partial));
+        Page {
+            rows: plan.pieces[start..end]
+                .iter()
+                .map(|piece| piece_row(&plan, piece, activities, limits))
+                .collect(),
+            more: start > 0,
+        }
     }
 }
 
 /// The row `piece` stands for.
-fn piece_row(plan: &Plan, piece: &Piece, limits: &Limits) -> Row {
+fn piece_row(plan: &Plan, piece: &Piece, activities: &[Activity], limits: &Limits) -> Row {
     match piece {
         Piece::Entry { entry, streaming } => row(key(entry), &entry.kind, *streaming, limits),
         Piece::Group { entries, live } => {
             let entries: Vec<&Entry> = plan.run(entries).collect();
-            Row::Tools(group(&entries, &plan.steps, *live, limits))
+            Row::Tools(group(&entries, &plan.steps, activities, *live, limits))
         },
     }
 }
@@ -410,8 +425,8 @@ fn handoff(key: String, handed: &HandedOver) -> Row {
     }
     Row::Handoff {
         key,
-        from: handed.from.map(Agent::name),
-        to: handed.to.name(),
+        from: handed.from.map(Agent::wire_name),
+        to: handed.to.wire_name(),
         kept: handed.kept,
         omitted: handed.omitted,
         resumed: handed.resumed,
@@ -435,21 +450,10 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
     } else {
         (None, text)
     };
-    let mut lines: Vec<&str> = prompt.split('\n').collect();
-    let mut names = Vec::new();
-    for _ in 0..files {
-        match lines.last() {
-            Some(line) if line.starts_with(ATTACHED) => {
-                names.push(text::head(&line[ATTACHED.len()..], 512));
-                lines.pop();
-            },
-            _ => break,
-        }
-    }
-    names.reverse();
+    let (words, names) = said_with_files(prompt, files);
     Row::User {
         key,
-        text: text::head(lines.join("\n").trim_end(), limits.text),
+        text: text::head(&words, limits.text),
         files: names,
         context: context.is_some(),
         guest: guest.map(guest_name),
@@ -461,9 +465,43 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
     }
 }
 
+/// What the user said in `prompt`, and the names of the `files` its last
+/// lines say went with it.
+pub fn said_with_files(prompt: &str, files: usize) -> (String, Vec<String>) {
+    let mut lines: Vec<&str> = prompt.split('\n').collect();
+    let mut names = Vec::new();
+    for _ in 0..files {
+        match lines.last().and_then(|line| line.strip_prefix(ATTACHED)) {
+            Some(name) => names.push(text::head(name, 512)),
+            None => break,
+        }
+        lines.pop();
+    }
+    names.reverse();
+    (lines.join("\n").trim_end().to_owned(), names)
+}
+
+/// ACP also uses Failed for cancelled calls. Only a matching sub-agent
+/// report distinguishes a deliberate stop from failure.
+fn stopped_child(tool: &Tool, activities: &[Activity]) -> bool {
+    tool.status == ToolStatus::Failed
+        && tool.kind == ToolKind::Subagent
+        && activities.iter().any(|activity| {
+            activity.call_id == tool.call_id
+                && activity.kind == ActivityKind::Subagent
+                && activity.state == ActivityState::Killed
+        })
+}
+
 /// A run of tool calls, with the thoughts between them, as one group. Its
 /// counts and files are the whole run's; only its last items are built.
-fn group(entries: &[&Entry], steps: &Steps, live: bool, limits: &Limits) -> ToolGroup {
+fn group(
+    entries: &[&Entry],
+    steps: &Steps,
+    activities: &[Activity],
+    live: bool,
+    limits: &Limits,
+) -> ToolGroup {
     let tools: Vec<&Tool> = entries
         .iter()
         .filter_map(|entry| match &entry.kind {
@@ -474,15 +512,30 @@ fn group(entries: &[&Entry], steps: &Steps, live: bool, limits: &Limits) -> Tool
     let more = entries.len().saturating_sub(limits.group);
     let mut files = Vec::new();
     let mut items = Vec::with_capacity(entries.len() - more);
+    let mut failed = 0;
+    let mut stopped = 0;
+    let mut running = None;
+    let mut last = "done";
     for (index, entry) in entries.iter().enumerate() {
         match &entry.kind {
             EntryKind::Tool(tool) => {
+                if tool::running(tool.status) {
+                    running = Some(tool);
+                }
+                last = if stopped_child(tool, activities) {
+                    stopped += 1;
+                    "stopped"
+                } else {
+                    failed += usize::from(tool.status == ToolStatus::Failed);
+                    tool::status_name(tool.status)
+                };
                 let changed = tool::files(tool, limits);
                 add_files(&mut files, &changed);
                 if index >= more {
                     let steps = steps.get(tool.call_id.as_str());
                     let steps = steps.map_or(&[][..], Vec::as_slice);
-                    let view = tool::view(tool, steps, changed, limits, key(entry));
+                    let mut view = tool::view(tool, steps, changed, limits, key(entry));
+                    view.status = last;
                     items.push(ToolItem::Tool(view));
                 }
             },
@@ -496,26 +549,12 @@ fn group(entries: &[&Entry], steps: &Steps, live: bool, limits: &Limits) -> Tool
         }
     }
     files.truncate(50);
-    let running = tools.iter().any(|tool| tool::running(tool.status));
-    let failed = tools
-        .iter()
-        .filter(|tool| tool.status == herdr_chat_protocol::ToolStatus::Failed)
-        .count();
-    let status = if running {
+    let status = if running.is_some() {
         "running"
-    } else if tools
-        .last()
-        .is_some_and(|tool| tool.status == herdr_chat_protocol::ToolStatus::Failed)
-    {
-        "failed"
     } else {
-        "done"
+        last
     };
-    let current = tools
-        .iter()
-        .rev()
-        .find(|tool| tool::running(tool.status))
-        .and_then(|tool| text::first_line(&text::called(&tool.title), 300));
+    let current = running.and_then(|tool| text::first_line(&text::called(&tool.title), 300));
     let mut diagrams: Vec<DiagramRef> = Vec::new();
     for tool in &tools {
         shown_diagrams(tool, steps, 0, &mut diagrams);
@@ -527,6 +566,7 @@ fn group(entries: &[&Entry], steps: &Steps, live: bool, limits: &Limits) -> Tool
         live,
         count: tools.len(),
         failed,
+        stopped,
         current,
         files,
         more,
@@ -581,16 +621,29 @@ fn gist(text: &str) -> String {
 /// What a list of chats says of `row`; `None` for one that says nothing.
 fn line(row: &Row) -> Option<String> {
     match row {
-        Row::Answer { text, .. } => text
-            .lines()
-            .rev()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map(|line| text::head(line, 200)),
+        Row::Answer { text, .. } => said_line(false, text),
         Row::Tools(group) => Some(group.current.clone().unwrap_or_else(|| group.title.clone())),
-        Row::User { text, .. } => text::first_line(text, 200),
+        Row::User { text, .. } => said_line(true, text),
         _ => None,
     }
+}
+
+/// The line a list of chats shows of a message: the user's first, or the last
+/// of the agent's.
+pub fn said_line(user: bool, text: &str) -> Option<String> {
+    if user {
+        return text::first_line(text, 200);
+    }
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| text::head(line, 200))
+}
+
+/// The opening of an answer, as [`reply`] has it.
+pub fn said_opening(text: &str) -> Option<String> {
+    text::plain(text, 300)
 }
 
 /// The opening of the agent's last answer, as plain text for a list of
@@ -607,5 +660,5 @@ pub(crate) fn reply(transcript: &Transcript) -> Option<String> {
             },
             _ => None,
         })?;
-    text::plain(&text, 300)
+    said_opening(&text)
 }

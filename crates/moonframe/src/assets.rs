@@ -7,7 +7,7 @@
 
 use {
     gpui_kit::{AssetSource, Result, SharedString},
-    moonframe_core::Roots,
+    moonframe_core::{IconName, Roots},
     std::{
         borrow::Cow,
         collections::BTreeMap,
@@ -118,6 +118,13 @@ fn folder_icon(name: &str) -> Option<Arc<[u8]>> {
     FOLDER_ICONS.read().ok()?.icons.get(name).cloned()
 }
 
+/// Whether `name` is an app's own icon, not a bundled one named like them
+/// (`app-window`).
+fn app_icon(name: &str) -> bool {
+    name.starts_with(moonframe_core::APP_ICON)
+        && IconName::new(name).is_none_or(|icon| icon.bundled().is_none())
+}
+
 /// The icons Moonframe adds; see `assets/icons/LICENSES.md`.
 #[derive(rust_embed::RustEmbed)]
 #[folder = "../../assets"]
@@ -151,7 +158,7 @@ impl AssetSource for Assets {
         if let Some(name) = path
             .strip_prefix("icons/")
             .and_then(|name| name.strip_suffix(".svg"))
-            .filter(|name| name.starts_with(moonframe_core::APP_ICON))
+            .filter(|name| app_icon(name))
         {
             if let Some(data) = folder_icon(name) {
                 return Ok(Some(Cow::Owned(data.to_vec())));
@@ -188,7 +195,7 @@ impl AssetSource for Assets {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use {super::*, moonframe_core::IconName};
+    use super::*;
 
     /// A host with one icon of its own and one of Moonframe's names, which
     /// answers an error for any other path, as gpui-kit's source does.
@@ -244,6 +251,11 @@ mod tests {
         assert_eq!(Assets::default().load(&path).unwrap(), placeholder);
         let missing = IconName::new("app-missing").unwrap().path();
         assert_eq!(with_host().load(&missing).unwrap(), placeholder);
+        // One Moonframe bundles under such a name is that one.
+        let bundled = IconName::new("app-window").unwrap().path();
+        let drawn = Assets::default().load(&bundled).unwrap();
+        assert!(drawn.is_some());
+        assert_ne!(drawn, placeholder);
     }
 
     /// Held by each test that updates the shared folder icons map.

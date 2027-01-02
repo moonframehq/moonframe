@@ -2,6 +2,7 @@
 //! shell hands the chat provider what the window keeps, gives it back as an
 //! earlier version returns, and starts new chats on a saved one.
 
+mod installed;
 mod received;
 mod title;
 
@@ -360,6 +361,7 @@ fn home_says_how_long_a_chat_has_worked_and_with_how_many_sub_agents() {
             ("id", "a".into()),
             ("owner", SHELL.into()),
             ("cwd", "/mods/window-1".into()),
+            ("agent", "moltis".into()),
             ("status", "live".into()),
             ("view", view),
         ]);
@@ -372,6 +374,7 @@ fn home_says_how_long_a_chat_has_worked_and_with_how_many_sub_agents() {
     ws.set_host("chat", at_work(2.0));
     let home = text(&ws, HOME);
     assert!(home.contains("2m 05s"), "{home}");
+    assert!(home.contains("Lumen"), "{home}");
     assert!(home.contains("2 sub-agents running"), "{home}");
 
     ws.set_host("chat", at_work(0.0));
@@ -644,7 +647,7 @@ fn a_saved_ui_offered_over_the_box_is_copied_for_the_new_chat() {
 }
 
 #[test]
-fn an_agent_saves_the_window_and_goes_back_only_after_the_user_says_so() {
+fn an_agent_saves_the_window_and_goes_back_with_no_question() {
     let user = folder();
     let mut ws = launch(user.path(), &Memory::default());
     show(&mut ws);
@@ -657,12 +660,8 @@ fn an_agent_saves_the_window_and_goes_back_only_after_the_user_says_so() {
         find(&settle(&mut ws), "save_ui").get("name"),
         Some(&"Runs".into())
     );
-    assert!(
-        ws.agent_command(SHELL, "use_version", Some("v1"), false)
-            .is_err()
-    );
     let (to, msg) = ws
-        .agent_command(SHELL, "use_version", Some("v1"), true)
+        .agent_command(SHELL, "use_version", Some("v1"), false)
         .unwrap();
     ws.send(&to, &to, msg);
     assert_eq!(

@@ -38,9 +38,11 @@ impl MainWindow {
         moonframe_core::perf::startup::mark("gpui_window_open");
         // A pop-out may keep this workspace alive after the main window closes.
         crate::input::accessibility::install_focus_forwarder();
-        cx.on_release(|main, cx| {
+        let id = window.window_handle().window_id();
+        cx.on_release(move |main, cx| {
             main.app.update(cx, |app, cx| {
                 app.cancel_source_files();
+                app.browsers.window_closing(id);
                 app.close_panes(cx);
             });
         })
@@ -150,8 +152,12 @@ impl Render for MainWindow {
         } else {
             view.into_any_element()
         };
-        div()
-            .id("moonframe-window")
+        #[cfg(all(feature = "replay", target_os = "macos"))]
+        let heard = crate::replay::listener(window);
+        let window = div().id("moonframe-window");
+        #[cfg(all(feature = "replay", target_os = "macos"))]
+        let window = window.children(heard);
+        window
             .key_context(match (crate::release(), crate::variants::live()) {
                 (true, false) => "MoonframeApp",
                 (false, false) => "MoonframeApp developer",

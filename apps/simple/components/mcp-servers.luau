@@ -60,6 +60,7 @@ type Tone = "muted" | "warning"
 
 local STATES: { [string]: { text: string, tone: Tone } } = {
 	ready = { text = "Ready", tone = "muted" },
+	unknown = { text = "Check keyring", tone = "warning" },
 	sign_in = { text = "Needs sign-in", tone = "warning" },
 	signing_in = { text = "In your browser…", tone = "muted" },
 }
@@ -90,9 +91,9 @@ local function server_row(index: number, server: any, on: boolean, state: State,
 	elseif server.state == "sign_in" and server.auth ~= "oauth" then
 		detail = ui.button { "Add key", small = true, variant = "outline", msg = "manage" }
 	elseif server.state == "signing_in" then
-		detail = ui.button { "Cancel", small = true, variant = "ghost", tooltip = "Finish signing in in your browser", msg = { cancel = server.name } }
+		detail = ui.button { "Cancel", small = true, variant = "ghost", tooltip = "Finish signing in in your browser", msg = { cancel = server.name, binding = server.binding } }
 	elseif server.state == "sign_in" then
-		detail = ui.button { "Sign In", small = true, variant = "outline", disabled = state.busy, msg = { sign_in = server.name } }
+		detail = ui.button { "Sign In", small = true, variant = "outline", disabled = state.busy, msg = { sign_in = server.name, binding = server.binding } }
 	elseif server.state == "ready" and server.tools then
 		detail = ui.text { `{server.tools} tools`, size = "small", tone = "muted" }
 	else
@@ -177,9 +178,9 @@ return component {
 		elseif msg.sign_in then
 			state.busy = true
 			state.problem = nil
-			return state, { { to = PROVIDER, msg = { sign_in = msg.sign_in, id = "change" } } }
+			return state, { { to = PROVIDER, msg = { sign_in = msg.sign_in, binding = msg.binding, id = "change" } } }
 		elseif msg.cancel then
-			return state, { { to = PROVIDER, msg = { cancel = msg.cancel, id = "change" } } }
+			return state, { { to = PROVIDER, msg = { cancel = msg.cancel, binding = msg.binding, id = "change" } } }
 		elseif msg.toggle then
 			if props.starting then
 				return nil, nil

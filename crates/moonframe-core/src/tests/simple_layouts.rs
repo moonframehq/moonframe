@@ -447,22 +447,38 @@ fn those_beside_a_new_chat_are_seen_until_something_else_shows() {
     assert_eq!(beside(&mut ws), None);
 }
 
+/// The app draws the card: Simple only gives it a place, in the chat whose
+/// agent asks and in no other.
 #[test]
-fn an_agent_makes_one_the_user_s_only_by_asking() {
+fn a_question_goes_in_the_chat_whose_agent_asks() {
+    let (_dir, mut ws) = with("stacked", 2);
+    let places = |ws: &Workspace| -> Vec<usize> {
+        let place = |n: &usize| {
+            let place = format!("shell/agent-chat#talk-{n}/app-question#question-{n}");
+            let place = ws.slot(&place);
+            place.is_some_and(|place| format!("{:?}", place.view()).contains("app-question"))
+        };
+        (1..=9).filter(place).collect()
+    };
+    assert!(places(&ws).is_empty());
+    let ask = |window: &str| data(json!({ "window": window, "height": 150 }));
+    ws.set_host("question", ask("window-2"));
+    fine(&ws);
+    assert_eq!(places(&ws), [2]);
+    ws.set_host("question", ask("window-8"));
+    assert!(places(&ws).is_empty(), "that chat is not open");
+    ws.set_host("question", Data::Nil);
+    fine(&ws);
+}
+
+#[test]
+fn an_agent_makes_one_the_user_s() {
     let (_dir, mut ws) = with("stacked", 1);
-    let ask = |ws: &mut Workspace, value| ws.agent_question(SHELL, "set_layout", Some(value));
-    let words = ask(&mut ws, "stacked").unwrap().0;
-    assert_eq!(
-        words,
-        "Show the chats you have open as “Stacked” everywhere?"
-    );
-    let words = ask(&mut ws, "single").unwrap().0;
-    assert_eq!(
-        words,
-        "Show the chats you have open as “One Chat” everywhere?"
-    );
+    // The user can pick another again: nothing asks.
+    let question = ws.agent_question(SHELL, "set_layout", Some("single"));
+    assert_eq!(question, None);
     let (to, msg) = ws
-        .agent_command(SHELL, "set_layout", Some("single"), true)
+        .agent_command(SHELL, "set_layout", Some("single"), false)
         .unwrap();
     ws.take_outbox();
     ws.send(&to, &to, msg);

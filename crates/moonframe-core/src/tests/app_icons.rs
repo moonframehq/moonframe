@@ -25,6 +25,14 @@ fn an_app_icon_is_named_with_its_prefix() {
     assert_eq!(IconName::new("plus").unwrap().bundled(), Some("plus"));
 }
 
+/// `app-window` is one of the bundled icons, whatever its name starts with.
+#[test]
+fn a_bundled_icon_named_like_an_apps_is_the_bundled_one() {
+    let icon = IconName::new("app-window").unwrap();
+    assert_eq!(icon.bundled(), Some("app-window"));
+    assert_eq!(icon.path(), "icons/app-window.svg");
+}
+
 #[test]
 fn an_app_icon_takes_lowercase_words_joined_by_hyphens() {
     for name in [

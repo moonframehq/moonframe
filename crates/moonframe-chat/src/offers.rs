@@ -95,7 +95,7 @@ pub(crate) fn parse(output: &str) -> Vec<Offer> {
         .map(str::trim)
         .filter(|name| names_one(name))
         .map(|name| Offer {
-            agent: name.to_owned(),
+            agent: moonframe_chat_view::agent_id(name).to_owned(),
             ..Offer::default()
         })
         .collect()
@@ -104,7 +104,7 @@ pub(crate) fn parse(output: &str) -> Vec<Offer> {
 /// One agent; a setting this version cannot read is left out alone.
 fn offer(listed: &Value) -> Option<Offer> {
     Some(Offer {
-        agent: listed.get("agent")?.as_str()?.to_owned(),
+        agent: moonframe_chat_view::agent_id(listed.get("agent")?.as_str()?).to_owned(),
         modes: listed
             .get("modes")
             .and_then(|modes| serde_json::from_value(modes.clone()).ok()),
@@ -122,6 +122,13 @@ fn offer(listed: &Value) -> Option<Offer> {
 }
 
 impl Offer {
+    pub(crate) fn has_models(&self) -> bool {
+        self.options.iter().any(|option| {
+            option.category == OptionCategory::Model
+                && matches!(&option.kind, OptionKind::Select { choices,.. } if !choices.is_empty())
+        })
+    }
+
     fn picked(&self, option: &ConfigOption) -> Option<&OptionValue> {
         self.picked
             .as_ref()?
@@ -144,8 +151,9 @@ impl Offer {
         let options = self
             .options
             .iter()
-            // What an agent means by any other is for its running session.
-            .filter(|option| option.category != OptionCategory::Other)
+            // The built-in agent also advertises its tool policy at startup.
+            .filter(|option| option.category != OptionCategory::Other
+                || (self.agent == "moltis" && option.id == "tools"))
             .cloned()
             .map(|mut option| {
                 let picked = self.picked(&option).cloned();
@@ -158,13 +166,28 @@ impl Offer {
                     },
                     _ => {},
                 }
+                // The inventory can be longer than a Simple picker. Keep the
+                // current destination selectable even at the end of the list.
+                if self.agent == "moltis" && option.category == OptionCategory::Model
+                    && let OptionKind::Select { current, choices } = &mut option.kind
+                    && choices.len() > moonframe_chat_view::Limits::FULL.choices
+                    && let Some(i) = choices.iter().position(|c| c.id == *current)
+                    && i >= moonframe_chat_view::Limits::FULL.choices
+                {
+                    choices.swap(0, i);
+                }
                 option
             })
             .collect();
-        let controls = moonframe_chat_view::controls(modes, options);
+        let mut controls = moonframe_chat_view::controls(modes, options);
+        if self.agent == "moltis" {
+            crate::models::refresh::label(controls.model.as_mut());
+        }
         let mut controls = serde_json::to_value(controls).unwrap_or_else(|_| json!({}));
         let known = self.agent.parse::<Agent>().map(Agent::display_name);
-        controls["name"] = json!(known.unwrap_or(&self.agent));
+        controls["name"] = json!(moonframe_chat_view::agent_label(
+            known.unwrap_or(&self.agent)
+        ));
         controls
     }
 }
@@ -178,6 +201,14 @@ pub(crate) fn controls(offers: &[Offer]) -> Value {
     Value::Object(controls)
 }
 
+/// The worker receives the encoded options. Keep the explicit destination
+/// separately until the live worker confirms where the first prompt will go.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Launch {
+    pub(crate) encoded: String,
+    pub(crate) pin: Option<String>,
+}
+
 /// The settings `start` asks `agent` to open with, encoded for the program:
 /// `mode`, `settings = { [id] = value }` and `auto_accept`. None when it
 /// names none, as the program then applies the user's last picks itself;
@@ -186,7 +217,7 @@ pub(crate) fn settings(
     start: &Value,
     agent: &str,
     offers: &[Offer],
-) -> Result<Option<String>, String> {
+) -> Result<Option<Launch>, String> {
     let mode = start.get("mode").and_then(Value::as_str);
     let auto_accept = start.get("auto_accept").and_then(Value::as_bool) == Some(true);
     let mut asked: Vec<Setting> = Vec::new();
@@ -206,11 +237,63 @@ pub(crate) fn settings(
             value,
         });
     }
+    let offer = offers.iter().find(|offer| offer.agent == agent);
+    if agent == "moltis" && offer.is_none() {
+        return Err(crate::models::availability::UNAVAILABLE.into());
+    }
+    if agent == "moltis" && !offer.is_some_and(Offer::has_models) && !start["load"].is_string() {
+        return Err("Connect a model in Settings before starting Lumen.".into());
+    }
+    // Pin the actual inventory choice shown in the composer. A concurrent
+    // default change must not redirect this prompt to a different endpoint.
+    if agent == "moltis"
+        && !start["load"].is_string()
+        && !asked.iter().any(|setting| setting.id == "model")
+    {
+        let offer = offer.ok_or("Choose a model before starting Lumen.")?;
+        let option = offer
+            .options
+            .iter()
+            .find(|o| o.id == "model" && o.category == OptionCategory::Model)
+            .ok_or("Choose a model before starting Lumen.")?;
+        let OptionKind::Select { current, .. } = &option.kind else {
+            return Err("Choose a model before starting Lumen.".into());
+        };
+        let value = offer
+            .picked(option)
+            .cloned()
+            .unwrap_or_else(|| OptionValue::Choice {
+                id: current.clone(),
+            });
+        asked.push(Setting {
+            id: option.id.clone(),
+            value,
+        });
+    }
     if mode.is_none() && !auto_accept && asked.is_empty() {
         return Ok(None);
     }
-    let offer = offers.iter().find(|offer| offer.agent == agent);
     let known = offer.map_or(&[][..], |offer| &offer.options);
+    // Sheprd skips unknown choices. A removed provider must never
+    // silently send this draft to another provider's default.
+    let mut pin = None;
+    if agent == "moltis"
+        && let Some(model) = asked.iter().find(|setting| setting.id == "model")
+    {
+        let OptionValue::Choice { id } = &model.value else {
+            return Err("Choose a model before starting Lumen.".into());
+        };
+        if id.is_empty()
+            || !known
+                .iter()
+                .any(|option| option.id == model.id && option.accepts(&model.value))
+        {
+            return Err("That model is no longer available. Choose another model.".into());
+        }
+        if !start["load"].is_string() {
+            pin = Some(id.clone());
+        }
+    }
     for option in known {
         if !asked.iter().any(|setting| setting.id == option.id)
             && let Some(value) = offer.and_then(|offer| offer.picked(option))
@@ -241,7 +324,7 @@ pub(crate) fn settings(
         options: asked,
     }
     .encode()
-    .map(Some)
+    .map(|encoded| Some(Launch { encoded, pin }))
     .map_err(|error| error.to_string())
 }
 
@@ -256,19 +339,30 @@ impl Chats {
         let shared = Arc::clone(&self.state);
         let path = self.path.clone();
         let host = host.clone();
-        let (look, tools) = {
+        let (look, tools, wants_used) = {
             let mut state = lock(&shared);
             // Shown only while no agent is known: this runs at every draft.
             state.dirty |= state.agents.is_empty();
-            (state.setup.look(), state.setup.tools)
+            let wants_used = !offers_mockup && state.wants_used();
+            (state.setup.look(), state.setup.tools, wants_used)
         };
-        let _ = thread::Builder::new()
+        let spawned = thread::Builder::new()
             .name("chat-agents".to_owned())
             .spawn(move || {
                 let installable = setup::installable(tools, &path);
-                let Some(offers) = program::agents(&program, &path) else {
+                // Both before the agents are shared, so the default does not
+                // change as the user looks at it.
+                let (offers, used) = thread::scope(|scope| {
+                    let used = wants_used.then(|| scope.spawn(tools.used));
+                    let offers = program::agents(&program, &path);
+                    // Without them, as if none was used.
+                    let used = used.map(|used| used.join().unwrap_or_default());
+                    (offers, used)
+                });
+                let Some(offers) = offers else {
                     // Those known stay: it could not tell they went.
                     let mut state = lock(&shared);
+                    state.settle_default(used, &[]);
                     state.dirty |= state.setup.looked(look, None, installable);
                     drop(state);
                     host.wake();
@@ -280,7 +374,15 @@ impl Chats {
                     agents.push(recording::AGENT.into());
                 }
                 let mut state = lock(&shared);
-                let told = state.setup.looked(look, Some(&agents), installable);
+                // A newer inventory may already reflect a provider edit.
+                if state.setup.superseded(look) {
+                    return;
+                }
+                let mut told = state.setup.looked(look, Some(&agents), installable);
+                if state.settle_default(used, &agents) {
+                    state.unsaved = true;
+                    told = true;
+                }
                 state.dirty |= told;
                 if state.agents == agents && state.offers == offers {
                     drop(state);
@@ -291,12 +393,21 @@ impl Chats {
                 }
                 state.controls =
                     moonframe_providers::from_json(&controls(&offers)).unwrap_or_default();
+                let available = state.moltis_available();
                 state.agents = agents;
                 state.offers = offers;
+                if state.moltis_available() != available {
+                    state.update_moltis_access(&host);
+                }
                 state.dirty = true;
                 drop(state);
                 host.wake();
             });
+        if let Err(error) = spawned {
+            tracing::warn!("chat: agents are not looked for: {error}");
+            let mut state = lock(&self.state);
+            state.dirty |= state.setup.looked(look, None, Vec::new());
+        }
     }
 }
 

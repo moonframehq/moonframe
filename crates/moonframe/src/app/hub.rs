@@ -24,7 +24,9 @@ mod budget;
 mod closing;
 mod dispatch;
 mod files;
+mod notifications;
 mod scheduler;
+mod settings_writer;
 // keep-sorted end
 
 use {
@@ -42,8 +44,6 @@ use {
 
 /// How far another window opens from the front one.
 const CASCADE: Pixels = px(28.);
-/// How often a notification click waiting for a main window looks for one.
-const CLICK_WAIT: Duration = Duration::from_millis(100);
 
 /// What opening another main window takes, from the first.
 #[derive(Clone)]
@@ -81,6 +81,7 @@ pub(crate) struct Hub {
     pub(super) tailor: Option<activity::TailorHub>,
     /// Rate-limiting and debounced saving for `app:zoom` across every window.
     pub(super) zoom: zooming::Zoom,
+    pub(super) settings_writer: settings_writer::Writer,
     /// Open scratch windows across all main windows: canonical folder to
     /// `(entry name, owning window)`.
     scratch: HashMap<PathBuf, (String, WeakEntity<MoonframeApp>)>,
@@ -130,6 +131,12 @@ impl Hub {
     #[cfg(feature = "desktop")]
     pub(super) fn desktop(&self) -> Option<&moonframe_providers::desktop::DesktopHost> {
         self.launch.providers.desktop.as_ref()
+    }
+
+    /// What agents' calls reach the windows by, for a test to call as one.
+    #[cfg(all(test, unix, feature = "markdown", feature = "connections"))]
+    pub(super) fn windows(&self) -> Windows {
+        self.launch.windows.clone()
     }
 
     pub(super) fn entries(&self) -> &moonframe_core::entries::Entries {
@@ -234,11 +241,15 @@ impl Hub {
             scheduler::listen(events, cx);
             // Processes are told to leave as the app quits, and waited for.
             cx.on_app_quit(|hub, cx| {
-                hub.zoom.flush();
+                hub.flush_zoom(cx.background_executor());
+                let settings = hub.settings_writer.drain();
                 let bg = cx.background_executor().clone();
                 let quit_tailor = hub.tailor.as_ref().map(|tailor| tailor.begin_quit(bg));
                 hub.providers.shutdown();
                 async move {
+                    if let Some(task) = settings {
+                        task.await;
+                    }
                     if let Some(flush) = quit_tailor {
                         flush.await;
                     }
@@ -308,6 +319,7 @@ impl Hub {
                 history,
                 tailor: None,
                 zoom: zooming::Zoom::default(),
+                settings_writer: settings_writer::Writer::default(),
                 scratch: HashMap::new(),
                 plugins: None,
                 visible_mods_only: workspace.visible_mods_only(),
@@ -319,7 +331,10 @@ impl Hub {
         windows.serve(cx);
         entries::listen(hub.read(cx).launch.entries.clone(), cx);
         cx.on_window_closed(|cx, id| {
-            if let Some(hub) = hub_of(cx) {
+            // An app with a window that stands alone goes on from there.
+            if !home::closed(id, cx)
+                && let Some(hub) = hub_of(cx)
+            {
                 hub.update(cx, |hub, _| hub.window_closed(id));
             }
         })
@@ -336,10 +351,11 @@ impl Hub {
         if hub.read(cx).launch.chrome.stay_open {
             staying::menu_actions(cx);
         }
-        hear_notification_clicks(cx);
+        notifications::hear_clicks(cx);
         menu_bar::listen(cx);
-        links::deliver(cx);
+        links::deliver(&folders, cx);
         take_panes(&folders, cx);
+        launchers::refresh(&folders, cx);
         #[cfg(feature = "updates")]
         {
             updates::check_hourly(&folders, cx);
@@ -710,9 +726,10 @@ fn on_every(cx: &mut App, f: impl Fn(&mut MoonframeApp, &mut Context<MoonframeAp
 /// opens a little below and right of the front main window, and keeps no
 /// state across launches (only the first window does). Does nothing
 /// before the app has started. A window hidden in place of closing
-/// (`stay_open`) comes back instead.
+/// (`stay_open`) comes back instead, as does the one closed while another
+/// window stands alone (`home`).
 pub fn open_main_window(cx: &mut App) {
-    if staying::show(cx) {
+    if staying::show(cx) || home::bring_back(cx) {
         return;
     }
     // After any window still opening, which this one cascades from.
@@ -905,44 +922,6 @@ fn menu_actions(cx: &mut App) {
     });
 }
 
-/// Hears the clicks on the notifications mods posted: each brings the
-/// app and its front window forward and tells the mod there that posted
-/// it, on `app/notification`: `{ id, clicked = true }`. One that comes
-/// before a main window is open (the click started the app) waits for it.
-/// Also shares whether the user lets the app post them, as
-/// `app.notifications`.
-fn hear_notification_clicks(cx: &mut App) {
-    let (sender, mut clicks) = futures::channel::mpsc::unbounded::<(String, Option<String>)>();
-    let (told, mut permissions) = futures::channel::mpsc::unbounded();
-    crate::alerts::listen(
-        move |from, id| {
-            let _ = sender.unbounded_send((from, id));
-        },
-        move |permission| {
-            let _ = told.unbounded_send(permission);
-        },
-    );
-    cx.spawn(async move |cx| {
-        while let Some((from, id)) = clicks.next().await {
-            while cx.update(|cx| front(cx).is_none()) {
-                cx.background_executor().timer(CLICK_WAIT).await;
-            }
-            cx.update(|cx| on_front(cx, |app, cx| app.notification_clicked(&from, id, cx)));
-        }
-    })
-    .detach();
-    cx.spawn(async move |cx| {
-        let mut shared = None;
-        while let Some(permission) = permissions.next().await {
-            if shared.replace(permission) != Some(permission) {
-                let name = crate::alerts::Permission::name(permission);
-                cx.update(|cx| share_everywhere("notifications", Data::from(name), cx));
-            }
-        }
-    })
-    .detach();
-}
-
 /// Opens the tabs `moonframe pane new` asks for, also those left before
 /// the app opened, in the front main window. Runs without the user's
 /// folder (checks, screenshots) take none.
@@ -966,7 +945,10 @@ fn take_panes(folders: &Folders, cx: &mut App) {
                             crate::launcher::toggle();
                         } else if request.forward {
                             // Another launch of this app, which runs once.
-                            app.come_forward(cx);
+                            // One that opens a window leaves the main one be.
+                            if !links::opens_window(&request.links) {
+                                app.come_forward(cx);
+                            }
                             links::opened(request.links);
                         } else {
                             app.open_pane(request, cx);

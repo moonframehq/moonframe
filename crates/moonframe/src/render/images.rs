@@ -2,6 +2,17 @@
 //! resolving one canonicalizes it and every allowed folder, which is
 //! several filesystem calls per image per frame while anything animates.
 
+#[cfg(feature = "photo")]
+mod previews;
+
+pub(super) fn picture(path: PathBuf) -> gpui_kit::Img {
+    #[cfg(feature = "photo")]
+    if previews::transient(&path) {
+        return previews::picture(path);
+    }
+    gpui_kit::img(path)
+}
+
 use {
     moonframe_core::{Image, MAX_IMAGE_BYTES, resolve_file},
     std::{
@@ -150,6 +161,15 @@ pub(super) fn resolve(
     folder: &Path,
     allowed: impl FnOnce() -> Vec<PathBuf>,
 ) -> Option<PathBuf> {
+    #[cfg(feature = "photo")]
+    {
+        let path = Path::new(&image.src);
+        if previews::transient(path)
+            && (owner == "film-lab#shown" || owner.starts_with("film-lab#shown/"))
+        {
+            return moonframe_photo::preview_size(path).map(|_| path.to_owned());
+        }
+    }
     resolve_src(&image.src, owner, folder, allowed)
 }
 
@@ -220,6 +240,12 @@ thread_local! {
 /// The picture's own width and height in pixels, from its header; `None`
 /// for a file that is not a picture this can read.
 pub(super) fn natural(path: &Path) -> Option<(f32, f32)> {
+    #[cfg(feature = "photo")]
+    if previews::transient(path)
+        && let Some(size) = moonframe_photo::preview_size(path)
+    {
+        return Some(size);
+    }
     let metadata = std::fs::metadata(path).ok()?;
     let stamp = (metadata.len(), metadata.modified().ok());
     if let Some(size) = SIZES.with_borrow(|sizes| {

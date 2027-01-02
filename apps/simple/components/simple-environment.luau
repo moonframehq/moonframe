@@ -5,6 +5,7 @@
 -- as the user types it. The agents' SSH and GPG keys are variables too, so
 -- they show here, but Security (components/simple-security) changes them.
 
+local chat_picks: any = use "chat-picks" {}
 local given_to_pill = use "given-to-pill"
 local icon_button = use "icon-button"
 local pill = use "pill"
@@ -168,16 +169,31 @@ local function more(state: State, var: any): any
 	}
 end
 
+-- Who gets it, for its row's name. A folder's own name stays on the screen:
+-- agents hear that name too.
+local function given(var: any): string
+	if var.refused then
+		return "Not given"
+	elseif var.scope.kind == "folder" then
+		return "Given in one folder"
+	elseif var.scope.kind == "agents" then
+		return `Given only to {chat_picks.agent_labels(var.scope.agents or {})}`
+	end
+	return "Given everywhere"
+end
+
 -- A key made for agents: a click opens Security, where it is changed.
 local function row(state: State, var: any): any
 	local made = var.ssh ~= nil or var.gpg ~= nil
 	local shown = if var.gpg then var.gpg.email else var.shown
+	local pending = ""
 	if var.ssh then
 		local waiting = #(var.ssh.waiting or {})
 		shown = if waiting > 0
 			then (if waiting == 1 then "1 host to confirm" else `{waiting} hosts to confirm`)
 			elseif #var.ssh.hosts > 0 then table.concat(var.ssh.hosts, ", ")
 			else "Not on a host yet"
+		pending = if waiting > 0 then `. {shown}` else ""
 	end
 	return ui.row {
 		key = `var-{var.id}`,
@@ -187,6 +203,8 @@ local function row(state: State, var: any): any
 		to = if made then "app:window" else nil,
 		msg = if made then { open = SECURITY } else { edit = var.id },
 		context = if made then nil else { menu = var.id },
+		-- An agent that points at it hears its name, not what it holds.
+		accessibility_label = if made then `{var.name}{pending}. {given(var)}. Change in Security` else `Edit {var.name}. {given(var)}`,
 		ui.row {
 			width = 200,
 			gap = "small",
@@ -240,7 +258,7 @@ local function importer(state: State): any
 		class = "env-editor",
 		gap = "small",
 		ui.text { "Paste a .env file. Each NAME=value line is kept as a secret, given everywhere; one of a name already there is replaced.", size = "small", tone = "muted", wrap = true },
-		ui.input { id = "env-import", value = typed.import, multiline = true, rows = 6, mono = true, placeholder = "GITHUB_TOKEN=ghp_…", change = { field = "import" } },
+		ui.input { id = "env-import", private = true, value = typed.import, multiline = true, rows = 6, mono = true, placeholder = "GITHUB_TOKEN=ghp_…", change = { field = "import" } },
 		state.problem and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
 		state.asks and ui.text {
 			`A program may run what some of these say: {table.concat(state.asks, ", ")}. Keep them only if you know who wrote this file.`,
@@ -451,7 +469,7 @@ return component {
 				id = "in-file",
 				tone = "warning",
 				title = "This development build can't use the Keychain",
-				text = "Secrets you add here are kept in a file that any program you run can read. Use a released version of Simple.",
+				text = "Secrets you add here are kept in a file that any program you run can read. Use a released version of Simple, or build one with `just signed-app`.",
 			},
 			trouble and ui.row {
 				gap = "small",

@@ -86,6 +86,7 @@ mod key_repeat;
 mod keys;
 mod launch;
 mod launcher;
+mod launchers;
 mod live;
 #[cfg(feature = "machine")]
 mod machine;
@@ -124,9 +125,12 @@ mod presence;
 mod privacy;
 mod profiles;
 mod project;
+mod question;
 mod render;
 #[cfg(feature = "capture")]
 mod render_entry;
+#[cfg(all(feature = "replay", target_os = "macos"))]
+mod replay;
 #[cfg(all(
     test,
     feature = "studio",

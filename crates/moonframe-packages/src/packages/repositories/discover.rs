@@ -3,10 +3,13 @@
 //! they say of themselves is fetched: their manifests at once, then any icons.
 
 use {
-    super::{
-        super::manifest,
-        MANIFEST, clone,
-        index::{DEEPEST, Entry, Index, LARGEST as LARGEST_LIST, MARKS, valid_folder},
+    crate::packages::{
+        git::runner::Job,
+        manifest,
+        repositories::{
+            MANIFEST, clone,
+            index::{DEEPEST, Entry, Index, LARGEST as LARGEST_LIST, MARKS, valid_folder},
+        },
     },
     std::{
         collections::BTreeMap,
@@ -26,15 +29,15 @@ type Found<'a> = BTreeMap<&'a str, Vec<(&'a str, &'a str)>>;
 
 /// The list of the plugins with a `moonframe.toml` in the folders of
 /// `commit`; `None` if there is none, or it is a package itself.
-pub(super) fn list(clone: &Path, commit: &str) -> Result<Option<String>, String> {
-    let files = clone::files(clone, commit)?;
+pub(super) fn list(job: &Job<'_>, clone: &Path, commit: &str) -> Result<Option<String>, String> {
+    let files = clone::files(job, clone, commit)?;
     let Some(found) = search(&files) else {
         return Ok(None);
     };
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
     let own = |folder: &str| scratch.path().join("plugins").join(folder);
     let get = |name: &str, found: &Found, what: &dyn Fn(&str) -> bool| {
-        fetch(clone, found, what, &scratch.path().join(name), &own)
+        fetch(job, clone, found, what, &scratch.path().join(name), &own)
     };
     get("manifests", &found, &|file| file == MANIFEST)?;
     let mut plugins = found;
@@ -76,6 +79,7 @@ pub(super) fn list(clone: &Path, commit: &str) -> Result<Option<String>, String>
 /// Fetches the files of `found` that are `wanted`, all at once by way of
 /// `flat`, and puts each in the folder `own` says.
 fn fetch(
+    job: &Job<'_>,
     clone: &Path,
     found: &Found,
     wanted: &dyn Fn(&str) -> bool,
@@ -95,8 +99,8 @@ fn fetch(
     }
     // One tree of them all, under names of our own, is one fetch.
     let named = (files.iter().enumerate()).map(|(at, (.., blob))| (at.to_string(), *blob));
-    let tree = clone::tree_of(clone, named)?;
-    clone::checkout(clone, &tree, flat)?;
+    let tree = clone::tree_of(job, clone, named)?;
+    clone::checkout(job, clone, &tree, flat)?;
     for (at, (folder, file, _)) in files.iter().enumerate() {
         let own = own(folder);
         fs::create_dir_all(&own)

@@ -64,6 +64,9 @@ return component {
 	build = function(props: Props)
 		local chat = props.chat or {}
 		local view = chat.view
+		if chat.unavailable then
+			return ui.text { chat.unavailable, size = "small", wrap = true, tone = "muted" }
+		end
 		if chat.status == "failed" or chat.status == "ended" then
 			return ui.row {
 				class = "agent-chat-ended",

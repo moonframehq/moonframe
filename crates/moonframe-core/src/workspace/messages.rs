@@ -85,6 +85,9 @@ impl Workspace {
     }
 
     fn dispatch_as(&mut self, from: &str, action: &Action, pressed: bool) -> Option<Command> {
+        if self.replayed.is_some() {
+            return None;
+        }
         if crate::luau_mount::is_key(from) {
             self.luau_control(from, action);
             return None;
@@ -117,6 +120,9 @@ impl Workspace {
     }
 
     fn dispatch_message(&mut self, from: &str, to: &str, msg: Data, actor: Option<Actor<'_>>) {
+        if self.replayed.is_some() {
+            return;
+        }
         if crate::luau_mount::is_key(to) {
             self.luau_message(from, to, msg);
             return;
@@ -181,6 +187,9 @@ impl Workspace {
         actor: Option<Actor<'_>>,
         publication: Option<&str>,
     ) -> bool {
+        if self.replayed.is_some() {
+            return false;
+        }
         let pressed = actor.is_some_and(|actor| actor.pressed);
         let turned_on = actor.filter(|actor| actor.turned_on);
         let turned_on = turned_on.map(|actor| actor.name);
@@ -659,6 +668,7 @@ impl Workspace {
         if changed {
             self.host.insert(key.to_owned(), SharedData::new(value));
             self.host_problems.remove(key);
+            self.witness_host(key);
         }
         if changed || !deliveries.is_empty() {
             self.process_from(deliveries.into(), None, Some(key));
@@ -684,6 +694,7 @@ impl Workspace {
             let deliveries = self.deliveries(&format!("{PROVIDER_TOPIC}{key}"), &value);
             self.host_problems.remove(&key);
             self.host.insert(key.clone(), SharedData::new(value));
+            self.witness_host(&key);
             news.push((key, deliveries));
         }
         // Each by itself, as [`MAX_MESSAGES`] is what one may set off.

@@ -30,7 +30,18 @@ local function last_ended(ended: { any }): { any }
 end
 
 local function row(agent: any): any
-	return subagent_row { agent = agent, detail = true, msg = { show = agent.call_id } }
+	local item = subagent_row { agent = agent, detail = true, msg = { show = agent.call_id } }
+	if agent.status ~= "running" or not agent.stoppable then
+		return item
+	end
+	return ui.row {
+		key = agent.call_id, align = "center", gap = "small", shrink = false,
+		ui.column { grow = true, width = 0, item },
+		ui.button {
+			"Stop", variant = "outline", small = true, tooltip = `Stop {agent.label}`,
+			msg = { stop = agent.call_id },
+		},
+	}
 end
 
 local function heading(text: string): Element
@@ -79,6 +90,12 @@ return component {
 		elseif msg == "close" then
 			state.open = false
 			return state, nil
+		elseif state.open and type(msg) == "table" and msg.stop then
+			for _, agent in props.agents do
+				if agent.call_id == msg.stop and agent.status == "running" and agent.stoppable then
+					return state, { { to = props.to or "provider:chat", msg = { stop_activity = agent.call_id, chat = props.chat } } }
+				end
+			end
 		elseif type(msg) == "table" and msg.show ~= nil then
 			state.open = false
 			return state, { { to = props.to or "shell", msg = { subagents = props.chat, window = props.window, pick = msg.show } } }

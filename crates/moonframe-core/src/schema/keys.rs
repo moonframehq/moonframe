@@ -159,13 +159,15 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
 fn by_key(key: &str) -> KeyType {
     use KeyType::*;
     match key {
-        "accessibility_label" | "asks" => String,
+        "accessibility_label" => String,
+        "asks" => OneOf(vec![String, False]),
         "actions" | "overlay" => Elements,
         "align" | "self_align" => Tokens(token_set!(Align)),
         "anchor_clicks" | "backdrop" | "dashed" | "disabled" | "divider" | "drag" | "extended"
         | "fixed" | "focus" | "follow" | "glide" | "grow" | "held" | "hug" | "lazy" | "mono"
-        | "multiline" | "open" | "prose" | "scrollbar" | "selected" | "shrink" | "small"
-        | "spin" | "spread" | "strike" | "truncate" | "typewriter" | "visible" | "wrap" => Bool,
+        | "multiline" | "open" | "private" | "prose" | "scrollbar" | "selected" | "shrink"
+        | "small" | "spin" | "spread" | "strike" | "truncate" | "typewriter" | "visible"
+        | "wrap" => Bool,
         "badge" | "browser" | "carry_label" | "class" | "code" | "component" | "copy" | "cwd"
         | "detail" | "fly" | "folder" | "id" | "key" | "label" | "mod" | "name" | "placeholder"
         | "src" | "state" | "storage" | "syntax" | "text" | "title" | "to" | "tooltip" | "url"

@@ -91,7 +91,7 @@ Features: `acp`, `alacritty`, `browser`, `chat`, `docs`, `forge`, `git`,
 source with Zig; see `mise.toml`) is opt-in: `features = ["ghostty"]`, and
 so are `chat-ui` (chat UI components and call/chat icons), `map` (`ui.map` street maps), `speech` (dictation), `voice` (talking with a chat), `video` (`ui.video`) and what long runs
 and live machines ask for (`awake`, `crash`, `displays`, `dock`, `guard`,
-`hotkey`, `restart`, `share`, `socket`, `status-item`), which few apps
+`hotkey`, `launchers`, `restart`, `share`, `socket`, `status-item`), which few apps
 need. The starter has them all.
 
 **Keep every default.** They are what lets the people using the app change
@@ -157,6 +157,7 @@ ship only their selected components.
 | `hotkey` | `app:hotkey` and `app.hotkeys`: system-wide shortcuts for mods (macOS, Windows and X11, with no permission to ask for; a Wayland desktop lets no app hold keys). Off by default. |
 | `http` | The `http` capability: wasm providers reach the hosts their provider.toml names, or a mod grants them with `app:allow-http`, over https with addresses checked after every redirect. Off by default; without it each request is refused. |
 | `launcher` | `Moonframe::launcher`: the main window as a launcher's, shown over any app by one system-wide shortcut (macOS, Windows, Linux). Turns on `hotkey` and `status-item`. Off by default, and not in the starter, which is no launcher. |
+| `launchers` | `app:launcher`: the shell installs one of its mods as an app of its own, in the system's list of apps (macOS and Linux). Off by default. |
 | `status-item` | `app:status-item`: a mod's item in the menu bar, with its menu (macOS). Off by default. |
 | `restart` | `app:restart`, and `restart = "on-failure"` for process providers. Off by default; without it a process that goes stays gone. |
 | `share` | `app:share`: the system's share menu for a web address, text or the app's files (macOS). Off by default. |
@@ -175,6 +176,7 @@ ship only their selected components.
 | `herdr-core` | herdr-core state storage and, with `terminal`, persistent terminals. |
 | `video` | `ui.video`: live frames from another process in a 16-bit, colour-managed Metal view (macOS). Off by default. See [Live video](video.md). |
 | `media` | The `media` native provider: previews an edit document into `ui.video` with its sound, and exports it to .mp4, through Moonframe's media engine. Off by default. See [Media](media.md). |
+| `photo` | The private `photo` provider for [Film Lab](../examples/plugins/film-lab). Indexes selected folders, develops photos with a spectral CPU or Metal renderer and exports tagged PNGs. Off by default in the library. |
 | `agent-map` | `ui.agent_map`: agent sessions over time, laid out and drawn in Rust for thousands of them, or with `show = "list"` what they said to each other. Off by default; the starter has it. |
 | `agent-skill` | The `agent_skill` native provider (`app.agent_skill`): copies the skill an app ships beside its `provider.toml` to `~/.claude/skills` and `~/.agents/skills`, once a mod in `writers` asks, and keeps it up to date; a copy the user edited is left alone. Off by default; the starter has it. See crates/moonframe-agent-skill. |
 | `runs` | The `runs` native provider: when each Claude Code, Codex and Pi session on this computer worked and which one started it, and what they said to each other, read from their logs, and when those on the user's other computers worked, as an installed Sheprd tells (`sheprd traces runs`), as `ui.agent_map` takes it. An app ships `providers/runs/provider.toml` with the mod that shows it in `readers`. Off by default. |

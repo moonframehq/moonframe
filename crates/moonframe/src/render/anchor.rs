@@ -239,7 +239,7 @@ impl Element for Keeper {
         cx: &mut App,
     ) {
         let laid = self.anchoring.laid.borrow().clone();
-        let now = Instant::now();
+        let now = crate::motion::now();
         let kept = KEPT.with_borrow_mut(|kept| {
             kept.retain(|_, kept| now.saturating_duration_since(kept.seen) < FORGET);
             kept.get(&self.key).cloned()

@@ -233,6 +233,10 @@ fn draggable(element: Stateful<Div>, cx: Cx) -> Stateful<Div> {
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, window, _| {
+                // One drawn again as it was has nowhere to go.
+                if this.workspace.is_replay() {
+                    return;
+                }
                 this.drag = event.click_count < 2;
                 // One on the desktop has no size to zoom to.
                 let zooms = !super::solid::is_noted(window.window_handle().window_id());
@@ -728,7 +732,7 @@ impl<'w> Draw<'w> for Image {
         if super::viewer::wanted(self) {
             return super::viewer::draw(self, &path, painter, place, cx);
         }
-        let mut element = img(path)
+        let mut element = super::images::picture(path)
             .object_fit(fit)
             .id(place.id())
             .flex_shrink_0()

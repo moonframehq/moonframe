@@ -3,8 +3,8 @@
 
 use {
     crate::{
-        Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, recording,
-        versions::Seed,
+        Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, quiet::Tie,
+        recording, versions::Seed,
     },
     moonframe_providers::{
         Handle,
@@ -24,7 +24,7 @@ pub(crate) struct Ask {
     /// The other computer to start it on.
     pub(crate) host: Option<String>,
     /// The settings picked, encoded.
-    pub(crate) settings: Option<String>,
+    pub(crate) settings: Option<offers::Launch>,
     context: Option<String>,
     load: Option<String>,
     /// The user's MCP servers picked for it.
@@ -37,13 +37,11 @@ impl Chats {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         let host = text("host").filter(|host| !host.is_empty());
         let agent = match (text(action).filter(|agent| !agent.is_empty()), host) {
-            (Some(agent), _) => agent.to_owned(),
-            (None, None) => {
-                missing::default(&self.default_agent, &lock(&self.state).agents).to_owned()
-            },
+            (Some(agent), _) => moonframe_chat_view::agent_id(agent).to_owned(),
+            (None, None) => lock(&self.state).default_agent().to_owned(),
             (None, Some(host)) => {
-                let prefers = text("prefers").unwrap_or(&self.default_agent);
                 let state = lock(&self.state);
+                let prefers = text("prefers").unwrap_or(state.default_agent.name());
                 let there = state.remote.hosts.offers(host).iter();
                 let there: Vec<String> = there.map(|offer| offer.agent.clone()).collect();
                 missing::default(prefers, &there).to_owned()
@@ -179,8 +177,10 @@ impl Chats {
         message: &Value,
     ) -> Result<(String, String), String> {
         let ask = self.ask(message, "start")?;
+        let quiet = Tie::asked(message, host.origin())?;
         let shared = Arc::clone(&self.state);
-        if ask.load.is_none() && ask.host.is_none() {
+        // The one started ahead is for the user's next chat, not a quiet one.
+        if ask.load.is_none() && ask.host.is_none() && quiet.is_none() {
             let ahead = lock(&shared).warm_folder(owner, &ask);
             if let Some(cwd) = ahead {
                 give_servers(Path::new(&cwd), &ask)?;
@@ -192,7 +192,10 @@ impl Chats {
                 return Ok(self.list(&mut state, chat, &ask));
             }
         }
-        let chat = self.new_chat(owner, &ask)?;
+        let chat = Chat {
+            quiet,
+            ..self.new_chat(owner, &ask)?
+        };
         if let Err(error) = give_servers(Path::new(&chat.cwd), &ask) {
             // Made for it alone, and still empty.
             let _ = std::fs::remove_dir(&chat.cwd);

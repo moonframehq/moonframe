@@ -541,7 +541,7 @@ fn what_is_sent_while_it_starts_again_waits_for_the_next_program() {
     let ask =
         |text: &str| crate::tests::message(&json!({ "prompt": text, "chat": "c" }).to_string());
     chats.receive(&host, "chat", ask("one"));
-    chats.send_held();
+    chats.send_held(&host);
     assert_eq!(lock(&chats.state).chats[0].held.len(), 1);
     // Its program ended, and it is not there for anyone else to start.
     assert!(!crate::link::dropped(
@@ -648,4 +648,19 @@ fn remote_caller_uses_window_or_chat_id_for_non_window_chats() {
         )
     };
     assert_eq!(from(&plain).window, "chat:c3");
+}
+
+#[test]
+fn pi_on_another_computer_can_turn_tools_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let (chats, ..) = live(dir.path());
+    let mut state = lock(&chats.state);
+    let chat = &mut state.chats[0];
+    chat.agent = "pi".to_owned();
+    chat.session = Some("sess-1".to_owned());
+    let on = chat.host.as_mut().unwrap();
+    (on.tools.on, on.tools.given) = (false, false);
+    let chat = state.chat("c").unwrap();
+    let on = chat.host.as_ref().unwrap();
+    assert_eq!(refused(&state, chat, on), None);
 }

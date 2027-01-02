@@ -1,5 +1,6 @@
 -- Simple's built-in Home. The provider publishes live chats and a revision
 -- for the archive. Ask for just the first page while this view is on screen.
+local chat_picks: any = use "chat-picks" {}
 local example_field = use "example-field"
 local history_watch = use "history-watch"
 local progress_question = use "progress-question"
@@ -88,7 +89,7 @@ local function activity(service: any, state: State, chats: { any }?, questions: 
 		if chat.waiting then
 			table.insert(waiting, row(item, "circle-help", "Needs a reply", true))
 		else
-			table.insert(working, at_work(item, chat.agent, view))
+			table.insert(working, at_work(item, chat.agent and chat_picks.agent_label(chat.agent), view))
 		end
 	end
 	for _, chat in state.recent or {} do

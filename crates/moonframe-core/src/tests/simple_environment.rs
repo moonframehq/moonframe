@@ -235,7 +235,10 @@ fn an_unavailable_agent_can_be_removed() {
     let (_dir, mut ws) = page();
     let scope = Data::map([
         ("kind", "agents".into()),
-        ("agents", Data::List(vec!["codex".into(), "retired".into()])),
+        (
+            "agents",
+            Data::List(vec!["codex".into(), "moltis".into(), "retired".into()]),
+        ),
     ]);
     let var = Data::map([
         ("name", "TOKEN".into()),
@@ -247,11 +250,15 @@ fn an_unavailable_agent_can_be_removed() {
     ws.set_host("env", Data::map([("vars", Data::List(vec![var]))]));
     tell(&mut ws, Data::map([("edit", Data::Integer(4))]));
     assert!(lines(&ws).contains("retired (unavailable)"));
+    assert!(lines(&ws).contains("Lumen (unavailable)"));
     pick(&mut ws, "retired (unavailable)");
     tell(&mut ws, "save".into());
     let sent = asked(&mut ws);
     let scope = sent[0].get("save").unwrap().get("scope").unwrap();
-    assert_eq!(scope.get("agents"), Some(&Data::List(vec!["codex".into()])));
+    assert_eq!(
+        scope.get("agents"),
+        Some(&Data::List(vec!["codex".into(), "moltis".into()]))
+    );
 }
 
 #[test]
@@ -278,10 +285,45 @@ fn an_agents_key_is_a_row_that_opens_security() {
     tell(&mut ws, Data::map([("edit", Data::Integer(9))]));
     assert!(!lines(&ws).contains("Save"));
     ws.take_requests();
-    pick(&mut ws, "AGENT_SSH_KEY 1 host to confirm Everywhere");
+    pick(
+        &mut ws,
+        "AGENT_SSH_KEY. 1 host to confirm. Given everywhere. Change in Security",
+    );
     let asked = ws.take_requests();
     assert!(
         format!("{asked:?}").contains("settings-security"),
         "{asked:?}"
     );
+}
+
+#[test]
+fn a_row_says_who_gets_it_and_never_which_folder() {
+    let (_dir, mut ws) = page();
+    let scopes = [
+        Data::map([("kind", "everywhere".into())]),
+        Data::map([("kind", "folder".into()), ("folder", "/work/acme".into())]),
+        Data::map([
+            ("kind", "agents".into()),
+            ("agents", Data::List(vec!["codex".into(), "moltis".into()])),
+        ]),
+    ];
+    let vars = scopes.into_iter().enumerate().map(|(id, scope)| {
+        Data::map([
+            ("id", Data::Integer(i64::try_from(id).unwrap())),
+            ("name", format!("VAR_{id}").into()),
+            ("secret", true.into()),
+            ("shown", "••••".into()),
+            ("scope", scope),
+        ])
+    });
+    ws.set_host("env", Data::map([("vars", Data::List(vars.collect()))]));
+    let tree = ws.view_tree(PAGE, &|_| true, &|_, _| None).unwrap();
+    let names: Vec<_> = tree.nodes.iter().map(|node| node.name.as_str()).collect();
+    for name in [
+        "Edit VAR_0. Given everywhere",
+        "Edit VAR_1. Given in one folder",
+        "Edit VAR_2. Given only to codex, Lumen",
+    ] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
 }

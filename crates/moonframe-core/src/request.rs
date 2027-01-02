@@ -23,6 +23,7 @@ mod grow;
 mod guard;
 mod hotkey;
 mod icon;
+mod launcher;
 mod mailto;
 mod now_playing;
 mod page;
@@ -30,6 +31,7 @@ mod pdf;
 mod pick;
 mod pick_block;
 mod privacy;
+mod record;
 mod selection;
 mod share;
 mod show;
@@ -65,12 +67,16 @@ pub use {
     guard::Guard,
     hotkey::Hotkey,
     icon::{AppIcon, ICON_TYPES},
+    launcher::{
+        Launcher, LauncherAsk, LauncherIcon, LauncherRequest, MAX_LAUNCHER_NAME, launcher_color,
+    },
     now_playing::NowPlaying,
     page::{PageAct, PageKey, PageRequest},
     pdf::{Paper, Pdf, PdfSource, public_address},
     pick::{Pick, PickKind},
     pick_block::{PickBlock, PickedBlock},
     privacy::{PrivacyPane, PrivacyRequest},
+    record::Record,
     selection::{AccessibilityRequest, FrontApp, FrontSelection, MAX_SELECTION, SelectionRequest},
     share::Share,
     show::Show,
@@ -133,6 +139,9 @@ pub enum Request {
     /// `app:awake`: keeps the machine, and by default the display, from
     /// sleeping until this mod lets go; `app.awake` says how that stands.
     Awake(Awake),
+    /// `app:record`: records the window, to draw it again as a film; only the
+    /// shell may ask. `app.recording` says how that stands.
+    Record(Record),
     /// `app:capture`: an area of the screen the user picks, kept as a
     /// picture, with its text when asked; it goes back to the mod.
     Capture(Capture),
@@ -152,6 +161,9 @@ pub enum Request {
     /// the app switcher, until the app quits or a mod asks again; or the
     /// app's own icon back.
     Icon(AppIcon),
+    /// `app:launcher`: a mod installed as an app of its own, in the system's
+    /// list of apps, for the shell that asked.
+    Launcher(LauncherRequest),
     /// `app:desktop`: request local selection or cancellation.
     Desktop(DesktopRequest),
     /// `app:devtools`: where the Developer tools show, and a mod's source
@@ -342,6 +354,7 @@ requests! {
     "desktop" => |msg| desktop::parse(msg).map(Request::Desktop),
     "dock" => |msg| dock::dock(msg).map(Request::Dock),
     "now-playing" => |msg| now_playing::parse(msg).map(Request::NowPlaying),
+    "record" => |msg| token("record", msg, Record::parse, Record::NAMES).map(Request::Record),
     "restart" => |msg| restart(msg).map(Request::Restart),
     "allow-http" => |msg| allow_http::allow_http(msg).map(Request::AllowHttp),
     "allow-files" => |msg| allow_files::allow_files(msg).map(Request::AllowFiles),
@@ -349,6 +362,7 @@ requests! {
     "selection" => |msg| selection::selection(msg).map(Request::Selection),
     "accessibility" => |msg| selection::accessibility(msg).map(Request::Accessibility),
     "icon" => |msg| icon::icon(msg).map(Request::Icon),
+    "launcher" => |msg| launcher::launcher(msg).map(Request::Launcher),
     "devtools" => |msg| devtools::devtools(msg).map(Request::Devtools),
     "share" => |msg| share::share(msg).map(Request::Share),
     "status-item" => |msg| status_item::status_item(msg).map(Request::StatusItem),

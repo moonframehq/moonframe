@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads chosen files and folders, stores imports and edits locally, optionally maps photo locations and exports new PNGs"
+description = "Develop photographs on colour negative, slide and black-and-white film"
+miniature   = '{"mark":[{"icon":{"name":"aperture","ink":"foreground"}}]}'
+title       = "Film Lab"

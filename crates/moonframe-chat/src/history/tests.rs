@@ -4,6 +4,7 @@
 mod kept;
 mod named;
 mod said;
+mod visibility;
 // keep-sorted end
 
 use {

@@ -9,16 +9,19 @@
 -- to the module that draws it: `{ answer = permission, option }`,
 -- `{ answer_question = permission, answers }` (from `chat-question`),
 -- `{ unqueue = id }`, `{ send_now = id }`, `{ fold = "request-<permission>" }`
--- (show what it asks whole, or short again) and `plan_toggle`.
+-- (show what it asks whole, or short again), `plan_toggle`, and what turns
+-- the asking off in this chat, as `chat-controls` sends it.
 
 type Props = {
 	view: any,
+	agent: string?,
 	chat: string?,
 	plan_open: boolean?,
 	plan_toggle: any,
 	whole: { [string]: boolean }?,
 }
 
+local chat_bypass: any = use "chat-bypass" {}
 local chat_question = use "chat-question"
 
 -- An answer longer than this wraps in a line of its own: a button keeps to
@@ -52,7 +55,7 @@ end
 
 -- What a request asks: a heading, and the command or the call under it when
 -- it says more. Agents title a command by itself, in backticks.
-local function asked(permission: any): (string, string?)
+local function asked(permission: any, agent: string?): (string, string?)
 	local title = permission.title or ""
 	local tool = permission.tool
 	-- The call's own title, cut where it is long, may only say it again.
@@ -66,6 +69,11 @@ local function asked(permission: any): (string, string?)
 		if #title > SHORT then
 			return "Allow this?", title
 		end
+		return title, nil
+	end
+	-- Lumen route approvals use the disclosure's first line as the tool
+	-- preview. Leave the full disclosure in the heading, even when long.
+	if agent == "moltis" and #tool <= SHORT and string.sub(title, 1, #tool + 1) == tool .. "\n" then
 		return title, nil
 	end
 	return title, (string.gsub(tool, "^`(.+)`", "%1"))
@@ -131,22 +139,28 @@ local function permission_card(permission: any, more: number, props: Props): any
 		return chat_question { id = `q-{props.chat or "chat"}-{permission.id}`, permission = permission }
 	end
 	local guest = permission.guest
-	local heading, detail = asked(permission)
+	local heading, detail = asked(permission, props.agent)
 	local key = `request-{permission.id}`
 	local whole = props.whole ~= nil and props.whole[key] == true
 	local cut = not guest and detail ~= nil and #detail > SHORT
-	local unseen = cut and not whole
+	local incomplete = permission.truncated == true
+	local unseen = incomplete or (cut and not whole)
+	local disclosure: { Element } = {}
+	for _, line in permission.disclosure or {} do
+		table.insert(disclosure, ui.text { line, size = "small", wrap = true })
+	end
+	local offered = chat_bypass.beside(props.view, permission)
 	-- The short answers share a row; a long one takes a line of its own.
 	local buttons: { any } = {}
 	local long: { any } = {}
-	if unseen then
+	if unseen and not incomplete then
 		table.insert(buttons, ui.button { "Show all of it", small = true, variant = "primary", msg = { fold = key }, tooltip = "It can be allowed once all of it shows" })
 	end
 	for _, option in permission.options or {} do
 		if unseen and not string.find(option.kind or "", "^reject") then
 			continue
 		end
-		local msg = { answer = permission.id, option = option.id }
+		local msg = { answer = permission.id, option = option.id, offered = offered ~= nil or nil }
 		local label, covers = scoped(option.name)
 		if covers == permission.title or covers == heading then
 			covers = nil
@@ -171,6 +185,20 @@ local function permission_card(permission: any, more: number, props: Props): any
 			})
 		end
 	end
+	-- It allows this one too, so only once all of it shows.
+	local bypass = if unseen then nil else offered
+	local skip = bypass and ui.button {
+		"Bypass permissions in this chat",
+		icon = "zap",
+		small = true,
+		variant = "ghost",
+		msg = bypass.msg,
+		tooltip = `{if bypass.name then `Switches to {bypass.name}` else "Turns on auto-accept"}: allows this and all that follows without asking\nOnly here, and you can turn it back under the message box`,
+	}
+	if skip and #long == 0 then
+		table.insert(buttons, ui.spacer())
+		table.insert(buttons, skip)
+	end
 	return ui.column {
 		class = "chat-waiting-permission",
 		gap = "small",
@@ -183,6 +211,8 @@ local function permission_card(permission: any, more: number, props: Props): any
 				wrap = true,
 			}
 		),
+		#disclosure > 0 and ui.column { gap = "small", shrink = false, table.unpack(disclosure) },
+		incomplete and ui.text { "This request is incomplete. Only rejection is available.", tone = "danger", wrap = true },
 		guest and permission.guest_text and ui.text { permission.guest_text, size = "small", wrap = true, class = "chat-waiting-guest" },
 		not guest and detail and ui.text {
 			if unseen then shorten(detail) else detail,
@@ -202,6 +232,8 @@ local function permission_card(permission: any, more: number, props: Props): any
 		},
 		ui.row { gap = "small", wrap = true, shrink = false, table.unpack(buttons) },
 		#long > 0 and ui.column { gap = "small", shrink = false, table.unpack(long) },
+		-- Beside a long answer's line it would read as part of it.
+		#long > 0 and skip and ui.row { shrink = false, skip },
 		more > 0 and ui.text { `{more} more after this`, size = "small", tone = "muted" },
 	}
 end

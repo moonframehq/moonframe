@@ -4,14 +4,18 @@ interval = 0.25
 kind     = "native"
 
 [settings]
+# Only the guarded Models page may use the private provider setup pipe.
+models = "settings-models"
 # Only this guarded mod can review schedules or enable the local service.
 scheduler = "schedules"
 # Offer to install the scheduler on the user's other computers. Off until
 # schedules can be made there: today it would run with nothing to do.
 scheduler_elsewhere = false
-# New chats use the last agent picked on this computer. Before the first
-# pick or while that agent is missing, use this one or the first installed.
-agent = "claude"
+# New chats use the last agent picked on this computer. Before the first pick,
+# "recent" is the one the user had a chat with last, in any app, as Simple
+# first ran here; an agent's name, such as "claude", sets it instead. While
+# that is missing, or none was used, it is Claude or the first installed.
+agent = "recent"
 # Where the chats' windows are: the user's own `mods` folder over this app
 # (~/.config/moonframe/profiles/simple/mods). Each agent starts in its own
 # window's folder there (components/simple-chat), numbered by the provider.

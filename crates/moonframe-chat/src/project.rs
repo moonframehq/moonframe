@@ -91,7 +91,18 @@ pub(crate) fn shown(
         return Vec::new();
     };
     let mut view = prepare(whole, limits);
+    if chat.agent == "moltis" && chat.phase != Phase::Live {
+        view.permissions.clear();
+    }
+    let needs_model = chat.agent == "moltis"
+        && crate::models::refresh::session(&mut view)
+        && chat.host.is_none()
+        && chat.phase == Phase::Live;
     chat.ran.place(&mut view.rows, view.hidden);
+    if limits.subagents > 0 {
+        view.opened = chat.opened.steps(whole);
+    }
+    crate::subagents::moltis(chat, whole, &mut view, limits.subagents);
     // Nothing runs once its program ended, whatever was told last.
     if matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
         stop_subagents(&mut view);
@@ -100,10 +111,10 @@ pub(crate) fn shown(
         view.title = Some(name.clone());
     }
     clock(&mut view, now_ms);
-    if limits.subagents > 0 {
-        view.opened = chat.opened.steps(whole);
-    }
     let mut fields = vec![("view", serde_json::to_value(view).unwrap_or_default())];
+    if needs_model {
+        fields.push(("needs_model", Value::Bool(true)));
+    }
     if let Some(entries) = raw {
         fields.push(("transcript", transcript(whole, entries)));
     }

@@ -178,6 +178,7 @@ pub(crate) struct History {
     pub(crate) shared: Value,
     /// What the user sees in each window.
     viewing: Vec<((Origin, String), String)>,
+    reports_visibility: bool,
     /// What each has open, seen or not.
     open: Vec<((Origin, String), String)>,
     /// What each has open without drawing what is said in it.
@@ -234,6 +235,7 @@ impl History {
 
     /// The mod of a window shows these `chats` now, and no other.
     fn view(&mut self, window: (Origin, String), chats: impl IntoIterator<Item: AsRef<str>>) {
+        self.reports_visibility = true;
         self.viewing.retain(|(at, _)| *at != window);
         for id in chats {
             let id = id.as_ref();
@@ -296,6 +298,15 @@ impl History {
     /// Whether the user sees the chat `id` in a window.
     pub(crate) fn sees(&self, id: &str) -> bool {
         self.viewing.iter().any(|(_, chat)| chat == id)
+    }
+
+    /// Simple reports the visible panes of each window. Older clients only
+    /// send focus, so keep their fast path for the last focused chat.
+    pub(crate) fn visible(&self, id: &str, shown: &crate::shown::Shown) -> bool {
+        if self.reports_visibility {
+            return self.sees(id);
+        }
+        shown.rank(id) == Some(0)
     }
 
     /// Whether a window draws the chat `id`, seen or not.
@@ -461,7 +472,7 @@ impl Chats {
         };
         let mut state = lock(&self.state);
         state.history.wanted = true;
-        let opened = Db::open(&store.with_extension("sqlite"))
+        let opened = Db::open(&crate::history_of(store))
             .and_then(|db| Ok((db.summary()?, db.cwds()?, db.ids_from()?, db)));
         let (summary, cwds, ids_from, db) = match opened {
             Ok(opened) => opened,

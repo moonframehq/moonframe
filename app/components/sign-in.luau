@@ -39,6 +39,7 @@ type Props = {
 	methods: { Method }?,
 	to: string?,
 	account: string?,
+	binding: string?,
 	done: any,
 	dismiss: any,
 }
@@ -135,6 +136,7 @@ return component {
 		["auth"] = "where it stands: { status = checking | signed_out | pending | verifying | signed_in | expired, login?, detail?, picture?, error?, code?, url?, complete_url?, manual?, paste?, fixed? }; nil reads as checking. While pending, `manual` says the page is the user's to open, and `paste` that it may give a code to paste here. `detail` says how it is signed in, `fixed` that it can't sign out here",
 		["methods"] = "the ways in, the best first: { kind = browser | device | token | fields | cli, id?, label?, icon?, about?, help = { label, url }?, placeholder?, fields = { { id, label, placeholder?, secret?, optional? } }? }",
 		["to"] = "the provider that signs in (`provider:<name>`); without it the drawing mod hears the messages, with `account = id`",
+		["binding"] = "an optional opaque identifier for the credential destination, echoed to the provider",
 		["account"] = "which service this is, for a provider that signs in to several: goes with each message to `to`",
 		["done"] = "sent to the drawing mod, with `login`, once signed in",
 		["dismiss"] = "sent to the drawing mod by a \"Not now\" button; without it there is none",
@@ -196,6 +198,7 @@ sign_in {
 		local function tell(what: any): (State, { any })
 			if props.to then
 				what.account = props.account
+				what.binding = props.binding
 				return state, { { to = props.to, msg = what } }
 			end
 			what.account = props.id or "sign-in"
@@ -254,6 +257,7 @@ sign_in {
 			return tell({ sign_in = true, method = method_id(method) })
 		elseif msg.stop then
 			state.error = nil
+			clear(state)
 			return tell({ cancel = true })
 		elseif msg.leave then
 			state.error = nil
@@ -336,14 +340,18 @@ sign_in {
 					},
 				auth.paste and ui.column {
 					gap = "small",
-					ui.text { "If the page gives you a code, paste it here:", class = "sign-in-label" },
+					ui.text {
+						if auth.callback then "Paste the full callback URL from your browser’s address bar, even if the page can’t load."
+						else "If the page gives you a code, paste it here:",
+						class = "sign-in-label", wrap = true,
+					},
 					ui.row {
 						gap = "small",
 						align = "center",
 						ui.input {
 							id = `code-{state.form}`,
 							value = "",
-							placeholder = "Code",
+							placeholder = if auth.callback then "Callback URL" else "Code",
 							secret = true,
 							grow = true,
 							change = { field = "code", secret = true },

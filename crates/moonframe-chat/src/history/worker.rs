@@ -599,7 +599,13 @@ impl Worker {
                 } else {
                     "the chat had ended"
                 };
-                let mut chat = Chat::starting(id.to_owned(), row.get(1)?, row.get(2)?, row.get(3)?);
+                let agent: String = row.get(2)?;
+                let mut chat = Chat::starting(
+                    id.to_owned(),
+                    row.get(1)?,
+                    moonframe_chat_view::agent_id(&agent).to_owned(),
+                    row.get(3)?,
+                );
                 chat.created = time(row.get(4)?);
                 chat.session = row.get(5)?;
                 chat.favorite = row.get(6)?;
@@ -618,6 +624,27 @@ impl Worker {
         let Some((n, mut chat)): Option<(i64, Chat)> = found else {
             return Ok(false);
         };
+        if chat.agent == "moltis"
+            && (chat.host.is_some() != remote::Place::of(&chat.cwd).is_some()
+                || chat.host.as_ref().is_some_and(|host| host.id.is_empty()))
+        {
+            return Err("The saved Lumen computer is missing its identity.".into());
+        }
+        if chat.agent == "moltis"
+            && let Some((profile, thread)) = self.db.one(
+                "SELECT profile, thread FROM moltis WHERE chat = ?",
+                [n],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )?
+        {
+            if profile != crate::models::profile() {
+                return Err("This Lumen chat belongs to another provider profile.".into());
+            }
+            chat.thread_id = thread
+                .map(|s| s.parse())
+                .transpose()
+                .map_err(|_| "Invalid saved Lumen thread ID.")?;
+        }
         chat.recall(self.db.messages(n)?);
         if chat.host.is_some() {
             chat.show_kept_window();

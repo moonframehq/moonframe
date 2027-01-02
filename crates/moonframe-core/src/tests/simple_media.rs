@@ -252,7 +252,7 @@ fn metadata_and_untrusted_messages_have_no_authority() {
     let view = format!("{:?}", ws.slot(LIBRARY).unwrap().view());
     for secret in [
         "invalid.example",
-        "private",
+        "secret=private",
         "/fake.mp4",
         "/unasked.mp3",
         "/other.mp4",

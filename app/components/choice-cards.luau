@@ -125,6 +125,7 @@ choice_cards {
 				selected = chosen,
 				msg = if card.disabled then nil else (card.msg or { [event] = id }),
 				to = props.to,
+				accessibility_label = if card.description then `{card.title} {card.description}` else card.title,
 				preview or false,
 				ui.row {
 					align = "center",

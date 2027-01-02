@@ -141,7 +141,7 @@ impl Chat {
         let mut drawn = self.transcript.clone().unwrap_or_else(|| Transcript {
             agent: self.agent.parse::<Agent>().map_or_else(
                 |_| self.agent.clone(),
-                |agent| agent.display_name().to_owned(),
+                |agent| moonframe_chat_view::agent_label(agent.display_name()).to_owned(),
             ),
             status: Status::Idle,
             ..Transcript::default()
