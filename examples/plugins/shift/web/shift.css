@@ -1,0 +1,249 @@
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  color: #faf6eb;
+  background:
+    radial-gradient(ellipse at 30% 120%, #65558a, transparent 70%),
+    linear-gradient(#10132a, #252954 69%, #bc7879);
+  font:
+    15px -apple-system,
+    sans-serif;
+  user-select: none;
+}
+canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  touch-action: none;
+  cursor: grab;
+}
+canvas:active {
+  cursor: grabbing;
+}
+button,
+textarea {
+  font: inherit;
+  color: inherit;
+  border-radius: 12px;
+  background: #202439ed;
+  border: 1px solid #ffffff26;
+  padding: 9px 14px;
+}
+button {
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover,
+button:focus-visible {
+  border-color: #ffdb9d;
+  background: #343753;
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+header,
+footer {
+  position: absolute;
+  left: 3%;
+  right: 3%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+header {
+  top: 5%;
+}
+footer {
+  bottom: 4%;
+}
+header div,
+footer div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+header b {
+  font-size: 26px;
+  letter-spacing: -1px;
+  margin-right: 12px;
+}
+header button,
+footer button {
+  pointer-events: auto;
+}
+small,
+#pages span,
+#notice {
+  color: #c6cce4;
+  font-size: 13px;
+  font-weight: 500;
+}
+#new,
+#send {
+  background: #ffca82;
+  color: #2a2031;
+  border: 0;
+}
+#new:hover,
+#send:hover {
+  background: #ffe1ad;
+}
+#labels button {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  box-shadow: 0 6px 20px #0d0b273d;
+  max-width: min(26vw, 215px);
+  padding: 9px 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#labels small {
+  display: block;
+  text-align: left;
+  color: var(--light);
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+#labels small:before,
+#status:before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  margin-right: 7px;
+}
+aside {
+  position: absolute;
+  right: 3%;
+  top: 50%;
+  transform: translateY(-50%);
+  width: min(330px, 42%);
+  max-height: 92%;
+  display: flex;
+  flex-direction: column;
+  background: #14182afa;
+  border: 1px solid #ffffff29;
+  border-radius: 22px;
+  box-shadow: 0 16px 60px #0a0b2166;
+  padding: 22px;
+  overflow: auto;
+}
+#close {
+  position: absolute;
+  right: 13px;
+  top: 12px;
+  border: none;
+  font-size: 23px;
+  background: none;
+  padding: 0 6px;
+}
+h2 {
+  font-size: 22px;
+  line-height: 1.17;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+#status {
+  font-weight: 600;
+  font-size: 13px;
+}
+p {
+  line-height: 1.45;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  min-height: 48px;
+  max-height: 28vh;
+}
+textarea {
+  width: 100%;
+  resize: none;
+}
+#send,
+#open {
+  width: 100%;
+  margin-top: 8px;
+}
+#notice:not(:empty) {
+  margin-top: 10px;
+}
+#empty {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+@media (max-width: 720px), (max-height: 450px) {
+  #hint,
+  header small {
+    display: none;
+  }
+  aside {
+    width: 55%;
+    padding: 14px;
+  }
+  h2 {
+    font-size: 17px;
+  }
+  #labels button {
+    font-size: 12px;
+    padding: 6px;
+  }
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(1px 1px at 14% 23%, #ffeac7 80%, transparent),
+    radial-gradient(1px 1px at 62% 57%, #d6dafa 65%, transparent),
+    radial-gradient(1.5px 1.5px at 21% 77%, #bacafa 75%, transparent),
+    radial-gradient(1px 1px at 71% 36%, #fff 75%, transparent);
+  background-size:
+    137px 143px,
+    97px 103px,
+    213px 211px,
+    257px 188px;
+  mask-image: linear-gradient(#000b, transparent 85%);
+}
+@media (max-width: 800px) {
+  aside {
+    width: 47%;
+    padding: 16px;
+  }
+}
+@media (max-width: 520px) {
+  aside {
+    width: 64%;
+  }
+  header b {
+    font-size: 18px;
+  }
+  #labels button {
+    font-size: 11px;
+  }
+  #labels small {
+    letter-spacing: 0;
+    font-size: 9px;
+  }
+  footer button {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+}
