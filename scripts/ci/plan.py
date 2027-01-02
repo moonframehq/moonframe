@@ -35,6 +35,14 @@ PRODUCTS = {
     "msgvault": Product("msgvault-moonframe", DESKTOP),
     # keep-sorted end
 }
+# Independent Cargo workspaces use the product test matrix, but have no
+# desktop smoke test, framework dependencies or release jobs.
+STANDALONE = {
+    # keep-sorted start
+    "lumen": Product("lumen-tui-preview", (MAC, LINUX), released=False),
+    # keep-sorted end
+}
+TEST_PRODUCTS = PRODUCTS | STANDALONE
 RELEASED = {app for app, product in PRODUCTS.items() if product.released}
 TYPED = {"moonbase", "mooncast", "moonmux"}
 # Framework crates whose behaviour their products' own tests pin, so a change
@@ -233,7 +241,7 @@ def plan(files=None, *, nightly=False, release=False):
 
     def full():
         flags.update(FLAGS)
-        select(PRODUCTS)
+        select(TEST_PRODUCTS)
         package(PRODUCTS)
         examples.add("*")
         packages.update(PACKAGE)
@@ -264,7 +272,7 @@ def plan(files=None, *, nightly=False, release=False):
                     examples.add("*")
                 elif sub == "products.yml":
                     flags.add("planner")
-                    select(PRODUCTS)
+                    select(TEST_PRODUCTS)
                     package(PRODUCTS)
                 elif sub == "package.yml":
                     packages.update(PACKAGE)
@@ -288,8 +296,11 @@ def plan(files=None, *, nightly=False, release=False):
             flags.update(["build", "lint"])
         elif matches(path, *DOC_GLOBS):
             continue
-        elif top == "apps" and name in PRODUCTS:
+        elif top == "apps" and name in TEST_PRODUCTS:
             if sub.startswith(("docs/", "design/")) or sub in {"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "NOTICE"}:
+                continue
+            if name in STANDALONE:
+                select([name])
                 continue
             if sub.startswith(("scripts/release/", "assets/macos/", "assets/linux/", "assets/windows/")):
                 if "macos" in sub or "dmg" in base:
@@ -367,7 +378,7 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("lint")
         elif path == "clippy.toml":
             flags.update(["build", "lint"])
-            select(PRODUCTS, "test")
+            select(TEST_PRODUCTS, "test")
         elif path == ".gitattributes":
             # Line endings reach what is built into the framework and the apps.
             flags.update(["build", "lint"])
@@ -496,7 +507,10 @@ def plan(files=None, *, nightly=False, release=False):
             flags.update(["build", "lint", "providers", "features", "rune", "pi", "planner"])
             if path == "justfile":
                 flags.update(["t3", "types"])
-            select(PRODUCTS, "test" if path == "rust-toolchain.toml" else "ui")
+            if path == "rust-toolchain.toml":
+                select(TEST_PRODUCTS)
+            else:
+                select(PRODUCTS, "ui")
         else:
             full()
     if "providers" in flags:
@@ -520,7 +534,7 @@ def plan(files=None, *, nightly=False, release=False):
         flags.add("lint")
     smoke = sorted(app for app, mode in apps.items() if mode == "ui")
     rows = [{"app": app, "task": "test", "runner": runner}
-            for app, mode in sorted(apps.items()) if mode == "test" for runner in PRODUCTS[app].runners]
+            for app, mode in sorted(apps.items()) if mode == "test" for runner in TEST_PRODUCTS[app].runners]
     rows.extend({"app": app, "task": "package", "runner": runner}
                 for app, runner in sorted(packaging))
     return {"smoke": smoke, "provider_dirs": sorted(provider_dirs), **{flag: flag in flags for flag in sorted(FLAGS)}, "products": rows,

@@ -11,8 +11,8 @@ import unittest
 from unittest import mock
 
 from framework import command
-from plan import (MAC, MACOS_LABEL, PACKAGE, PRODUCTS, RELEASED, ROOT, TYPED, consumers, for_pull_request, luau_app, plan,
-                  required_jobs, tested_plugin, without_packages)
+from plan import (MAC, MACOS_LABEL, PACKAGE, PRODUCTS, RELEASED, ROOT, STANDALONE, TEST_PRODUCTS, TYPED, consumers,
+                  for_pull_request, luau_app, plan, required_jobs, tested_plugin, without_packages)
 
 
 def selected(*paths):
@@ -85,7 +85,7 @@ class Selection(unittest.TestCase):
         self.assertTrue(plan(["scripts/luau-types.py"])["types"])
 
     def test_product_platforms(self):
-        for app, product in PRODUCTS.items():
+        for app, product in TEST_PRODUCTS.items():
             jobs = plan([f"apps/{app}/src/main.rs"])
             self.assertFalse(jobs["build"] or jobs["rune"] or jobs["features"])
             self.assertEqual(jobs["products"], [
@@ -248,6 +248,18 @@ class Selection(unittest.TestCase):
             for path in manifests(app, "Cargo.toml"):
                 self.assertNotIn("workspace", tomllib.loads(path.read_text()), path)
                 self.assertIn(app, consumers()[tomllib.loads(path.read_text())["package"]["name"]])
+
+    def test_standalone_workspaces(self):
+        self.assertTrue(PRODUCTS.keys().isdisjoint(STANDALONE))
+        for app, product in STANDALONE.items():
+            home = ROOT / "apps" / app
+            manifest = tomllib.loads((home / "Cargo.toml").read_text())
+            self.assertIn("workspace", manifest)
+            self.assertEqual(manifest["package"]["name"], product.main)
+            self.assertTrue((home / "Cargo.lock").is_file())
+            self.assertNotIn(product.main, consumers())
+            self.assertFalse(any(plan([f"apps/{app}/docs/preview.png"]).values()))
+            self.assertEqual(selected(f"apps/{app}/Cargo.lock"), {app})
 
     def test_main_crates(self):
         for app, product in PRODUCTS.items():
@@ -450,7 +462,7 @@ jq --arg status "${status:-}" --arg now "${now:-}" '(.workflow_runs[]?.status | 
         self.assertEqual(required_jobs(plan(["taplo.toml"]), "push"), ["lint", "repository"])
         clippy = plan(["clippy.toml"])
         self.assertTrue(clippy["build"] and clippy["lint"])
-        self.assertEqual({row["app"] for row in clippy["products"]}, set(PRODUCTS))
+        self.assertEqual({row["app"] for row in clippy["products"]}, set(TEST_PRODUCTS))
         self.assertEqual({row["task"] for row in clippy["products"]}, {"test"})
         endings = plan([".gitattributes"])
         self.assertTrue(endings["build"] and endings["lint"])
@@ -489,16 +501,16 @@ jq --arg status "${status:-}" --arg now "${now:-}" '(.workflow_runs[]?.status | 
         self.assertNotIn("package", required_jobs(jobs, "push"))
 
     def test_a_product_not_released_is_checked_and_never_packaged(self):
-        for app in set(PRODUCTS) - RELEASED:
+        for app in set(TEST_PRODUCTS) - RELEASED:
             rows = [row for row in plan(None)["products"] if row["app"] == app]
             self.assertEqual([(row["task"], row["runner"]) for row in rows],
-                             [("test", runner) for runner in PRODUCTS[app].runners])
+                             [("test", runner) for runner in TEST_PRODUCTS[app].runners])
 
     def test_every_folder_in_apps_is_a_product_or_a_luau_app(self):
         folders = {p.name for p in (ROOT / "apps").iterdir() if p.is_dir()}
         luau = {name for name in folders if luau_app("apps", name)}
-        self.assertEqual(folders - luau, set(PRODUCTS))
-        self.assertFalse(luau & set(PRODUCTS))
+        self.assertEqual(folders - luau, set(TEST_PRODUCTS))
+        self.assertFalse(luau & set(TEST_PRODUCTS))
 
     def test_no_tracked_file_unexpectedly_triggers_full_fallback(self):
         # Only the core CI planner/runner scripts should force a full run.

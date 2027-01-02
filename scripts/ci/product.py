@@ -1,4 +1,4 @@
-"""One workspace, and each product's own checks and release binaries."""
+"""Run each product's checks and build its release binaries."""
 import argparse
 import json
 import os
@@ -6,7 +6,7 @@ import platform
 import subprocess
 import sys
 
-from plan import PRODUCTS, ROOT, TYPED
+from plan import PRODUCTS, ROOT, STANDALONE, TEST_PRODUCTS, TYPED
 
 
 def run(*args):
@@ -53,7 +53,9 @@ def execute():
     elif task == "package":
         package()
     elif task in ("test", "ui"):
-        if sys.platform == "darwin":
+        if app in STANDALONE:
+            run("cargo", "fmt", "--all", "--", "--check")
+        elif sys.platform == "darwin":
             if app in TYPED:
                 run("just", "types")
             if task == "test":
@@ -78,6 +80,9 @@ def execute():
                     "--features", "read-only", "--", "-D", "warnings")
                 run("cargo", "test", "--locked", "-p", "moonmail-network", "-p",
                     "moonmail-calendar", "--lib", "--features", "read-only")
+        if app in STANDALONE:
+            run("cargo", "test", "--locked", "--all-features")
+            return
         if app == "msgvault":
             os.environ["MSGVAULT_DEMO"] = "1"
         # Only the shared UI job overrides the workspace's graphics optimizations.
@@ -89,17 +94,19 @@ def execute():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", choices=sorted(PRODUCTS))
+    parser.add_argument("app", choices=sorted(TEST_PRODUCTS))
     parser.add_argument("task", nargs="?", default="run")
     parser.add_argument("--runner", default="all")
     parser.add_argument("--mode", choices=["build", "test", "package"], default="build")
     parser.add_argument("extra", nargs="*")
     args = parser.parse_args()
     app, task = args.app, args.task
-    if not PRODUCTS[app].released and "package" in (task, args.mode):
+    if app in STANDALONE and (args.mode if task == "matrix" else task) != "test":
+        parser.error(f"{app} only supports the test task")
+    if not TEST_PRODUCTS[app].released and "package" in (task, args.mode):
         parser.error(f"{app} is not released, so it has no package")
     directory = ROOT / "apps" / app
-    runners = PRODUCTS[app].runners
+    runners = TEST_PRODUCTS[app].runners
     try:
         execute()
     except subprocess.CalledProcessError as error:
