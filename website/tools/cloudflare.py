@@ -18,6 +18,13 @@ OUT = ROOT / "website/cloudflare/dist"
 DOCS_REDIRECTS = "/patterns / 302\n/patterns/* / 302\n"
 
 
+def exact_first(text):
+    """The rules with wildcards last: Cloudflare takes 100 dynamic ones, and
+    counts every rule after the first wildcard, such as each /download/ link."""
+    rules = [line for line in text.splitlines() if line.startswith("/")]
+    return "\n".join(sorted(rules, key=lambda rule: "*" in rule.split()[0])) + "\n"
+
+
 def main():
     shutil.rmtree(OUT, ignore_errors=True)
     main_site, docs = OUT / "site", OUT / "docs"
@@ -26,6 +33,7 @@ def main():
     shutil.copytree(SITE / "img", docs / "img")
     shutil.copy(SITE / "llms.txt", docs / "llms.txt")
     shutil.copy(SITE / "_headers", docs / "_headers")
+    (main_site / "_redirects").write_text(exact_first((SITE / "_redirects").read_text()))
     (docs / "_redirects").write_text(DOCS_REDIRECTS)
 
 
