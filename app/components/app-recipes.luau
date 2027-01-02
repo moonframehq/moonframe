@@ -326,6 +326,17 @@ local recipes: { Recipe } = {
 		phrases = { "system load", "memory usage", "service health" },
 	},
 	{
+		id = "console", title = "CI and alerts console",
+		prompt = "Show my GitHub Actions results and Grafana alerts in one quiet log.",
+		description = "Use console-window for a live log of what the services the user connected report, with what is wrong now: a page, a narrow panel or a board. They connect GitHub Actions, Grafana, Cloudflare, ntfy or any webhook in Settings, Connections. It fetches events itself, so write none in the file. Draw lines of your own with console-log.",
+		start = "Build the window immediately using console.luau. It is live: no sample events, browser, shell command or plugin. If nothing is connected the window says where to, and events_recent reads the same events for you.",
+		components = { "console-window", "console-log", "console-problems", "console-board", "console-sources" },
+		sources = {},
+		terms = "ci webhook ntfy cloudflare notification alert workflow pipeline",
+		also = "log console github grafana action failed failure run status event monitoring live",
+		phrases = { "github actions", "ci results", "build status", "grafana alerts", "failed builds", "event log" },
+	},
+	{
 		id = "files", title = "File browser",
 		prompt = "Give me a Finder-style file browser for Downloads with a preview pane.",
 		description = "Use folder-window for live tabs, columns, list or grid and file previews. On Linux and macOS, leave new folders, renames and undo to the user in the browser. The agent cannot read the private listing.",

@@ -174,6 +174,8 @@ const GITHUB: Service = Service {
     paths: &[
         // keep-sorted start
         (Method::Get, "/issues?"),
+        (Method::Get, "/repos/*/*/actions/runs/*/jobs?"),
+        (Method::Get, "/repos/*/*/actions/runs/*?"),
         (Method::Get, "/repos/*/*/actions/runs?"),
         (Method::Get, "/repos/*/*/commits/*/check-runs?"),
         (Method::Get, "/repos/*/*/commits/*?"),

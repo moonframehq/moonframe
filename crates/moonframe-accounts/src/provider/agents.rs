@@ -128,6 +128,7 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 
 impl Drop for Accounts {
     fn drop(&mut self) {
+        self.end_inside();
         if let Some(listening) = &self.listening
             && let Ok(mut listens) = LISTENS.lock()
             && listens

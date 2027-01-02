@@ -18,6 +18,11 @@ pub(super) struct Access {
     busy: Arc<AtomicBool>,
     /// Those of provider.toml's the user turned off.
     refused: Vec<String>,
+    /// `http` and `storage`, as a wasm provider has them.
+    #[cfg(feature = "wasm")]
+    builtin: std::sync::Mutex<crate::builtin::Builtins>,
+    /// Apart from those, so a request that is waited for holds up no thread
+    /// that signs in.
     #[cfg(feature = "secrets")]
     secrets: std::sync::Mutex<crate::secrets::Secrets>,
     /// See [`super::Handle::files_dir`].
@@ -47,6 +52,8 @@ impl Access {
             },
             busy: Arc::default(),
             refused: context.builtin.refused.clone(),
+            #[cfg(feature = "wasm")]
+            builtin: std::sync::Mutex::new(crate::builtin::Builtins::new(context)),
             #[cfg(feature = "secrets")]
             secrets: std::sync::Mutex::new(crate::secrets::Secrets::new(
                 &crate::builtin::slot(&context.name, &context.dir),
@@ -91,6 +98,12 @@ impl Access {
         if capability == Capability::Secrets.name() {
             return self.secrets(method, args);
         }
+        #[cfg(feature = "wasm")]
+        if [Capability::Http.name(), Capability::Storage.name()].contains(&capability)
+            && let Some(answer) = self.builtins().call(capability, method, args)
+        {
+            return answer;
+        }
         self.host.call_with_context(
             &self.caller,
             Some(&self.dispatch),
@@ -99,6 +112,25 @@ impl Access {
             method,
             args,
         )
+    }
+
+    #[cfg(feature = "wasm")]
+    fn builtins(&self) -> std::sync::MutexGuard<'_, crate::builtin::Builtins> {
+        self.builtin
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The provider takes `message`: if it is an answer of `http`, there is
+    /// room for the next.
+    pub(super) fn taking(&self, message: &crate::Message) {
+        #[cfg(feature = "wasm")]
+        if crate::http_access::answer(message) {
+            let size = crate::json::json(&message.data).to_string().len();
+            self.builtins().taken_http(size);
+        }
+        #[cfg(not(feature = "wasm"))]
+        let _ = message;
     }
 
     /// The `secrets` capability, as a wasm provider has it.

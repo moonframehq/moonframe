@@ -346,6 +346,13 @@ the message box. Its built-in server runs as `omp acp`.
   is deleted. It is Cabinet's Storage Map, measured by Tobi Lütke's
   [disktree](https://github.com/tobi/disktree), and as with your folders, the
   agent and the windows it writes can't see it ([Disk Map plugin](../../examples/plugins/disk-map), on by default).
+- Ask "did my builds pass?" or for a console, once you have connected GitHub
+  Actions, Grafana, Cloudflare, an ntfy topic or any webhook in **Settings… →
+  Connections → Add**. The window (`console-window`) is one quiet log of what
+  they say, as it happens, with what is wrong now under it: a page, a narrow
+  panel or a board. What came while the computer was off is read back, and what
+  nobody kept is said to be missing ([docs/events.md](../../docs/events.md)).
+  You are asked before a window or the agent reads any.
 - Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
   (your own day, week or month), `folder-window` and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything

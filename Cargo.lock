@@ -9318,6 +9318,7 @@ dependencies = [
  "moonframe-edit",
  "moonframe-edits",
  "moonframe-env",
+ "moonframe-events",
  "moonframe-feeds",
  "moonframe-forge",
  "moonframe-frames",
@@ -9725,6 +9726,28 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "sysinfo 0.40.5",
+ "tracing",
+]
+
+[[package]]
+name = "moonframe-events"
+version = "1.11.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
+ "moonframe-accounts",
+ "moonframe-connections",
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-provider",
+ "moonframe-providers",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
  "tracing",
 ]
 

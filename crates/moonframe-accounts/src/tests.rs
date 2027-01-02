@@ -24,6 +24,7 @@ use crate::mcp;
 
 mod connected;
 mod github;
+mod inside;
 mod linear;
 
 const TOKEN: &str = "fmu1-a-real-token";

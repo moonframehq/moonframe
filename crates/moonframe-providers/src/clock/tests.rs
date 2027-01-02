@@ -105,11 +105,14 @@ fn a_mod_cannot_use_up_the_timers_of_others() {
 
 #[test]
 fn the_date_counts_days_from_1970() {
-    let day = |y, m, d| date(NaiveDate::from_ymd_opt(y, m, d).unwrap());
-    assert_eq!(day(1970, 1, 2), json!({ "today": "1970-01-02", "day": 1 }));
+    let day = |y, m, d, zone| date(NaiveDate::from_ymd_opt(y, m, d).unwrap(), zone);
     assert_eq!(
-        day(2026, 12, 24),
-        json!({ "today": "2026-12-24", "day": 20811 })
+        day(1970, 1, 2, 0),
+        json!({ "today": "1970-01-02", "day": 1, "zone": 0 })
+    );
+    assert_eq!(
+        day(2026, 12, 24, -18_000),
+        json!({ "today": "2026-12-24", "day": 20811, "zone": -18_000 })
     );
 }
 

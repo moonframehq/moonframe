@@ -58,6 +58,9 @@
 //! the mods in `accounts`, as `{ ask, what, text }`: it is one window's. They
 //! hear `{ ask }` of the other questions, to make room for them.
 
+//! The app's own Rust reads with an account too ([`read`]): what the user
+//! connected in Settings needs it, as the `events` provider does GitHub's runs.
+
 // keep-sorted start
 mod fetch;
 mod keep;
@@ -66,7 +69,7 @@ mod provider;
 mod service;
 // keep-sorted end
 
-pub use provider::{native, servers};
+pub use provider::{Read, native, read, servers, signed_in};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]

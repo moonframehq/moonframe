@@ -121,7 +121,7 @@ picker.
 ## What `app` holds
 
 - `app.window`: `width`, `height`, `platform`.
-- `app.clock`: `{ today = "2026-12-24", day = 20811 }`, new at midnight. For a
+- `app.clock`: `{ today = "2026-12-24", day = 20811, zone = 3600 }`, new at midnight. For a
   timer, send `provider:clock` `{ start = "tea", seconds = 240 }`; `update` hears
   `{ clock = "tea", left, ends }` as it runs and `{ clock = "tea", done = true }`.
 - `app.chat.chats`: every chat's `id`, `agent`, `status`, `waiting`, `unread`, and

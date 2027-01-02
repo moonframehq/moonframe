@@ -1,5 +1,5 @@
-# What day it is, as `app.clock = { today = "2026-12-24", day }` (`day` counts
-# from 1970-01-01), and timers for mods, which have no clock of their own: a
+# What day it is, as `app.clock = { today = "2026-12-24", day, zone }` (`day`
+# counts from 1970-01-01, `zone` is the seconds ahead of UTC), and timers for mods, which have no clock of their own: a
 # mod sends `{ start = "<id>", seconds }` and hears `{ clock = "<id>", left }`,
 # then `{ clock = "<id>", done = true }`; `{ stop = "<id>" }` stops it.
 # `{ stamp = <integer> }` returns `{ stamp, at }` once, with Unix seconds.

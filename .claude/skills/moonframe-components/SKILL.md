@@ -668,7 +668,13 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`activity-feed`](#activity-feed) | Lists | An inbox of conversation activity (mentions, thread replies, reactions, invites, pins) in a chat or workspace app. For system error/success/info alerts use `notification-drawer`; for email rows use `mail-row`; for chronological audit events use `timeline`. |
 | [`answer-row`](#answer-row) | Lists | The list of decisions already made, under the `decision-card`s that still wait. For events in order use `timeline`; for a comment use `comment-card`. |
 | [`board-card`](#board-card) | Lists | Items in a `kanban-column`: deals, tickets, tasks, candidates. For a row in a list use `task-row` or `list`; for a pull request use `pr-row`. |
+| [`console-board`](#console-board) | Lists | How everything stands at a glance, where the order of events does not matter. `console-format`'s `things(lines)` makes its list. For the events themselves use `console-log`. |
+| [`console-format`](#console-format) | Lists | With the other console components, to build a console of your own: `things(lines)` is what `console-board` draws. |
 | [`console-lines`](#console-lines) | Lists | Inside `listing`, or for a dense view of your own that should look like its console. |
+| [`console-log`](#console-log) | Lists | CI runs, alerts, jobs: anything that happens and is read later. For what the user's own services report, in Simple, `console-window` has one that fills itself. Put `console-problems` beside it for what is wrong now. For a friendly list of who did what use `activity-feed`. |
+| [`console-problem`](#console-problem) | Lists | The one the cursor is on in `console-problems`, opened in place of the log or beside it. Takes one of its entries as it is. |
+| [`console-problems`](#console-problems) | Lists | Beside `console-log`, with the problems Simple's `events` provider tells or your own: each leaves the list as it clears. For one of them in full use `console-problem`. |
+| [`console-sources`](#console-sources) | Lists | Above `console-log`: a quiet log is only good news while its sources are live. For settings of each use `settings-row`. |
 | [`document-row`](#document-row) | Lists | The list of documents in a writing or notes app (drafts, articles, notes), stacked in a scrolling column beside the editor. For mail use `mail-row`; for tasks use `task-row`; for files in folders use `tree` or `file-tree`; for a plain row use `list`. |
 | [`goal-row`](#goal-row) | Lists | A page of goals, targets or key results, stacked under `section` headings, where each has one figure that says how far it is. For a project with members and a due date use `project-card`; for one figure in a dashboard use `stat-tile` or `kpi-cell`; for a quota use `usage-bar`. |
 | [`group-header`](#group-header) | Lists | A heading inside a list that groups its rows by state or owner ("Needs you 3", "Waiting 3", a machine with its online dot). For a sidebar's own sections use `sidebar-section`; for a heading over arbitrary content use `section`; for nested rows use `tree`. |
@@ -805,6 +811,7 @@ A whole mod using it, with state: `app/components/demos/account-mail.luau`.
 | `[children]` | shown while open: the service's `sign-in` |
 | `about` | what connecting it gives, while signed out |
 | `auth` | where its sign-in stands, as `sign-in` takes it |
+| `button` | its button while signed out and closed (default "Sign in") |
 | `icon` | icon name |
 | `msg` | message a click sends, to open or close it |
 | `name` | the service, as the user knows it |
@@ -7706,6 +7713,40 @@ local board_card = use "board-card"
 board_card { amount = "$98,000", badge = "At risk", badge_tone = "danger", date = "Nov 13", owner = "TO", subtitle = "Platform renewal", title = "Lumen Retail", tone = "danger" }
 ```
 
+#### `console-board`
+
+**Console Board.** One line a watched thing (a workflow on a branch, an alert rule), changing in place, with its last runs as coloured blocks.
+
+**When:** How everything stands at a glance, where the order of events does not matter. `console-format`'s `things(lines)` makes its list. For the events themselves use `console-log`.
+
+| Prop | Meaning |
+| --- | --- |
+| `blocks` | how many past runs show; default 18 |
+| `event` | a click sends { [event] = id } |
+| `names` | source id → its heading |
+| `selected` | the id of the one the cursor is on |
+| `things` | list of { id, title, state = fail\|fire\|ok\|run, text, at = unix seconds, past = { "ok", "fail" } oldest first, source }; those of a source together get a heading |
+| `to` | the mod to send it to |
+| `zone` | `app.clock.zone`, to write times as the user's clock does |
+
+```lua
+local console_board = use "console-board"
+
+console_board { names = { github = "GITHUB ACTIONS", grafana = "GRAFANA" }, things = { { at = 1782936720, id = 1, past = { "ok", "ok", "fail", "fail", "ok", "fail" }, source = "github", state = "fail", text = "CI failed in 4m 02s", title = "shop #214" }, { at = 1782934500, id = 2, past = { "ok", "ok", "ok", "fail", "ok", "ok", "ok", "ok" }, source = "github", state = "ok", text = "CI passed in 11m 40s", title = "shop main" }, { at = 1782920640, id = 3, past = { "ok", "fire" }, source = "grafana", state = "fire", text = "build-1 95%", title = "Disk used" } } }
+```
+
+#### `console-format`
+
+**Console Format.** The functions a console writes with: times, spans, the mark of each state, and the things a log is about.
+
+**When:** With the other console components, to build a console of your own: `things(lines)` is what `console-board` draws.
+
+```lua
+local console_format = use "console-format"
+
+console_format { shows = true }
+```
+
 #### `console-lines`
 
 **Console Lines.** The functions that draw a dense console look: lines, bars and key hints in a monospace font.
@@ -7716,6 +7757,103 @@ board_card { amount = "$98,000", badge = "At risk", badge_tone = "danger", date 
 local console_lines = use "console-lines"
 
 console_lines { shows = true }
+```
+
+#### `console-log`
+
+**Console Log.** A dense monospace log of events from several places: time, source, state, title and text, repeats counted, a rule at each day.
+
+**When:** CI runs, alerts, jobs: anything that happens and is read later. For what the user's own services report, in Simple, `console-window` has one that fills itself. Put `console-problems` beside it for what is wrong now. For a friendly list of who did what use `activity-feed`.
+
+| Prop | Meaning |
+| --- | --- |
+| `at_end` | sent with at_end = true\|false as it reaches or leaves the bottom |
+| `bottom` | with `follow`, goes back to the bottom each time this changes |
+| `empty` | what an empty log says |
+| `event` | a click sends { [event] = id } |
+| `follow` | the newest at the bottom, staying there as lines come in |
+| `id` | names it among the mod's lists; default "console-log" |
+| `lines` | the newest first: { id, at = unix seconds, state = fail\|fire\|ok\|run\|info, source, title, text, times } |
+| `names` | source id → the name shown for it |
+| `narrow` | only time, state and title, for a side panel |
+| `reveal` | with `selected`, a number that changes each time the cursor moves: scrolls to it |
+| `selected` | the id of the line the cursor is on |
+| `to` | the mod to send it to |
+| `today` | `app.clock.day`: days before it get a rule |
+| `zone` | `app.clock.zone`, to write times as the user's clock does |
+
+```lua
+local console_log = use "console-log"
+
+console_log { lines = state.lines, follow = true, event = "open",
+	zone = app.clock.zone, today = app.clock.day }
+```
+
+A whole mod using it, with state: `app/components/demos/console-log.luau`.
+
+#### `console-problem`
+
+**Console Problem.** One problem opened: its age, a bar for each machine or service it is about, facts, actions, and what happened before.
+
+**When:** The one the cursor is on in `console-problems`, opened in place of the log or beside it. Takes one of its entries as it is.
+
+| Prop | Meaning |
+| --- | --- |
+| `actions` | { { "o", "open", msg } }: a key, what it does, and what a click sends |
+| `facts` | more lines of your own: { { "Branch", "fix-totals" } } |
+| `now` | unix seconds, for how long it has lasted |
+| `problem` | { title, state, text, since, members = { { name, value, percent, since } }, past = { { at, state, text } } } |
+| `to` | the mod the clicks go to |
+| `today` | `app.clock.day`: older times say their date |
+| `zone` | `app.clock.zone`, for its past's times |
+
+```lua
+local console_problem = use "console-problem"
+
+console_problem { actions = { { "o", "open", "open" }, { "z", "snooze", "snooze" } }, facts = { { "Rule", "over 85% for 5 minutes" } }, now = 1782937080, problem = { members = { { name = "build-1", percent = true, since = 1782920640, value = 95.2 }, { name = "build-2", percent = true, since = 1782930000, value = 91 } }, past = { { at = 1782930000, state = "fire", text = "build-2 91%" }, { at = 1782920640, state = "fire", text = "build-1 95%" }, { at = 1782800000, state = "ok", text = "build-1" } }, since = 1782920640, state = "fire", title = "Disk used" }, today = 20635 }
+```
+
+#### `console-problems`
+
+**Console Problems.** What is wrong now, one line a problem with its state, title, detail and age, as a red strip or as pairs of lines.
+
+**When:** Beside `console-log`, with the problems Simple's `events` provider tells or your own: each leaves the list as it clears. For one of them in full use `console-problem`.
+
+| Prop | Meaning |
+| --- | --- |
+| `event` | a click sends { [event] = id } |
+| `look` | `strip` (default), a line each on a tint, or `pairs`, two lines each for a narrow side |
+| `most` | shows this many and counts the rest; default 6 in a strip |
+| `now` | unix seconds, for how long each has lasted |
+| `numbered` | writes 1 to 9 before them, for keys that open them |
+| `problems` | list of { id, state = fail\|fire, title, text, since = unix seconds, snoozed } |
+| `selected` | the id of the one the cursor is on |
+| `to` | the mod to send it to |
+
+```lua
+local console_problems = use "console-problems"
+
+console_problems { now = 1782937080, problems = { { id = "a", since = 1782936720, state = "fail", text = "CI failed in 4m 02s · test-linux, clippy", title = "shop #214" }, { id = "b", since = 1782920640, state = "fire", text = "build-1 95% · build-2 91%", title = "Disk used" }, { id = "c", since = 1782933060, snoozed = true, state = "fire", text = "tablet 1%", title = "Low battery" } } }
+```
+
+#### `console-sources`
+
+**Console Sources.** Whether each source of a console is live, connecting or in trouble, in its title bar or as lines that say what went wrong.
+
+**When:** Above `console-log`: a quiet log is only good news while its sources are live. For settings of each use `settings-row`.
+
+| Prop | Meaning |
+| --- | --- |
+| `event` | a click on a gap sends { [event] = id }, to say it was seen |
+| `look` | `bar` (default), a few words side by side, `count`, how many are live and the names of the others, for a narrow panel, or `trouble`, a line for each that needs the user, and nothing when none does |
+| `sources` | list of { id, title, status = live\|waiting\|connecting\|error, error, gap = { from, to } } |
+| `to` | the mod to send it to |
+| `zone` | `app.clock.zone`, for a gap's times |
+
+```lua
+local console_sources = use "console-sources"
+
+console_sources { sources = { { id = "github", status = "live", title = "GitHub" }, { id = "grafana", status = "connecting", title = "Grafana" }, { error = "Cloudflare refused the token.", id = "cloudflare", status = "error", title = "Cloudflare" } } }
 ```
 
 #### `document-row`

@@ -155,14 +155,14 @@ ship only their selected components.
 | `dock` | `app:dock`: a badge and a progress bar on the Dock icon (macOS). Off by default. |
 | `guard` | `app:guard`: a mod holds back closing and quitting. Off by default. |
 | `hotkey` | `app:hotkey` and `app.hotkeys`: system-wide shortcuts for mods (macOS, Windows and X11, with no permission to ask for; a Wayland desktop lets no app hold keys). Off by default. |
-| `http` | The `http` capability: wasm providers reach the hosts their provider.toml names, or a mod grants them with `app:allow-http`, over https with addresses checked after every redirect. Off by default; without it each request is refused. |
+| `http` | The `http` capability: wasm and native providers reach the hosts their provider.toml names, or a mod grants them with `app:allow-http`, over https with addresses checked after every redirect. Off by default; without it each request is refused. |
 | `launcher` | `Moonframe::launcher`: the main window as a launcher's, shown over any app by one system-wide shortcut (macOS, Windows, Linux). Turns on `hotkey` and `status-item`. Off by default, and not in the starter, which is no launcher. |
 | `launchers` | `app:launcher`: the shell installs one of its mods as an app of its own, in the system's list of apps (macOS and Linux). Off by default. |
 | `status-item` | `app:status-item`: a mod's item in the menu bar, with its menu (macOS). Off by default. |
 | `restart` | `app:restart`, and `restart = "on-failure"` for process providers. Off by default; without it a process that goes stays gone. |
 | `share` | `app:share`: the system's share menu for a web address, text or the app's files (macOS). Off by default. |
 | `socket` | Socket providers (`kind = "socket"`), on Unix. Off by default; without it one fails as it starts. |
-| `storage` | The `storage` capability: a wasm provider's own data (keys and JSON values in an SQLite file of its own), kept across launches. Off by default. |
+| `storage` | The `storage` capability: a wasm or native provider's own data (keys and JSON values in an SQLite file of its own), kept across launches. Off by default. |
 | `secrets` | The `secrets` capability: a wasm provider's own sign-in secrets, in the system's keyring. Off by default. |
 | `env` | The `env` native provider (`app.env`): environment variables and secrets the user keeps, kept in its `secrets` and added to the terminals and chat agents the app starts, by folder or agent; no mod reads a secret's value. It also makes agents an SSH key when a chat asks (`ssh_key`, `moonframe mcp ssh`, on Unix): the app keeps its private half in the keyring, and itself signs the logins of what that chat runs. For Git commits, the user can create a separate GPG key in Settings → Security and copy its public certificate to their Git host. A newly launched chat with `gpg_key` has ten minutes to submit one commit with the chosen committer email. Git waits up to three minutes. In Settings → Security, choose Review commit to open the native confirmation dialog. Check the full unsigned commit and scroll to the end before signing. The dialog escapes control and non-ASCII bytes. Settings components can request a dialog but cannot approve it. Folder scope checks where the chat started. Any process in the chat can request approval for a commit from any repository. Check the tree and parent IDs before approving. Back up the revocation certificate privately when creating the key or from the Commit signing card in Settings → Security. Without a backup, losing the keyring also loses the certificate. Remove deleted keys from your Git host. On Linux any program of the user's can read an unlocked keyring, so a key's scope limits what the app signs, not who could copy the key. A macOS development build has no keyring, and makes none. Opt-in; includes `secrets`. See crates/moonframe-env. |
 | `feeds` | The `feeds` native provider: the RSS, Atom and JSON feeds the user follows, for `use "feed-reader"`. An app ships `providers/feeds/provider.toml` with the mod that draws the reader in `writers`. Off by default. |
@@ -533,7 +533,8 @@ page.update(cx, |page, cx| page.show(plugin, window, cx));
 With the `connections` feature the app has **Settings…** (⌘,): what it is
 connected to, who may read each connection (its agents, each of its mods),
 and its plugins. The host draws that window, so nothing an agent wrote can
-let itself in. `calendars` adds this Mac's calendars to it; an app adds its
+let itself in. `calendars` adds this Mac's calendars to it and `events` what services report
+([events.md](events.md)); an app adds its
 own, such as the accounts its server keeps, with a
 `moonframe::connections::Service`:
 

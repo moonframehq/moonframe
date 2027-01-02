@@ -12,7 +12,7 @@ use {
 };
 
 impl Accounts {
-    pub(super) fn snapshot(&self) -> Value {
+    pub(crate) fn snapshot(&self) -> Value {
         let services: Vec<Value> = ALL
             .iter()
             .map(|service| {
@@ -101,6 +101,7 @@ impl Accounts {
     }
 
     pub(super) fn publish(&mut self, host: &Handle) {
+        self.say_signed_in();
         let snapshot = self.snapshot();
         if snapshot != self.published {
             host.publish_json(&snapshot);

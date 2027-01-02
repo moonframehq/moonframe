@@ -1,9 +1,11 @@
 //! The `clock` native provider: what day it is, and timers for mods, which
 //! have no clock of their own.
 //!
-//! `app.clock` is `{ today = "2026-12-24", day = 20811 }`: the user's own
-//! date, and the days from 1970-01-01 to it, to count days with. It changes
-//! at midnight only, so a view reading it draws once a day.
+//! `app.clock` is `{ today = "2026-12-24", day = 20811, zone = 3600 }`: the
+//! user's own date, the days from 1970-01-01 to it, to count days with, and
+//! the seconds their clock is ahead of UTC, to write a unix time as they read
+//! it. It changes at midnight, and as the clocks or the time zone do, so a
+//! view reading it draws about once a day.
 //!
 //! Messages:
 //! - `{ stamp = <integer> }` answers once with `{ stamp, at }` in Unix seconds.
@@ -269,10 +271,10 @@ fn run(shared: &Arc<Shared>, host: &Handle) {
             tell(host, origin, &owner, &value);
         }
         let local = Local::now();
-        let today = local.date_naive();
-        if published != Some(today) {
-            host.publish_json(&date(today));
-            published = Some(today);
+        let now_is = (local.date_naive(), local.offset().local_minus_utc());
+        if published != Some(now_is) {
+            host.publish_json(&date(now_is.0, now_is.1));
+            published = Some(now_is);
         }
         let (midnight, now) = (midnight(&local), now());
         let longest = alarm.set(shared, midnight, now);
@@ -292,9 +294,9 @@ fn run(shared: &Arc<Shared>, host: &Handle) {
     }
 }
 
-fn date(today: NaiveDate) -> Value {
+fn date(today: NaiveDate, zone: i32) -> Value {
     let day = today.signed_duration_since(NaiveDate::default()).num_days();
-    json!({ "today": today.format("%Y-%m-%d").to_string(), "day": day })
+    json!({ "today": today.format("%Y-%m-%d").to_string(), "day": day, "zone": zone })
 }
 
 /// When the day after `now`'s starts, in unix seconds. Where the clocks go
