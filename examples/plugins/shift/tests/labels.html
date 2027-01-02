@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Shift station focus regression</title>
+<div id="labels"></div>
+<output id="result">Running</output>
+<script src="../web/labels.js"></script>
+<script>
+  const labels = document.querySelector("#labels");
+  const result = document.querySelector("#result");
+  function check(condition, message) {
+    if (!condition) throw Error(message);
+  }
+  function show(...stations) {
+    updateLabels(labels, stations, (station) => {
+      result.textContent = station.title;
+    });
+  }
+  const rover = { id: "a", title: "Rover", status: "Working", light: "green" };
+  const moon = { id: "b", title: "Moon", status: "Idle", light: "orange" };
+  show(rover, moon);
+  const target = moon.button;
+  let blurred = false;
+  target.onblur = () => { blurred = true; };
+  target.focus();
+  show({ ...rover, status: "Idle", light: "orange" }, { ...moon });
+  check(document.activeElement === target, "Another chat stole focus");
+  const renamed = { ...moon, title: "Moonwalk", status: "Working", light: "green" };
+  show(renamed, rover);
+  check(labels.firstChild === target && !blurred, "Reordering detached the focused button");
+  check(target.textContent === "WorkingMoonwalk", "Stale label");
+  check(target.style.getPropertyValue("--light") === "green", "Stale light");
+  show(renamed);
+  check(labels.childElementCount === 1 && !blurred, "Removing a neighbor dropped focus");
+  target.click();
+  check(result.textContent === "Moonwalk", "Selection used stale session data");
+  result.textContent = "Passed";
+</script>
+</html>

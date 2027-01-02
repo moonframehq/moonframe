@@ -134,18 +134,7 @@ function showDeck() {
   if (mesh !== previousMesh) {
     previousMesh = mesh;
     scene?.deck(stations);
-    $("#labels").replaceChildren();
-    for (const d of stations) {
-      const b = document.createElement("button");
-      const small = document.createElement("small");
-      small.textContent = d.status;
-      b.style.setProperty("--light", d.light);
-      b.append(small, d.title);
-      b.title = d.title;
-      b.onclick = () => select(d);
-      $("#labels").append(b);
-      d.button = b;
-    }
+    updateLabels($("#labels"), stations, select);
     render();
   }
   panel();
