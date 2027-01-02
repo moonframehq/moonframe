@@ -27,8 +27,6 @@ mod install;
 mod sign_in;
 // keep-sorted end
 
-#[cfg(test)]
-use sign_in::commands;
 pub(crate) use sign_in::of_chat;
 
 use {
