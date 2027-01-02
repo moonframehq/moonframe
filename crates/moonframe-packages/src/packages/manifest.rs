@@ -379,7 +379,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// Whether `title` can name a bundle folder and sit in a plist unescaped.
-pub(crate) fn valid_title(title: &str) -> bool {
+pub fn valid_title(title: &str) -> bool {
     !title.trim().is_empty()
         && title.chars().count() <= 64
         && !title.starts_with('.')

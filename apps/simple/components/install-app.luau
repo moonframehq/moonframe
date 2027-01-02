@@ -4,8 +4,8 @@
 -- the name and the tile's color show at once, the symbols after a click on
 -- the icon.
 
+local app_face = use "app-face"
 local dialog = use "dialog"
-local swatches = use "swatches"
 
 type Installed = { mod: string, name: string, icon: string?, color: string? }
 
@@ -28,14 +28,6 @@ type State = {
 	problem: string?,
 }
 
-local COLORS = { "#2563eb", "#7c3aed", "#db2777", "#ea580c", "#16a34a", "#0d9488", "#475569" }
-local SYMBOLS: { any } = {
-	"app-window", "house", "star", "heart", "activity", "chart-column", "chart-line", "calendar",
-	"clock", "list-checks", "notebook", "book-open", "map", "plane", "music", "camera",
-	"image", "video", "wallet", "shopping-cart", "utensils", "dumbbell", "leaf", "flask-conical",
-	"rocket", "code", "terminal", "database", "mail", "users", "gamepad-2", "lightbulb",
-}
-local ICON = 76
 local MAX_NAME = 60
 -- What its window opens at.
 local SIZE = { width = 960, height = 680 }
@@ -65,21 +57,14 @@ return component {
 		["icon"] = "the symbol it starts with",
 		["installed"] = "the one there is, from `app:launcher`'s list, to change it",
 	},
-	styles = {
-		[".install-app-name"] = { background = "background", border = "all", border_color = "border", radius = 7, padding = { 6, 10 } },
-		[".install-app-icon:hover"] = { opacity = 0.85 },
-		[".install-app-symbol"] = { radius = 7 },
-		[".install-app-symbol:hover"] = { background = "list-hover" },
-		[".install-app-symbol:selected"] = { background = "secondary" },
-	},
 	example = { id = "example", mod = "saved-1", name = "Race training", icon = "activity" },
 
 	init = function(_: any, props: Props): State
 		local there = props.installed
 		return {
 			name = fitted(if there then there.name else props.name),
-			icon = (there and there.icon) or props.icon or SYMBOLS[1],
-			color = (there and there.color) or COLORS[1],
+			icon = (there and there.icon) or props.icon or "app-window",
+			color = (there and there.color) or "#2563eb",
 			pictured = there ~= nil and there.icon == nil,
 			symbols = false,
 			pending = false,
@@ -143,36 +128,6 @@ return component {
 
 	build = function(props: Props, state: State)
 		local there = props.installed
-		local shown: any = if state.pictured then "image" else state.icon
-		local tile = ui.row {
-			class = "install-app-icon",
-			width = ICON,
-			height = ICON,
-			shrink = false,
-			align = "center",
-			justify = "center",
-			tooltip = "Change the icon",
-			accessibility_label = "Change the icon",
-			msg = "symbols",
-			style = { background = if state.picture then nil else state.color, radius = 17, color = "#ffffff" },
-			if state.picture
-				then ui.image { src = state.picture, width = ICON, height = ICON, fit = "cover", style = { radius = 17 } }
-				else ui.icon { name = shown, style = { color = "#ffffff", size = 41 } },
-		}
-		local cells: { any } = {}
-		for _, symbol in SYMBOLS do
-			table.insert(cells, ui.row {
-				class = "install-app-symbol",
-				width = 36,
-				height = 34,
-				align = "center",
-				justify = "center",
-				selected = state.icon == symbol and not state.picture and not state.pictured,
-				accessibility_label = symbol,
-				msg = { symbol = symbol },
-				ui.icon { name = symbol },
-			})
-		end
 		return dialog {
 			open = true,
 			title = if there then `Change “{there.name}”` else "Install as App",
@@ -190,23 +145,15 @@ return component {
 					disabled = state.pending or trimmed(state.name) == "" or (state.pictured and not state.picture),
 				},
 			},
-			ui.row {
-				align = "center",
-				style = { gap = 16 },
-				tile,
-				ui.column {
-					grow = true,
-					style = { gap = 10 },
-					ui.input { id = "name", class = "install-app-name", grow = true, focus = true, value = state.name, placeholder = "Name", change = "name", submit = "install", keys = { escape = "dismiss" } },
-					swatches { colors = COLORS, selected = if state.picture or state.pictured then nil else state.color, event = "color", size = 20 },
-				},
+			app_face {
+				name = state.name,
+				icon = state.icon,
+				color = state.color,
+				picture = state.picture,
+				pictured = state.pictured,
+				symbols = state.symbols,
+				submit = "install",
 			},
-			state.symbols and ui.column {
-				gap = "small",
-				ui.row { gap = "none", wrap = true, table.unpack(cells) },
-				ui.button { "Use a Picture…", icon = "image", small = true, variant = "ghost", msg = "picture" },
-			},
-			state.pictured and ui.text { "Pick its icon again to change it.", size = "small", tone = "muted" },
 			state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },
 			ui.text { "Opens in its own window, from your apps menu. Changes you save to this UI show there too.", size = "small", tone = "muted", wrap = true },
 		}

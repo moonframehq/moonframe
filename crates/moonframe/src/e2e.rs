@@ -90,6 +90,7 @@ mod panel_window;
 mod paste;
 mod pick_block;
 mod pictures_frame_bench;
+mod player;
 mod plugins;
 mod pointer_cancel;
 mod press_starts_chat;

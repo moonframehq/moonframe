@@ -489,6 +489,8 @@ jobs:
           for target in {x86_64,aarch64}-{unknown-linux-musl,apple-darwin}; do
             mv "packages/moonframe-schedulerd-$VERSION-$target" dist/
           done
+          # What Simple, released on this Moonframe, makes Mac apps from.
+          mv "packages/moonframe-player-$VERSION-universal-apple-darwin" dist/
           zip="Moonframe-$VERSION-x86_64-pc-windows-msvc.zip"
           setup="Moonframe-$VERSION-x86_64-pc-windows-msvc-setup.exe"
           if [[ "$WINDOWS_SIGNED" == true ]]; then

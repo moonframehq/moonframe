@@ -1,0 +1,23 @@
+[package]
+description            = "What an exported Mac app holds: its identity, layout, seed and checks"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-player-kit"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+roxmltree.workspace  = true
+serde.workspace      = true
+serde_json.workspace = true
+thiserror.workspace  = true
+toml.workspace       = true
+uuid.workspace       = true
+
+[dev-dependencies]
+tempfile.workspace = true

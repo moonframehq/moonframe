@@ -422,7 +422,7 @@ fn text(error: io::Error) -> String {
 
 /// The icon at every size Finder and the Dock ask for, with `sips` and
 /// `iconutil`.
-pub(crate) fn icns(png: &[u8], out: &Path) -> Result<(), String> {
+pub fn icns(png: &[u8], out: &Path) -> Result<(), String> {
     let cache = paths::cache();
     fs::create_dir_all(&cache).map_err(text)?;
     // Its own: another icon may be made meanwhile, by this app or another.

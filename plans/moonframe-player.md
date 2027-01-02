@@ -1,7 +1,8 @@
 # Export a Simple window as a Mac app
 
-**Proposed first release.** A creator chooses **Saved UIs → Share… → Export
-Mac App…**, previews the app, then saves a DMG. A recipient drags the app into
+**First release, built.** [What was built](#what-was-built) lists where it
+differs from this plan, what was measured and what is left. A creator chooses
+**Saved UIs → … → Export Mac App…**, previews the app, then saves a DMG. A recipient drags the app into
 Applications and opens it directly, even offline on a Mac that has never run
 Simple. Edits survive quit and relaunch. The creator can ship an update by
 sending a replacement DMG.
@@ -386,3 +387,45 @@ publication and preview cases through Simple once the export sheet exists.
 | Rename an app, fork under the same title or edit the preview | The rename keeps its data. The fork has an independent store. Preview edits never ship. |
 | Launch twice during startup, then leave the app idle | One writer, one visible window and no recurring inbox reads. |
 | Enter an invalid app name, then correct it | Show the manifest error inline. Only a valid title can reach preview. |
+
+## What was built
+
+[Send a UI as a Mac app](../docs/mac-apps.md) tells creators how to use it.
+
+| Part | Where |
+| --- | --- |
+| Identity, seed and bundle format, read by both sides | `crates/moonframe-player-kit` |
+| The player, and its launch, save and error windows | `crates/moonframe-player`, `crates/moonframe/src/player` |
+| The store with acknowledged saves | `crates/moonframe-store/src/durable.rs` |
+| Scanning, staging, checking, preview and the disk image | `crates/moonframe-export` |
+| Reservations, builds and recovery | `crates/moonframe-chat/src/versions/apps` |
+| The sheet and the player's shell | `apps/simple/components/export-app.luau`, `apps/simple-player` |
+| The kit in Simple's bundle and releases | `scripts/player_kit.py` |
+
+It differs from the plan in two places:
+
+- **The command is in the saved UI's own menu**, beside **Share…**.
+- **The identity and build are in `content/export.json`**, not in
+  `moonframe.toml`, which refuses tables it does not know.
+
+### Measured on 2 January 2027
+
+An arm64 release kit on an Apple silicon Mac that was also building. Take the
+times as rough.
+
+| What | Sales example | Timesheet example |
+| --- | --- | --- |
+| Disk image | 18.7 MB | 18.3 MB |
+| Installed app | 54 MB | 54 MB |
+| Export, with the check | 9 to 11 s | 9 to 11 s |
+| Context switches while idle | 10 to 12 in 10 s | 10 to 12 in 10 s |
+
+The player's executable is 53.3 MB for arm64, and the kit adds about that much
+to Simple. The installed app stayed unchanged through use.
+
+### Left to do
+
+- Try a Mac that never ran Moonframe, an Intel Mac, and a notarized Simple
+  from a release.
+- Measure the cold first paint, and the size of a universal player.
+- Set the size and time budgets from those numbers.

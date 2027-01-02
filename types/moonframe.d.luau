@@ -5564,7 +5564,8 @@ export type WindowMsg =
 -- as a launcher opens the link `<scheme>://window/<mod>`: one for a mod with
 -- no launcher reaches `app/url`, as any other link. Asked again, it changes
 -- the one there. `reply` comes back with `ok`, and `error` when it did not
--- work; for `list`, with `list`: `{ mod, name, icon?, color? }` each.
+-- work; for `list`, with `list`: `{ mod, name, icon?, color? }` each. `draw`
+-- installs nothing: `path` is the icon's PNG, for an app made elsewhere.
 export type LauncherMsg =
 	{
 		install: string,
@@ -5579,6 +5580,7 @@ export type LauncherMsg =
 	}
 	| { remove: string, reply: Data? }
 	| { list: true, reply: Data? }
+	| { draw: true, icon: string?, color: string?, picture: string?, reply: Data? }
 
 -- What the Developer tools (mods/devtools, and only it) ask with
 -- `{ to = "app:devtools", msg = ... }`: where they show; a Luau file of the

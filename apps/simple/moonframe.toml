@@ -111,6 +111,8 @@ title           = "Simple"
 [release]
 cask        = "moonframe-simple"
 description = "Small chat whose agent builds the window you need beside it"
+# The shell of the Mac apps it exports, shipped inside it on macOS.
+player = "../simple-player"
 # Chats need a Unix system for now.
 windows = false
 

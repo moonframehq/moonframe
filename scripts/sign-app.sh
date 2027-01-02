@@ -47,6 +47,10 @@ done < <(find "$app/Contents" -depth \
     \( -type f -o -type l -o -name '*.framework' -o -name '*.app' -o -name '*.xpc' \) \
     ! -path "$app/Contents/_CodeSignature/*" -print0)
 
+# The player is signed now, and its kit names it by its hash.
+player=$app/Contents/Resources/player
+[ ! -f "$player/kit.json" ] || python3 -B "$(dirname "$0")/player_kit.py" seal "$player"
+
 codesign "${options[@]}" --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 

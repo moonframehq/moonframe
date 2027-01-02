@@ -134,6 +134,7 @@ TOOLING_GLOBS = (
     "scripts/pattern-shots.py",
     "scripts/patterns-data.py",
     "scripts/perf/*",
+    "scripts/player_kit.py",
     "scripts/render-hero.sh",
     "scripts/screencast/*",
     "scripts/screenshot.sh",
@@ -144,6 +145,7 @@ TOOLING_GLOBS = (
     "scripts/startbench.py",
     "scripts/tabbench.py",
     "scripts/test_check_invariants.py",
+    "scripts/test_player_kit.py",
     "scripts/test_sealed_bundle.py",
     "scripts/thumbbench/*",
     "scripts/update-usage-messages.py",
@@ -409,6 +411,11 @@ def plan(files=None, *, nightly=False, release=False):
             packages.update(["linux"] if "linux" in path else PACKAGE)
             if "linux" in path:
                 flags.update(["build", "rune", "features"])
+        elif path.startswith("apps/simple-player/"):
+            # Simple's bundle carries it; `types-apps` checks it with every app.
+            flags.update(["ui", "repository"])
+            examples.add("*")
+            packages.add("macos")
         elif luau_app(top, name) and "/providers/" not in path and not path.endswith((".rs", "Cargo.toml", "Cargo.lock")):
             flags.add("ui")
             examples.add(name)

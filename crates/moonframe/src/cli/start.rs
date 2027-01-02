@@ -12,7 +12,7 @@ use {
 };
 
 /// Sends events to stderr, the trace and the app's own layers.
-pub(super) fn log(launch: &mut Moonframe) {
+pub(crate) fn log(launch: &mut Moonframe) {
     use tracing_subscriber::{Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _};
     // `RUST_LOG` (else the app's filter) says what reaches stderr; the
     // app's own layers see every event and filter for themselves.

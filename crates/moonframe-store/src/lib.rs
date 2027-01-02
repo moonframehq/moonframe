@@ -11,6 +11,7 @@
 
 // keep-sorted start
 pub mod data_sources;
+pub mod durable;
 mod json;
 pub mod personal;
 mod reader;
@@ -100,20 +101,7 @@ impl Store {
     /// Opens (or creates) the database at `path` and brings its schema up to
     /// date.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder).map_err(|source| Error::Folder {
-                path: folder.to_owned(),
-                source,
-            })?;
-        }
-        let writer_flags = OpenFlags::SQLITE_OPEN_READ_WRITE
-            | OpenFlags::SQLITE_OPEN_CREATE
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let mut connection =
-            Connection::open_with_flags(path, writer_flags).map_err(|source| Error::Open {
-                path: path.to_owned(),
-                source,
-            })?;
+        let mut connection = connect(path)?;
         let newer = prepare(&mut connection, true)?;
         if newer {
             tracing::warn!(
@@ -278,6 +266,24 @@ impl From<moonkit_sqlite::Error> for Error {
             other => Error::Wal(other),
         }
     }
+}
+
+/// A connection that may write to the database at `path`, made with its
+/// folder when missing.
+fn connect(path: &Path) -> Result<Connection, Error> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|source| Error::Folder {
+            path: folder.to_owned(),
+            source,
+        })?;
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_CREATE
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    Connection::open_with_flags(path, flags).map_err(|source| Error::Open {
+        path: path.to_owned(),
+        source,
+    })
 }
 
 fn read_user_version(connection: &Connection) -> rusqlite::Result<usize> {

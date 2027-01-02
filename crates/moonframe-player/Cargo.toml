@@ -1,0 +1,21 @@
+[package]
+description            = "Runs one exported window as an app of its own"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-player"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+
+[dependencies]
+moonframe                      = { default-features = false, features = ["markdown", "messaging", "prose", "sealed"], path = "../moonframe" }
+moonframe-player-kit.workspace = true
+moonframe-store.workspace      = true
+serde_json.workspace           = true

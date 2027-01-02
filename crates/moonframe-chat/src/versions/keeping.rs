@@ -1,7 +1,7 @@
 //! Keeps the window a turn left as a version, and has a new one checked.
 
 use {
-    super::{Now, Versions, change, repair, working},
+    super::{Now, Versions, apps, change, repair, working},
     crate::{Chat, Phase, Shared, State, lock},
     moonframe_providers::Handle,
     std::{sync::Arc, thread},
@@ -26,6 +26,7 @@ impl Versions {
 /// Keeps a version of each window whose agent's turn ended since the last
 /// look. Only what changed in a chat makes it read files, and not here.
 pub(crate) fn watch(shared: &Shared, host: &Handle) {
+    apps::watch(shared, host);
     let mut state = lock(shared);
     if state.versions.places.is_none() {
         return;

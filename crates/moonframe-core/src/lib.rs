@@ -47,6 +47,7 @@ mod peaks;
 pub mod perf;
 mod persist;
 mod pick_report;
+pub mod player_check;
 pub mod plugin_tests;
 mod read;
 mod received;
@@ -82,7 +83,7 @@ pub use {
         agents::{AgentCommand, AgentView},
     },
     node::*,
-    persist::{Persist, PrefixReader},
+    persist::{Persist, PrefixReader, part_state_key},
     pick_report::{PickReport, Sends},
     read::MAX_DOCUMENT,
     request::{

@@ -1,9 +1,10 @@
 -- The saved UIs, as cards with their pictures: a place of the Apps
 -- page. A click opens one beside a new chat; its menu starts a chat on a copy,
--- makes it what Simple opens with, installs it as an app of its own, shares
--- it, copies a link, renames or deletes it.
+-- makes it what Simple opens with, installs it as an app of its own, exports
+-- it as a Mac app, shares it, copies a link, renames or deletes it.
 
 local context_menu = use "context-menu"
+local export_app = use "export-app"
 local install_app = use "install-app"
 local share_ui = use "share-ui"
 local start_picker = use "start-picker"
@@ -24,6 +25,8 @@ type State = {
 	installed: { [string]: any }?,
 	-- The one whose sheet to install it is open.
 	installing: { id: string, name: string, icon: string? }?,
+	-- The one whose sheet to export it is open.
+	exporting: { id: string, name: string, updated: string, icon: string? }?,
 	name: string,
 	-- "When Simple opens" is open.
 	choosing: boolean,
@@ -46,7 +49,7 @@ local function symbol(props: Props, id: string): string?
 	return icon
 end
 
-local function card(props: Props, state: State, saved: any): Element
+local function card(props: Props, state: State, saved: any, exports: boolean): Element
 	local installed = state.installed and state.installed[saved.id]
 	local items: { any } = {
 		{ id = "seed", label = "Use in a New Chat", icon = "square-pen" },
@@ -62,11 +65,14 @@ local function card(props: Props, state: State, saved: any): Element
 		"separator",
 		{ id = "rename", label = "Rename…", icon = "pencil" },
 		{ id = "share", label = "Share…", icon = "share" },
+		exports and { id = "export", label = "Export Mac App…", icon = "package" } or false,
 		-- components/simple-links opens it.
 		{ id = "link", label = "Copy Link", icon = "link", copy = `simple://saved/{saved.id}` },
 		{ id = "delete", label = "Delete", icon = "trash-2", danger = true },
 	} :: { any } do
-		table.insert(items, item)
+		if item then
+			table.insert(items, item)
+		end
 	end
 	local menu: any = {
 		open = state.menu == saved.id,
@@ -136,6 +142,10 @@ return component {
 			state.sharing = nil
 		elseif kind == "install-close" then
 			state.installing = nil
+		elseif kind == "export-close" then
+			state.exporting = nil
+		elseif msg == "exported" then
+			return state, { LIST }
 		elseif kind == "close" then
 			state.menu = nil
 			state.naming = nil
@@ -185,11 +195,13 @@ return component {
 				return state, { { to = "parent", msg = { ask = { delete_ui = id } } } }
 			elseif msg.act == "uninstall" then
 				return state, { { to = "app:launcher", msg = { remove = id, reply = { uninstalled = true } } } }
-			elseif msg.act == "rename" or msg.act == "share" or msg.act == "install" then
+			elseif msg.act == "rename" or msg.act == "share" or msg.act == "install" or msg.act == "export" then
 				for _, saved in state.list or {} do
 					if saved.id == id then
 						if msg.act == "install" then
 							state.installing = { id = id, name = saved.name, icon = symbol(props, id) }
+						elseif msg.act == "export" then
+							state.exporting = { id = id, name = saved.name, updated = saved.updated, icon = symbol(props, id) }
 						elseif msg.act == "share" then
 							state.sharing = { id = id, name = saved.name, updated = saved.updated, missing_board = saved.missing_board }
 						else
@@ -222,8 +234,10 @@ return component {
 		return state, nil
 	end,
 
-	build = function(props: Props, state: State)
-		local sharing, installing = state.sharing, state.installing
+	build = function(props: Props, state: State, app: any)
+		local sharing, installing, exporting = state.sharing, state.installing, state.exporting
+		-- Only where this Simple came with a player to put in them.
+		local exports = app ~= nil and app.chat ~= nil and app.chat.mac_apps ~= nil
 		local found: { any } = {}
 		local query = string.lower(state.query)
 		for _, saved in state.list or {} do
@@ -237,7 +251,7 @@ return component {
 		local function row(index: number): Element
 			local cards: { any } = {}
 			for at = (index - 1) * across + 1, math.min(index * across, #found) do
-				table.insert(cards, card(props, state, found[at]))
+				table.insert(cards, card(props, state, found[at], exports))
 			end
 			return ui.row { class = "saved-uis", align = "start", table.unpack(cards) }
 		end
@@ -269,7 +283,7 @@ return component {
 						id = "saved",
 						class = "history-field",
 						grow = true,
-						focus = state.focus and state.naming == nil and not sharing and not installing,
+						focus = state.focus and state.naming == nil and not sharing and not installing and not exporting,
 						blur = "left",
 						value = state.query,
 						placeholder = "Search saved UIs",
@@ -299,6 +313,7 @@ return component {
 				icon = installing.icon,
 				installed = state.installed and state.installed[installing.id],
 			},
+			exporting and export_app { id = `export-{exporting.id}`, saved = exporting.id, name = exporting.name, updated = exporting.updated, icon = exporting.icon },
 			sharing and share_ui { id = sharing.id, saved = sharing.id, name = sharing.name, updated = sharing.updated, missing_board = sharing.missing_board, mac = props.mac },
 		}
 	end,

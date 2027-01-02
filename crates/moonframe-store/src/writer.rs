@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use {
     crate::{BUSY_TIMEOUT, Error, Table, reader::next_prefix},
     moonkit_sqlite::{CheckpointMode, WalCheckpoint},
-    rusqlite::{Connection, TransactionBehavior, params},
+    rusqlite::{Connection, Transaction, TransactionBehavior, params},
     std::{
         collections::BTreeMap,
         path::{Path, PathBuf},
@@ -205,7 +205,7 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
             }
         };
 
-        let mut latest: BTreeMap<(Table, String), Option<String>> = BTreeMap::new();
+        let mut latest = Rows::new();
         // Dropped before `latest` is written, which holds only what came after.
         let mut forgotten: Vec<String> = Vec::new();
         let mut done = Vec::new();
@@ -335,17 +335,30 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
     shutdown.done.notify_all();
 }
 
+pub(crate) type Rows = BTreeMap<(Table, String), Option<String>>;
+
 fn commit(
     connection: &mut Connection,
     forgotten: &[String],
-    latest: &BTreeMap<(Table, String), Option<String>>,
+    latest: &Rows,
+) -> rusqlite::Result<()> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    write_rows(&transaction, forgotten, latest)?;
+    transaction.commit()
+}
+
+/// Writes `latest`, `None` deleting a row, once every state under a
+/// `forgotten` prefix is gone. The caller commits.
+pub(crate) fn write_rows(
+    transaction: &Transaction<'_>,
+    forgotten: &[String],
+    latest: &Rows,
 ) -> rusqlite::Result<()> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {
             i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
         });
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for prefix in forgotten {
         match next_prefix(prefix) {
             Some(upper) => transaction
@@ -382,7 +395,7 @@ fn commit(
             },
         }
     }
-    transaction.commit()
+    Ok(())
 }
 
 fn wal_file_len(path: &Path) -> u64 {

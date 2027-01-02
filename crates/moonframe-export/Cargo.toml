@@ -1,0 +1,26 @@
+[package]
+description            = "Packages a saved Simple window as a Mac app, without chat or a window"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-export"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+moonframe-packages.workspace = true
+moonframe-player-kit         = { workspace = true }
+serde.workspace              = true
+serde_json.workspace         = true
+sha2.workspace               = true
+tempfile.workspace           = true
+thiserror.workspace          = true
+tracing.workspace            = true
+
+# Asks a running tool to end, so that it can put away what it was doing.
+[target.'cfg(unix)'.dependencies]
+rustix = { features = ["process"], workspace = true }

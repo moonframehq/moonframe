@@ -151,6 +151,8 @@ pub(super) fn watches(workspace: &Workspace) -> bool {
     // Deterministic tests opt into OS events separately, after allowing
     // the GPUI scheduler to park for cross-thread wakes.
     !cfg!(test)
+        // Sealed: what it was exported with is all it ever shows.
+        && !crate::player::running()
         && !(paths::in_bundle()
             && crate::release()
             && workspace.roots().external_entries().is_empty())

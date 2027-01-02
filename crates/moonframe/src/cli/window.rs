@@ -67,13 +67,13 @@ pub(super) fn last_place(folders: &Folders) -> Option<(PathBuf, Option<Saved>)> 
 
 /// What the first window loads from, read on a thread of its own while the
 /// system starts the app.
-pub(super) struct Ahead {
+pub(crate) struct Ahead {
     files: ReadAhead,
     providers: Option<Discovery>,
 }
 
 /// Starts reading; `None`, or a thread that fails, leaves it to [`load`].
-pub(super) fn read_ahead(
+pub(crate) fn read_ahead(
     entries: &Entries,
     providers: &ProviderOptions,
     folders: &Folders,
@@ -124,7 +124,7 @@ pub(super) fn once_read(
 /// The shell and its mods, loaded for a window, and its providers if they
 /// were found ahead.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn load(
+pub(crate) fn load(
     ahead: Option<Ahead>,
     entries: &Entries,
     providers: &ProviderOptions,

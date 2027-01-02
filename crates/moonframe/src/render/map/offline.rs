@@ -65,9 +65,39 @@ pub(super) fn way(ask: &str) -> Option<Arc<Way>> {
 
 /// Called right before anything is asked for: an error where nothing may be.
 pub(super) fn check() -> Result<(), String> {
+    if crate::player::running() {
+        return Err("this app asks for nothing".to_owned());
+    }
     #[cfg(all(feature = "replay", target_os = "macos"))]
     if kept::KNOWN.get().is_some() {
         return Err("this window asks for nothing".to_owned());
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    /// In a process of its own, as it is for as long as one lasts.
+    #[test]
+    fn an_exported_app_asks_for_no_tile_or_route() {
+        const CHILD: &str = "MOONFRAME_TEST_EXPORTED_APP";
+        if std::env::var_os(CHILD).is_some() {
+            assert_eq!(super::check(), Ok(()));
+            crate::player::set_running();
+            assert!(super::check().is_err());
+            return;
+        }
+        let name = std::thread::current().name().unwrap().to_owned();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+    }
 }

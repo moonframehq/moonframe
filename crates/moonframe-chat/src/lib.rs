@@ -194,6 +194,7 @@ mod words;
 pub use replay::{Message, said_in, said_line, said_opening};
 pub use {
     copies::{Fill, set_copy_fill},
+    copy::ui_copy,
     whereabouts::{history_of, store_of},
 };
 use {
@@ -742,6 +743,7 @@ impl Drop for Chats {
         self.flush_records(&state);
         state.stop_active_share();
         state.teams.stop();
+        let exports = versions::apps::stop(&mut state.versions);
         state.hang_up();
         let recordings: Vec<Chat> = state
             .chats
@@ -756,6 +758,7 @@ impl Drop for Chats {
         let history = state.close_history();
         let setup = state.setup.stop();
         drop(state);
+        drop(exports);
         setup::wait(setup);
         for mut chat in recordings {
             end_chat(&mut chat);
