@@ -5,7 +5,7 @@
 use {
     super::{
         plan,
-        worker::{Jobs, Service},
+        worker::{Jobs, MAX_ASKED, Service, store},
     },
     moonframe_core::Data,
     moonframe_providers::{Event, Handle, Native, Origin, from_json, to_json},
@@ -250,7 +250,9 @@ fn a_run_reaches_the_copy_and_window_that_asked() {
     }
     // With that window gone, the mod itself gets it in the other.
     app.jobs.known.windows.remove(&two);
-    app.jobs.known.asked.retain(|_, (window, _)| *window != two);
+    for asked in app.jobs.known.asked.values_mut() {
+        asked.retain(|(_, (window, _))| *window != two);
+    }
     assert_eq!(given(&mut app, "morning").1, "brief");
     assert_eq!(given(&mut app, "morning").0, Some(1));
 }
@@ -543,4 +545,27 @@ fn a_plugin_that_asks_too_much_does_not_reach_the_service() {
     app.hears("other", &json!({ "by": by, "msg": daily() }));
     assert_eq!(app.told().pop().unwrap().2["ok"], true);
     assert!(app.asked().contains(&"jobs_schedule".to_owned()));
+}
+
+#[test]
+fn where_jobs_were_asked_for_is_kept_of_so_many() {
+    let mut app = App::open(&["brief"]);
+    let by = json!({ "plugin": "brief", "mod": "brief" });
+    let place = (app.host.origin(), "brief#shown".to_owned());
+    for n in 0..MAX_ASKED + 5 {
+        app.jobs.known.rates = Default::default();
+        let message = json!({ "schedule": format!("job-{n}"), "daily": "09:00" });
+        app.jobs
+            .act(place.clone(), "schedule", &by, &message)
+            .unwrap();
+    }
+    let asked = &app.jobs.known.asked["brief"];
+    assert_eq!(asked.len(), MAX_ASKED);
+    assert_eq!(asked[0].0.1, "job-5", "the oldest go first");
+}
+
+#[test]
+fn no_profile_has_the_jobs_of_an_app_without_one() {
+    let names = ["default", "chat", "simple"];
+    assert!(names.iter().all(|name| store(Some(name)) != store(None)));
 }

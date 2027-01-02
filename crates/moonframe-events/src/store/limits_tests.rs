@@ -95,6 +95,27 @@ fn the_mods_of_a_plugin_have_so_many_streams_together() {
 }
 
 #[test]
+fn a_plugin_that_takes_the_streams_of_another_needs_room_for_them() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = open(&folder);
+    let all: Vec<_> = (0..=MAX_THEIRS)
+        .map(|n| (format!("mod-{}", n % 4), n.to_string()))
+        .collect();
+    for (owner, name) in &all {
+        // Of two plugins, as one may not have so many.
+        let old = ["packages/old/a", "packages/old/b"][name.len() - 1];
+        say(&mut store, (owner, old), name, "1", NOW).unwrap();
+    }
+    let (last, others) = all.split_last().unwrap();
+    for (owner, name) in others {
+        say(&mut store, (owner, ANA), name, "2", NOW).unwrap();
+    }
+    assert!(say(&mut store, (&last.0, ANA), &last.1, "2", NOW).is_err());
+    // It goes on with those it has.
+    say(&mut store, ("mod-0", ANA), "0", "3", NOW).unwrap();
+}
+
+#[test]
 fn a_plugin_gone_for_long_leaves_nothing_but_its_numbers() {
     let folder = tempfile::tempdir().unwrap();
     let mut store = open(&folder);

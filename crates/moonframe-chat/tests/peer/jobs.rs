@@ -85,7 +85,7 @@ impl Plugin {
 
 /// Where the service is, in the app's own state folder.
 fn service(folder: &Path) -> std::path::PathBuf {
-    folder.join("moonframe/chat/default.schedules")
+    folder.join("moonframe/chat.schedules")
 }
 
 /// Ends the service at once, as a crash would.

@@ -557,22 +557,22 @@ fn settle(tx: &Transaction<'_>, owner: &str, package: &str) -> Result<(), String
 
 /// Sees that `by` may have `stream` beside those its mod and its plugin have.
 fn room(tx: &Transaction<'_>, by: Publisher<'_>, stream: &str, now: i64) -> Result<(), String> {
-    let known: bool = tx
+    let (owner, package): (String, String) = tx
         .query_row(
-            "SELECT EXISTS (SELECT 1 FROM streams WHERE name = ?1)",
+            "SELECT owner, package FROM streams WHERE name = ?1",
             [stream],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .map_err(told)?;
-    if known {
-        return Ok(());
-    }
-    for (column, whose, most) in [
-        ("owner", by.owner, MAX_STREAMS),
-        ("package", by.package, limits::MAX_THEIRS),
+        .optional()
+        .map_err(told)?
+        .unwrap_or_default();
+    for (column, whose, had, most) in [
+        ("owner", by.owner, owner, MAX_STREAMS),
+        ("package", by.package, package, limits::MAX_THEIRS),
     ] {
-        // No package: a mod of the app's or the user's own.
-        if whose.is_empty() {
+        // No package: a mod of the app's or the user's own. One that takes the
+        // stream of another needs the room for it as for a new one.
+        if whose.is_empty() || whose == had {
             continue;
         }
         let count: i64 = tx
