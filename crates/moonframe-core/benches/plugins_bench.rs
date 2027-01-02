@@ -9,10 +9,11 @@
 //! it costs an app before the plugin is installed.
 
 use {
-    moonframe_core::{AppLayer, Data, Roots, Workspace},
+    moonframe_core::{AppLayer, Data, HostPermission, HostPermissions, Needs, Roots, Workspace},
     serde_json::{Value, json},
     std::{
         path::PathBuf,
+        sync::Arc,
         time::{Duration, Instant},
     },
 };
@@ -336,6 +337,62 @@ fn report_issue() -> BenchResult {
     )
 }
 
+/// One of 50 chats going on in Simple with Worktrees, as it is and in an app
+/// that guards that provider from it, then a message the app asks about.
+fn guarded() -> BenchResult {
+    fn needs(_: &Data) -> Needs {
+        Needs::Permission("bench.send")
+    }
+    let named = |name| HostPermission {
+        name,
+        title: name,
+        icon: "eye",
+        what: name,
+    };
+    let permissions = HostPermissions::new(["bench.read", "bench.send"].map(named))
+        .reading("bench", "bench.read")
+        .sending("bench", needs);
+    let permissions = Arc::new(permissions);
+    let value = |i: usize| {
+        let rows: Vec<Value> = (0..50)
+            .map(|n| json!({ "id": n, "newest": i * usize::from(n == 0) }))
+            .collect();
+        data(&json!({ "rows": rows }))
+    };
+    for is_guarded in [false, true] {
+        let mut workspace = open(true, Some("worktrees"))?;
+        if is_guarded {
+            let roots = workspace.roots().clone().guarding(permissions.clone());
+            workspace.set_roots(roots);
+        }
+        let side = if is_guarded {
+            "guarded"
+        } else {
+            "not guarded"
+        };
+        time(
+            &format!("A provider nobody reads, {side}"),
+            &mut workspace,
+            |workspace, i| {
+                workspace.set_host("bench", value(i));
+            },
+        )?;
+        time(
+            &format!("A message of the shell's to it, {side}"),
+            &mut workspace,
+            |workspace, i| {
+                let from = "shell";
+                workspace.send(
+                    from,
+                    "provider:bench",
+                    Data::Integer(i64::try_from(i).unwrap_or(0)),
+                );
+            },
+        )?;
+    }
+    Ok(())
+}
+
 fn main() -> BenchResult {
     for open in [false, true] {
         let toggle = [("tailscale", json!("toggle"))];
@@ -365,6 +422,7 @@ fn main() -> BenchResult {
     worktrees()?;
     strokes()?;
     report_issue()?;
+    guarded()?;
 
     let chat = json!({ "topic": "simple/chats", "value": { "current": "c1" } });
 

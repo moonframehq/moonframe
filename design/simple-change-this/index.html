@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simple · Change this</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:white;--card:white;--soft:#f6f6f8;--secondary:#ededee;--line:#e6e6e8;--ink:#19191d;--muted:#696972;--accent:#225fd6;--wash:#ebf2ff;--outline:#5892ff;--tint:#f4f8ff;--desk:#dfe2e9;--green:#12784f;--ok:#e7f6ef}
+body.dark{color-scheme:dark;--bg:#0f0f10;--card:#1b1b1e;--soft:#171719;--secondary:#29292c;--line:#2b2b2f;--ink:#f5f5f7;--muted:#aaaab3;--accent:#91b9ff;--wash:#1a2c4d;--outline:#629aff;--tint:#131f34;--desk:#282931;--green:#75d7b0;--ok:#122f25}
+body{margin:0;background:var(--desk);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;min-height:100vh;display:grid;place-content:center;padding:24px}
+button,textarea{font:inherit;color:inherit;border:0;background:transparent}
+button{cursor:pointer;border-radius:7px;padding:5px 9px;display:inline-flex;gap:6px;justify-content:center;align-items:center;white-space:nowrap}
+button:hover{background:var(--secondary)}button:focus-visible{outline:2px solid var(--outline)}button:disabled{opacity:.45;cursor:default}
+button.solid{background:#2265e6;color:white;font-weight:550}button.solid:hover{background:#1752c5}
+button.small{padding:4px 7px;font-size:13px}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
+main{width:min(1120px,calc(100vw - 48px))}
+.window{background:var(--bg);border-radius:15px;overflow:hidden;box-shadow:0 20px 50px #121c3921,0 3px 10px #121c390f,0 0 0 1px #1010201c}
+.row,header,.toolbar,.composer-foot,footer,.line{display:flex;align-items:center;gap:8px}
+header{height:42px;border-bottom:1px solid var(--line);padding:0 12px 0 16px;justify-content:space-between;color:var(--muted);font-size:13px}
+header>div{width:110px}header>div:last-child{justify-content:end;gap:2px}
+.lights i{width:12px;height:12px;background:#ff5f57;border-radius:50%}.lights i+i{background:#febc2e}.lights i+i+i{background:#28c840}
+.panes{display:grid;grid-template-columns:32% minmax(0,1fr);min-height:650px}
+aside{padding:20px 16px 12px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:14px}
+.bubble{max-width:91%;align-self:flex-end;border-radius:14px;padding:10px 13px;background:var(--secondary)}
+aside p{margin:0 4px}
+.muted,.composer-foot,footer,.line{color:var(--muted);font-size:13px}
+.push{flex:1}.composer{border-radius:13px;border:1px solid var(--line);background:var(--card);padding:10px;box-shadow:0 1px 3px #00000009}
+.composer:focus-within{border-color:var(--outline);box-shadow:0 0 0 3px var(--wash)}
+textarea{width:100%;resize:none;outline:none;padding:3px 4px;display:block;font-size:14px;line-height:1.45}
+textarea::placeholder{color:var(--muted)}
+.composer-foot{margin-top:-8px;padding:0 4px;gap:5px;font-size:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:550;background:var(--wash);color:var(--accent);border-radius:7px;padding:3px 3px 3px 8px;margin-bottom:5px}
+.chip button{padding:3px}.chip svg{width:14px;height:14px}
+#send{border-radius:50%;width:28px;height:28px;padding:0}
+#send svg{stroke-width:2.2}
+#hint{font-size:12px;line-height:1.3;color:var(--muted)}
+.toolbar{height:45px;justify-content:space-between;padding:0 15px;border-bottom:1px solid var(--line);font-size:13px}
+.toolbar b{font-weight:560}
+.toolbar>div{gap:5px}.toolbar .small{color:var(--muted)}
+.contents{padding:24px 28px 28px}
+h1{margin:0;font-size:25px;line-height:1.22;letter-spacing:-.7px;font-weight:650}
+.summary{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:19px;gap:20px}
+.summary p{margin:5px 0 0;color:var(--muted);font-size:13px}
+.when{font-size:13px;display:flex;align-items:center;gap:7px;color:var(--muted)}
+.when svg{width:15px}
+.times{display:grid;grid-template-columns:1.16fr repeat(5,1fr);gap:16px;align-items:center;background:var(--soft);padding:16px 18px;border-radius:10px;margin-bottom:22px}
+.total{border-right:1px solid var(--line);font-size:23px;font-weight:620;line-height:1.25;letter-spacing:-.6px}
+.total small{font-size:12px;letter-spacing:0;color:var(--muted);display:block;font-weight:400;margin-bottom:4px}
+.day{font-size:12px}.day>div{display:flex;justify-content:space-between;gap:3px;align-items:center;color:var(--muted)}
+.day b{color:var(--ink);font-weight:500}
+.track{background:var(--line);height:5px;border-radius:5px;margin-top:9px;overflow:hidden}
+.track i{display:block;height:100%;border-radius:inherit;background:#749cf0}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:13.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:0 10px;height:43px;border-bottom:1px solid var(--line)}
+th{height:35px;font-size:12px;color:var(--muted);font-weight:500}
+td:first-child,th:first-child{padding-left:3px;color:var(--muted)}
+td:last-child,th:last-child{text-align:right;padding-right:4px}
+td:nth-child(2){font-weight:500}
+.dot{display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:8px}
+#project{position:relative;cursor:pointer}
+#project>button{padding:0;color:inherit;width:100%;justify-content:space-between}
+#project>button:hover{background:transparent}
+#project svg{width:14px}
+#project:hover,#project.on,.highlight{background:var(--wash);color:var(--accent);border-radius:6px 6px 0 0}
+#project.on{outline:1.5px solid var(--outline);outline-offset:-1px;border-radius:6px}
+.new{background:var(--tint)}
+#menu{position:absolute;top:calc(100% + 4px);left:-3px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 8px 26px #0002,0 1px 5px #0001;z-index:2;font-size:13px;font-weight:400;color:var(--ink);width:194px}
+#menu button{width:100%;justify-content:start;border-radius:5px;gap:9px}
+#menu button:first-child{background:#2869e8;color:white}
+#menu hr{border:0;border-top:1px solid var(--line);margin:5px}
+#menu button svg{width:15px}
+.line{margin-top:15px;font-size:12px}
+.segment{display:flex;background:var(--secondary);border-radius:8px;padding:2px}
+.segment button{color:var(--muted);padding:3px 10px;font-size:12px;font-weight:500;border-radius:6px}
+.segment .on{background:var(--card);box-shadow:0 1px 3px #0002;color:var(--ink)}
+#review{background:var(--wash);height:49px;padding:0 16px;display:flex;align-items:center;gap:8px;font-size:13px}
+#review>span{display:flex;gap:6px;align-items:center;color:var(--accent);font-weight:550}
+#review.success{background:var(--ok)}#review.success>span{color:var(--green)}
+#review .segment{background:var(--bg)}
+#review .segment .on{background:var(--accent);color:var(--bg);box-shadow:none}
+#review button{font-size:13px}
+#choices{display:flex;gap:5px;flex-wrap:wrap}
+#choices button{border:1px solid var(--line);font-size:12px;border-radius:99px;padding:4px 9px}
+#choices button.on{background:var(--wash);color:var(--accent);border-color:var(--outline)}
+#answer>button{align-self:flex-start;color:var(--accent);background:var(--wash)}
+#answer{display:flex;flex-direction:column;gap:14px}
+#answer .bubble{white-space:pre-wrap;overflow-wrap:anywhere;max-height:96px;overflow:auto}
+#answer .row{color:var(--accent);font-size:12px}
+footer{padding:17px 2px 0;flex-wrap:wrap;gap:4px;color:var(--ink);font-size:13px}
+footer button{padding:5px 8px}footer button.active{background:var(--bg);box-shadow:0 1px 3px #0001}
+footer small{color:var(--muted);margin-left:auto;font-size:12px}
+[hidden]{display:none!important}
+@media(max-width:1020px){
+body{padding:12px}main{width:calc(100vw - 24px)}.contents{padding:20px 12px}td,th{padding:0 6px}table{font-size:12px}.times{gap:8px;padding:14px 10px}.day>div{flex-direction:column;align-items:start}aside{padding:14px 10px}.when{font-size:12px}.toolbar{padding:0 8px}#review{padding:0 8px;gap:4px}
+}
+@media(max-width:805px){
+.panes{display:flex;flex-direction:column-reverse}aside{border:0;border-top:1px solid var(--line);gap:9px}.history{display:none}.times{margin-bottom:9px}.contents{padding:14px}th,td{height:36px}.summary{margin-bottom:12px}footer small{width:100%}#answer{gap:8px}#answer:empty{display:none}.push{min-height:0}h1{font-size:21px}
+}
+@media(max-width:570px){
+body{padding:5px}main{width:calc(100vw - 10px)}.contents{padding:12px 8px}.when,.day b,td:first-child,th:first-child,#review>span svg{display:none}.total{font-size:18px}.times{gap:7px}.dot{display:none}table{font-size:11px}td,th{padding:0 3px}th{font-size:11px}#menu{left:auto;right:-35px}#review>span{font-size:11px}#review button{font-size:11px;padding:4px 5px}#review{padding:0 5px}.toolbar .row{gap:2px}header>div{width:80px}.toolbar{font-size:12px}footer button{font-size:12px;padding:5px}.line{font-size:11px}#review{height:auto;min-height:42px;flex-wrap:wrap}.toolbar .small{padding:4px}.summary p{font-size:12px}
+}
+</style>
+<main>
+<div class="window">
+<header><div class="row lights"><i></i><i></i><i></i></div>Client hours<div class="row"><button id="theme" title="Toggle appearance" aria-label="Toggle appearance"></button><button id="reset" title="Restart demo" aria-label="Restart demo"></button></div></header>
+<div class="panes">
+<aside>
+<div class="bubble history">Build a weekly timesheet with my hours grouped by project.</div>
+<p class="history">Your timesheet is ready. Open <b>Report</b> to see how the hours add up by client.</p>
+<p class="row muted history"><span data-i="check"></span> Worked 8s</p>
+<div id="answer" aria-live="polite"></div>
+<div class="push"></div>
+<div id="choices" hidden><button id="beside">Separate column</button><button id="below">Under project name</button></div>
+<div class="composer">
+<div id="chip" class="chip" hidden><span data-i="col"></span>Timesheet / Project column<button id="remove" aria-label="Remove Project column from prompt">✕</button></div>
+<textarea id="prompt" aria-label="Request a change" rows="2" maxlength="260" placeholder="Ask anything, or change this window"></textarea>
+<div class="row"><span id="hint"></span><div class="push"></div><button id="send" class="solid" aria-label="Preview change"></button></div>
+</div>
+<div class="composer-foot">Claude Code <span data-i="down"></span><div class="push"></div><span data-i="shield"></span>Ask First</div>
+</aside>
+<section>
+<div class="toolbar">
+<div class="row"><span data-i="clock"></span><b>Timesheet</b></div>
+<div class="segment"><button id="entries" class="on">Entries</button><button id="report">Report</button></div>
+<button class="small" id="pin"></button>
+</div>
+<div id="review" hidden></div>
+<div class="contents">
+<div class="summary"><div><h1 id="heading">This week</h1><p id="sub"></p></div><div class="when"><span data-i="calendar"></span> Dec 28 – Jan 1</div></div>
+<div class="times" id="times"></div>
+<table id="sheet"></table>
+<div class="line" id="line"></div>
+</div>
+</section>
+</div></div>
+<footer id="steps"><button data-step="menu">1 · Select</button><button data-step="ask">2 · Ask</button><button data-step="preview">3 · Preview</button><button data-step="done">4 · Applied</button><small>Offline prototype · Try the Project header</small></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const paths={
+clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+check:'M4 12l5 5L20 6',
+down:'M6 9l6 6 6-6',
+up:'M12 20V4m-7 7 7-7 7 7',
+calendar:'M5 5h14q2 0 2 2v13H3V7q0-2 2-2M3 10h18M8 3v4m8-4v4',
+pin:'M8 3h8l-1 8 4 4H5l4-4-1-8M12 15v7M6 3h12',
+col:'M3 4h18v16H3zM9 4v16m6-16v16',
+shield:'M12 2l8 4v6q0 6-8 10-8-4-8-10V6z',
+reset:'M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7',
+moon:'M21 14A9 9 0 0 1 10 3 9 9 0 1 0 21 14Z',
+edit:'M4 16l-1 5 5-1L21 7l-4-4zM14 6l4 4',
+sort:'M8 4v16m-4-4 4 4 4-4M16 20V4m-4 4 4-4 4 4',
+eye:'M2 12Q12-3 22 12 12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+undo:'M3 11h12q6 0 6 6v2M9 5l-6 6 6 6'
+}
+function icon(name){return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[name]+'"/></svg>'}
+document.querySelectorAll('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i))
+$('theme').innerHTML=icon('moon')
+$('reset').innerHTML=icon('reset')
+$('send').innerHTML=icon('up')
+const data=[
+['Mon','Sketches','Packaging','Finch Coffee',3,'#bd80e0'],
+['Tue','Illustrations','Field guide','Willow Books',7,'#409e93'],
+['Wed','Layout','Summer menu','Finch Coffee',2,'#e3a048'],
+['Thu','Proofs','Field guide','Willow Books',1,'#409e93'],
+['Thu','Color studies','Packaging','Finch Coffee',2,'#bd80e0'],
+['Fri','Final artwork','Summer menu','Finch Coffee',4,'#e3a048']]
+const example='Show the client beside each project.'
+let step='menu', showNew=true, pinned=false, report=false, sort=0, previewSort=0, request=example, mode='beside'
+const input=$('prompt')
+function rows(){
+ const applied=step==='done', proposed=step==='preview'&&showNew
+ const changed=applied||proposed
+ const inline=changed&&mode==='below'
+ const extra=changed&&!inline
+ $('entries').classList.toggle('on',!report)
+ $('report').classList.toggle('on',report)
+ $('heading').textContent=report?'Hours by client':'This week'
+ $('sub').textContent=report?'2 clients · 3 projects':'6 entries · 3 projects'
+ $('times').innerHTML='<div class="total"><small>Total</small>19 h</div>'+['Mon','Tue','Wed','Thu','Fri'].map(day=>{
+ const hours=data.reduce((n,r)=>r[0]===day?n+r[4]:n,0)
+ return '<div class="day"><div>'+day+'<b>'+hours+'h</b></div><div class="track"><i style="width:'+hours/8*100+'%"></i></div></div>'}).join('')
+ if(report){
+ $('sheet').innerHTML='<thead><tr><th>Client</th><th>Projects</th><th>Hours</th></tr></thead><tbody><tr><td>Finch Coffee</td><td>Packaging, Summer menu</td><td>11</td></tr><tr><td>Willow Books</td><td>Field guide</td><td>8</td></tr></tbody>'
+ $('line').textContent='19 hours across 2 clients'
+ return
+ }
+ const selecting=['menu','ask'].includes(step)
+ const menu='<div id="menu"><button id="change">'+icon('edit')+'Change this…</button><hr><button id="sort">'+icon('sort')+(sort?'Original order':'Sort by project')+'</button></div>'
+ const column='<th id="project" class="'+(selecting?'on':'')+'"><button id="target" aria-expanded="'+(step==='menu')+'">Project '+icon('down')+'</button>'+(step==='menu'?menu:'')+'</th>'
+ const sorted=(proposed?previewSort:sort)?[...data].sort((a,b)=>a[2].localeCompare(b[2])):data
+ $('sheet').innerHTML='<thead><tr><th>Day</th><th>Work</th>'+column+(extra?'<th class="'+(proposed?'highlight':'')+'">Client</th>':'')+'<th>Hours</th></tr></thead><tbody>'+
+ sorted.map(([day,work,project,client,h,color])=>'<tr><td>'+day+'</td><td>'+work+'</td><td '+(inline&&proposed?'class="new"':'')+'><span class="dot" style="background:'+color+'"></span>'+project+(inline?'<div style="margin-left:16px;font-size:11px;color:var(--muted)">'+client+'</div>':'')+'</td>'+(extra?'<td class="'+(proposed?'new':'')+'">'+client+'</td>':'')+'<td>'+h+'</td></tr>').join('')+'</tbody>'
+ $('line').innerHTML=step==='preview'?icon('shield')+'Preview only. Your 6 entries stay unchanged.':step==='ask'?icon('col')+'Project column selected': '6 entries <div class="push"></div>19 hours'
+ $('target').onclick=()=>{if(step==='preview'){if(showNew){previewSort=1-previewSort;rows()}return}if(step==='done'){sort=1-sort;rows();return} go(step==='menu'?'idle':'menu')}
+ $('target').oncontextmenu=e=>{e.preventDefault();if(!['preview','done'].includes(step))go('menu')}
+ if(step==='menu'){
+ $('change').onclick=()=>go('ask')
+ $('sort').onclick=()=>{sort=1-sort;go('idle')}
+ }
+}
+function syncChoices(){
+ $('below').classList.toggle('on',/below|under|beneath/i.test(input.value))
+ $('beside').classList.toggle('on',/beside|separate|next to/i.test(input.value))
+}
+function choose(text){input.value=text;input.oninput();input.focus()}
+$('beside').onclick=()=>choose(example)
+$('below').onclick=()=>choose('Show the client below each project name.')
+function send(){
+ if(step!=='ask'||!input.value.trim())return
+ request=input.value.trim()
+ if(!/client|customer/i.test(request)){$('hint').textContent='Demo request: show the client beside or below each project.';return}
+ mode=/below|under|beneath/i.test(request)?'below':'beside'
+ go('preview')
+}
+function go(next){
+ if(next==='preview')previewSort=sort
+ step=next
+ report=false
+ showNew=true
+ const asking=step==='ask',preview=step==='preview',done=step==='done'
+ $('chip').hidden=!asking
+ $('choices').hidden=!asking
+ input.value=asking||step==='untargeted'?request:''
+ syncChoices()
+ input.readOnly=!asking&&step!=='untargeted'
+ input.placeholder=asking?'How should this change?':preview?'Compare both layouts in Timesheet':'Ask anything, or change this window'
+ $('hint').textContent=asking?'Enter to preview':step==='untargeted'?'Select Project to reconnect your draft.':''
+ $('send').disabled=!asking||!input.value.trim()
+ $('answer').innerHTML=''
+ if(preview||done||step==='discard'||step==='undo'){
+ $('answer').innerHTML='<div class="bubble"></div><div class="row">'+icon('col')+'Project column</div><p></p>'
+ $('answer').querySelector('.bubble').textContent=request
+ $('answer').querySelector('p').textContent=preview?'Try the new layout. Switch to Original to compare.':done?'Applied to Timesheet. Your hours haven’t changed.':step==='discard'?'Preview discarded. Your timesheet is unchanged.':'Restored the original layout.'
+ if(!done){const edit=document.createElement('button');edit.className='small';edit.textContent='Edit request';edit.onclick=()=>go('ask');$('answer').append(edit)}
+ }
+ const bar=$('review')
+ bar.hidden=!preview&&!done
+ bar.className=done?'success':''
+ if(preview){
+ bar.innerHTML='<span>'+icon('eye')+'Review layout</span><div class="segment"><button id="old">Original</button><button id="new" class="on">Preview</button></div><div class="push"></div><button id="discard">Discard</button><button class="solid" id="apply">Apply</button>'
+ function compare(value){showNew=value;report=false;$('new').classList.toggle('on',value);$('old').classList.toggle('on',!value);$('apply').disabled=!value;rows()}
+ $('old').onclick=()=>compare(false)
+ $('new').onclick=()=>compare(true)
+ $('discard').onclick=()=>go('discard')
+ $('apply').onclick=()=>go('done')
+ }else if(done){
+ bar.innerHTML='<span>'+icon('check')+'Layout applied</span><div class="push"></div><button id="undo">'+icon('undo')+'Undo</button>'
+ $('undo').onclick=()=>go('undo')
+ }
+ document.querySelectorAll('[data-step]').forEach(b=>b.classList.toggle('active',b.dataset.step===step))
+ rows()
+ if(preview)$('new').focus({preventScroll:true});if(asking){input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length)}
+}
+function pin(){ $('pin').innerHTML=icon(pinned?'check':'pin')+(pinned?'Pinned':'Pin');$('pin').setAttribute('aria-pressed',pinned) }
+$('pin').onclick=()=>{pinned=!pinned;pin()}
+$('report').onclick=()=>{if(step==='menu')go('idle'); report=true;rows()}
+$('entries').onclick=()=>{report=false;rows()}
+$('theme').onclick=()=>document.body.classList.toggle('dark')
+$('reset').onclick=()=>{request=example;mode='beside';sort=0;pinned=false;pin();go('menu')}
+$('send').onclick=send
+$('remove').onclick=()=>{request=input.value||example;go(step==='ask'?'untargeted':'idle');$('target').focus()}
+input.oninput=()=>{syncChoices();request=input.value;$('send').disabled=step!=='ask'||!input.value.trim();if(step==='ask')$('hint').textContent='Enter to preview'}
+input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}}
+document.onkeydown=e=>{
+ if(e.key==='Escape'&&['menu','ask'].includes(step)){$('remove').click()}
+ if(e.key==='F10'&&e.shiftKey&&document.activeElement===$('target')&&!['preview','done'].includes(step)){e.preventDefault();go('menu');$('change').focus()}
+}
+document.addEventListener('pointerdown',e=>{if(step==='menu'&&!e.target.closest('#project'))go('idle')})
+document.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{request=example;mode='beside';go(b.dataset.step)})
+pin();go('menu')
+</script>
+</html>

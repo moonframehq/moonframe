@@ -45,7 +45,7 @@ impl Ui {
 
     fn apply_event(&mut self, event: Event, captured: &mut bool) -> bool {
         match event {
-            Event::Published { provider, data } => {
+            Event::Published { provider, data } | Event::PublishedTo { provider, data, .. } => {
                 self.workspace_mut().set_host(&provider, data);
             },
             // The newest there is by now, not what was first sent.

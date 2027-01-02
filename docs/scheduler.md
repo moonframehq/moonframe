@@ -39,6 +39,8 @@ stream and the plugin that owns it.
   as `event`, and `new_events` says how many came; the chat is told both.
 - What came while Simple was closed is found as it starts. Events from before
   the approval don't count, unless the plan says `include_existing`.
+- A check never waits for Simple: it reads the newest event the service was
+  handed. One handed over after a check that was late counts at the next.
 - An event's `data` is the plugin's word. The agent gets it as one line of JSON,
   marked as untrusted. Over 24 KiB of it is left out, and `left_out` says so.
 - When a stream is gone, the checks fail and the runs say why. If it begins
@@ -108,7 +110,10 @@ Check the conversation, then use
 The native provider setting is `scheduler = "schedules"`. The directory
 beside the profile chat store (normally
 `$XDG_STATE_HOME/moonframe/chat/simple.schedules`) holds the private socket,
-SQLite database, credentials and session pins. Treat the directory as
+SQLite database, credentials and session pins. An app of your own that has
+chats sets `store` in the `chat` provider's settings: without it, it shares its
+chats, their schedules and the events they watch with any other app on that
+profile name. Treat the directory as
 sensitive. Simple uses the scope `simple`. Agent grants share schedule
 visibility within this profile and restrict targeted proposals to the
 issuing chat. Like all local file credentials, these require a trusted OS

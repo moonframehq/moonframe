@@ -3,6 +3,7 @@
 use {
     super::{
         db::{Db, Fault, Result},
+        names::one_line,
         pages::folder_name,
         words,
     },
@@ -67,6 +68,21 @@ impl Db {
         Ok(self.sqlite.last_insert_rowid())
     }
 
+    /// Makes the folder `name` with `owner`'s `chat` in it, or neither.
+    pub(super) fn new_folder_of(
+        &self,
+        owner: &str,
+        chat: &str,
+        name: &str,
+        now: u64,
+    ) -> Result<i64> {
+        self.whole(|db| {
+            let id = db.new_folder(name)?;
+            db.put_in(owner, chat, Some(id), now)?;
+            Ok(id)
+        })
+    }
+
     pub(super) fn rename_folder(&self, id: i64, name: &str) -> Result<()> {
         let name = self.name(name, Some(id))?;
         found(
@@ -90,17 +106,7 @@ impl Db {
 
     /// `name` as a folder may have it: some words that no other has.
     fn name(&self, name: &str, own: Option<i64>) -> Result<String> {
-        let words: Vec<&str> = name.split_whitespace().collect();
-        let name: String = words
-            .join(" ")
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(MAX_NAME)
-            .collect();
-        let name = name.trim().to_owned();
-        if name.is_empty() {
-            return Err("A folder needs a name.".into());
-        }
+        let name = one_line(name, MAX_NAME).ok_or("A folder needs a name.")?;
         let taken = self
             .folders()?
             .into_iter()
@@ -123,7 +129,12 @@ impl Db {
             let there = self.one("SELECT 1 FROM folders WHERE id = ?", [id], |_| Ok(()))?;
             there.ok_or("no such folder")?;
         }
-        self.whole(|db| db.releasing(chat, now, |db| db.change("folder", owner, chat, &folder)))
+        self.whole(|db| db.put_in(owner, chat, folder, now))
+    }
+
+    /// The same for a folder there is, within a transaction.
+    fn put_in(&self, owner: &str, chat: &str, folder: Option<i64>, now: u64) -> Result<()> {
+        self.releasing(chat, now, |db| db.change("folder", owner, chat, &folder))
     }
 
     pub(super) fn favorite(&self, owner: &str, chat: &str, on: bool, now: u64) -> Result<()> {

@@ -327,6 +327,9 @@ impl MoonframeApp {
                 closed,
                 ..
             } => {
+                if closed.is_none() && self.open_settings_in_host(&name, cx) {
+                    return;
+                }
                 // A page of Settings opens there, in a build that has them.
                 #[cfg(feature = "connections")]
                 if closed.is_none()

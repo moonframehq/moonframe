@@ -34,6 +34,8 @@ pub(crate) struct Crumb {
     pub(crate) picked_action: Option<std::rc::Rc<(String, moonframe_core::SemanticAction)>>,
 }
 
+use moonframe_core::PickMode;
+
 /// The pick under way.
 #[derive(Default)]
 pub(crate) struct Inspecting {
@@ -42,7 +44,7 @@ pub(crate) struct Inspecting {
     /// The mod that started it, while the layer is up.
     pub(crate) asker: Option<String>,
     /// One-shot layout inspection must never enter the report/capture path.
-    layout_only: bool,
+    mode: PickMode,
     /// A layout pick must survive removal of the input layer unchanged.
     released: Option<std::rc::Rc<(String, moonframe_core::SemanticAction)>>,
     /// Where the click landed, and the frames left until the layer is gone.
@@ -133,21 +135,21 @@ impl Ui {
 
     /// Starts picking for the mod `from`, as `inspect_for` does on GPUI.
     pub(crate) fn inspect_for(&mut self, from: &str) {
-        self.begin_inspect(from, false);
+        self.begin_inspect(from, PickMode::Report);
     }
 
     pub(crate) fn inspect_layout_for(&mut self, from: &str) {
-        self.begin_inspect(from, true);
+        self.begin_inspect(from, PickMode::Layout);
     }
 
-    fn begin_inspect(&mut self, from: &str, layout_only: bool) {
+    pub(crate) fn begin_inspect(&mut self, from: &str, mode: PickMode) {
         // A preview starts nothing.
         if from.starts_with(DEMO) {
             return;
         }
         // Starting a new pick supersedes the previous one even if this
         // inspection is cancelled or ends without a hit.
-        if self.window_agent.is_some() {
+        if mode != PickMode::Element && self.window_agent.is_some() {
             crate::launch::agent::clear_pick();
         }
         if self.inspecting.asker.is_some() {
@@ -156,7 +158,7 @@ impl Ui {
         self.inspecting.generation = self.inspecting.generation.wrapping_add(1);
         self.inspecting.click = None;
         self.inspecting.pending_observation = None;
-        self.inspecting.layout_only = layout_only;
+        self.inspecting.mode = mode;
         self.inspecting.asker = Some(from.to_owned());
         let started = BTreeMap::from([
             ("asker".to_owned(), Data::String(from.to_owned())),
@@ -171,7 +173,7 @@ impl Ui {
         if self.inspecting.asker.is_none() {
             return;
         }
-        if self.inspecting.layout_only {
+        if self.inspecting.mode == PickMode::Layout {
             // Read the presented tree under the input layer *before* it
             // goes away. The unscoped pick below checks occlusion again.
             let generation = self.inspecting.generation;
@@ -202,7 +204,7 @@ impl Ui {
             Some(((x, y), 0)) => {
                 self.inspecting.click = None;
                 let generation = self.inspecting.generation;
-                let any = rune::Pick::new().transparent(!self.inspecting.layout_only);
+                let any = rune::Pick::new().transparent(self.inspecting.mode != PickMode::Layout);
                 tx.element_at_with(
                     x,
                     y,
@@ -312,7 +314,8 @@ impl Ui {
             return;
         };
         let crumb = picked.and_then(|picked| self.crumb_of(picked));
-        if std::mem::take(&mut self.inspecting.layout_only) {
+        let mode = std::mem::take(&mut self.inspecting.mode);
+        if mode == PickMode::Layout {
             let released = self.inspecting.released.take();
             let hit = crumb.as_ref().and_then(|node| {
                 let action = node.picked_action.as_deref()?;
@@ -322,7 +325,7 @@ impl Ui {
             return;
         }
         // Mod windows share the workspace, but never the main window's grant.
-        if self.is_main() {
+        if mode == PickMode::Report && self.is_main() {
             self.workspace_mut().finish_capture_pick_with_action(|_| {
                 let node = crumb.as_ref()?;
                 Some((node.owner.clone(), node.picked_action.as_deref().cloned()))
@@ -348,6 +351,14 @@ impl Ui {
                 Some(line) => format!("{file}:{line}"),
                 None => file,
             };
+            if mode == PickMode::Element {
+                fields.insert("element".to_owned(), Data::String(crumb.element));
+                fields.insert("mod".to_owned(), Data::String(crumb.owner));
+                fields.insert("at".to_owned(), Data::String(at));
+                self.workspace_mut()
+                    .app_topic("inspect", &asker, Data::Map(fields));
+                return;
+            }
             // Where to copy the file when it ships signed, as on GPUI.
             let copy_to = moonframe_providers::installed().and_then(|installed| {
                 Some(

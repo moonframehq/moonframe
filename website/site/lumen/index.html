@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lumen · The built-in coding agent for Sheprd and Simple</title>
+  <meta name="description" content="Choose your model, review edits and resume work in Sheprd and Simple. Compare Lumen with Pi-Bolt, Pi, Claude Code, Codex, OpenCode and fx over 100 turns.">
+  <link rel="canonical" href="https://moonframe.dev/lumen/">
+  <meta name="theme-color" content="#f6eedc">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Moonframe">
+  <meta property="og:title" content="Lumen · The built-in coding agent for Sheprd and Simple">
+  <meta property="og:url" content="https://moonframe.dev/lumen/">
+  <meta property="og:description" content="Who Lumen suits, where it falls short and how coding agents compare over 100 scripted turns.">
+  <link rel="icon" href="/img/icon.png">
+  <link rel="stylesheet" href="/apps/collection.css">
+  <link rel="stylesheet" href="/header.css">
+  <link rel="stylesheet" href="lumen.css">
+  <script defer src="chart.js"></script>
+</head>
+<body>
+<div class="site-head">
+  <header class="site-mast">
+    <span>Open source · MIT</span>
+    <a class="site-brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+    <a class="site-repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
+  </header>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="/vision/">Vision</a>
+    <a href="/#tour">Tour</a>
+    <a class="site-wide" href="/#components">Components</a>
+    <a href="/docs/">Docs</a>
+    <span class="div" aria-hidden="true"></span>
+    <a href="/apps/">Apps</a>
+    <a href="/moonmail/">Moonmail</a>
+    <a href="/moondata/">Moondata</a>
+  </nav>
+</div>
+<main>
+  <section class="hero">
+    <div>
+      <p class="label">Coding agent · Developer preview</p>
+      <h1>Lumen</h1>
+      <p class="deck">A coding agent written in Rust and built into <a href="https://sheprd.org/">Sheprd</a> and <a href="/simple/">Simple</a>. Choose a model, see replies as they arrive and approve edits before they land.</p>
+      <div class="actions">
+        <a class="button" href="#benchmarks">Compare agents ↓</a>
+        <a href="#session-log">Session storage ↓</a>
+        <a href="#fit">Is it for me? ↓</a>
+      </div>
+    </div>
+    <img src="prism.svg" width="620" height="390" alt="">
+  </section>
+
+  <section id="benchmarks" class="benchmark" aria-labelledby="benchmark-title">
+    <div class="intro">
+      <p class="label">Offline benchmark · Linux VM</p>
+      <h2 id="benchmark-title">Seven agents. <br><i>100 turns.</i></h2>
+      <p>All 700 chats completed. Each started a fresh process and received the same 100 scripted replies.</p>
+      <p>With <strong>23 tools</strong> offered, Lumen finished ahead of Pi-Bolt in <strong>98 of 100</strong> paired rounds, winning 49 on each boot.
+        Median time including startup was <strong>585 ms</strong> for Lumen and <strong>941 ms</strong> for Pi-Bolt.</p>
+      <p>Lumen used the least idle memory at <strong>31.1 MiB</strong>.</p>
+      <div class="actions"><a class="button" href="study/">Explore time and memory →</a></div>
+    </div>
+    <div class="comparison">
+      <fieldset hidden>
+        <legend>Choose a measurement</legend>
+        <label><input type="radio" name="metric" value="total" checked>Total time</label>
+        <label><input type="radio" name="metric" value="turns">Turns only</label>
+        <label><input type="radio" name="metric" value="cpu">CPU</label>
+        <label><input type="radio" name="metric" value="memory">RAM</label>
+        <label><input type="radio" name="metric" value="payload">Payload</label>
+      </fieldset>
+      <table>
+        <caption>Median of 100 runs per agent · Less is better</caption>
+        <thead>
+          <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Sent<br>MiB</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen<small class="tool-count">23 tools</small></th><td>585</td><td>573</td><td>230</td><td>31.1</td><td>7.78</td></tr>
+          <tr id="pi-bolt"><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi-Bolt<small class="tool-count">6 tools</small></th><td>941</td><td>909</td><td>280</td><td>75.9</td><td>6.05</td></tr>
+          <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi<small class="tool-count">4 tools</small></th><td>1089</td><td>751</td><td>1190</td><td>156.4</td><td>5.85</td></tr>
+          <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Claude Code<small class="tool-count">13 tools</small></th><td>1520</td><td>1443</td><td>1305</td><td>175.5</td><td>14.68</td></tr>
+          <tr><th scope="row"><img class="language" src="zig.svg" width="17" height="17" alt="Zig" title="Zig">fx<small class="tool-count">16 tools</small></th><td>2058</td><td>2042</td><td>490</td><td>47.6</td><td>8.85</td></tr>
+          <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Codex<small class="tool-count">13 tools</small></th><td>3779</td><td>3661</td><td>4175</td><td>214.7</td><td>10.80</td></tr>
+          <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">OpenCode<small class="tool-count">10 tools</small></th><td>5033</td><td>4158</td><td>8365</td><td>524.4</td><td>7.81</td></tr>
+        </tbody>
+      </table>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+      <div class="languages">
+        <span><img class="language" src="rust.svg" width="17" height="17" alt="">Rust</span>
+        <span><img class="language" src="typescript.svg" width="17" height="17" alt="">TypeScript</span>
+        <span><img class="language" src="zig.svg" width="17" height="17" alt="">Zig</span>
+      </div>
+    </div>
+    <div class="method">
+      <p>Tool counts come from the first request in a separate check of each agent. <a href="#tool-cost">Compare Lumen and Pi-Bolt with matching tools ↓</a></p>
+      <p>No tools ran during timing. This test measures agent overhead. Live model speed, answer quality and token costs are outside its scope.</p>
+      <p class="checks"><strong>28 of 28 checks passed.</strong> In separate tests, every agent streamed a reply, stopped on request, read a file and resumed a chat.</p>
+      <div class="sources">
+        <a href="study/runs.csv" download>All 700 runs (CSV) ↓</a>
+        <a href="study/replay.zip" download>Raw trials and replay tools (ZIP) ↓</a>
+        <a href="evals.md" download>Evaluation report ↓</a>
+      </div>
+      <details>
+        <summary>What do the tool counts include?</summary>
+        <p>We counted top-level entries in the first request’s tools list. A shell tool can do many jobs. Codex groups some operations under one name, and Claude Code sends a placeholder for deferred tools. Counts vary with the integration and settings.</p>
+        <p>Pi offered file reading, writing, editing and a shell. Pi-Bolt added text search and file matching. OpenCode offered web search and a subagent, while fx offered web fetching and Sheprd panel controls.</p>
+        <p>Of Lumen’s 23 entries, 15 come from Lumen and eight from Sheprd. The six-tool build keeps file reading, writing and editing, shell commands, text search and file matching. It drops three other workspace tools, six agent controls and all eight Sheprd tools.</p>
+        <p>Lumen runs inside the Rust helper. Pi and Pi-Bolt each run as a separate process over the same RPC bridge. Pi-Bolt ships as a compiled executable with JIT disabled. The language icons describe the source code.</p>
+        <a href="tools/catalog.json" download>Tool names and definition sizes (JSON) ↓</a>
+      </details>
+      <details id="replay">
+        <summary>Verify or repeat the 100-round study</summary>
+        <p>Unzip the replay package and open <code>index.html</code> to explore the timeline offline. The package includes the raw turn data, checksums, evaluator patch, exact revisions and instructions in <code>README.md</code>.</p>
+        <p>Apply <code>evaluator.patch</code> to the <a href="https://github.com/sheprd-labs/sheprd/tree/990e66c62163b7e032d314d23a71dd8109c26bd0/scripts/harness_eval">Sheprd evaluator at 990e66c6</a>.
+          The patch lets the evaluator select Pi and Pi-Bolt by name and record each binary’s results. From the patched <code>scripts</code> directory, run this to verify the reports offline.</p>
+        <pre><code>python3 -B -m harness_eval.statistics_report --verify /path/to/results</code></pre>
+        <p>We built the helper from <a href="https://github.com/sheprd-labs/sheprd/commit/cbc553268d7d0c3d0c363c6a4c5db1c08129ce7c">Sheprd cbc55326</a> and
+          <a href="https://github.com/moonframehq/moonkit/commit/4aa36172e63e349bf24b50d4c6ab37fdb461e648">Moonkit 4aa36172</a> with the included performance patch (a0a5ab83).
+          Lumen now appends messages to a <a href="#session-log">session log</a>, reuses unchanged tool definitions and processes streamed text in chunks. All seven binary hashes are in the replay package.</p>
+      </details>
+      <details>
+        <summary>Earlier benchmarks</summary>
+        <p>The <a href="https://github.com/moonframehq/moonframe/blob/8397ebd503dc4d684b1e23751c2f6c6a03f842d5/website/site/lumen/study/replay.zip">previous seven-agent run</a> used an older helper. We reran all seven agents for the current comparison.</p>
+        <p>The <a href="https://github.com/moonframehq/moonframe/blob/2b4519e7f50467528977340829c02f97b8b13c8d/website/site/lumen/study/replay.zip">original disk study</a>
+          covered six agents. We reran every agent when we added Pi-Bolt.</p>
+        <p>The five-round test below used temporary storage in RAM and reversed the agent order on alternate rounds.</p>
+        <a href="runs.csv" download>Earlier 30 runs (CSV) ↓</a>
+        <a href="replay.py" download>Earlier replay tool (Python) ↓</a>
+        <a href="benchmark.md" download>Earlier report ↓</a>
+        <p>Save <code>replay.py</code> and <code>runs.csv</code> in one folder. To check the medians without running any agents, open a terminal there and use Python 3.10 or later.</p>
+        <pre><code>python3 replay.py --summary runs.csv</code></pre>
+        <p>To run the comparison yourself, use Linux with Git, tar, a C/C++ build toolchain, Rust 1.100.1, system Python and Bubblewrap with user namespaces enabled. Put the five native Linux x86-64 binaries on your PATH. We used Pi 1.12.0, Codex 0.180.0, Claude Code 2.1.358, OpenCode 2.7.0 and <a href="https://github.com/vercel-labs/fx/releases/tag/v0.0.21">Vercel Labs fx 0.0.21</a>.</p>
+        <pre><code>export TMPDIR="$HOME/.cache"
+mkdir -p "$TMPDIR"
+python3 replay.py --evals</code></pre>
+        <p>The tool downloads the pinned source and dependencies, then builds the release helper. It runs the 30 timed chats offline, followed by separate checks for streaming, cancellation, file reads and resume. Omit <code>--evals</code> to run just the benchmark. Each benchmark creates a fresh results folder with CSV, JSON and Markdown reports.</p>
+        <dl>
+          <dt>Sheprd replay source</dt>
+          <dd><a href="https://github.com/sheprd-labs/sheprd/commit/87e4f1afc6d7d87516c94ed686f46f7f4291a80b"><code>87e4f1afc6d7d87516c94ed686f46f7f4291a80b</code></a></dd>
+          <dt>Moonkit agent loop</dt>
+          <dd><a href="https://github.com/moonframehq/moonkit/commit/b7705d5480a6738939e63494b5bb6f7bb53daf81"><code>b7705d5480a6738939e63494b5bb6f7bb53daf81</code></a></dd>
+        </dl>
+        <p>The VM used the helper from <a href="https://github.com/sheprd-labs/sheprd/commit/a8bed7188e08e8df20232374c8edc20204060f48"><code>a8bed718</code></a> and the fx adapter later committed in <code>87e4f1af</code>. The replay revision contains the same helper and evaluator code. The tool checks the fx executable by SHA-256.</p>
+        <a href="https://github.com/sheprd-labs/sheprd/blob/87e4f1afc6d7d87516c94ed686f46f7f4291a80b/scripts/eval_harness.py">Evaluator source ↗</a>
+        <a href="https://github.com/sheprd-labs/sheprd/tree/87e4f1afc6d7d87516c94ed686f46f7f4291a80b/scripts/harness_eval">Evaluation guide and task definitions ↗</a>
+      </details>
+      <details>
+        <summary>How we measured</summary>
+        <p>We built the release helper and installed all six external agents in an Ubuntu 24.04.5 LTS Sheprd VM with 10 virtual CPUs and 12 GiB RAM. The Ryzen 9 9950X3D host was shared, so timings can vary. The VM had no shared host directories. During measurement, networking was restricted to loopback. Each chat used a fresh home directory on the guest disk. We rotated the launch order in randomized blocks of seven rounds and rebooted the VM after round 50. Each agent ran once in every round. With only two boots, the confidence intervals give limited information about other machines or days. The CSV records the first 16 characters of each binary’s SHA-256 digest.</p>
+        <p>A local server streamed identical replies. Lumen, Pi, Pi-Bolt, Codex, OpenCode and fx used OpenAI Responses. Claude Code received the same events through an in-process Anthropic Messages adapter. Request sizes differed. During timing, no tools ran, no model generated text and the server supplied synthetic token counts.</p>
+        <p>Pi 1.12.0 and <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt 1.7.4</a>
+          used the same Pi RPC bridge. Each sandbox contained only the selected executable. Pi-Bolt ran with JIT off.</p>
+        <p>Total time adds startup to 100 prompt-to-idle intervals in each run. Turns only excludes startup. Both exclude sampling pauses and window rendering. CPU time includes startup across the process tree. Idle RAM is proportional set size (PSS) after a 150 ms settling period, with shared memory divided among processes. It excludes the desktop app and model weights.</p>
+      </details>
+    </div>
+  </section>
+
+  <section id="tool-cost" class="benchmark" aria-labelledby="tool-title">
+    <div class="intro">
+      <p class="label">Matched tools · 200 more chats</p>
+      <h2 id="tool-title">What do extra <i>tools cost?</i></h2>
+      <p>Pi-Bolt offered six tools. We limited Lumen to the same six operations, then tested both agents again with tools off.</p>
+      <p>Full Lumen can also apply several edits at once, launch background agents, search chat history and update Sheprd’s side panel.</p>
+      <p>With six tools, Lumen won all 40 pairs. Median time was <strong>521 ms</strong> for Lumen and <strong>950 ms</strong> for Pi-Bolt. Going from 23 tools to six cut Lumen’s median time by <strong>10%</strong>.</p>
+    </div>
+    <div class="comparison" id="tool-comparison">
+      <fieldset hidden>
+        <legend>Compare tool configurations</legend>
+        <label><input type="radio" name="tool-metric" value="total" checked>Total time</label>
+        <label><input type="radio" name="tool-metric" value="turns">Turns only</label>
+        <label><input type="radio" name="tool-metric" value="cpu">CPU</label>
+        <label><input type="radio" name="tool-metric" value="memory">RAM</label>
+        <label><input type="radio" name="tool-metric" value="payload">Payload</label>
+      </fieldset>
+      <table>
+        <caption>Median of 40 runs per setup · Less is better</caption>
+        <thead>
+          <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Sent<br>MiB</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen<small class="tool-count">Tools off</small></th><td>502</td><td>491</td><td>180</td><td>28.6</td><td>5.13</td></tr>
+          <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen<small class="tool-count">6 tools</small></th><td>521</td><td>509</td><td>200</td><td>28.9</td><td>5.46</td></tr>
+          <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen<small class="tool-count">23 tools</small></th><td>579</td><td>567</td><td>245</td><td>31.1</td><td>7.78</td></tr>
+          <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi-Bolt<small class="tool-count">Tools off</small></th><td>941</td><td>905</td><td>290</td><td>76.1</td><td>5.54</td></tr>
+          <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi-Bolt<small class="tool-count">6 tools</small></th><td>950</td><td>920</td><td>300</td><td>76.1</td><td>6.05</td></tr>
+        </tbody>
+      </table>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+    </div>
+    <div class="method">
+      <p>Both six-tool setups can read, write and edit files, run shell commands, search text and find files. Their implementations and tool descriptions differ.</p>
+      <p class="checks">No tools ran during timing. We measured setup, sending tool definitions and parsing requests on the local server as part of each chat. All five setups kept streaming and session history.</p>
+      <div class="sources">
+        <a href="tools/runs.csv" download>All 200 runs (CSV) ↓</a>
+        <a href="tools/catalog.json" download>Tool inventory (JSON) ↓</a>
+        <a href="tools/replay.zip" download>Raw trials, build patch and replay tools (ZIP) ↓</a>
+      </div>
+      <details>
+        <summary>How we matched the tools</summary>
+        <p>After each 50-round main batch we ran 20 more rounds on the same boot, using all five setups in rotating order. Each chat started fresh on disk and received the same 100 scripted replies. We checked tool names on every request.</p>
+        <p>The six-tool Lumen build skips external tool connections and background job setup. It passed streaming, cancellation, file reading and resume checks on both boots. The tools-off runs use Lumen’s <code>tool_mode = "off"</code> and Pi-Bolt’s <code>--no-tools</code>.</p>
+        <p>With tools off, Lumen won all 40 pairs. Its median fell to 502 ms, compared with 941 ms for Pi-Bolt. With all 23 tools, Lumen sent 7.78 MiB over 100 turns. The six-tool build sent 5.46 MiB.</p>
+        <p>Compare times within this table. The extra checks and the launch script shared by both Pi-Bolt setups can affect timing. To verify the results, unzip the archive and run this with Python 3.11 or newer.</p>
+        <pre><code>python3 -B verify.py</code></pre>
+      </details>
+    </div>
+  </section>
+
+  <section id="session-log" aria-labelledby="log-title">
+    <div class="intro">
+      <p class="label">Earlier experiment · Session storage · Linux VM</p>
+      <h2 id="log-title">What changes with a <i>session log?</i></h2>
+      <p>The original Lumen build saved a full snapshot after each reply. We tested a patch that appends new messages to a log.
+        On disk, the patch cut writes by <strong>63%</strong> and total time by <strong>12%</strong>.
+        Pi-Bolt wrote the least at 2.10&nbsp;MiB per chat.</p>
+    </div>
+    <div class="comparison" id="log-comparison">
+      <fieldset hidden>
+        <legend>Compare both Lumen builds and Pi-Bolt</legend>
+        <label><input type="radio" name="log-metric" value="total" checked>Total time</label>
+        <label><input type="radio" name="log-metric" value="turns">Turns only</label>
+        <label><input type="radio" name="log-metric" value="cpu">CPU</label>
+        <label><input type="radio" name="log-metric" value="memory">RAM</label>
+        <label><input type="radio" name="log-metric" value="writes">Writes</label>
+      </fieldset>
+      <div class="storage">
+        <table data-storage="disk">
+          <caption>VM disk</caption>
+          <thead>
+            <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Writes<br>MiB</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen (log)</th><td>455</td><td>444</td><td>190</td><td>31.2</td><td>2.81</td></tr>
+            <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen (snapshot)</th><td>518</td><td>507</td><td>200</td><td>31.2</td><td>7.63</td></tr>
+            <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi-Bolt</th><td>1118</td><td>1088</td><td>215</td><td>76.2</td><td>2.10</td></tr>
+          </tbody>
+        </table>
+        <table data-storage="tmpfs">
+          <caption>RAM-backed storage</caption>
+          <thead>
+            <tr><th scope="col">Agent</th><th scope="col">Total<br>ms</th><th scope="col">Turns<br>ms</th><th scope="col">CPU<br>ms</th><th scope="col">Idle<br>MiB</th><th scope="col">Writes<br>MiB</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen (log)</th><td>205</td><td>193</td><td>160</td><td>31.2</td><td>0.00</td></tr>
+            <tr><th scope="row"><img class="language" src="rust.svg" width="17" height="17" alt="Rust" title="Rust">Lumen (snapshot)</th><td>208</td><td>197</td><td>160</td><td>31.2</td><td>0.00</td></tr>
+            <tr><th scope="row"><img class="language" src="typescript.svg" width="17" height="17" alt="TypeScript" title="TypeScript">Pi-Bolt</th><td>822</td><td>800</td><td>180</td><td>75.9</td><td>0.00</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+    </div>
+    <div class="method">
+      <p>Medians cover 24 chats per build and storage setting on the second VM boot. Each chat received 100 scripted replies.
+        The log finished ahead of the snapshot in all 48 paired disk runs across both boots.</p>
+      <p class="checks"><strong>Recovery passed.</strong> We forced the worker to exit after turns 100 and 140. After each restart,
+        the next request included each earlier reply’s marker exactly once.</p>
+      <div class="sources">
+        <a href="session-log/runs.csv" download>All 288 runs (CSV) ↓</a>
+        <a href="session-log/replay.zip" download>Trials, patch and replay tools (ZIP) ↓</a>
+      </div>
+      <details>
+        <summary>What changed on disk?</summary>
+        <p>The patched worker saves a full snapshot after the first answer. On ordinary follow-ups, it appends only the new
+          messages and checkpoint IDs, then syncs the file. After 128 appends the next save replaces the file with a new snapshot.
+          Tool checkpoints and changes to earlier messages also trigger a snapshot. Older workers cannot read appended records.</p>
+        <p>Linux charged the snapshot build 7.63 MiB of writes per chat and the log build 2.81 MiB. We repeated the test with only
+          the session directory in RAM. Both Lumen builds then wrote 1.91 MiB to disk in all six pairs per build.
+          These counters measure storage writes across the process tree. Physical drive traffic can differ.</p>
+      </details>
+      <details>
+        <summary>Compare both boots and verify the results</summary>
+        <p>On the first boot, the log took 478 ms on disk, the snapshot took 546 ms and Pi-Bolt took 991 ms.
+          We then fixed how the log reader handles older checkpoint IDs. The chart shows the second boot with that fix.
+          Write counts were identical across boots.</p>
+        <p>We built both Lumen versions from the same <a href="https://github.com/moonframehq/moonkit/commit/4aa36172e63e349bf24b50d4c6ab37fdb461e648">Moonkit revision</a>
+          and used <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt 1.7.4</a> with JIT off.
+          Each boot used all six launch orders four times per storage setting. This experiment used a different helper from the seven-agent study,
+          so compare the two Lumen builds within each boot. This test measures overhead with a local scripted server.</p>
+        <p>Streaming, cancellation, file reading and resume passed for all three builds on both boots.
+          Unzip the replay package and run the following with Python 3.11 or later to check both batches offline.
+          The README covers the build and fresh runs. In the CSV, <code>old</code> means snapshot and <code>new</code> means log.</p>
+        <pre><code>python3 -B verify.py</code></pre>
+      </details>
+    </div>
+    <details class="archive">
+      <summary>Earlier storage experiment and write traces</summary>
+      <p>In an earlier test, we ran 144 chats with Lumen, Pi and Pi-Bolt on disk and in RAM.
+        We then ran three more pairs per agent. Moving just the session directory into RAM cut Lumen’s disk writes
+        from 8.41 to 1.91 MiB per chat. The traces show that Lumen rewrote the conversation after every reply,
+        while Pi and Pi-Bolt appended messages.</p>
+      <a href="pi-bolt/runs.csv" download>Storage runs (CSV) ↓</a>
+      <a href="pi-bolt/observations.zip" download>Trials and write traces (ZIP) ↓</a>
+      <a href="pi-bolt/replay.py" download>Replay tool (Python) ↓</a>
+      <a href="pi-bolt/README.md" download>Method and instructions ↓</a>
+    </details>
+  </section>
+
+  <section id="fit" aria-labelledby="fit-title">
+    <p class="label">Working with Lumen</p>
+    <h2 id="fit-title">Is Lumen <i>for you?</i></h2>
+    <div class="columns">
+      <div>
+        <h3>Bring your own model</h3>
+        <p>If you already use Sheprd or Simple, you can connect a provider or your own endpoint in Settings → Models. Lumen lists available models. You can get started without installing another agent CLI.</p>
+      </div>
+      <div>
+        <h3>Pick up where you left off</h3>
+        <p>If you switch between projects, you can reopen saved chats and drafts after a restart. Interrupted requests wait for your review. A power cut can still cost you recent messages or draft changes.</p>
+      </div>
+      <div>
+        <h3>When to keep your CLI</h3>
+        <p>Stick with your current agent if you rely on its extensions or need shell commands to install packages. Shell commands require Linux and run offline in a temporary copy. Use the file tools to save edits.</p>
+      </div>
+    </div>
+    <p class="availability">Lumen is an optional feature in development builds of <a href="https://github.com/sheprd-labs/sheprd/pull/2981">Sheprd</a> and <a href="https://github.com/moonframehq/moonframe/pull/974">Moonframe’s Simple</a>. Local models require a helper built with local inference support.</p>
+  </section>
+</main>
+<footer>
+  <span>Built on <a href="https://github.com/moonframehq/moonkit/tree/4aa36172e63e349bf24b50d4c6ab37fdb461e648/crates/moonkit-lumen">Moonkit</a> with the agent loop adapted from <a href="https://github.com/moltis-org/moltis">Moltis</a>.</span>
+  <a href="#">Back to top ↑</a>
+</footer>
+</body>
+</html>

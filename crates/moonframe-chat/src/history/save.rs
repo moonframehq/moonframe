@@ -84,11 +84,19 @@ impl Db {
                 db.say(n, merge.keep, &merge.add)?;
             }
             let all: Vec<&Said> = kept[..merge.keep].iter().chain(&merge.add).collect();
-            let named = words
-                .title
-                .clone()
-                .or_else(|| title.is_empty().then(|| first_line(&all)).flatten())
-                .unwrap_or_else(|| title.clone());
+            let named = match db.name_of(n)? {
+                Some(name) => {
+                    if let Some(title) = &words.title {
+                        db.was(n, title)?;
+                    }
+                    name
+                },
+                None => words
+                    .title
+                    .clone()
+                    .or_else(|| title.is_empty().then(|| first_line(&all)).flatten())
+                    .unwrap_or_else(|| title.clone()),
+            };
             if grew || named != title {
                 db.index(n, &named, &all)?;
                 db.run(
