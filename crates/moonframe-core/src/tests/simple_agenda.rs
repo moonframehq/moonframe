@@ -663,6 +663,176 @@ fn editing_one_shot_recurring_wake_shows_it_stops_after_asking_once() {
     assert!(!drawn(&ws).contains("Stops after asking once."));
 }
 
+#[test]
+fn schedules_in_the_rail_matches_whether_it_is_active_or_hidden() {
+    const RAIL: &str = "shell/app-rail#rail";
+    let (_dir, mut ws) = simple(true);
+    let rail = |ws: &Workspace| format!("{:?}", ws.slot(RAIL).unwrap().view());
+    let shell_bar = |ws: &Workspace| format!("{:?}", ws.shell().view().unwrap());
+
+    // Off and idle: stays out of the rail until opened, when it shows as not kept.
+    ws.set_host(
+        "chat",
+        data("{ scheduler = { enabled = false, count = 0, pending = 0, unread = false, attention = false }, bar = { kept = {}, hidden = {} } }"),
+    );
+    assert!(!rail(&ws).contains("app-schedules"));
+    ws.send(SHELL, SHELL, data("{ activity = 'schedules' }"));
+    assert!(rail(&ws).contains("app-schedules"));
+    assert!(shell_bar(&ws).contains("Pin to the bar"));
+    ws.send(RAIL, RAIL, data("{ menu = 'schedules' }"));
+    assert!(rail(&ws).contains("Keep in Activity Bar"));
+
+    // Active (even via a partial table without `pending`) puts it in the rail before opening.
+    ws.send(SHELL, SHELL, data("{ activity = false }"));
+    ws.set_host(
+        "chat",
+        data("{ scheduler = { unread = true }, bar = { kept = {}, hidden = {} } }"),
+    );
+    assert!(rail(&ws).contains("app-schedules"));
+
+    // Hidden stays out until opened, then shows as temporary so it can be pinned back.
+    ws.set_host(
+        "chat",
+        data("{ scheduler = { enabled = true, count = 1, pending = 0, unread = true, attention = false }, bar = { kept = {}, hidden = { 'schedules' } } }"),
+    );
+    assert!(!rail(&ws).contains("app-schedules"));
+    ws.send(SHELL, SHELL, data("{ activity = 'schedules' }"));
+    assert!(rail(&ws).contains("app-schedules"));
+    assert!(shell_bar(&ws).contains("Pin to the bar"));
+    ws.send(RAIL, RAIL, data("{ menu = 'schedules' }"));
+    let menu = rail(&ws);
+    assert!(menu.contains("Keep in Activity Bar"), "{menu}");
+    ws.send(RAIL, RAIL, data("{ menu = '' }"));
+    let chats_menu = rail(&ws);
+    assert!(chats_menu.contains("Add Schedules Back"), "{chats_menu}");
+
+    // Hidden and inactive still offers "Add Schedules Back" whether closed or open.
+    ws.set_host(
+        "chat",
+        data("{ scheduler = { enabled = false, count = 0, pending = 0, unread = false, attention = false }, bar = { kept = {}, hidden = { 'schedules' } } }"),
+    );
+    ws.send(RAIL, RAIL, data("{ menu = '' }"));
+    let chats_menu = rail(&ws);
+    assert!(chats_menu.contains("Add Schedules Back"), "{chats_menu}");
+    ws.send(SHELL, SHELL, data("{ activity = false }"));
+    assert!(!rail(&ws).contains("app-schedules"));
+    ws.send(RAIL, RAIL, data("{ menu = '' }"));
+    let chats_menu = rail(&ws);
+    assert!(chats_menu.contains("Add Schedules Back"), "{chats_menu}");
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn clicking_a_result_explains_what_it_did_and_links_to_its_schedule_or_chat() {
+    let (_dir, mut ws) = open();
+    chats(&mut ws);
+    let at =
+        "{ day = '2026-12-27', date = 'Dec 27', weekday = 'Sun', time = '12:52', half = 'PM' }";
+    let inbox = format!(
+        r#"inbox = {{
+            {{ delivery_id = 'd1', job_id = 'a', title = 'Take a break', text = 'Stand up and stretch.', time = '2026-12-27T12:52:00Z', at = {at} }},
+            {{ delivery_id = '', title = 'Replies', text = 'Check mentions.', time = '2026-12-27T11:00:00Z', at = {at} }},
+            {{ delivery_id = 'd3', job_id = 'a', chat = '1-1', cwd = '/work/a', text = 'Posted update.', time = '2026-12-27T10:00:00Z', at = {at} }},
+            {{ delivery_id = 'd4', job_id = 'gone', title = 'Old task', text = 'No longer scheduled.', time = '2026-12-27T09:00:00Z', at = {at} }},
+            {{ delivery_id = 'd5', job_id = 'gone', chat = '1-1', cwd = '/work/a', text = 'Deleted chat job.', time = '2026-12-27T08:00:00Z', at = {at} }},
+            {{ delivery_id = 'foo', title = 'Dup 1', text = 'A', time = '2026-12-27T07:00:00Z', at = {at} }},
+            {{ delivery_id = 'foo', title = 'Dup 2', text = 'B', time = '2026-12-27T07:00:00Z', at = {at} }},
+            {{ delivery_id = 'foo-2', title = 'Dup 3', text = 'C', time = '2026-12-27T07:00:00Z', at = {at} }},
+        }},"#
+    );
+    tell(&mut ws, &JOBS.replacen("inbox = {},", &inbox, 1));
+    assert!(!drawn(&ws).contains("What it did"));
+
+    // Clicking a notify reminder explains it and lets you open + scroll to its schedule.
+    tell(&mut ws, "{ result = 'd1' }");
+    says(&ws, &[
+        "Reminder here — does not wake a chat",
+        "Show schedule",
+        "Edit",
+    ]);
+    tell(&mut ws, "{ show_job = 'a' }");
+    assert_eq!(asked(&mut ws), [data(
+        "{ scheduler = 'select', job_id = 'a' }"
+    )]);
+    assert_eq!(state(&ws).get("open"), Some(&data("'a'")));
+    assert_eq!(
+        state(&ws).get("reveal"),
+        Some(&data("{ key = 'schedule-a', seq = 1 }"))
+    );
+    tell(&mut ws, "{ show_job = 'a' }");
+    assert_eq!(
+        state(&ws).get("reveal"),
+        Some(&data("{ key = 'schedule-a', seq = 2 }"))
+    );
+    // Switching views or opening a form clears stale reveal so returning won't re-scroll.
+    tell(&mut ws, "'new'");
+    assert_eq!(state(&ws).get("reveal"), None);
+    tell(&mut ws, "'cancel'");
+    tell(&mut ws, "{ show_job = 'a' }");
+    tell(&mut ws, "{ open = 'a' }");
+    assert_eq!(state(&ws).get("reveal"), None);
+
+    // Empty delivery_id falls back to time+title and stays open when a newer item prepends.
+    tell(&mut ws, "{ result = '2026-12-27T11_00_00Z-Replies' }");
+    says(&ws, &[
+        "Reminder here — does not wake a chat",
+        "Show schedule",
+    ]);
+    let prepended = inbox.replacen(
+        "inbox = {",
+        &format!(
+            "inbox = {{ {{ delivery_id = 'd0', job_id = 'a', title = 'Take a break', text = 'Newer run.', time = '2026-12-27T13:00:00Z', at = {at} }},"
+        ),
+        1,
+    );
+    tell(&mut ws, &JOBS.replacen("inbox = {},", &prepended, 1));
+    says(&ws, &[
+        "Check mentions.",
+        "Reminder here — does not wake a chat",
+    ]);
+    tell(&mut ws, "{ show_job = 'b' }");
+    assert_eq!(state(&ws).get("open"), Some(&data("'b'")));
+
+    // A chat result shows which chat it posted in and offers Open chat.
+    tell(&mut ws, "{ result = 'd3' }");
+    says(&ws, &[
+        "Posted in",
+        "Release notes",
+        "Open chat",
+        "Show schedule",
+    ]);
+
+    // Deleted schedules (both notify and chat with job_id) say so without dead buttons.
+    for id in ["d4", "d5"] {
+        tell(&mut ws, &format!("{{ result = '{id}' }}"));
+        let page = drawn(&ws);
+        assert!(page.contains("This schedule was deleted."), "{id}:\n{page}");
+        assert!(!page.contains("Show schedule"), "{id}:\n{page}");
+    }
+
+    // Unmatched or ambiguous legacy titles (no job_id) do NOT claim deletion.
+    let dup_jobs = JOBS
+        .replacen("title = \"Replies\"", "title = \"Take a break\"", 1)
+        .replacen(
+            "inbox = {},",
+            &format!(
+                "inbox = {{ {{ title = 'Take a break', text = 'Ambiguous.', time = '2026-12-27T11:00:00Z', at = {at} }}, {{ title = 'Renamed earlier', text = 'Renamed.', time = '2026-12-27T10:00:00Z', at = {at} }} }},"
+            ),
+            1,
+        );
+    tell(&mut ws, &dup_jobs);
+    for (id, text) in [
+        ("2026-12-27T11_00_00Z-Take_a_break", "Ambiguous."),
+        ("2026-12-27T10_00_00Z-Renamed_earlier", "Renamed."),
+    ] {
+        tell(&mut ws, &format!("{{ result = '{id}' }}"));
+        let page = drawn(&ws);
+        assert!(page.contains(text), "{page}");
+        assert!(!page.contains("This schedule was deleted."), "{page}");
+        assert!(!page.contains("Show schedule"), "{page}");
+    }
+}
+
 /// What a letter typed in the form costs with the month open. Run by hand, as the one below.
 #[test]
 #[ignore = "a timing, run by hand"]
@@ -708,14 +878,37 @@ fn schedules_page_cost() {
             if n == 0 { round % 2 } else { 0 }
         )
     };
+    let inbox_item = |n: usize, round: usize| {
+        let at =
+            "{ day = '2026-12-27', date = 'Dec 27', weekday = 'Sun', time = '12:52', half = 'PM' }";
+        format!(
+            "{{ delivery_id = 'd{n}', job_id = 'j{n}', title = 'Schedule {n}, {}', text = 'Stand up.', time = '2026-12-27T12:{n:02}:00Z', at = {at} }}",
+            if n == 0 {
+                round % 2
+            } else {
+                0
+            }
+        )
+    };
     for count in [10, 100] {
-        for shows in ["agenda", "week"] {
+        for (shows, with_inbox) in [("agenda", false), ("week", false), ("agenda", true)] {
             let (_dir, mut ws) = open();
             ws.send(PAGE, PAGE, data(&format!("{{ select = '{shows}' }}")));
+            if with_inbox {
+                ws.send(PAGE, PAGE, data("{ result = 'd0' }"));
+            }
             let answers = [0, 1].map(|round| {
                 let jobs: Vec<_> = (0..count).map(|n| job(n, round)).collect();
+                let inbox = if with_inbox {
+                    (0..20.min(count))
+                        .map(|n| inbox_item(n, round))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                } else {
+                    String::new()
+                };
                 data(&format!(
-                    "{{ schedules = {{ enabled = true, zone = 'UTC', holds = {{}}, inbox = {{}}, reviews = {{}}, days = {{ {{ id = '2026-12-27', label = 'Sunday', short = 'Sun', number = '27' }}, {{ id = '2026-12-28', label = 'Monday', short = 'Mon', number = '28' }} }}, jobs = {{ {} }} }} }}",
+                    "{{ schedules = {{ enabled = true, zone = 'UTC', holds = {{}}, inbox = {{ {inbox} }}, reviews = {{}}, days = {{ {{ id = '2026-12-27', label = 'Sunday', short = 'Sun', number = '27' }}, {{ id = '2026-12-28', label = 'Monday', short = 'Mon', number = '28' }} }}, jobs = {{ {} }} }} }}",
                     jobs.join(",")
                 ))
             });
@@ -730,8 +923,13 @@ fn schedules_page_cost() {
                 }
             }
             took.sort();
+            let label = if with_inbox {
+                "agenda+results"
+            } else {
+                shows
+            };
             println!(
-                "{count} schedules, {shows}: p50 {:?}, p95 {:?}",
+                "{count} schedules, {label}: p50 {:?}, p95 {:?}",
                 took[ROUNDS / 2],
                 took[ROUNDS * 95 / 100]
             );

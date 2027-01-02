@@ -119,10 +119,10 @@ the message box. Its built-in server runs as `omp acp`.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
-  few the agent picked for you. At each launch it asks one, in a chat no list
+  few the agent picked for you. As a window opens it asks one, in a chat no list
   shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
   recent chats and what it already knows of you; it uses no tools, and the
-  chat ends once it answered (`components/simple-ideas.luau`).
+  chat ends once it answered, or with its window (`components/simple-ideas.luau`).
 - The bookmark over a chat's window saves that UI under a name, and goes back
   to how the window was: each turn that changed it is kept as a version, named
   by what you asked, with what was ticked in it then. Going back needs no
@@ -719,7 +719,7 @@ What is kept, and what you took off, is the same in every window of Simple.
 ## The navigation
 
 The activity bar is one way to have the left of the window. **Settings,
-Interface** picks which shows, for every window:
+Interface** picks which shows, for every window, under **Sidebar**:
 
 | Navigation | What shows on the left |
 | --- | --- |
@@ -747,11 +747,11 @@ you have open together, all of them live:
 | [Beside](../../examples/plugins/beside) | next to each other, as many as fit |
 | another plugin's | where the plugin puts each ([A layout](#a-layout)) |
 
-Turn one on in **Plugins…**, then pick it in **Settings, Interface** for every
-window, or for the chat shown with the layout button at the top right. The chats
-you open then have a tab each at the top: click one, or the chat itself, to make
-it the current one. A tab's × closes the chat there; it stays in Earlier Chats.
-Six are open at most, and four show whole at once.
+Turn one on in **Plugins…**, then pick it in **Settings, Interface**, under
+**Open chats**, for every window, or for the chat shown with the layout button
+at the top right. The chats you open then have a tab each at the top: click one,
+or the chat itself, to make it the current one. A tab's × closes the chat there;
+it stays in Earlier Chats. Six are open at most, and four show whole at once.
 
 - Two chats can have different layouts. The current one's holds: what you picked
   for it, else what its agent asked for, else the one you were in as you clicked

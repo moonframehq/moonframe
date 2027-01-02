@@ -118,7 +118,8 @@ impl Worker {
         let _ = fs::remove_file(custody);
         let mut receipt = key;
         receipt["dispatch_id"] = auth["dispatch_id"].clone();
-        let action = self.execute(&pin, &auth, id, receipt.clone());
+        let job_id = string(d, "job_id")?;
+        let action = self.execute(&pin, &auth, id, job_id, receipt.clone());
         match action {
             Ok(None) => return Ok(()),
             Ok(Some(publication)) => {
@@ -135,7 +136,14 @@ impl Worker {
         flush(&self.home, rpc, id)
     }
 
-    fn execute(&self, pin: &V, auth: &V, id: &str, receipt: V) -> Result<Option<String>> {
+    pub(super) fn execute(
+        &self,
+        pin: &V,
+        auth: &V,
+        id: &str,
+        job_id: &str,
+        receipt: V,
+    ) -> Result<Option<String>> {
         let chat = string(pin, "chat")?;
         let d = &auth["delivery"];
         ensure!(pin["kind"] == d["kind"], "Incorrect delivery type");
@@ -149,7 +157,16 @@ impl Worker {
                 json!([])
             };
             let list = items.as_array_mut().context("Invalid local messages")?;
-            list.insert(0,json!({"chat":chat,"time":Utc::now().to_rfc3339(),"delivery_id":id,"result":auth["result"]}));
+            list.insert(
+                0,
+                json!({
+                    "chat": chat,
+                    "time": Utc::now().to_rfc3339(),
+                    "delivery_id": id,
+                    "job_id": job_id,
+                    "result": auth["result"],
+                }),
+            );
             list.truncate(20);
             save(&file, &items.to_string())?;
             return Ok(Some(id.to_owned()));

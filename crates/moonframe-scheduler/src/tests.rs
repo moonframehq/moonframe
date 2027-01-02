@@ -38,7 +38,10 @@ fn late_run_coalesces_after_reopen_and_preserves_anchor() -> Result<()> {
     assert_eq!(store::advance(&mut db, NOW + 305)?, Some(NOW + 360));
     store::advance(&mut db, NOW + 305)?;
     let s = at(&db, NOW + 305);
-    assert_eq!(s.rows("inbox")?.len(), 1);
+    let inbox = s.rows("inbox")?;
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0]["job_id"], job["job_id"]);
+    assert!(inbox[0]["delivery_id"].is_string());
     assert_eq!(s.rows("run")?.len(), 1);
     let manual = approve(
         &s,

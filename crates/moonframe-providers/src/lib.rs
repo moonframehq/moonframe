@@ -378,6 +378,8 @@ pub struct Providers {
     options: ProviderOptions,
     /// Declared `[files] write` roots across all discovered providers.
     write_roots: file_access::WriteRoots,
+    /// Set by [`Providers::shutdown`], for the workers.
+    quitting: Arc<AtomicBool>,
 }
 
 /// Which providers something wants running.
@@ -435,6 +437,8 @@ pub(crate) struct Context {
     pub(crate) build_dir: PathBuf,
     pub(crate) messages: mpsc::Receiver<Message>,
     pub(crate) stop: Arc<AtomicBool>,
+    /// It stops as the app quits, not to be replaced.
+    pub(crate) quitting: Arc<AtomicBool>,
     pub(crate) events: Events,
     /// Set once the process or wasm provider this one replaces has left.
     pub(crate) replaces: Option<Arc<AtomicBool>>,
@@ -740,6 +744,7 @@ impl Providers {
                 ),
                 messages,
                 stop: stop.clone(),
+                quitting: self.quitting.clone(),
                 events: self.events.clone(),
                 replaces,
                 kept: self.kept.clone(),
@@ -826,6 +831,7 @@ impl Providers {
     /// would outlive it. All leave at once, so the wait is the longest
     /// one's. A socket provider's program is not the app's, and stays.
     pub fn shutdown(&mut self) {
+        self.quitting.store(true, Ordering::Release);
         let mut leaving = Vec::new();
         for running in self.running.values() {
             running.collect_leaving(&mut leaving);

@@ -61,6 +61,7 @@ fn a_started_program_gets_them_after_the_agent() {
                 agent: "claude",
                 cwd: dir.path(),
                 load,
+                thread_id: None,
                 settings: None,
                 asks: true,
                 path: OsStr::new("/usr/bin:/bin"),

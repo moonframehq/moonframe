@@ -4,6 +4,8 @@ interval = 0.25
 kind     = "native"
 
 [settings]
+# Only the guarded Models page may use the private provider setup pipe.
+models = "settings-models"
 # Only this guarded mod can review schedules or enable the local service.
 scheduler = "schedules"
 # Offer to install the scheduler on the user's other computers. Off until

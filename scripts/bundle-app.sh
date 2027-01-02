@@ -40,6 +40,9 @@
 # share/<binary> on Linux, which an update replaces whole. Without it such an
 # app finds Sheprd's own, as a linked app does.
 #
+# MOONFRAME_REQUIRE_LUMEN=1 checks Simple's staged chat helper and Models
+# page under a disposable profile. MOONFRAME_REQUIRE_MOLTIS=1 is an alias.
+#
 # DIST=DIR also writes what a GitHub release of the app carries to DIR: the
 # bundle as TITLE-VERSION-TARGET.zip (macOS, TARGET universal-apple-darwin
 # for a universal binary; Windows) or .tar.gz (Linux), and its line in
@@ -49,6 +52,10 @@ set -euo pipefail
 
 out=${1:-target/bundle}
 profile=${2:-}
+require_lumen=false
+if [[ $profile == simple && ( ${MOONFRAME_REQUIRE_LUMEN:-} == 1 || ${MOONFRAME_REQUIRE_MOLTIS:-} == 1 ) ]]; then
+    require_lumen=true
+fi
 exe=moonframe
 title=Moonframe
 id=dev.moonframe.app
@@ -127,11 +134,14 @@ fi
 # Copies SHEPRD_ACP into the folder $1, where the app looks for it, when the
 # app staged under $2 has a `chat` provider.
 chat_program() {
-    [ -n "${SHEPRD_ACP:-}" ] || return 0
-    [ -n "$(find "$2" -path '*/providers/chat/provider.toml' -print -quit)" ] || return 0
-    [ -x "$SHEPRD_ACP" ] || { echo "SHEPRD_ACP: no program $SHEPRD_ACP" >&2; exit 1; }
-    cp "$SHEPRD_ACP" "$1/sheprd-acp"
-    chmod 755 "$1/sheprd-acp"
+    if [ -n "${SHEPRD_ACP:-}" ] && [ -n "$(find "$2" -path '*/providers/chat/provider.toml' -print -quit)" ]; then
+        [ -x "$SHEPRD_ACP" ] || { echo "SHEPRD_ACP: no program $SHEPRD_ACP" >&2; exit 1; }
+        cp "$SHEPRD_ACP" "$1/sheprd-acp"
+        chmod 755 "$1/sheprd-acp"
+    fi
+    if "$require_lumen"; then
+        python3 -B scripts/release/check_moltis.py --bundle "$1/sheprd-acp" "$2"
+    fi
 }
 
 # Archives the bundle $1 into $DIST for a release, with its checksum.
@@ -242,6 +252,10 @@ stage() {
 }
 
 if [ "$windows" = true ]; then
+    if "$require_lumen"; then
+        echo "Simple for Windows does not bundle chat" >&2
+        exit 1
+    fi
     # Windows: one folder to unpack anywhere. The executable takes the app's
     # title, and finds its files in its own folder, as Moonframe's own zip.
     bundle="$out/$title"
@@ -387,6 +401,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>$version</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSCameraUsageDescription</key><string>Film Lab imports pictures from a camera you select.</string>
     <key>NSMicrophoneUsageDescription</key><string>$title listens only while you dictate or talk with a chat.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>$title turns what you dictate into text on this Mac.</string>$urls$audio_usage$location_usage$calendars_usage
 </dict>

@@ -208,17 +208,18 @@ impl Renderer {
     }
 
     /// Draws the current texture as `view` says.
-    pub(super) fn draw(&mut self, info: &FrameInfo, view: &VideoView) {
+    pub(super) fn draw(&mut self, info: &FrameInfo, view: &VideoView) -> bool {
         objc2::rc::autoreleasepool(|_| {
             let layer = self.layer.clone();
             let Some(drawable) = layer.next_drawable() else {
-                return;
+                return false;
             };
             let commands = self.queue.new_command_buffer().to_owned();
             self.encode(&commands, drawable.texture(), info, view);
             commands.present_drawable(drawable);
             commands.commit();
-        });
+            true
+        })
     }
 
     /// Records drawing the current texture into `target`.

@@ -541,7 +541,7 @@ fn what_is_sent_while_it_starts_again_waits_for_the_next_program() {
     let ask =
         |text: &str| crate::tests::message(&json!({ "prompt": text, "chat": "c" }).to_string());
     chats.receive(&host, "chat", ask("one"));
-    chats.send_held();
+    chats.send_held(&host);
     assert_eq!(lock(&chats.state).chats[0].held.len(), 1);
     // Its program ended, and it is not there for anyone else to start.
     assert!(!crate::link::dropped(

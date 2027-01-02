@@ -728,7 +728,7 @@ impl<'w> Draw<'w> for Image {
         if super::viewer::wanted(self) {
             return super::viewer::draw(self, &path, painter, place, cx);
         }
-        let mut element = img(path)
+        let mut element = super::images::picture(path)
             .object_fit(fit)
             .id(place.id())
             .flex_shrink_0()
