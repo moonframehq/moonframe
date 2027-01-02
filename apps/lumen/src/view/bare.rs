@@ -19,6 +19,7 @@ impl Screen<'_> {
         self.put(0, prompt - 1, &rule, LINE);
         self.put(1, prompt, "›", IRIS);
         self.put(0, prompt + 1, &rule, LINE);
+        let mut quitting = false;
         if commands {
             let prefix = match app.menu {
                 Some(Menu::Files) => "@",
@@ -26,23 +27,9 @@ impl Screen<'_> {
                 _ => "/",
             };
             self.field(3, prompt, &format!("{prefix}{}", app.query), "");
-            self.suggestions(app, prompt + 2, count);
+            quitting = self.suggestions(app, prompt + 2, count);
         } else {
-            if app.draft.is_empty() {
-                self.put(3, prompt, "▏", IRIS);
-                self.put(
-                    5,
-                    prompt,
-                    if self.width >= 56 {
-                        "Ask   @ files   $ skills   / menu   PgUp history"
-                    } else {
-                        "Ask anything or type /"
-                    },
-                    DIM,
-                );
-            } else {
-                self.field(3, prompt, &app.draft, "");
-            }
+            self.prompt(3, prompt, app);
         }
         #[cfg(feature = "fixture")]
         if let Some(client) = &app.fixture {
@@ -61,8 +48,19 @@ impl Screen<'_> {
             }
             return;
         }
-        self.put(1, bottom - 1, session.source, DIM);
-        self.right(bottom - 1, "offline preview", DIM);
+        let left_end = if self.width >= 65 {
+            self.put(1, bottom - 1, session.source, DIM);
+            self.put(21, bottom - 1, "offline preview", DIM);
+            36
+        } else {
+            self.put(1, bottom - 1, "offline preview", DIM);
+            16
+        };
+        if quitting {
+            self.right(bottom - 1, "Enter quit  Esc back", DIM);
+        } else {
+            self.quit_hint(bottom - 1, left_end);
+        }
         let usage = format!("{}%", app.state.context());
         if split {
             self.put(1, bottom, model.name, TEXT);
@@ -110,16 +108,14 @@ impl Screen<'_> {
         self.bare_history(app, end);
     }
 
-    fn suggestions(&mut self, app: &Preview, y: u16, count: u16) {
+    fn suggestions(&mut self, app: &Preview, y: u16, count: u16) -> bool {
         let offset = (app.selected + 1).saturating_sub(count as usize);
-        if app.matches().next().is_none() {
-            self.put(3, y, "No matches", DIM);
-            return;
-        }
+        let mut selected = None;
         for (i, (_, item)) in app.matches().enumerate().skip(offset).take(count as usize) {
             let row = y + (i - offset) as u16;
             let focused = i == app.selected;
             if focused {
+                selected = Some(item);
                 self.put(1, row, "›", IRIS);
             }
             self.put(
@@ -142,6 +138,11 @@ impl Screen<'_> {
                 self.right(row, item.detail, DIM);
             }
         }
+        if selected.is_none() {
+            self.put(3, y, "No matches", DIM);
+        }
+        app.menu == Some(Menu::Commands)
+            && selected.is_some_and(|item| crate::catalog::is_quit(item.name))
     }
 
     fn bare_history(&mut self, app: &Preview, end: u16) {

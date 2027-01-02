@@ -20,6 +20,9 @@ mod bare;
 mod layouts;
 #[cfg(feature = "headless")]
 mod live;
+mod modal;
+#[cfg(feature = "headless")]
+mod pane;
 mod panels;
 // keep-sorted end
 use layouts::Layout;
@@ -62,6 +65,21 @@ impl Screen<'_> {
         );
     }
 
+    fn quit_hint(&mut self, y: u16, left_end: u16) {
+        let room = usize::from(self.width.saturating_sub(left_end + 4));
+        for hint in [
+            "/quit  Ctrl+C or Ctrl+Q",
+            "Quit Ctrl+C / Ctrl+Q",
+            "Ctrl+C/Q quit",
+            "Ctrl+C quit",
+        ] {
+            if hint.len() <= room {
+                self.right(y, hint, DIM);
+                return;
+            }
+        }
+    }
+
     fn strip(&mut self, y: u16, height: u16, color: Color) {
         self.buf.set_style(
             Rect::new(2, y, self.width - 4, height),
@@ -71,17 +89,8 @@ impl Screen<'_> {
 
     fn field(&mut self, x: u16, y: u16, text: &str, hint: &str) {
         if text.is_empty() {
-            self.put(x, y, hint, DIM);
-            self.put(
-                if hint.is_empty() {
-                    x
-                } else {
-                    x - 1
-                },
-                y,
-                "▏",
-                GOLD,
-            );
+            self.put(x, y, "▏", GOLD);
+            self.put(x + 1, y, hint, DIM);
             return;
         }
         let mut space = (self.width - x - 4) as usize;
@@ -167,13 +176,45 @@ impl Screen<'_> {
         }
     }
 
+    fn prompt(&mut self, x: u16, y: u16, app: &Preview) {
+        if app.menu.is_some_and(|menu| self.layout.modal(menu)) {
+            self.put(x, y, &app.draft, TEXT);
+            return;
+        }
+        if app.menu == Some(Menu::Theme) && !app.theme_navigated {
+            let hint = "Press the left or right arrow key to preview a theme.";
+            let text = if self.width >= x + hint.len() as u16 + 2 {
+                hint
+            } else {
+                "Press ← or → to preview themes"
+            };
+            self.put(x, y, text, Style::new().fg(GOLD).bold());
+            return;
+        }
+        if matches!(self.layout, Layout::Bare) {
+            if !app.draft.is_empty() {
+                self.field(x, y, &app.draft, "");
+                return;
+            }
+            self.put(x, y, "▏", IRIS);
+            let text = if self.width >= 56 {
+                "Ask   @ files   $ skills   / menu   PgUp history"
+            } else {
+                "Ask anything or type /"
+            };
+            self.put(x + 2, y, text, DIM);
+            return;
+        }
+        self.field(x - 1, y, &app.draft, "Ask a follow-up…");
+    }
+
     fn composer(&mut self, y: u16, app: &Preview) {
         self.strip(y, 5, TRAY);
         for row in y..y + 5 {
             self.put(2, row, "▎", IRIS);
         }
         self.put(4, y + 1, "›", IRIS);
-        self.field(7, y + 1, &app.draft, "Ask a follow-up…");
+        self.prompt(7, y + 1, app);
         let model = &MODELS[app.model];
         let route = format!("{}  ·  {}", model.source, model.detail);
         self.put(4, y + 3, model.name, Style::new().fg(IRIS).bold());
@@ -194,16 +235,62 @@ impl Screen<'_> {
             return;
         }
         self.put(3, y + 6, "/ commands", DIM);
-        if self.width >= 68 {
-            self.put(
-                17,
-                y + 6,
-                "@ files   $ skills   ctrl k model   F2 layout",
-                DIM,
-            );
+        let shortcuts = match self.width {
+            90.. => "@ files   $ skills   ctrl k model   F2 layout",
+            68.. => "ctrl k model   F2 layout",
+            53.. => "F2 layout",
+            _ => "",
+        };
+        self.put(17, y + 6, shortcuts, DIM);
+        self.quit_hint(y + 6, 17 + shortcuts.len() as u16);
+    }
+
+    fn theme_picker(&mut self, selected: usize, h: u16) {
+        use crate::catalog::THEMES;
+        let bg = self.layout.color(ACTIVE);
+        for y in h - 2..h {
+            for x in 0..self.width {
+                let cell = &mut self.buf[(x, y)];
+                cell.reset();
+                cell.set_bg(bg);
+            }
         }
-        if !(68..78).contains(&self.width) {
-            self.right(y + 6, "ctrl c quit", DIM);
+
+        // Keep names stationary while the arrows move with the preview.
+        let accent = Style::new().fg(GOLD).bold();
+        let mut x = 1;
+        for (index, theme) in THEMES.iter().enumerate() {
+            let width = theme.name.width() as u16;
+            if index == selected {
+                self.put(x, h - 2, "←", accent);
+                self.put(x + 2, h - 2, theme.name, accent);
+                self.put(x + 3 + width, h - 2, "→", accent);
+            } else {
+                self.put(x + 2, h - 2, theme.name, DIM);
+            }
+            x += width + 5;
+        }
+        let description = THEMES[selected].source;
+        if self.width >= x + description.width() as u16 + 5 {
+            self.right(h - 2, description, TEXT);
+        }
+
+        let (previous, next, gap) = if self.width >= 60 {
+            ("Previous theme", "Next theme", 3)
+        } else {
+            ("Prev", "Next", 2)
+        };
+        let mut x = 1;
+        for (key, action) in [
+            ("←", previous),
+            ("→", next),
+            ("Enter", "Apply"),
+            ("Esc", "Cancel"),
+        ] {
+            self.put(x, h - 1, key, accent);
+            x += key.width() as u16 + 1;
+            self.put(x, h - 1, action, TEXT);
+            x += action.len() as u16 + gap;
         }
     }
 
@@ -215,62 +302,28 @@ impl Screen<'_> {
         } else if menu.searchable() && self.width >= 53 {
             self.field(26, y + 1, &app.query, "Type to filter…");
         } else if matches!(menu, Menu::Api | Menu::Login) && self.width >= 53 {
-            self.right(y + 1, "Preview only ", DIM);
+            let label = if cfg!(feature = "headless") && menu == Menu::Login {
+                "Codex live · others demo "
+            } else {
+                "Preview only "
+            };
+            self.right(y + 1, label, DIM);
         } else if !app.query.is_empty() {
             self.field(5, y + 2, &app.query, "");
         }
-        let offset = (app.selected + 1).saturating_sub(count as usize);
-        let mut empty = true;
-        for (n, (index, item)) in app.matches().enumerate().skip(offset).take(count as usize) {
-            empty = false;
-            let row = y + 3 + (n - offset) as u16;
-            let focused = n == app.selected;
-            if focused {
-                self.strip(row, 1, ACTIVE);
-                self.put(4, row, "›", IRIS);
-            }
-            let selected = (menu == Menu::Model && index == app.model)
-                || (menu == Menu::Resume && index == app.state.session);
-            let detail = app.state.status(menu, index, item);
-            let name = if selected {
-                format!("{} ✓", item.name)
-            } else {
-                item.name.to_owned()
-            };
-            self.put(
-                6,
-                row,
-                &name,
-                if focused {
-                    Style::new().fg(TEXT).bold()
-                } else {
-                    Style::new().fg(TEXT)
-                },
-            );
-            if self.width >= 28 + item.source.width() as u16 + detail.width() as u16 + 6 {
-                self.put(28, row, item.source, DIM);
-            }
-            if self.width >= 11 + name.width() as u16 + detail.width() as u16 {
-                self.right(
-                    row,
-                    &format!("{} ", detail),
-                    if selected {
-                        MINT
-                    } else {
-                        IRIS
-                    },
-                );
-            }
-        }
-        if empty {
-            self.put(5, y + 3, "No matches", DIM);
-        }
+        let rows = Rect::new(2, y + 3, self.width - 4, count);
+        let focused = self.picker_rows(app, menu, rows);
+        let quitting = menu == Menu::Commands
+            && focused.is_some_and(|item| crate::catalog::is_quit(item.name));
         let action = match menu {
+            Menu::Commands if quitting => "quit",
             Menu::Jobs => "stop",
             Menu::Permissions => "cycle",
             Menu::Mcp => "toggle",
             Menu::Files => "attach",
             Menu::Usage | Menu::Context => "close",
+            Menu::Shortcuts if focused.is_some_and(|item| item.next.is_some()) => "open",
+            Menu::Shortcuts => "close",
             _ => "select",
         };
         self.put(
@@ -279,9 +332,78 @@ impl Screen<'_> {
             &format!("↑↓ move    enter {action}    esc back"),
             DIM,
         );
-        if self.width >= 62 {
-            self.right(y + count + 5, "ctrl c quit", DIM);
+        if !quitting {
+            self.quit_hint(y + count + 5, 38);
         }
+    }
+
+    // Both presentations use the same selection, scrolling and row contents.
+    fn picker_rows(&mut self, app: &Preview, menu: Menu, area: Rect) -> Option<&'static Item> {
+        let offset = (app.selected + 1).saturating_sub(area.height as usize);
+        let mut current = None;
+        let x = area.x + 4;
+        let right = area.right() - 2;
+        let column = x + if menu == Menu::Commands {
+            15
+        } else {
+            22
+        };
+        for (n, (index, item)) in app
+            .matches()
+            .enumerate()
+            .skip(offset)
+            .take(area.height as usize)
+        {
+            let row = area.y + (n - offset) as u16;
+            let focused = n == app.selected;
+            if focused {
+                current = Some(item);
+                self.buf.set_style(
+                    Rect::new(area.x, row, area.width, 1),
+                    Style::new().bg(self.layout.color(ACTIVE)),
+                );
+                self.put(area.x + 2, row, "›", IRIS);
+            }
+            let selected = (menu == Menu::Model && index == app.model)
+                || (menu == Menu::Resume && index == app.state.session);
+            let style = Style::new().fg(TEXT);
+            self.put(
+                x,
+                row,
+                item.name,
+                if focused {
+                    style.bold()
+                } else {
+                    style
+                },
+            );
+            let mut end = x + item.name.width() as u16;
+            if selected {
+                self.put(end + 1, row, "✓", MINT);
+                end += 2;
+            }
+            let detail = app.state.status(menu, index, item);
+            let at = right.saturating_sub(detail.width() as u16);
+            if column >= end + 2 && column + item.source.width() as u16 + 2 <= at {
+                self.put(column, row, item.source, DIM);
+            }
+            if at > end {
+                self.put(
+                    at,
+                    row,
+                    detail,
+                    if selected {
+                        MINT
+                    } else {
+                        IRIS
+                    },
+                );
+            }
+        }
+        if current.is_none() {
+            self.put(area.x + 3, area.y, "No matches", DIM);
+        }
+        current
     }
 
     fn description(&mut self, x: u16, y: u16, lines: &[&str], color: Color, end: u16) {
@@ -297,11 +419,7 @@ impl Screen<'_> {
         if menu == Menu::Model && end >= 5 {
             self.backdrop(app, end - 2);
             if let Some((_, model)) = app.matches().nth(app.selected) {
-                let note = match model.detail {
-                    "API key" => "API key · billed by usage",
-                    "Membership" => "Membership · plan limits apply",
-                    _ => "Local · cloud fallback off",
-                };
+                let note = model.billing_note();
                 self.put(3, end - 1, model.source, GOLD);
                 if self.width >= 60 {
                     self.right(end - 1, note, DIM);
@@ -403,14 +521,81 @@ impl Screen<'_> {
         }
     }
 
+    fn codex(&mut self, h: u16, _app: &Preview) {
+        use crate::catalog::DEVICE_URL;
+        let x = if self.width >= 48 {
+            4
+        } else {
+            2
+        };
+        let y = (h - 11) / 2;
+        self.put(x, y, "OpenAI Codex", Style::new().fg(GOLD).bold());
+        self.put(
+            x,
+            y + 2,
+            "Sign in with ChatGPT",
+            Style::new().fg(TEXT).bold(),
+        );
+        #[cfg(feature = "headless")]
+        let show_link = _app
+            .codex
+            .as_ref()
+            .is_none_or(|login| matches!(login.stage, crate::codex::Stage::Waiting(_)));
+        #[cfg(not(feature = "headless"))]
+        let show_link = true;
+        if show_link {
+            self.put(x, y + 3, "Open on your phone or computer", DIM);
+            self.put(x, y + 4, DEVICE_URL, IRIS);
+        }
+        #[cfg(feature = "headless")]
+        {
+            use crate::codex::{Mode, Stage};
+            let storage = match _app.codex_mode {
+                #[cfg(unix)]
+                Mode::Saved => "Saves login in ~/.lumen/codex.json",
+                Mode::Temporary => "Session only · no login saved",
+            };
+            let action = match _app.codex.as_ref().map(|login| &login.stage) {
+                None => {
+                    self.put(x, y + 6, "Codex chat · no workspace access", TEXT);
+                    self.put(x, y + 7, storage, DIM);
+                    "Enter sign in   Esc back"
+                },
+                Some(Stage::Requesting) => {
+                    self.put(x, y + 6, "Connecting to Codex…", TEXT);
+                    self.put(x, y + 7, storage, DIM);
+                    "Esc cancel"
+                },
+                Some(Stage::Waiting(code)) => {
+                    self.put(x, y + 6, "Enter this code on that page", TEXT);
+                    self.put(x, y + 7, code, Style::new().fg(MINT).bold());
+                    self.put(x, y + 8, "Expires in 15 min · keep it private", DIM);
+                    self.put(x, y + 9, storage, DIM);
+                    "Waiting for approval…   Esc cancel"
+                },
+                Some(Stage::Failed(reason)) => {
+                    self.put(x, y + 6, reason, GOLD);
+                    "Enter retry   Esc back"
+                },
+            };
+            self.put(x, y + 10, action, DIM);
+        }
+        #[cfg(not(feature = "headless"))]
+        {
+            self.put(x, y + 6, "Offline build · no code requested", GOLD);
+            self.put(x, y + 7, "Build lm with --features headless", TEXT);
+            self.put(x, y + 8, "Then run lm --codex", TEXT);
+            self.put(x, y + 10, "Esc back", DIM);
+        }
+        if self.width >= 64 {
+            self.right(y + 10, "Ctrl+C or Ctrl+Q quit", DIM);
+        }
+    }
+
     fn login(&mut self, y: u16, item: &Item) {
         self.strip(y, 7, TRAY);
         self.put(4, y + 1, item.name, Style::new().fg(GOLD).bold());
         let (action, detail) = match item.detail {
-            "Browser" => (
-                "Continue in browser",
-                "Sign in with your membership and return here.",
-            ),
             "Device code" => (
                 "Device code    DEMO-ONLY",
                 "Open the provider’s verification page on any device.",
@@ -448,12 +633,22 @@ pub fn draw(frame: &mut Frame, app: &Preview) {
         .buf
         .set_style(area, Style::new().bg(layout.color(BG)));
     if width < 40 || h < 13 {
-        screen.put(0, 0, "Need 40×13 · ctrl c quit", TEXT);
+        screen.put(0, 0, "Need 40×13 · Ctrl+C or Ctrl+Q to quit", TEXT);
         return;
     }
     #[cfg(feature = "headless")]
     if let Some(chat) = &app.live {
+        screen.width = chat.pane.chat_width(width);
         screen.live(chat, &app.draft, h);
+        // An open menu takes the overlay's place.
+        let menu = chat.models.picker.is_some() || !chat.choices(&app.draft).is_empty();
+        if !menu || chat.pane.chat_width(width) < width {
+            screen.pane(&chat.pane, (width, h));
+        }
+        return;
+    }
+    if app.codex_panel() {
+        screen.codex(h, app);
         return;
     }
     if app.history.open {
@@ -472,38 +667,13 @@ pub fn draw(frame: &mut Frame, app: &Preview) {
     if menu == Menu::Theme {
         screen.chat(app, h);
         screen.width = width;
-        screen.buf.set_style(
-            Rect::new(0, h - 2, width, 2),
-            Style::new().bg(layout.color(ACTIVE)),
-        );
-        screen.put(0, h - 2, &" ".repeat(width.into()), TEXT);
-        screen.put(0, h - 1, &" ".repeat(width.into()), TEXT);
-        let mut x = 1;
-        for (i, theme) in menu.entries().iter().enumerate() {
-            screen.put(
-                x,
-                h - 2,
-                &format!(
-                    "{} {}",
-                    if app.selected == i {
-                        "●"
-                    } else {
-                        "○"
-                    },
-                    theme.name
-                ),
-                if app.selected == i {
-                    GOLD
-                } else {
-                    DIM
-                },
-            );
-            x += theme.name.width() as u16 + 4;
-        }
-        screen.put(1, h - 1, "← → preview   enter apply   esc cancel", DIM);
-        if width >= x + 28 {
-            screen.right(h - 2, menu.entries()[app.selected].source, TEXT);
-        }
+        screen.theme_picker(app.selected, h);
+        return;
+    }
+    if layout.modal(menu) && app.login_step.is_none() {
+        screen.chat(app, h);
+        screen.width = width;
+        screen.modal(app, menu, area);
         return;
     }
     screen.header(app);

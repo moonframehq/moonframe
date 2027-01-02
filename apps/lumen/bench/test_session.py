@@ -1,6 +1,6 @@
 """Exercise the real Responses client with a disposable home and loopback SSE."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -11,7 +11,7 @@ import tempfile
 from threading import Thread
 import unittest
 
-from compare import LM
+from compare import LM, Terminal
 
 
 def event(kind, **fields):
@@ -40,6 +40,15 @@ def fixture(*batches):
     requests = []
 
     class Provider(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/v1/models":
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"data":[{"id":"gpt-demo-fast"},{"id":"gpt-demo-review"}]}')
+
         def do_POST(self):
             self.connection.settimeout(5)
             requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
@@ -89,6 +98,26 @@ class Session(unittest.TestCase):
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    def test_studio_model_switch(self):
+        layout = self.home / "lumen-tui-preview" / "layout"
+        layout.parent.mkdir()
+        layout.write_text("Studio\n")
+        env = dict(HOME=str(self.home), XDG_CONFIG_HOME=str(self.home), TERM="xterm-256color")
+        with fixture(answer("REPLY_OK")) as (server, url, requests):
+            command = [str(self.lm), "--chat", "--model", "gpt-demo-fast", "--base-url", url]
+            with closing(Terminal(command, env)) as term:
+                # Synchronize on actual paints, including the async layout and model list.
+                term.read(b"LUMEN")
+                os.write(term.fd, b"/model\r")
+                server.handle_request()
+                self.assertEqual(requests, [], "slash command reached the provider as a prompt")
+                term.read(b"gpt-demo-review")
+                os.write(term.fd, b"\x1b[B\rhello\r")
+                server.handle_request()
+                term.read(b"REPLY_OK")
+                self.assertEqual([r["model"] for r in requests], ["gpt-demo-review"])
+                self.assertIn("hello", json.dumps(requests[0]["input"]))
 
     def test_broken_pipe_prevents_buffered_tool_and_next_request(self):
         write = tool("write_file", path="out", content="no")

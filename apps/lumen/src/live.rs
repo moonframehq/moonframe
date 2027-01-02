@@ -5,22 +5,34 @@ use std::{
 };
 
 use {ratatui::crossterm::event::KeyCode, tokio_util::sync::CancellationToken};
+mod commands;
+mod models;
 mod rows;
 use rows::Rows;
+pub(super) use {
+    commands::{Action, Choice, Completion},
+    models::{Models, model_query},
+};
 
 use crate::{
     Message,
     backend::{Config, Session, Update},
+    pane::{Pane, Place},
 };
 
-struct Request {
-    prompt: String,
-    stop: CancellationToken,
+enum Request {
+    Models,
+    Turn {
+        model: String,
+        prompt: String,
+        stop: CancellationToken,
+    },
 }
 
 pub(super) enum Event {
     // keep-sorted start
     Finished(Result<String, String>),
+    Models(Result<Vec<String>, &'static str>),
     Ready,
     Update(Update),
     // keep-sorted end
@@ -49,44 +61,72 @@ pub(super) struct Chat {
     requests: SyncSender<Request>,
     state: State,
     pub notice: Option<&'static str>,
-    pub model: String,
+    pub completion: Completion,
+    pub models: Models,
     pub access: &'static str,
     pub destination: String,
+    pub pane: Pane,
+    size: (u16, u16),
     rows: Rows,
     width: usize,
     page: usize,
     pub scroll: usize,
     streamed: bool,
+    beat: u16,
 }
 
 fn worker(
-    config: Config,
+    open: impl FnOnce() -> crate::backend::Result<Session>,
     tx: &tokio::sync::mpsc::Sender<Event>,
     rx: mpsc::Receiver<Request>,
 ) -> crate::backend::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let mut session = Session::open(config)?;
+    let mut session = open()?;
+    if std::env::var_os("LM_PANE").is_none_or(|value| value != "0") {
+        session.enable_pane();
+    }
     let send = |event| tx.blocking_send(event).is_ok();
     if !send(Event::Ready) {
         return Ok(());
     }
     for request in rx {
+        let (prompt, stop, model) = match request {
+            Request::Models => {
+                if !send(Event::Models(runtime.block_on(session.models()))) {
+                    break;
+                }
+                continue;
+            },
+            Request::Turn {
+                prompt,
+                stop,
+                model,
+            } => (prompt, stop, model),
+        };
+        session.select(&model);
         let result = runtime
-            .block_on(
-                session.turn(request.prompt, request.stop, |update| async move {
-                    tx.send(Event::Update(update))
-                        .await
-                        .map_err(|_| std::io::ErrorKind::BrokenPipe.into())
-                }),
-            )
+            .block_on(session.turn(prompt, stop, |update| async move {
+                tx.send(Event::Update(update))
+                    .await
+                    .map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+            }))
             .map_err(|error| {
                 if matches!(
                     error.downcast_ref::<moonkit_harness::Error>(),
                     Some(moonkit_harness::Error::Cancelled)
                 ) {
                     return "Stopped · a file operation may still finish".to_owned();
+                }
+                if matches!(
+                    error.downcast_ref::<moonkit_harness::Error>(),
+                    Some(moonkit_harness::Error::Provider(
+                        moonkit_llm::Error::ModelNotFound
+                    ))
+                ) {
+                    return "Model unavailable · /model to change · F5 to refresh the list"
+                        .to_owned();
                 }
                 error.to_string()
             });
@@ -99,27 +139,59 @@ fn worker(
 
 impl Chat {
     pub fn start(config: Config, tx: SyncSender<Message>) -> Self {
+        let access = if config.create {
+            "Read + create"
+        } else if config.workspace.is_some() {
+            "Read only"
+        } else {
+            "No files"
+        };
+        let destination = url::Url::parse(&config.base)
+            .map(|url| url.origin().ascii_serialization())
+            .unwrap_or_default();
+        Self::connect(
+            Some(clean(&config.model).replace('\n', " ")),
+            destination,
+            access,
+            tx,
+            move || Session::open(config),
+        )
+    }
+
+    pub fn codex(account: crate::codex::Account, tx: SyncSender<Message>) -> Self {
+        Self::connect(
+            None,
+            "https://chatgpt.com".into(),
+            "No files",
+            tx,
+            move || Ok(Session::codex(account)),
+        )
+    }
+
+    fn connect(
+        model: Option<String>,
+        destination: String,
+        access: &'static str,
+        tx: SyncSender<Message>,
+        open: impl FnOnce() -> crate::backend::Result<Session> + Send + 'static,
+    ) -> Self {
         let (requests, rx) = mpsc::sync_channel(1);
         let chat = Self {
             requests,
             state: State::Opening,
             notice: None,
-            model: clean(&config.model),
-            destination: url::Url::parse(&config.base)
-                .map(|url| url.origin().ascii_serialization())
-                .unwrap_or_default(),
-            access: if config.create {
-                "Read + create"
-            } else if config.workspace.is_some() {
-                "Read only"
-            } else {
-                "No tools"
-            },
+            completion: Completion::default(),
+            models: Models::new(model),
+            destination,
+            access,
+            pane: Pane::default(),
+            size: (80, 0),
             rows: Rows::default(),
             scroll: 0,
             width: 80,
             page: 1,
             streamed: false,
+            beat: 0,
         };
         // Keep the synchronous terminal bus off the single-thread executor.
         // A stalled UI must allow the runner to poll cancellation.
@@ -132,7 +204,7 @@ impl Chat {
             }
         });
         thread::spawn(move || {
-            if let Err(err) = worker(config, &output, rx) {
+            if let Err(err) = worker(open, &output, rx) {
                 let _ = output.blocking_send(Event::Finished(Err(err.to_string())));
             }
         });
@@ -168,13 +240,25 @@ impl Chat {
     }
 
     pub fn submit(&mut self, draft: &mut String) -> bool {
-        if !matches!(self.state, State::Idle) || self.notice.is_some() || draft.trim().is_empty() {
+        if self.notice.is_some() || draft.trim().is_empty() || self.models.picker.is_some() {
             return false;
         }
+        if let Some(query) = model_query(draft) {
+            self.open_models(query);
+            draft.clear();
+            return true;
+        }
+        if !matches!(self.state, State::Idle) {
+            return false;
+        }
+        let Some(model) = self.models.current() else {
+            return false;
+        };
         let stop = CancellationToken::new();
         if self
             .requests
-            .try_send(Request {
+            .try_send(Request::Turn {
+                model: model.to_owned(),
                 prompt: draft.clone(),
                 stop: stop.clone(),
             })
@@ -186,6 +270,7 @@ impl Chat {
         self.state = State::Running(stop);
         self.scroll = 0;
         self.streamed = false;
+        self.beat = 0;
         self.append(Role::User, draft, true);
         draft.clear();
         true
@@ -194,17 +279,42 @@ impl Chat {
     /// Apply every update, but only request a frame for a visible change.
     pub fn receive(&mut self, event: Event, draft_empty: bool) -> bool {
         match event {
+            Event::Models(result) => {
+                self.models.received(result);
+                true
+            },
             Event::Ready => {
                 self.state = State::Idle;
+                if self.models.current().is_none() {
+                    self.models.load(&self.requests);
+                }
                 true
             },
             Event::Update(Update::Delta { text }) => {
                 if !text.contains(|ch: char| !ch.is_control() || matches!(ch, '\n' | '\t')) {
                     return false;
                 }
-                let changed = self.append(Role::Assistant, &text, !self.streamed);
+                let text = if self.streamed {
+                    text.as_str()
+                } else {
+                    text.trim_start_matches('\n')
+                };
+                if text.is_empty() {
+                    return false;
+                }
+                let changed = self.append(Role::Assistant, text, !self.streamed);
                 self.streamed = true;
                 changed
+            },
+            Event::Update(Update::Panel(section)) => {
+                // Text after the call starts a paragraph of its own.
+                let waiting = self.waiting();
+                self.streamed = false;
+                let changed = self.pane.set(section, self.size);
+                if changed {
+                    self.resize(self.size.0, self.size.1);
+                }
+                changed || waiting != self.waiting()
             },
             Event::Update(Update::Tool {
                 name,
@@ -246,19 +356,66 @@ impl Chat {
         self.rows.is_empty()
     }
 
+    /// A reply is due and nothing is arriving: before its first text, and
+    /// again after each tool call. Hidden while reading history.
+    fn waiting(&self) -> bool {
+        self.busy() && !self.streamed && self.scroll == 0
+    }
+
+    /// Which of the three thinking dots is lit, and the rows to skip first.
+    pub fn dots(&self) -> Option<(u16, u16)> {
+        let gap = self.rows.gap(Role::Assistant).into();
+        self.waiting().then_some((self.beat % 3, gap))
+    }
+
+    /// Whether the event loop should keep a timer for the dots.
+    pub fn animating(&self) -> bool {
+        self.waiting() && self.models.picker.is_none() && self.size.0 >= 40 && self.size.1 >= 13
+    }
+
+    pub fn tick(&mut self) {
+        self.beat = (self.beat + 1) % 3;
+    }
+
+    /// The dots and the gap above them borrow the last rows of a full page.
+    fn room(&self) -> usize {
+        let dots = self.dots().map_or(0, |(_, gap)| 1 + usize::from(gap));
+        self.page.saturating_sub(dots)
+    }
+
     pub fn visible_height(&self) -> u16 {
-        self.rows.len().min(self.page) as u16
+        self.rows.len().min(self.room()) as u16
     }
 
     pub fn visible(&self) -> impl Iterator<Item = (Role, &str, bool)> {
         // Walk from the tail on the common follow path.
-        self.rows.iter().rev().skip(self.scroll).take(self.page)
+        self.rows.iter().rev().skip(self.scroll).take(self.room())
+    }
+
+    pub fn toggle_pane(&mut self) -> bool {
+        let changed = self.pane.toggle(self.size);
+        if changed {
+            self.resize(self.size.0, self.size.1);
+        }
+        changed
+    }
+
+    /// The pane has content that F3 would show.
+    pub fn pane_closed(&self) -> bool {
+        !self.pane.is_empty() && self.pane.place(self.size.0) == Place::Hidden
+    }
+
+    pub fn scroll_pane(&mut self, down: bool) -> bool {
+        self.pane.scroll(down, self.size)
     }
 
     pub fn resize(&mut self, columns: u16, height: u16) {
+        self.size = (columns, height);
         if columns < 40 || height < 13 {
             return;
         }
+        self.pane.clamp(self.size);
+        let columns = self.pane.chat_width(columns);
         let top = self.rows.len().saturating_sub(self.scroll + self.page);
         self.page = usize::from(height - 9);
         let width = usize::from(columns - 6);
@@ -422,6 +579,80 @@ mod tests {
         assert!(!chat.receive(Event::Finished(Ok(String::new())), false));
         chat.resize(92, 9000);
         assert_eq!(chat.scroll, 0);
+    }
+
+    #[test]
+    fn dots_wait_for_text_and_borrow_a_row_only_when_the_page_is_full() {
+        let mut chat = chat();
+        chat.resize(92, 30);
+        chat.append(Role::User, "hello", true);
+        assert!(!chat.animating());
+        chat.state = State::Running(CancellationToken::new());
+        assert!(chat.animating());
+        assert_eq!((chat.dots(), chat.visible_height()), (Some((0, 1)), 1));
+        chat.tick();
+        assert_eq!(chat.dots(), Some((1, 1)));
+        let delta = |text: &str| Event::Update(Update::Delta { text: text.into() });
+        chat.receive(delta(&"row\n".repeat(40)), true);
+        assert!(!chat.animating());
+        assert_eq!(chat.visible_height(), 21);
+        let tool = Update::Tool {
+            name: "read_file".into(),
+            path: "notes".into(),
+            success: true,
+        };
+        chat.receive(Event::Update(tool), true);
+        assert!(chat.animating());
+        assert_eq!(chat.visible_height(), 19);
+        assert_eq!(chat.visible().count(), 19);
+        assert_eq!(chat.visible().next().unwrap().1, "read_file  notes");
+        chat.navigate(KeyCode::PageUp);
+        assert!(!chat.animating());
+        assert_eq!(chat.visible_height(), 21);
+        chat.navigate(KeyCode::End);
+        chat.receive(Event::Finished(Ok("done".into())), true);
+        assert_eq!(chat.dots(), None);
+    }
+
+    #[test]
+    fn entries_are_spaced_and_marked_once() {
+        let mut chat = chat();
+        chat.resize(92, 30);
+        let delta = |text: &str| Event::Update(Update::Delta { text: text.into() });
+        let tool = || {
+            Event::Update(Update::Tool {
+                name: "read".into(),
+                path: "a".into(),
+                success: true,
+            })
+        };
+        chat.append(Role::User, "joke?", true);
+        assert!(!chat.receive(delta("\n"), true));
+        chat.receive(delta("\nWhy?\n\nBeca"), true);
+        chat.receive(delta("use."), true);
+        chat.receive(tool(), true);
+        chat.receive(tool(), true);
+        chat.receive(delta("Done.\n"), true);
+        chat.append(Role::User, "more", true);
+        let rows: Vec<_> = chat
+            .rows
+            .iter()
+            .map(|(_, text, first)| (text, first))
+            .collect();
+        assert_eq!(rows, [
+            ("joke?", true),
+            ("", false),
+            ("Why?", true),
+            ("", false),
+            ("Because.", false),
+            ("", false),
+            ("read  a", true),
+            ("read  a", true),
+            ("", false),
+            ("Done.", true),
+            ("", false),
+            ("more", true),
+        ]);
     }
 
     #[test]

@@ -27,7 +27,9 @@ headless = [
   "dep:getrandom",
   "dep:moonkit-harness",
   "dep:moonkit-llm",
+  "dep:moonkit-provider-setup",
   "dep:moonkit-providers",
+  "dep:reqwest",
   "dep:rustix",
   "dep:serde",
   "dep:serde_json",
@@ -37,16 +39,18 @@ headless = [
 ]
 
 [dependencies]
-async-trait       = { optional = true, version = "0.1" }
-cap-std           = { optional = true, version = "4" }
-getrandom         = { optional = true, version = "0.4" }
-moonkit-harness   = { git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
-moonkit-llm       = { git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
-moonkit-providers = { features = ["http"], git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+async-trait            = { optional = true, version = "0.1" }
+cap-std                = { optional = true, version = "4" }
+getrandom              = { optional = true, version = "0.4" }
+moonkit-harness        = { git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+moonkit-llm            = { git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+moonkit-provider-setup = { features = ["network"], git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+moonkit-providers      = { features = ["http"], git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
 
 ratatui              = { default-features = false, features = ["crossterm_0_29"], version = "0.30" }
 ratatui-braille-bar  = "0.3"
-rustix               = { features = ["event", "fs", "time"], optional = true, version = "1" }
+reqwest              = { default-features = false, features = ["form", "json", "rustls"], optional = true, version = "0.13" }
+rustix               = { features = ["event", "fs", "process", "time"], optional = true, version = "1" }
 serde                = { features = ["derive"], optional = true, version = "1" }
 serde_json           = { optional = true, version = "1" }
 tokio                = { features = ["io-util", "macros", "net", "rt", "sync", "time"], optional = true, version = "1" }

@@ -1,0 +1,145 @@
+use {
+    super::*,
+    crate::{
+        backend::{Config, Update},
+        live::Event,
+        pane::Section,
+    },
+    ratatui::{Terminal, backend::TestBackend},
+};
+
+fn app() -> Preview {
+    let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+    let mut chat = Chat::start(
+        Config {
+            base: "http://127.0.0.1:1/v1".into(),
+            model: "alpha".into(),
+            workspace: None,
+            create: false,
+        },
+        tx,
+    );
+    chat.receive(Event::Ready, true);
+    chat.resize(96, 30);
+    Preview {
+        live: Some(chat),
+        ..Preview::default()
+    }
+}
+
+fn names(app: &Preview) -> Vec<&'static str> {
+    let choices = app.live.as_ref().unwrap().choices(&app.draft);
+    choices.iter().map(|choice| choice.name).collect()
+}
+
+fn press(app: &mut Preview, code: KeyCode) -> Option<bool> {
+    app.command_key(KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+fn add_section(app: &mut Preview) {
+    let rows = serde_json::json!({"id":"a","rows":[{"kind":"text","text":"PANEL"}]});
+    let section = Section::parse(&rows).unwrap();
+    let chat = app.live.as_mut().unwrap();
+    chat.receive(Event::Update(Update::Panel(section)), true);
+}
+
+#[test]
+fn typing_filters_and_other_text_stays_a_message() {
+    let mut app = app();
+    assert!(names(&app).is_empty());
+    app.edit(Some("/"));
+    assert_eq!(names(&app), ["/model", "/theme", "/quit", "/exit"]);
+    add_section(&mut app);
+    assert!(names(&app).contains(&"/pane"));
+    app.edit(Some("TH"));
+    assert_eq!(names(&app), ["/theme"]);
+    for text in [
+        "/home/me",
+        "/é",
+        "/model gpt",
+        "/theme x",
+        "say /",
+        "/quit now",
+        "/\n",
+    ] {
+        app.fill(text.into());
+        assert!(names(&app).is_empty(), "{text}");
+        assert_eq!(press(&mut app, KeyCode::Enter), None);
+        assert_eq!(app.draft, text);
+    }
+}
+
+#[test]
+fn keys_move_complete_close_and_reopen() {
+    let mut app = app();
+    app.edit(Some("/"));
+    assert_eq!(press(&mut app, KeyCode::Up), Some(true));
+    assert_eq!(app.command(), Some(Action::Quit));
+    assert!(app.quit_command());
+    press(&mut app, KeyCode::Down);
+    assert_eq!(app.command(), Some(Action::Model));
+    assert!(!app.quit_command());
+    assert_eq!(press(&mut app, KeyCode::Esc), Some(true));
+    assert!(names(&app).is_empty());
+    assert_eq!(
+        press(&mut app, KeyCode::Esc),
+        None,
+        "Esc stops the reply again"
+    );
+    app.edit(Some("t"));
+    assert_eq!(press(&mut app, KeyCode::Tab), Some(true));
+    assert_eq!(app.draft, "/theme ");
+    assert_eq!(names(&app).len(), THEMES.len());
+}
+
+#[test]
+fn enter_runs_the_selected_command_and_clears_the_draft() {
+    let mut app = app();
+    app.edit(Some("/th"));
+    press(&mut app, KeyCode::Enter);
+    app.edit(Some("pa"));
+    assert_eq!(press(&mut app, KeyCode::Enter), Some(true));
+    assert_eq!(THEMES[app.state.theme].name, "Paper");
+    assert!(app.layout_changed && app.draft.is_empty());
+    add_section(&mut app);
+    app.edit(Some("/p"));
+    press(&mut app, KeyCode::Enter);
+    assert!(app.live.as_ref().unwrap().pane_closed());
+    app.edit(Some("/m"));
+    press(&mut app, KeyCode::Enter);
+    assert!(app.live.as_ref().unwrap().models.picker.is_some());
+    assert!(app.draft.is_empty());
+}
+
+#[test]
+fn the_menu_sits_above_the_composer_in_every_theme() {
+    for (width, height) in [(40, 13), (62, 20), (96, 30)] {
+        for theme in 0..THEMES.len() {
+            let mut app = app();
+            app.state.theme = theme;
+            app.live.as_mut().unwrap().resize(width, height);
+            add_section(&mut app);
+            if width < 92 {
+                app.live.as_mut().unwrap().toggle_pane();
+            }
+            app.edit(Some("/"));
+            let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let frame = term.draw(|f| crate::view::draw(f, &app)).unwrap();
+            let rows: Vec<String> = frame
+                .buffer
+                .content
+                .chunks(width.into())
+                .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+                .collect();
+            let composer = usize::from(height) - 4;
+            assert!(rows[composer].contains("› /▏"));
+            for (i, name) in names(&app).iter().enumerate() {
+                let row = &rows[composer - 1 - names(&app).len() + i];
+                assert!(row.contains(name), "{row}");
+                assert_eq!(row.contains('›'), i == 0);
+            }
+            // Beside the chat the pane stays. Over it, the menu comes first.
+            assert_eq!(rows.concat().contains("PANEL"), width >= 92);
+        }
+    }
+}

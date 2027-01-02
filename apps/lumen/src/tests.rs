@@ -257,6 +257,83 @@ fn frames(app: &mut Preview, events: impl IntoIterator<Item = Event>) -> usize {
 }
 
 #[test]
+fn quit_commands_exit_before_the_next_key_in_the_picker_or_draft() {
+    let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    for command in ["/quit", "/exit"] {
+        let mut app = Preview::default();
+        let typed = command.chars().map(|ch| key(KeyCode::Char(ch)));
+        let submit = [key(KeyCode::Enter), key(KeyCode::F(2))];
+        frames(&mut app, typed.chain(submit.clone()));
+        assert!(!app.layout_changed);
+        assert_eq!(app.matches().nth(app.selected).unwrap().1.name, command);
+
+        let mut pasted = Preview::default();
+        frames(
+            &mut pasted,
+            [Event::Paste(command.into())].into_iter().chain(submit),
+        );
+        assert!(!pasted.layout_changed);
+    }
+}
+
+#[test]
+fn quit_is_local_to_the_composer_and_command_picker() {
+    let mut app = Preview::default();
+    for draft in ["explain /quit", "/exit now", "/quitter", "/quit\nnext"] {
+        app.draft = draft.into();
+        assert!(!app.quit_command());
+    }
+    app.draft = "/exit".into();
+    app.history.open = true;
+    assert!(!app.quit_command());
+    app.history.close();
+    app.show(Some(Menu::Model));
+    app.edit(Some("quit"));
+    assert!(!app.quit_command());
+    app.show(Some(Menu::Commands));
+    app.edit(Some("no match"));
+    assert!(!app.quit_command());
+    app.show(Some(Menu::Commands));
+    app.selected = catalog::COMMANDS
+        .iter()
+        .position(|c| c.name == "/exit")
+        .unwrap();
+    assert!(app.quit_command());
+}
+
+#[test]
+fn every_layout_advertises_quit_in_the_composer_and_picker() {
+    for (width, height) in [(40, 13), (68, 20), (80, 24), (92, 30)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        for theme in 0..catalog::THEMES.len() {
+            let mut app = Preview::default();
+            app.state.theme = theme;
+            for menu in [None, Some(Menu::Commands)] {
+                app.show(menu);
+                if menu.is_some() {
+                    app.edit(Some("quit"));
+                }
+                let frame = terminal.draw(|f| view::draw(f, &app)).unwrap();
+                let text = frame
+                    .buffer
+                    .content
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect::<String>();
+                assert!(text.contains("Ctrl+C"), "{text}");
+                assert!(
+                    text.contains("Ctrl+Q") || text.contains("Ctrl+C/Q"),
+                    "{text}"
+                );
+                if menu.is_some() || width >= 68 {
+                    assert!(text.contains("/quit"), "{text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn ignored_keys_do_not_request_frames() {
     use KeyCode::{Backspace, Down, Enter, Esc, Left, Right, Tab, Up};
     let mut app = Preview::default();
@@ -327,10 +404,9 @@ fn ignored_pastes_leave_history_and_read_only_panels_untouched() {
 }
 
 #[cfg(feature = "headless")]
-#[test]
-fn live_paste_is_atomic_and_retains_whitespace() {
+fn live_preview() -> Preview {
     let (tx, _) = std::sync::mpsc::sync_channel(1);
-    let mut app = Preview {
+    Preview {
         live: Some(live::Chat::start(
             backend::Config {
                 base: "http://127.0.0.1:1".into(),
@@ -341,7 +417,27 @@ fn live_paste_is_atomic_and_retains_whitespace() {
             tx,
         )),
         ..Default::default()
-    };
+    }
+}
+
+#[cfg(feature = "headless")]
+#[test]
+fn live_exit_works_before_connecting_and_respects_paste_rejection() {
+    let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    let mut app = live_preview();
+    assert!(app.edit(Some("/exit")));
+    assert!(app.edit(Some("\x1b")));
+    assert!(!app.quit_command());
+    assert!(app.edit(Some(" ")));
+    assert!(app.quit_command());
+    frames(&mut app, [key(KeyCode::Enter), key(KeyCode::F(2))]);
+    assert!(!app.layout_changed);
+}
+
+#[cfg(feature = "headless")]
+#[test]
+fn live_paste_is_atomic_and_retains_whitespace() {
+    let mut app = live_preview();
     let input = format!("first\nsecond\t{}\nkeep me", "x".repeat(2100));
     assert!(app.edit(Some(&input)));
     assert_eq!(app.draft, input);
@@ -351,4 +447,173 @@ fn live_paste_is_atomic_and_retains_whitespace() {
     assert!(app.live.as_ref().unwrap().notice.is_some());
     assert!(app.edit(None));
     assert!(app.live.as_ref().unwrap().notice.is_none());
+}
+
+#[test]
+fn codex_panel_shows_the_full_ssh_url_before_requesting_a_code() {
+    let mut app = Preview::default();
+    press(&mut app, KeyCode::Char('/'));
+    app.edit(Some("login"));
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    assert!(app.codex_panel());
+    for theme in 0..catalog::THEMES.len() {
+        app.state.theme = theme;
+        let mut terminal = Terminal::new(TestBackend::new(40, 13)).unwrap();
+        terminal.draw(|frame| view::draw(frame, &app)).unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        assert!(text.contains(catalog::DEVICE_URL));
+        #[cfg(feature = "headless")]
+        {
+            assert!(app.codex.is_none());
+            assert!(text.contains("Enter sign in"));
+        }
+        #[cfg(not(feature = "headless"))]
+        assert!(text.contains("--features headless"));
+    }
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.codex_panel());
+}
+
+#[test]
+fn theme_arrows_follow_the_preview_even_on_narrow_terminals() {
+    for width in [40, 59, 60, 108] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 13)).unwrap();
+        let mut app = Preview::default();
+        app.show(Some(Menu::Theme));
+        for theme in catalog::THEMES {
+            let frame = terminal.draw(|frame| view::draw(frame, &app)).unwrap();
+            let row = |y| {
+                (0..width)
+                    .map(|x| frame.buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            let choices = row(11);
+            assert!(
+                choices.contains(&format!("← {} →", theme.name)),
+                "{choices}"
+            );
+            let keys = row(12);
+            for hint in ["← Prev", "→ Next", "Enter Apply", "Esc Cancel"] {
+                assert!(keys.contains(hint), "{keys}");
+            }
+            assert_eq!(app.state.theme, 0);
+            press(&mut app, KeyCode::Right);
+        }
+        assert_eq!(app.selected, 0);
+        press(&mut app, KeyCode::Left);
+        assert_eq!(app.selected, catalog::THEMES.len() - 1);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.state.theme, catalog::THEMES.len() - 1);
+    }
+}
+
+#[test]
+fn theme_hint_teaches_navigation_once_without_replacing_the_draft() {
+    for theme in 0..catalog::THEMES.len() {
+        for width in [40, 100] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 26)).unwrap();
+            let mut render = |app: &Preview| {
+                terminal
+                    .draw(|frame| view::draw(frame, app))
+                    .unwrap()
+                    .buffer
+                    .content
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+            };
+            let mut app = Preview::default();
+            app.state.theme = theme;
+            app.edit(Some("unsent draft"));
+            app.show(Some(Menu::Theme));
+            let hint = if width == 40 {
+                "Press ← or →"
+            } else {
+                "left or right arrow key"
+            };
+            assert!(render(&app).contains(hint));
+            press(&mut app, KeyCode::Esc);
+            assert!(render(&app).contains("unsent draft"));
+            app.show(Some(Menu::Theme));
+            assert!(render(&app).contains(hint));
+            press(&mut app, KeyCode::Left);
+            assert!(render(&app).contains("unsent draft"));
+            press(&mut app, KeyCode::Esc);
+            app.show(Some(Menu::Theme));
+            assert!(!render(&app).contains(hint));
+            assert_eq!(app.state.theme, theme);
+        }
+    }
+}
+
+#[test]
+fn modals_restore_the_backdrop_and_keep_focus_out_of_the_draft() {
+    use ratatui::style::Modifier;
+    for (index, theme) in catalog::THEMES.iter().enumerate() {
+        let mut app = Preview::default();
+        app.state.theme = index;
+        app.edit(Some("draft 東京"));
+        let mut terminal = Terminal::new(TestBackend::new(100, 28)).unwrap();
+        let mut render = |app: &Preview| {
+            terminal
+                .draw(|f| view::draw(f, app))
+                .unwrap()
+                .buffer
+                .clone()
+        };
+        let before = render(&app);
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        let overlay = render(&app);
+        let modal = matches!(theme.name, "Dusk" | "Studio");
+        assert_eq!(overlay[(0, 0)].modifier.contains(Modifier::DIM), modal);
+        if modal {
+            assert_eq!(overlay[(3, 1)].symbol(), before[(3, 1)].symbol());
+            let symbols = overlay
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(symbols.contains("Search commands…"));
+            assert_eq!(symbols.matches('▏').count(), 1);
+        }
+        app.edit(Some("no such command"));
+        let filtered = render(&app);
+        assert!(
+            filtered
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>()
+                .contains("No matches")
+        );
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.draft, "draft 東京");
+        assert_eq!(render(&app), before);
+    }
+}
+
+#[test]
+fn searchable_shortcuts_open_the_requested_menu_and_preserve_the_draft() {
+    let mut app = Preview::default();
+    app.edit(Some("read this"));
+    press(&mut app, KeyCode::F(1));
+    app.edit(Some("ctrl k"));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.menu, Some(Menu::Model));
+    assert!(app.query.is_empty());
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.draft, "read this");
+    app.show(Some(Menu::Commands));
+    app.edit(Some("shortcuts"));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.menu, Some(Menu::Shortcuts));
+    app.edit(Some("quit"));
+    assert!(!app.quit_command());
 }

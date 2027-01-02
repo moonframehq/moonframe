@@ -30,6 +30,8 @@ fn cli() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lm"));
     command
         .kill_on_drop(true)
+        // An inherited pipe that stays open would block the prompt reader.
+        .stdin(Stdio::null())
         .env_clear()
         .env("OPENAI_MODEL", "gpt-5.4");
     command

@@ -5,7 +5,7 @@ mod tests;
 use {
     history::{Compaction, History},
     moonkit_harness::{Approval, Host, RunnerEvent, ToolHookAction, ToolOutcome, Turn},
-    moonkit_llm::{ChatMessage, ProviderIdentity, ToolCall},
+    moonkit_llm::{ChatMessage, LlmProvider, ProviderIdentity, ToolCall},
     moonkit_providers::{Endpoint, Protocol, Provider},
     serde::Serialize,
     serde_json::Value,
@@ -18,7 +18,10 @@ use {
     tokio_util::sync::CancellationToken,
 };
 
-use crate::tools::Workspace;
+use crate::{
+    pane::{self, Section},
+    tools::Workspace,
+};
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub(super) const OPENAI: &str = "https://api.openai.com/v1";
 
@@ -36,6 +39,9 @@ pub(super) enum Update {
     Delta {
         text: String,
     },
+    // Headless sessions never offer the pane.
+    #[serde(skip)]
+    Panel(Section),
     Tool {
         name: String,
         path: String,
@@ -49,6 +55,7 @@ struct Direct<F> {
     stop: CancellationToken,
     error: Mutex<Option<io::Error>>,
     compaction: Compaction,
+    pane: bool,
     workspace: Option<Arc<Workspace>>,
 }
 
@@ -83,6 +90,16 @@ where
 
     // Moonkit invokes this once per result in model order, including denials.
     async fn tool_result_persist(&self, call: &ToolCall, result: &Value) -> ToolHookAction {
+        // Apply sections here rather than in execute: parallel calls may finish
+        // out of order, and the last one for an id must win.
+        if self.pane
+            && call.name == pane::TOOL
+            && result.get("error").is_none()
+            && let Ok(section) = Section::parse(&call.arguments)
+        {
+            self.deliver(Update::Panel(section)).await;
+            return ToolHookAction::Continue;
+        }
         self.deliver(Update::Tool {
             name: call.name.clone(),
             path: call.arguments["path"]
@@ -108,6 +125,10 @@ where
     }
 
     async fn approve(&self, call: &ToolCall) -> Approval {
+        // The pane only changes the display, so it needs no permission.
+        if self.pane && call.name == pane::TOOL {
+            return Approval::Allow;
+        }
         if self
             .workspace
             .as_ref()
@@ -119,6 +140,12 @@ where
     }
 
     async fn execute(&self, call: &ToolCall) -> ToolOutcome {
+        if self.pane && call.name == pane::TOOL {
+            return match Section::parse(&call.arguments) {
+                Ok(_) => ToolOutcome::Success("ok".into()),
+                Err(reason) => ToolOutcome::Failure(reason),
+            };
+        }
         let Some(workspace) = self.workspace.clone() else {
             return ToolOutcome::Failure("workspace disabled".into());
         };
@@ -157,9 +184,12 @@ where
 }
 
 pub(super) struct Session {
-    model: Arc<Provider>,
+    endpoint: Endpoint,
+    model: Option<Arc<Provider>>,
+    catalog: Option<crate::codex::Catalog>,
     workspace: Option<Arc<Workspace>>,
     schemas: Vec<Value>,
+    pane: bool,
     history: History,
 }
 
@@ -183,11 +213,51 @@ impl Session {
             .transpose()?;
         let schemas = workspace.as_ref().map(|w| w.schemas()).unwrap_or_default();
         Ok(Self {
-            model: Arc::new(endpoint.model(&config.model)),
+            model: Some(Arc::new(endpoint.model(&config.model))),
+            endpoint,
+            catalog: None,
             workspace,
             schemas,
+            pane: false,
             history: History::default(),
         })
+    }
+
+    pub fn codex(account: crate::codex::Account) -> Self {
+        Self {
+            endpoint: account.endpoint,
+            catalog: Some(account.catalog),
+            model: None,
+            workspace: None,
+            schemas: Vec::new(),
+            pane: false,
+            history: History::default(),
+        }
+    }
+
+    /// Offer the side pane. Only a UI that can draw it should call this.
+    pub fn enable_pane(&mut self) {
+        if !self.pane {
+            self.pane = true;
+            self.schemas.push(pane::schema());
+        }
+    }
+
+    pub async fn models(&self) -> std::result::Result<Vec<String>, &'static str> {
+        if let Some(catalog) = &self.catalog {
+            return catalog.load().await;
+        }
+        self.endpoint
+            .discover()
+            .await
+            .map(|models| models.into_iter().map(|model| model.id).collect())
+            .map_err(|_| "Could not load provider models")
+    }
+
+    pub fn select(&mut self, id: &str) {
+        if self.model.as_ref().is_none_or(|model| model.id() != id) {
+            self.model = Some(Arc::new(self.endpoint.model(id)));
+        }
     }
 
     pub async fn turn<Fut: Future<Output = io::Result<()>> + Send>(
@@ -196,7 +266,8 @@ impl Session {
         stop: CancellationToken,
         send: impl Fn(Update) -> Fut + Send + Sync,
     ) -> Result<String> {
-        let mut turn = Turn::new(self.model.clone(), self.history.request(prompt));
+        let model = self.model.clone().ok_or("choose a model first")?;
+        let mut turn = Turn::new(model, self.history.request(prompt));
         // The next before_llm_call after compaction must be the actual retry.
         // Deterministic compaction never issues an intervening summary request.
         turn.compaction.mode = moonkit_llm::CompactionMode::Deterministic;
@@ -207,6 +278,7 @@ impl Session {
             stop,
             error: Mutex::default(),
             compaction: Compaction::default(),
+            pane: self.pane,
             send,
         };
         let result = moonkit_harness::run(turn, &host).await;

@@ -68,16 +68,13 @@ impl Screen<'_> {
             crate::panels::SESSIONS[app.state.session].name
         };
         self.put(2, 0, title, IRIS);
-        self.put(
-            2,
-            h - 1,
-            if self.width >= 61 {
-                "↑↓ line   PgUp/PgDn page   Home/End jump   Esc return"
-            } else {
-                "PgUp/PgDn   Home/End   Esc return"
-            },
-            DIM,
-        );
+        let navigation = match self.width {
+            80.. => "↑↓ line   PgUp/PgDn page   Home/End jump   Esc return",
+            60.. => "PgUp/PgDn   Home/End   Esc return",
+            _ => "PgUp/PgDn  Esc back",
+        };
+        self.put(2, h - 1, navigation, DIM);
+        self.right(h - 1, "Ctrl+C/Q quit", DIM);
         let page = match &app.history.page {
             Some(Ok(page)) => page,
             Some(Err(_)) => {

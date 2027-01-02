@@ -11,8 +11,16 @@ from compare import LM, Terminal, profile
 from test_session import answer, fixture
 
 
-def measure(binary):
-    text = ("x" * 190 + "\n") * 8100 + "ENDING"
+LINES = {
+    "unbroken": "x" * 190,
+    "words": ("lorem ipsum dolor " * 11)[:190],
+    "accented": ("lorém ipsum dolor " * 11)[:190],
+}
+
+
+def measure(binary, kind, columns):
+    line = LINES[kind]
+    text = (line + "\n") * 8100 + "ENDING"
     with tempfile.TemporaryDirectory() as root, fixture(answer(text)) as (server, url, requests):
         _, env = profile("lm", root)
         env.update(OPENAI_BASE_URL=url, OPENAI_MODEL="gpt-5.4")
@@ -26,7 +34,7 @@ def measure(binary):
             term.read(b"ENDING")
             term.read(timeout=.1)
             times = []
-            for width in [201, 200] * 6:
+            for width in [columns + 1, columns] * 6:
                 start = time.perf_counter()
                 termios.tcsetwinsize(term.fd, (40, width))
                 first = term.read(b"\x1b", timeout=2)
@@ -34,7 +42,7 @@ def measure(binary):
                 term.read(timeout=.03)
             if len(requests) != 1:
                 raise RuntimeError("unexpected provider requests")
-            print(f"{binary}: median {statistics.median(times):.3f} ms, max {max(times):.3f} ms")
+            print(f"{binary} {kind} at {columns}: median {statistics.median(times):.3f} ms, max {max(times):.3f} ms")
         finally:
             term.close()
 
@@ -43,4 +51,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", nargs="*", type=Path, default=[LM])
     for binary in parser.parse_args().binaries:
-        measure(binary)
+        for kind in LINES:
+            for columns in (200, 100):
+                measure(binary, kind, columns)

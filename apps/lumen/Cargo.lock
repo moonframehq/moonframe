@@ -1206,9 +1206,11 @@ dependencies = [
  "getrandom 0.4.4",
  "moonkit-harness",
  "moonkit-llm",
+ "moonkit-provider-setup",
  "moonkit-providers",
  "ratatui",
  "ratatui-braille-bar",
+ "reqwest",
  "rustix",
  "serde",
  "serde_json",
@@ -1268,6 +1270,27 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "moonkit-provider-setup"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=4aa36172e63e349bf24b50d4c6ab37fdb461e648#4aa36172e63e349bf24b50d4c6ab37fdb461e648"
+dependencies = [
+ "base64",
+ "futures-util",
+ "moonkit-llm",
+ "moonkit-providers",
+ "rand 0.10.5",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "url",
 ]
 
 [[package]]
@@ -1822,6 +1845,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -2103,6 +2127,18 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_urlencoded"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
+dependencies = [
+ "form_urlencoded",
+ "itoa",
+ "ryu",
+ "serde",
 ]
 
 [[package]]

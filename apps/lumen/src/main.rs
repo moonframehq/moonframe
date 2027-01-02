@@ -1,5 +1,9 @@
 //! Offline preview, explicit Moonkit sessions and scripted benchmark controls.
-use std::io;
+use std::{
+    io,
+    sync::mpsc::RecvTimeoutError,
+    time::{Duration, Instant},
+};
 
 use {
     ratatui::crossterm::{
@@ -18,6 +22,8 @@ use catalog::{Item, Menu};
 #[cfg(feature = "headless")]
 mod backend;
 mod catalog;
+#[cfg(feature = "headless")]
+mod codex;
 #[cfg(feature = "fixture")]
 mod fixture;
 #[cfg(feature = "headless")]
@@ -25,6 +31,8 @@ mod headless;
 mod history;
 #[cfg(feature = "headless")]
 mod live;
+#[cfg(feature = "headless")]
+mod pane;
 mod panels;
 mod preferences;
 #[cfg(test)]
@@ -34,8 +42,15 @@ mod tools;
 mod view;
 // keep-sorted end
 
+/// Time each thinking dot stays lit.
+const BEAT: Duration = Duration::from_millis(300);
+
 #[derive(Default)]
 struct Preview {
+    #[cfg(feature = "headless")]
+    codex: Option<codex::Login>,
+    #[cfg(feature = "headless")]
+    codex_mode: codex::Mode,
     #[cfg(feature = "fixture")]
     fixture: Option<fixture::Client>,
     #[cfg(feature = "headless")]
@@ -46,6 +61,7 @@ struct Preview {
     first_run: bool,
     initial_layout_missing: bool,
     layout_changed: bool,
+    theme_navigated: bool,
     menu: Option<Menu>,
     query: String,
     selected: usize,
@@ -114,6 +130,40 @@ impl Preview {
             })
     }
 
+    fn codex_panel(&self) -> bool {
+        self.menu == Some(Menu::Login)
+            && self
+                .login_step
+                .is_some_and(|step| step.name == catalog::CODEX.name)
+    }
+
+    fn quit_command(&self) -> bool {
+        if self.history.open {
+            return false;
+        }
+        #[cfg(feature = "headless")]
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|chat| chat.notice.is_some() || chat.models.picker.is_some())
+        {
+            return false; // A rejected paste blocks Enter until the draft is edited.
+        }
+        #[cfg(feature = "headless")]
+        if let Some(action) = self.command() {
+            return action == live::Action::Quit;
+        }
+        match self.menu {
+            Some(Menu::Commands) => self
+                .matches()
+                .nth(self.selected)
+                .is_some_and(|(_, item)| catalog::is_quit(item.name)),
+            // Live chat and bracketed paste put the entire command in the draft.
+            None => catalog::is_quit(&self.draft),
+            _ => false,
+        }
+    }
+
     fn choose(&mut self) -> bool {
         let Some(menu) = self.menu else {
             let notice = "Offline preview · no message sent";
@@ -128,7 +178,7 @@ impl Preview {
             return self.show(Some(next));
         }
         match menu {
-            Menu::Commands => unreachable!("commands open menus"),
+            Menu::Commands => return false, // Exit commands are handled by the event loop.
             Menu::Api | Menu::Login => self.login_step = Some(item),
             Menu::Model => {
                 self.model = index;
@@ -166,7 +216,7 @@ impl Preview {
             Menu::Jobs | Menu::Mcp | Menu::Permissions => {
                 return self.state.activate(menu, index, item);
             },
-            Menu::Usage | Menu::Context => return self.show(None),
+            Menu::Usage | Menu::Context | Menu::Shortcuts => return self.show(None),
             Menu::Approval => {
                 self.show(None);
                 self.notice = if index == 0 {
@@ -188,10 +238,14 @@ impl Preview {
         }
         #[cfg(feature = "headless")]
         if let Some(chat) = &mut self.live {
+            if chat.models.picker.is_some() {
+                return chat.models.edit(text);
+            }
             if text == Some("") {
                 return false;
             }
             let notice = chat.notice.take();
+            chat.completion = live::Completion::default();
             if let Some(text) = text {
                 if self.draft.len() + text.len() > 64 * 1024 {
                     chat.notice = Some("64 KiB limit · edit before sending");
@@ -238,6 +292,20 @@ impl Preview {
         true
     }
 
+    fn animating(&self) -> bool {
+        #[cfg(feature = "headless")]
+        return self.live.as_ref().is_some_and(live::Chat::animating);
+        #[cfg(not(feature = "headless"))]
+        false
+    }
+
+    fn tick(&mut self) {
+        #[cfg(feature = "headless")]
+        if let Some(chat) = &mut self.live {
+            chat.tick();
+        }
+    }
+
     // An otherwise ignored first key still dismisses the Bare layout hint.
     fn key(&mut self, key: KeyEvent) -> bool {
         let hint = std::mem::take(&mut self.first_run);
@@ -247,17 +315,16 @@ impl Preview {
     fn apply_key(&mut self, key: KeyEvent) -> bool {
         use KeyCode::{BackTab, Backspace, Char, Down, Enter, Esc, Tab, Up};
         if self.menu == Some(Menu::Theme) {
-            match key.code {
-                KeyCode::Left | Up | BackTab => {
-                    self.selected =
-                        (self.selected + catalog::THEMES.len() - 1) % catalog::THEMES.len();
-                    return true;
-                },
-                KeyCode::Right | Down | Tab | KeyCode::F(2) => {
-                    self.selected = (self.selected + 1) % catalog::THEMES.len();
-                    return true;
-                },
-                _ => {},
+            let count = catalog::THEMES.len();
+            let next = match key.code {
+                KeyCode::Left | Up | BackTab => Some((self.selected + count - 1) % count),
+                KeyCode::Right | Down | Tab | KeyCode::F(2) => Some((self.selected + 1) % count),
+                _ => None,
+            };
+            if let Some(index) = next {
+                self.theme_navigated = true;
+                self.selected = index;
+                return true;
             }
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -301,6 +368,7 @@ impl Preview {
             Char('/') if self.menu.is_none() && self.draft.is_empty() => {
                 self.show(Some(Menu::Commands))
             },
+            KeyCode::F(1) => self.show(Some(Menu::Shortcuts)),
             KeyCode::F(2) => {
                 self.layout_changed = true;
                 self.state.theme = (self.state.theme + 1) % catalog::THEMES.len();
@@ -337,6 +405,8 @@ impl Preview {
 
 enum Message {
     // keep-sorted start
+    #[cfg(feature = "headless")]
+    Codex(codex::Event),
     #[cfg(feature = "fixture")]
     Fixture(io::Result<Option<String>>),
     History(u64, io::Result<history::Page>),
@@ -352,10 +422,32 @@ fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     #[cfg(feature = "headless")]
     let mut config = None;
+    #[cfg(feature = "headless")]
+    let mut device_login = None;
     #[cfg(feature = "fixture")]
     let mut port = None;
     let file = match (args.next(), args.next(), args.next()) {
         (None, None, None) => None,
+        (Some(flag), None, None) if flag == "--codex" => {
+            #[cfg(not(feature = "headless"))]
+            return Err(io::Error::other(
+                "rebuild lm with --features headless for Codex device login",
+            ));
+            #[cfg(feature = "headless")]
+            {
+                device_login = Some(codex::Mode::default());
+                None
+            }
+        },
+        #[cfg(all(feature = "headless", unix))]
+        (Some(flag), Some(option), None) if flag == "--codex" && option == "--logout" => {
+            return codex::logout();
+        },
+        #[cfg(feature = "headless")]
+        (Some(flag), Some(option), None) if flag == "--codex" && option == "--temporary" => {
+            device_login = Some(codex::Mode::Temporary);
+            None
+        },
         (Some(flag), ..) if flag == "--chat" || flag == "-p" || flag == "--headless" => {
             #[cfg(feature = "headless")]
             {
@@ -378,8 +470,9 @@ fn main() -> io::Result<()> {
         },
         _ => {
             eprintln!("Usage: lm [--history transcript.txt]");
+            eprintln!("Quit with Ctrl+C or Ctrl+Q, or enter /quit or /exit in the composer.");
             eprintln!(
-                "With --features headless: lm -p [--json] [PROMPT] | lm --headless | lm --chat"
+                "With --features headless: lm -p [--json] [PROMPT] | lm --headless | lm --chat | lm --codex [--temporary | --logout]"
             );
             #[cfg(feature = "headless")]
             eprintln!("{}", headless::HELP);
@@ -420,6 +513,13 @@ fn main() -> io::Result<()> {
         #[cfg(feature = "headless")]
         if let Some(config) = config {
             preview.live = Some(live::Chat::start(config, tx.clone()));
+        }
+        #[cfg(feature = "headless")]
+        if let Some(mode) = device_login {
+            preview.codex_mode = mode;
+            preview.show(Some(Menu::Login));
+            preview.login_step = Some(&catalog::CODEX);
+            preview.codex = Some(codex::Login::start(tx.clone(), mode));
         }
         let sender = tx.clone();
         thread::spawn(move || {
@@ -483,8 +583,34 @@ fn run(
             .start(sender.clone(), file.clone(), 0, size, KeyCode::End);
     }
     draw(preview)?;
-    for message in rx {
+    let mut beat = Instant::now() + BEAT;
+    loop {
+        // Only visible thinking dots need a timer. Otherwise sleep until a message.
+        let message = if preview.animating() {
+            match rx.recv_timeout(beat.saturating_duration_since(Instant::now())) {
+                Ok(message) => message,
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    preview.tick();
+                    beat = Instant::now() + BEAT;
+                    draw(preview)?;
+                    continue;
+                },
+            }
+        } else {
+            let Ok(message) = rx.recv() else {
+                break;
+            };
+            beat = Instant::now() + BEAT;
+            message
+        };
         match message {
+            #[cfg(feature = "headless")]
+            Message::Codex(event) => {
+                if !event.apply(preview, &sender, size) {
+                    continue;
+                }
+            },
             #[cfg(feature = "fixture")]
             Message::Fixture(delta) => {
                 if let Some(client) = &mut preview.fixture
@@ -514,7 +640,7 @@ fn run(
             },
             Message::Input(input) => match input? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
-                    if quit(key) {
+                    if quit(key) || (key.code == KeyCode::Enter && preview.quit_command()) {
                         #[cfg(feature = "headless")]
                         if let Some(chat) = &mut preview.live {
                             chat.cancel();
@@ -522,6 +648,26 @@ fn run(
                         break;
                     }
                     interacted = true;
+                    #[cfg(feature = "headless")]
+                    if preview.codex_panel() {
+                        match key.code {
+                            KeyCode::Esc => {
+                                preview.codex = None;
+                                preview.login_step = None;
+                            },
+                            KeyCode::Enter
+                                if preview.codex.as_ref().is_none_or(|login| {
+                                    matches!(login.stage, codex::Stage::Failed(_))
+                                }) =>
+                            {
+                                preview.codex =
+                                    Some(codex::Login::start(sender.clone(), preview.codex_mode));
+                            },
+                            _ => continue,
+                        }
+                        draw(preview)?;
+                        continue;
+                    }
                     #[cfg(feature = "fixture")]
                     if let Some(client) = &mut preview.fixture {
                         match key.code {
@@ -535,14 +681,30 @@ fn run(
                         continue;
                     }
                     #[cfg(feature = "headless")]
+                    if let Some(changed) = preview.command_key(key) {
+                        if changed {
+                            draw(preview)?;
+                        }
+                        continue;
+                    }
+                    #[cfg(feature = "headless")]
                     if let Some(chat) = &mut preview.live {
                         let changed = match key.code {
+                            _ if chat.models.picker.is_some() => chat.model_key(key),
+                            KeyCode::Char('k') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                                chat.open_models("");
+                                true
+                            },
                             KeyCode::Enter => chat.submit(&mut preview.draft),
                             KeyCode::Esc => {
                                 chat.cancel();
                                 continue; // The worker reports the visible outcome.
                             },
                             KeyCode::F(2) => preview.key(key),
+                            KeyCode::F(3) => chat.toggle_pane(),
+                            KeyCode::Up | KeyCode::Down => {
+                                chat.scroll_pane(key.code == KeyCode::Down)
+                            },
                             KeyCode::Backspace => preview.edit(None),
                             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                                 preview.edit(Some(ch.encode_utf8(&mut [0; 4])))

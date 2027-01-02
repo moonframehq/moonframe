@@ -78,30 +78,83 @@ impl Line {
         while self.breaks.back().is_some_and(|&b| b >= boundary) {
             self.breaks.pop_back();
         }
+        // The replaced glyph may also have pushed its whole word to this row.
+        self.breaks.pop_back();
         self.wrap_from(self.offset(self.rows() - 1), width);
     }
 
+    /// Break at the last space or wide glyph that fits, and inside a word only
+    /// when it fills a row. Spaces at a break hang off the end of their row.
+    /// Each break depends only on text up to the glyph that overflowed, so
+    /// streamed text wraps like a complete line.
     fn wrap_from(&mut self, start: usize, width: usize) {
         if self.glyphs.is_empty() {
-            self.breaks
-                .extend((start + width..self.text.len()).step_by(width));
+            self.wrap_ascii(start, width);
             return;
         }
-        let mut index = self.glyphs.partition_point(|&(b, _)| (b as usize) < start);
-        while let Some(&(_, cells)) = self.glyphs.get(index) {
+        let mut row = self.glyphs.partition_point(|&(b, _)| (b as usize) < start);
+        while let Some(&(_, cells)) = self.glyphs.get(row) {
             let limit = cells as usize + width;
             if self.cells <= limit {
                 break;
             }
             // The first glyph starting beyond the edge overflows the row
             // if its predecessor was wide and crossed the edge itself.
-            let next =
-                index + self.glyphs[index..].partition_point(|&(_, c)| (c as usize) <= limit);
-            index = (next - 1).max(index + 1);
-            if let Some(&(byte, _)) = self.glyphs.get(index) {
-                self.breaks.push_back(byte as usize);
-            }
+            let next = row + self.glyphs[row..].partition_point(|&(_, c)| (c as usize) <= limit);
+            let over = (next - 1).max(row + 1);
+            let Some(word) = (over..self.glyphs.len()).find(|&i| !self.space(i)) else {
+                break;
+            };
+            row = if word > over {
+                word
+            } else {
+                (row + 1..=over)
+                    .rev()
+                    .find(|&i| self.space(i - 1) || self.wide(i - 1) || self.wide(i))
+                    .filter(|&i| (row..i).any(|i| !self.space(i)))
+                    .unwrap_or(over)
+            };
+            self.breaks.push_back(self.glyphs[row].0 as usize);
         }
+    }
+
+    /// The same rule for text whose bytes are its cells.
+    fn wrap_ascii(&mut self, mut row: usize, width: usize) {
+        let text = self.text.as_bytes();
+        let space = |&b: &u8| b == b' ';
+        while text.len() > row + width {
+            let over = row + width;
+            let Some(hang) = text[over..].iter().position(|b| !space(b)) else {
+                break;
+            };
+            row = if hang > 0 {
+                over + hang
+            } else {
+                text[row..over]
+                    .iter()
+                    .rposition(space)
+                    .filter(|&i| !text[row..row + i].iter().all(space))
+                    .map_or(over, |i| row + i + 1)
+            };
+            self.breaks.push_back(row);
+        }
+    }
+
+    fn space(&self, glyph: usize) -> bool {
+        let start = self.glyphs[glyph].0 as usize;
+        let end = self
+            .glyphs
+            .get(glyph + 1)
+            .map_or(self.text.len(), |&(byte, _)| byte as usize);
+        &self.text[start..end] == " "
+    }
+
+    fn wide(&self, glyph: usize) -> bool {
+        let end = self
+            .glyphs
+            .get(glyph + 1)
+            .map_or(self.cells, |&(_, cells)| cells as usize);
+        end - self.glyphs[glyph].1 as usize > 1
     }
 }
 
@@ -126,12 +179,28 @@ impl Rows {
         })
     }
 
+    /// Entries are a blank row apart, except in a run of tool calls.
+    pub fn gap(&self, next: Role) -> bool {
+        self.lines.back().is_some_and(|last| {
+            !last.text.is_empty() && !(last.role == Role::Tool && next == Role::Tool)
+        })
+    }
+
     // Return the number evicted so a pinned page can tell whether it moved.
     pub fn append(&mut self, role: Role, text: &str, start: bool, width: usize) -> usize {
         let mut evicted = 0;
+        if start && self.gap(role) {
+            let mut blank = Line::new(role);
+            blank.continued = true;
+            self.lines.push_back(blank);
+            self.count += 1;
+        }
         for (i, part) in text.split('\n').enumerate() {
             if start || i > 0 || self.lines.is_empty() {
-                self.lines.push_back(Line::new(role));
+                let mut line = Line::new(role);
+                // Later paragraphs belong to the entry, so they get no marker.
+                line.continued = i > 0;
+                self.lines.push_back(line);
                 self.count += 1;
             }
             let line = self.lines.back_mut().unwrap();
@@ -231,6 +300,80 @@ mod tests {
             assert!(retained.ends_with('!'));
             assert_eq!(retained.width(), (MAX_ROWS - 1) * 4 + 1);
             assert!(rows.iter().all(|(_, part, _)| part.width() <= 32));
+        }
+    }
+
+    fn wrapped(text: &str, width: usize) -> Vec<String> {
+        let mut rows = Rows::default();
+        rows.append(Role::Assistant, text, true, width);
+        rows.iter().map(|(_, row, _)| row.to_owned()).collect()
+    }
+
+    #[test]
+    fn breaks_between_words_and_inside_only_those_wider_than_a_row() {
+        for (text, rows) in [
+            ("one two three", &["one two ", "three"][..]),
+            ("one twos three", &["one twos ", "three"]),
+            ("one twos   three", &["one twos   ", "three"]),
+            ("a abcdefghijk b", &["a ", "abcdefgh", "ijk b"]),
+            ("  abcdefghijk", &["  abcdef", "ghijk"]),
+            ("one two   ", &["one two   "]),
+            ("café two three", &["café two ", "three"]),
+            ("ab 界界界界", &["ab 界界", "界界"]),
+            ("界界界 word", &["界界界 ", "word"]),
+        ] {
+            assert_eq!(wrapped(text, 8), rows, "{text}");
+        }
+    }
+
+    #[test]
+    fn any_split_and_any_resize_wrap_like_the_complete_text() {
+        let parts = [
+            "a",
+            "word",
+            " ",
+            "  ",
+            "longerword",
+            "界",
+            "e\u{301}",
+            "❤",
+            "\u{fe0f}",
+            "👩",
+            "\u{200d}",
+            "💻",
+            ",",
+            "\u{301}",
+        ];
+        // A fixed linear congruential sequence keeps failures reproducible.
+        let mut seed = 7u32;
+        let mut pick = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize % n
+        };
+        for _ in 0..3000 {
+            let limit = [5, parts.len(), parts.len()][pick(3)];
+            let pieces: Vec<_> = (0..pick(30) + 1).map(|_| parts[pick(limit)]).collect();
+            let text = pieces.concat();
+            let width = pick(12) + 4;
+            let expected = wrapped(&text, width);
+            let mut streamed = Rows::default();
+            streamed.append(Role::Assistant, "", true, width);
+            for piece in &pieces {
+                streamed.append(Role::Assistant, piece, false, width);
+            }
+            let same = |rows: &Rows| rows.iter().map(|(_, row, _)| row).eq(&expected);
+            assert!(same(&streamed), "{pieces:?} at {width}");
+            assert_eq!(streamed.len(), expected.len());
+            streamed.reflow(width + 9, 0);
+            streamed.reflow(width, 0);
+            assert!(same(&streamed), "{pieces:?} at {width}");
+            assert_eq!(expected.concat(), text);
+            for row in &expected {
+                assert!(
+                    row.trim_end_matches(' ').width() <= width,
+                    "{row:?} at {width}"
+                );
+            }
         }
     }
 }

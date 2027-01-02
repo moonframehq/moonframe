@@ -26,6 +26,24 @@ of the reply and counts bytes for 250 ms. The pinned page should emit zero
 bytes. End must then reveal the final paragraph. The draft keeps the input
 hint from changing on completion.
 
+## Side pane
+
+```sh
+python3 -B bench/pane.py --rounds 3 /tmp/lm-before target/release/lm
+```
+
+A scripted reply fills all eight sections with the most rows they accept. The
+driver then checks that the idle window writes nothing for 500 ms and times
+300 keys in a 92×30 PTY. Builds without the pane refuse the calls, so their
+full run measures the chat alone. Three alternating rounds per build:
+
+| Build | Pane | Median key ms | P95 ms | RSS MiB | Tool definitions |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Before | empty | 0.073 | 0.125 | 6.2 | 2 bytes |
+| Before | full | 0.066 | 0.113 | 7.2 | 2 bytes |
+| With pane | empty | 0.066 | 0.074 | 6.8 | 1,076 bytes |
+| With pane | full | 0.072 | 0.117 | 7.9 | 1,076 bytes |
+
 ## Live resize
 
 Build both revisions with the same options as the [direct comparison](DIRECT.md)
@@ -47,6 +65,18 @@ to the first terminal escape sequence. This excludes terminal painting.
 | Cached wrap offsets | 0.731 | 3.380 |
 | Cached wrap offsets | 0.169 | 0.751 |
 | e43262f51 | 22.409 | 26.706 |
+
+The driver now repeats this with unbroken, spaced and accented lines, and
+between 100 and 101 columns, where every line wraps. Each cell is the median
+ms of two alternating runs on a busy host:
+
+| Lines at 100 columns | Wrap anywhere | Wrap at words |
+| --- | ---: | ---: |
+| Unbroken ASCII | 0.090, 0.124 | 0.249, 0.181 |
+| ASCII words | 0.129, 0.128 | 0.161, 0.182 |
+| Accented words | 1.637, 0.451 | 2.443, 2.734 |
+
+The slowest single resize took 5.7 ms with word wrapping and 7.1 ms before.
 
 ## Long headless sessions
 

@@ -26,7 +26,7 @@ def read_until(fd, marker):
         data.extend(chunk)
 
 
-def trial(idle, root):
+def trial(idle, root, *, layout=None):
     master, slave = pty.openpty()
     try:
         termios.tcsetwinsize(slave, (30, 92))
@@ -35,22 +35,32 @@ def trial(idle, root):
         start = time.perf_counter_ns()
         proc = subprocess.Popen([BINARY], stdin=slave, stdout=slave, stderr=slave, env=env)
         try:
-            read_until(master, b"Membership")
+            # Layout preferences load off-thread. Wait for the requested
+            # layout before sending input, even if Bare drew first.
+            if layout:
+                read_until(master, b"Workspace" if layout == "Studio" else b"lumen")
+            else:
+                read_until(master, b"Membership")
             startup = time.perf_counter_ns() - start
             start = time.perf_counter_ns()
-            os.write(master, b"\x0b")  # Ctrl K
-            read_until(master, b"Choose a model")
+            if layout:
+                os.write(master, b"\x10")  # Ctrl P
+                read_until(master, b"/model")
+            else:
+                os.write(master, b"\x0b")  # Ctrl K
+                read_until(master, b"Choose a model")
             picker = time.perf_counter_ns() - start
             if idle:
                 while select.select([master], [], [], 0.05)[0]:
                     os.read(master, 65536)
                 if select.select([master], [], [], 1)[0]:
                     raise RuntimeError("unexpected terminal output while idle")
-                os.write(master, b"\x1b[D" * 100)  # Left does nothing in the model picker.
+                os.write(master, b"\x1b[D" * 100)  # Left does nothing in these pickers.
                 if select.select([master], [], [], 0.1)[0]:
                     raise RuntimeError("ignored keys redrew the picker")
-                os.write(master, b"\x1b[200~work\x1b[201~")
-                read_until(master, b"work")
+                query = b"skills" if layout else b"work"
+                os.write(master, b"\x1b[200~" + query + b"\x1b[201~")
+                read_until(master, query)
             status = Path(f"/proc/{proc.pid}/status").read_text()
             rss = int(status.split("VmRSS:")[1].split()[0])
             os.write(master, b"\x03")
@@ -74,3 +84,12 @@ if __name__ == "__main__":
     print("100 ignored Left keys emitted 0 bytes, bracketed paste reached the picker")
     for metric, values in zip(("Launch ms", "Ctrl K ms", "RSS KiB"), zip(*results)):
         print(f"{metric} median {statistics.median(values):.3f}")
+
+    for layout in ("Dusk", "Studio"):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "lumen-tui-preview"
+            folder.mkdir()
+            (folder / "layout").write_text(layout)
+            trial(True, root, layout=layout)
+            times = [trial(False, root, layout=layout)[1] for _ in range(30)]
+            print(f"{layout} Ctrl P to first command median {statistics.median(times):.3f} ms")

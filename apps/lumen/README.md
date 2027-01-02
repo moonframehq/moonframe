@@ -2,13 +2,14 @@
 
 Run `cargo run --manifest-path apps/lumen/Cargo.toml --locked --release` from the
 repository root in a terminal. The nested workspace builds independently of
-Moonframe, Simple and Sheprd. Use Ctrl C or Ctrl Q to exit.
+Moonframe, Simple and Sheprd. Type `/quit` or `/exit` and press Enter in
+the composer. Ctrl+C and Ctrl+Q work anywhere, including history and menus.
 
 The default build is an offline interaction study. All conversations, accounts, models,
 files, metrics, jobs and tools are fixtures. Only the layout is remembered. No
 credentials, network calls, file edits or session storage are connected.
 Do not enter secrets. The draft supports append and backspace on one line.
-Enter in the composer leaves it in place. Long transcript lines can be clipped.
+Enter leaves ordinary drafts in place. Long transcript lines can be clipped.
 
 A separate build with the `fixture` feature supports only a scripted local
 streaming benchmark. It accepts numbered test prompts and connects to a
@@ -20,7 +21,37 @@ serves the test responses for all six clients. See the [benchmark instructions](
 The optional `headless` feature enables both the interactive `--chat` mode and
 the headless CLI. Both use the same Moonkit turn loop, workspace tools and
 OpenAI Responses provider, with no desktop or ACP process. Running `lm` with
-no flags still opens the offline design preview.
+no flags opens the offline design preview until you explicitly sign in or resume Codex.
+
+### Sign in to Codex over SSH
+
+With the `headless` feature, run `lm --codex` or press Ctrl+L in the preview,
+select **OpenAI Codex**, then press Enter to resume or sign in. You can
+also open the provider list with `/login`. For a new login, the TUI shows
+[OpenAI’s verification page](https://auth.openai.com/codex/device) and a
+one-time code. Open the link on your own device and enter the code there.
+Keep the code private. Esc cancels. If needed, enable device code login in
+[ChatGPT security settings or workspace permissions](https://developers.openai.com/codex/auth/).
+
+After approval, Lumen loads the models visible to your Codex account and
+selects the first by provider priority. Chat stays disabled until discovery
+succeeds. Use `/model` to retry. The new chat has no workspace tools and
+carries over no preview text. Lumen ignores API keys and custom endpoints for
+Codex and leaves Codex CLI credentials untouched.
+
+On Unix, `lm --codex` reuses your login on this machine and refreshes expiring
+tokens on startup. Lumen stores credentials as **plaintext** in
+`~/.lumen/codex.json` (file mode 600, directory mode 700). Treat this file as
+a password. It contains no messages. On a shared machine, use
+`lm --codex --temporary` to skip reading and writing saved credentials.
+Non-Unix builds use temporary logins only.
+
+To change accounts or clear a rejected login, quit and run
+`lm --codex --logout`, then start `lm --codex` again. Logout removes the
+local copy. Already open sessions keep their access token until they exit
+or it expires.
+
+### API and local endpoints
 
 For example, with a local Responses server on port 8080, run from the repository root:
 
@@ -45,15 +76,30 @@ That sends prompts, piped data and any tool results to OpenAI and can incur char
 
 `lm --chat` displays the destination origin, model and access level. Enter
 sends a turn. Esc stops the current request and keeps completed history.
-You can draft the next message during streaming. Live drafts accept up to
+Three dots move where the reply will appear until text arrives, and again
+after each tool call. You can draft the next message during streaming. Live drafts accept up to
 64 KiB of UTF-8. Pasted tabs and line breaks appear as symbols in the composer
 and reach the provider unchanged. A paste that exceeds the limit or contains
 other control codes is rejected in full. Edit the draft to clear the warning
 before sending.
 
+Type `/` to list the commands live chat supports, and keep typing to filter
+them. ↑ and ↓ move, Tab completes, Enter runs the selected command and Esc
+closes the list. `/theme` then lists the themes by name. `/pane` appears once
+the [side pane](#side-pane) has content. Text that matches no command, such
+as a path, is sent as a message.
+
+![The command list in three themes, and the theme list in Studio](docs/commands.png)
+
 Page Up, Page Down, Home and End navigate recent output. F2 cycles the four
-palettes. The preview’s sample account, model and skill pickers stay out of
-live chat. Use Ctrl C or Ctrl Q to exit. No session is saved. The display
+palettes. Enter `/model` or press Ctrl+K to choose a model from the current
+provider. Type to filter, use ↑ and ↓ to move, Enter to apply, Esc to cancel
+and F5 to reload. `/model ID` opens the list filtered by ID. Ctrl+K preserves
+your draft. Switching affects the next turn and keeps the conversation on
+the same endpoint. For API sessions the configured model remains selected
+until you choose another. The preview’s example accounts and skills stay
+out of live chat. Standalone `/quit` and `/exit` commands close the chat locally,
+even during a reply. No transcript is saved. The display
 retains up to 8,192 rows or 2 MiB of text.
 
 Chat and headless sessions retain Moonkit’s compacted history after successful
@@ -62,6 +108,27 @@ at most 4,096 messages and 2 MiB of serialized history. A group larger than
 the budget is dropped in full. Interrupted turns stay out of model history.
 
 ![Kitty session with two real workspace reads using the local scripted provider](docs/live.png)
+
+### Side pane
+
+In `--chat` and `--codex`, the model can keep short sections beside the chat,
+such as a plan, progress or findings. It calls a `panel` tool with an ID, a
+title and up to 24 rows: text, checks, items and alerts with an
+optional second line, fields and progress bars. Sending an ID again replaces the
+section, and sending no rows removes it. Lumen draws every row itself, drops
+control characters and counts the checks. The pane holds eight sections and
+drops the oldest to add another. It lasts for the session.
+
+The pane appears once it has content, beside the chat at 92 columns and up.
+F3 hides or shows it. On narrower terminals F3 opens it over the chat, above
+the composer. ↑ and ↓ scroll a pane that is taller than the window.
+
+The tool only changes the display, so it needs no permission and works
+without `--workspace`. Its definition adds about 1 KB to every request. Set
+`LM_PANE=0` to leave it out, for example with a local model that does not
+support tools. `-p` and `--headless` never send it.
+
+![The pane in Bare, Dusk, Paper and Studio, using a local scripted provider](docs/pane.png)
 
 ### Workspace permissions
 
@@ -122,9 +189,17 @@ screen and does not provide native terminal scrollback.
 Use / on an empty draft or Ctrl P anywhere to open commands. Type to filter,
 move with arrows or Tab, select with Enter and go back with Esc.
 
+Dusk and Studio center commands, shortcuts, model and provider selection,
+skills, files, sessions and sample approvals over the conversation. Your
+draft stays in place behind the menu. Bare and Paper keep their inline
+pickers. The theme preview always leaves the conversation visible.
+These menus are available in the preview, outside live chat.
+
 | Action | Result |
 | --- | --- |
-| /login or Ctrl L | Compare membership sign-in, API token and local endpoint flows. Select API key or token for a provider list. No credential input is accepted in these panels. |
+| /shortcuts or F1 | Search shortcuts by key or action. Enter opens the selected menu when available. |
+| /quit, /exit, Ctrl+C or Ctrl+Q | Exit Lumen and return to the shell. |
+| /login or Ctrl L | OpenAI Codex offers device login with the headless feature. Other sign-in panels are demos. Never paste credentials into the terminal. |
 | /model or Ctrl K | Search names, accounts and payment methods. A check marks the active choice. Focus the second GPT row to see what changes when switching to metered use. |
 | /skills, Ctrl S or $ | Preview instructions and their origin, then insert a skill reference into the draft. |
 | /files or @ | Filter example paths and insert a file reference. Both @ and $ open pickers at the start of a word. |
@@ -142,7 +217,8 @@ move with arrows or Tab, select with Enter and go back with Esc.
 Run `cargo test --release --locked` here. On Linux with Python 3.11 or newer,
 run `cargo build --release --locked && python3 measure.py`. The script uses a
 92×30 pseudo-terminal, checks one idle second, then measures 30 warm launches,
-the first model picker output and resident memory for Bare. It measures bytes
+the first model picker output and resident memory for Bare. It also measures
+Ctrl P to the first command row in Dusk and Studio. It measures bytes
 delivered to the PTY. Terminal painting, login and inference are outside the measurement.
 
 ## Session scrollback

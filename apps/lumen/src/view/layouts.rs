@@ -31,6 +31,22 @@ impl Layout {
         }
     }
 
+    pub(super) fn modal(self, menu: Menu) -> bool {
+        matches!(self, Self::Dusk | Self::Studio)
+            && matches!(
+                menu,
+                Menu::Api
+                    | Menu::Approval
+                    | Menu::Commands
+                    | Menu::Files
+                    | Menu::Login
+                    | Menu::Model
+                    | Menu::Resume
+                    | Menu::Shortcuts
+                    | Menu::Skills
+            )
+    }
+
     pub(super) fn color(self, color: Color) -> Color {
         use Color::Rgb;
         match self {
@@ -245,7 +261,7 @@ impl Screen<'_> {
         if paper {
             self.put(2, top, &"─".repeat((self.width - 4) as usize), LINE);
             self.put(3, top + 2, "›", GOLD);
-            self.field(7, top + 2, &app.draft, "Ask a follow-up…");
+            self.prompt(7, top + 2, app);
             let model = &MODELS[app.model];
             let summary = format!("{}  ·  {}  ·  {}", model.name, model.source, model.detail);
             self.put(3, top + 4, &summary, IRIS);
@@ -254,16 +270,18 @@ impl Screen<'_> {
                 &format!("{}%  / menu  F2", app.state.context()),
                 DIM,
             );
+            self.quit_hint(top + 5, 0);
         } else {
             self.strip(top, 3, TRAY);
             self.put(4, top + 1, "❯", GOLD);
-            self.field(8, top + 1, &app.draft, "Ask a follow-up…");
-            self.put(
-                3,
-                top + 4,
-                "/ commands    @ files    $ skills    ctrl r resume",
-                DIM,
-            );
+            self.prompt(8, top + 1, app);
+            let shortcuts = if self.width >= 80 {
+                "/ commands    @ files    $ skills    ctrl r resume"
+            } else {
+                "/ commands    @ files    $ skills"
+            };
+            self.put(3, top + 4, shortcuts, DIM);
+            self.quit_hint(top + 4, 3 + shortcuts.len() as u16);
         }
         if !app.notice.is_empty() {
             self.put(3, top - 1, app.notice, GOLD);
