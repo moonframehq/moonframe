@@ -59,6 +59,21 @@ class Native(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     list(native.lumen_turn(proc, "test"))
 
+    def test_copilot_read_permission_is_scoped_to_one_file(self):
+        path = "/home/test/run/sample-001.txt"
+        for kind, target in [("write", path), ("read", path + ".other"), ("read", path)]:
+            request = event("permission.requested", requestId="read",
+                            permissionRequest=dict(kind=kind, path=target))
+            proc = transcript(dict(id=2, result=dict(messageId="turn")), request, event("session.idle"))
+            events = native.copilot_turn(proc, "fake", 1, "test", path)
+            if target == path and kind == "read":
+                self.assertEqual(list(events), [])
+                self.assertIn(b"approve-once", proc.stdin.getvalue())
+            else:
+                with self.assertRaises(ValueError):
+                    list(events)
+                self.assertNotIn(b"approve-once", proc.stdin.getvalue())
+
     def test_pi_checks_termination(self):
         for reason in ("stop", "error"):
             frames = [dict(type="response", command="prompt", success=True),

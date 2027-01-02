@@ -4,30 +4,55 @@ Lumen, GitHub Copilot CLI 1.0.129, Pi 1.12.0 and Pi-Bolt 1.7.4 ran as persistent
 processes. No ACP server, Sheprd helper, live inference or developer account
 participated. Each process sent numbered prompts to the local Rust server in
 a loopback-only Linux namespace. We also ran a separate terminal comparison
-with seven clients, including the Lumen terminal preview.
+with seven clients, including the live Lumen TUI.
 
 ![Median latency and memory for direct headless and interactive CLI sessions](../docs/direct.png)
 
 ## Native headless clients
 
-The [burst run](native.jsonl.gz) rotated the starting agent eight times.
-Each agent occupied every starting position twice. Each session
-contained 100 turns with full history. The server sent the same 12 text
-events in a single write per turn. All 3,200 answers matched the script.
+Each workload rotated launch order over eight rounds. Every agent occupied
+each position twice. Each session contained 100 turns with full history.
+The final reply always arrived in a single write of 12 text events.
+All 6,400 answers matched the script.
+
+### One real file read per turn
+
+The [file-read run](native-read.jsonl.gz) prepared 100 distinct small text
+files in each disposable workspace. Each turn took two Responses requests.
+The server first requested a file by relative path with Lumen’s `read_file`,
+Pi’s or Pi-Bolt’s `read`, or Copilot’s `view`. It required the matching
+call ID and file-specific marker in the next request before answering.
+Copilot’s permission round trip is timed. The driver approves a read once
+only for the expected path. All 3,200 reads passed.
 
 | Client | First text ms | Idle ms | P95 idle ms | 100 turns ms | PSS at 100 MiB | Growth MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lumen (text only) | 0.131 | 0.155 | 0.325 | 16.3 | 6.37 | +0.44 |
-| Pi-Bolt | 0.314 | 0.345 | 0.853 | 43.6 | 43.85 | +3.84 |
-| Pi | 0.976 | 1.121 | 2.829 | 140.8 | 114.90 | +27.97 |
-| GitHub Copilot CLI | 4.703 | 7.433 | 9.054 | 756.1 | 253.95 | +46.37 |
+| Lumen | 0.624 | 0.663 | 1.028 | 65.0 | 7.56 | +1.30 |
+| Pi-Bolt | 0.712 | 0.747 | 1.421 | 83.8 | 46.58 | +6.55 |
+| Pi | 2.895 | 3.061 | 5.933 | 346.9 | 125.07 | +36.35 |
+| GitHub Copilot CLI | 12.027 | 15.203 | 20.212 | 1551.4 | 272.44 | +59.76 |
 
-`lm --headless` runs the Moonkit harness and provider in process at
+### Tools available, no calls
+
+The [text run](native.jsonl.gz) used one Responses request per turn.
+These results include the same tool definitions as the read test.
+
+| Client | First text ms | Idle ms | P95 idle ms | 100 turns ms | PSS at 100 MiB | Growth MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lumen | 0.150 | 0.175 | 0.374 | 18.6 | 6.41 | +0.49 |
+| Pi-Bolt | 0.366 | 0.400 | 1.154 | 52.5 | 42.67 | +4.25 |
+| Pi | 1.141 | 1.326 | 3.206 | 172.0 | 115.27 | +27.55 |
+| GitHub Copilot CLI | 5.434 | 8.485 | 11.791 | 881.5 | 254.11 | +46.78 |
+
+### Method
+
+`lm --headless --workspace .` runs the Moonkit harness and provider in process at
 [4aa3617](https://github.com/moonframehq/moonkit/tree/4aa36172e63e349bf24b50d4c6ab37fdb461e648).
-It reads JSON Lines, keeps the provider history in memory and emits text
-deltas followed by `done`. This is a text-only host with no tool registry,
-system prompt, approval UI or journal. The comparison measures each
-client as configured. It does not establish parity on coding tasks.
+It reads JSON Lines, retains provider history in memory and emits tool events
+and text deltas followed by `done`. The four clients offer 3, 6, 4 and 16 tools
+in table order. System instructions, permission policies, result formatting
+and persistence differ. Lumen has no system prompt or journal. This measures
+each client as configured and does not establish parity on coding tasks.
 
 Times run from submitting the prompt over a pipe to the first nonempty
 text delta and to the native completion event. Copilot uses
@@ -39,13 +64,11 @@ Startup and sampling pauses are excluded. The other timings are medians
 or nearest-rank P95 across 800 turns per client.
 
 The mock checked every scripted user message and prior reply. It accepted
-Copilot’s timestamp prefix on user messages. The median share of elapsed
-turn time from server accept to first write was 31.36% for Lumen, 11.17%
-for Pi-Bolt, 3.99% for Pi and 1.86% for Copilot. These costs remain in the reported times.
-The clients include different system prompts and advertise 0, 6, 4 and 16
-tools respectively. No tools ran. Adapter and prompt differences also
-prevent isolating the cost of ACP by subtracting results from a different
-study.
+Copilot’s timestamp prefix on user messages. The median share of turn time
+from server accept through first write on each request was 19.07% for Lumen,
+15.35% for Pi-Bolt, 4.30% for Pi and 2.03% for Copilot with reads. The server
+intervals are summed for both requests. With no calls these shares were
+28.57%, 10.84%, 3.60% and 1.91%. All timings include these costs.
 
 We summed the proportional set size of each agent process and its children
 150 ms after turns 1, 10, 50 and 100. The last two columns give median
@@ -59,18 +82,18 @@ before the final word was due. The server spaced 12 events 20 ms apart.
 
 The [terminal run](direct-tui.csv) launched each executable directly in
 a 92 × 30 PTY, rotating order over seven rounds of three prompts per app.
-All 147 turns reached both markers. The Lumen preview uses a minimal
-loopback client without agent tools. The [separate ACP study](HARNESS.md) runs Lumen’s worker via the helper.
+All 147 turns reached both markers. Lumen ran `lm --chat --workspace .`
+with the same three tools as the headless test. No tools ran here. The [separate ACP study](HARNESS.md) runs Lumen’s worker via the helper.
 
 | Client | Request ms | First marker ms | Tail marker ms | RSS MiB | Tools |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Lumen preview | 0.17 | 0.30 | 0.63 | 2.99 | 0 |
-| Pi-Bolt | 1.99 | 3.03 | 3.03 | 47.55 | 6 |
-| Codex | 16.67 | 21.36 | 21.36 | 219.05 | 11 |
-| Pi | 5.22 | 22.15 | 22.15 | 99.27 | 4 |
-| Claude Code | 19.53 | 29.91 | 29.91 | 153.72 | 13 |
-| OpenCode | 44.67 | 84.72 | 84.72 | 487.27 | 10 |
-| GitHub Copilot CLI | 32.92 | 127.86 | 127.86 | 328.04 | 20 |
+| Lumen | 0.40 | 0.54 | 0.59 | 8.08 | 3 |
+| Pi-Bolt | 1.44 | 2.24 | 2.24 | 44.54 | 6 |
+| Pi | 3.50 | 20.68 | 20.68 | 99.07 | 4 |
+| Codex | 15.20 | 21.61 | 21.61 | 212.58 | 11 |
+| Claude Code | 18.37 | 28.54 | 28.54 | 152.99 | 13 |
+| OpenCode | 44.47 | 89.62 | 91.45 | 483.86 | 10 |
+| GitHub Copilot CLI | 33.43 | 132.16 | 132.16 | 327.43 | 20 |
 
 Each cell is a median across 21 turns. Timing starts at Enter. Request ends
 on receipt of the HTTP headers. The first and tail measurements stop on
@@ -100,16 +123,17 @@ echo "d1eadd609a339dfd7131a677b375885dee1eeedf27fffe93c06a40d1db0a5bb3  $tools/c
 cargo rustc --locked --release --features fixture --bin lm-mock -- -C opt-level=3
 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=3 \
     cargo build --locked --release --features headless --bin lm
+python3 -B bench/native.py --read-file --rounds 8 > reads.jsonl
 python3 -B bench/native.py --rounds 8 > direct.jsonl
 python3 -B bench/native.py --turns 3 --rounds 1 --pace-ms 20 > paced.jsonl
+python3 -B bench/report_harness.py reads.jsonl
 python3 -B bench/report_harness.py direct.jsonl
 python3 -B bench/report_harness.py bench/native.jsonl.gz
 
 # Interactive comparison only
 python3 -m pip install --target "$tools/terminal" pyte==0.8.2 wcwidth==0.2.13
-cargo build --locked --release --features fixture --bin lm
 PYTHONPATH="$tools/terminal" python3 -B bench/stream.py --rounds 7 --pace-ms 0 \
-    lm opencode pi pi-bolt codex claude copilot > direct-tui.csv
+    lumen opencode pi pi-bolt codex claude copilot > direct-tui.csv
 ```
 
 The driver starts each Copilot process with a fresh home and the following

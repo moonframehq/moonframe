@@ -16,6 +16,8 @@ use crate::{
 // keep-sorted start
 mod bare;
 mod layouts;
+#[cfg(feature = "headless")]
+mod live;
 mod panels;
 // keep-sorted end
 use layouts::Layout;
@@ -445,6 +447,11 @@ pub fn draw(frame: &mut Frame, app: &Preview) {
         .set_style(area, Style::new().bg(layout.color(BG)));
     if width < 40 || h < 13 {
         screen.put(0, 0, "Need 40×13 · ctrl c quit", TEXT);
+        return;
+    }
+    #[cfg(feature = "headless")]
+    if let Some(chat) = &app.live {
+        screen.live(chat, &app.draft, h);
         return;
     }
     if app.history.open {

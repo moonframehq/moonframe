@@ -41,6 +41,10 @@ struct Message {
     #[serde(default)]
     role: String,
     #[serde(default)]
+    call_id: String,
+    #[serde(default)]
+    output: Value,
+    #[serde(default)]
     content: Value,
 }
 
@@ -209,6 +213,8 @@ enum Mode {
 }
 
 struct Server {
+    calls: Vec<Vec<u8>>,
+    pending: Option<(u64, u64, usize)>,
     claude: bool,
     codex: bool,
     mode: Mode,
@@ -251,6 +257,26 @@ impl Server {
             socket.write_all(&self.title.first)?;
             return socket.write_all(&self.title.tail);
         }
+        let mut first_request = (arrived, 0, 0);
+        if let Some(call) = self.calls.get(stats.index) {
+            if let Some(first) = self.pending.take() {
+                let n = stats.index + 1;
+                let id = format!("call_{n}");
+                let marker = format!("LUMEN_FILE_{n:03}_VERIFIED");
+                if !req
+                    .input
+                    .iter()
+                    .any(|m| m.call_id == id && m.output.to_string().contains(&marker))
+                {
+                    return Err(io::Error::other("missing or mismatched file read result"));
+                }
+                first_request = first;
+            } else {
+                socket.write_all(call)?;
+                self.pending = Some((arrived, now() - accepted, self.buf.len()));
+                return Ok(());
+            }
+        }
         let turn = &self.turns[stats.index];
         stats.send_ns = now();
         socket.write_all(&turn.first)?;
@@ -274,9 +300,9 @@ impl Server {
         let done = now();
         stats.tail_ns = done - released;
         stats.span_ns = done - accepted - first_ns;
-        stats.first_ns = first_ns;
-        stats.arrived = arrived;
-        stats.size = self.buf.len();
+        stats.first_ns = first_ns + first_request.1;
+        stats.arrived = first_request.0;
+        stats.size = self.buf.len() + first_request.2;
         stats.tools = req.tools.len();
         stats.index += 1;
         Ok(())
@@ -294,7 +320,7 @@ impl Server {
         println!(
             "{}",
             json!({"turn":s.index,"titles":s.titles,"arrived":s.arrived,"bytes":s.size,
-            "tools":s.tools,"first_ns":s.first_ns,"tail_ns":s.tail_ns,"span_ns":s.span_ns,"send_ns":s.send_ns})
+            "tools":s.tools,"reads":usize::from(!self.calls.is_empty()),"first_ns":s.first_ns,"tail_ns":s.tail_ns,"span_ns":s.span_ns,"send_ns":s.send_ns})
         );
         Ok(true)
     }
@@ -307,7 +333,7 @@ fn main() -> io::Result<()> {
     let mode = match options.get(2..).unwrap_or_default() {
         [] => Mode::Immediate,
         [flag] if flag == "--gated" => Mode::Gated,
-        [flag] if flag == "--burst" => Mode::Burst,
+        [flag] if flag == "--burst" || flag == "--read-file" => Mode::Burst,
         [flag, ms] if flag == "--paced-ms" => {
             let delay = ms.parse::<u64>().map_err(io::Error::other)?;
             if !(1..=1000).contains(&delay) {
@@ -333,11 +359,24 @@ fn main() -> io::Result<()> {
         )
     {
         return Err(io::Error::other(
-            "usage: lm-mock [APP [TURNS [--gated | --burst | --paced-ms N] [--control]]]",
+            "usage: lm-mock [APP [TURNS [--gated | --burst | --read-file | --paced-ms N] [--control]]]",
         ));
     }
     let claude = app == "claude";
+    let calls = if args.get(2).is_some_and(|flag| flag == "--read-file") {
+        let name = match app {
+            "pi" | "pi-bolt" => "read",
+            "lumen" => "read_file",
+            "copilot" => "view",
+            _ => return Err(io::Error::other("unsupported file-read client")),
+        };
+        (1..=count).map(|n| script::read_call(n, name)).collect()
+    } else {
+        vec![]
+    };
     let mut server = Server {
+        calls,
+        pending: None,
         claude,
         codex: app == "codex",
         mode,

@@ -1,4 +1,4 @@
-//! Offline preview. The optional fixture build can replay local benchmark replies.
+//! Offline preview, explicit Moonkit sessions and scripted benchmark controls.
 use std::io;
 
 use ratatui::crossterm::{
@@ -13,16 +13,22 @@ use unicode_segmentation::UnicodeSegmentation;
 use catalog::{Item, Menu};
 
 // keep-sorted start
+#[cfg(feature = "headless")]
+mod backend;
 mod catalog;
 #[cfg(feature = "fixture")]
 mod fixture;
 #[cfg(feature = "headless")]
 mod headless;
 mod history;
+#[cfg(feature = "headless")]
+mod live;
 mod panels;
 mod preferences;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "headless")]
+mod tools;
 mod view;
 // keep-sorted end
 
@@ -30,6 +36,8 @@ mod view;
 struct Preview {
     #[cfg(feature = "fixture")]
     fixture: Option<fixture::Client>,
+    #[cfg(feature = "headless")]
+    live: Option<live::Chat>,
     state: panels::State,
     history: history::History,
     tools_expanded: bool,
@@ -268,6 +276,8 @@ enum Message {
     History(u64, io::Result<history::Page>),
     Input(io::Result<Event>),
     Layout(Option<usize>),
+    #[cfg(feature = "headless")]
+    Live(live::Event),
 }
 
 fn main() -> io::Result<()> {
@@ -282,10 +292,21 @@ fn main() -> io::Result<()> {
         #[cfg(not(feature = "headless"))]
         return Err(io::Error::other("rebuild lm with --features headless"));
     }
+    #[cfg(feature = "headless")]
+    let mut config = None;
     #[cfg(feature = "fixture")]
     let mut port = None;
     let file = match (args.next(), args.next(), args.next()) {
         (None, None, None) => None,
+        (Some(flag), _, _) if flag == "--chat" => {
+            #[cfg(feature = "headless")]
+            {
+                config = Some(headless::chat_config().map_err(io::Error::other)?);
+                None
+            }
+            #[cfg(not(feature = "headless"))]
+            return Err(io::Error::other("rebuild lm with --features headless"));
+        },
         #[cfg(feature = "fixture")]
         (Some(flag), Some(value), None) if flag == "--fixture-port" => {
             port = Some(value.to_string_lossy().parse().map_err(io::Error::other)?);
@@ -296,7 +317,9 @@ fn main() -> io::Result<()> {
         },
         _ => {
             eprintln!("Usage: lm [--history transcript.txt]");
-            eprintln!("With --features headless: lm -p [--json] [PROMPT] | lm --headless");
+            eprintln!(
+                "With --features headless: lm -p [--json] [PROMPT] | lm --headless | lm --chat"
+            );
             #[cfg(feature = "headless")]
             eprintln!("{}", headless::HELP);
             return Ok(());
@@ -332,6 +355,10 @@ fn main() -> io::Result<()> {
         // waiting on a slow home directory. The input producer starts below.
         if let Ok(Message::Layout(index)) = rx.try_recv() {
             preview.restore_layout(index, false);
+        }
+        #[cfg(feature = "headless")]
+        if let Some(config) = config {
+            preview.live = Some(live::Chat::start(config, tx.clone()));
         }
         let sender = tx.clone();
         thread::spawn(move || {
@@ -378,6 +405,10 @@ fn run(
     let mut interacted = false;
     let area = terminal.get_frame().area();
     let mut size = (area.width, area.height);
+    #[cfg(feature = "headless")]
+    if let Some(chat) = &mut preview.live {
+        chat.resize(size.0);
+    }
     if file.is_some() {
         preview
             .history
@@ -392,6 +423,12 @@ fn run(
                     && !client.receive(delta?)
                 {
                     continue;
+                }
+            },
+            #[cfg(feature = "headless")]
+            Message::Live(event) => {
+                if let Some(chat) = &mut preview.live {
+                    chat.receive(event);
                 }
             },
             Message::History(generation, page) => {
@@ -416,6 +453,27 @@ fn run(
                             KeyCode::Enter => client.submit(&mut preview.draft)?,
                             KeyCode::Char(c) if c.is_ascii_alphanumeric() || c == ' ' => {
                                 preview.draft.push(c);
+                            },
+                            _ => continue,
+                        }
+                        terminal.draw(|frame| view::draw(frame, preview))?;
+                        continue;
+                    }
+                    #[cfg(feature = "headless")]
+                    if let Some(chat) = &mut preview.live {
+                        let page = usize::from(size.1.saturating_sub(9).max(1));
+                        let max = chat.rows.len().saturating_sub(page);
+                        match key.code {
+                            KeyCode::Enter => chat.submit(&mut preview.draft),
+                            KeyCode::Esc => chat.cancel(),
+                            KeyCode::PageUp => chat.scroll = (chat.scroll + page).min(max),
+                            KeyCode::PageDown => chat.scroll = chat.scroll.saturating_sub(page),
+                            KeyCode::Home => chat.scroll = max,
+                            KeyCode::End => chat.scroll = 0,
+                            KeyCode::F(2) => preview.key(key),
+                            KeyCode::Backspace => preview.edit(None),
+                            KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                                preview.edit(Some(ch.encode_utf8(&mut [0; 4])))
                             },
                             _ => continue,
                         }
@@ -461,6 +519,10 @@ fn run(
                 },
                 Event::Resize(w, h) => {
                     size = (w, h);
+                    #[cfg(feature = "headless")]
+                    if let Some(chat) = &mut preview.live {
+                        chat.resize(w);
+                    }
                     if preview.history.open {
                         preview.history.navigate(KeyCode::Null, size);
                         continue;

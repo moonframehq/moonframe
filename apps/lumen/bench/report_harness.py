@@ -17,6 +17,9 @@ def report(records):
                 for row in records}
     if remainder or len(settings) != 1:
         raise ValueError("partial round or mixed settings")
+    reads = {s.get("reads", 0) for row in records for s in row["samples"]}
+    if len(reads) != 1 or not reads <= {0, 1}:
+        raise ValueError("mixed or invalid tool workloads")
     turns = len(records[0]["samples"])
     for i, row in enumerate(records):
         n, pos = divmod(i, len(agents))
@@ -33,6 +36,8 @@ def report(records):
             if row["pace_ms"] and sample["server_span_us"] < 11_000 * row["pace_ms"]:
                 raise ValueError("paced reply finished before the scheduled last word")
     print(f'{rounds} round(s) × {len(agents)} apps × {turns} turns, {records[0]["pace_ms"]} ms pacing')
+    if reads == {1}:
+        print(f"{len(records)*turns} verified file reads")
     if records[0]["pace_ms"]:
         count = sum(s["first_ms"] < s["send_ms"] + 11 * r["pace_ms"]
                     for r in records for s in r["samples"])

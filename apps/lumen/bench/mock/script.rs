@@ -154,3 +154,50 @@ fn emit(bytes: &mut Vec<u8>, kind: &str, mut event: Value) {
     event["type"] = json!(kind);
     writeln!(bytes, "event: {kind}\ndata: {event}\n").unwrap();
 }
+
+/// The first completion in a file-read turn requests exactly one call.
+pub(super) fn read_call(n: usize, name: &str) -> Vec<u8> {
+    let mut bytes = HEAD.as_bytes().to_vec();
+    let mut response =
+        json!({"id":format!("resp_tool_{n}"), "model":MODEL, "status":"in_progress","output":[]});
+    let id = format!("fc_{n}");
+    let mut item = json!({"id":id,"type":"function_call","name":name,"call_id":format!("call_{n}"),
+        "status":"in_progress","arguments":""});
+    let args = json!({"path":format!("sample-{n:03}.txt")}).to_string();
+    emit(
+        &mut bytes,
+        "response.created",
+        json!({"sequence_number":0,"response":response}),
+    );
+    emit(
+        &mut bytes,
+        "response.output_item.added",
+        json!({"sequence_number":1,"output_index":0,"item":item}),
+    );
+    emit(
+        &mut bytes,
+        "response.function_call_arguments.delta",
+        json!({"sequence_number":2,"output_index":0,"item_id":id,"delta":args}),
+    );
+    emit(
+        &mut bytes,
+        "response.function_call_arguments.done",
+        json!({"sequence_number":3,"output_index":0,"item_id":id,"arguments":args}),
+    );
+    item["arguments"] = json!(args);
+    item["status"] = json!("completed");
+    emit(
+        &mut bytes,
+        "response.output_item.done",
+        json!({"sequence_number":4,"output_index":0,"item":item}),
+    );
+    response["status"] = json!("completed");
+    response["output"] = json!([item]);
+    response["usage"] = json!({"input_tokens":100,"output_tokens":12,"total_tokens":112});
+    emit(
+        &mut bytes,
+        "response.completed",
+        json!({"sequence_number":5,"response":response}),
+    );
+    bytes
+}

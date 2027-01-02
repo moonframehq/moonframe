@@ -20,7 +20,7 @@ from compare import LM, READY, Terminal, profile
 
 MODEL = "gpt-5.4"
 DEFAULT_APPS = ("lm", "opencode", "pi", "pi-bolt", "codex", "claude")
-APPS = (*DEFAULT_APPS, "copilot")
+APPS = (*DEFAULT_APPS, "copilot", "lumen")
 PORT = "http://127.0.0.1:1"
 MOCK = LM.with_name("lm-mock")
 
@@ -72,7 +72,7 @@ def client(app, root, port):
     url = base + "/v1"
     if app == "lumen":
         env.update(OPENAI_BASE_URL=url, OPENAI_MODEL=MODEL)
-        return [*cmd, "--headless"], env, None
+        return [*cmd, "--chat", "--workspace", "."], env, "Ask L"
     if app == "copilot":
         folder = Path(root, ".copilot")
         folder.mkdir()

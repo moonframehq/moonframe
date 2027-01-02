@@ -1,4 +1,4 @@
-# lm terminal preview
+# Lumen terminal and CLI
 
 Run `cargo run --manifest-path apps/lumen/Cargo.toml --locked --release` from the
 repository root in a terminal. The nested workspace builds independently of
@@ -17,18 +17,20 @@ serves the test responses for all six clients. See the [benchmark instructions](
 
 ## Run without ACP
 
-Build the optional text client from the repository root. It calls the same
-Moonkit turn loop and OpenAI Responses provider used by Lumen. The terminal
-preview stays offline even in this build. No desktop, ACP helper or login
-service is required. This host has no tools, filesystem access on behalf of
-the model, or saved sessions. It sends only the supplied input and session
-history. For example, with a local Responses server running on port 8080:
+The optional `headless` feature enables both the interactive `--chat` mode and
+the headless CLI. Both use the same Moonkit turn loop, workspace tools and
+OpenAI Responses provider, with no desktop or ACP process. Running `lm` with
+no flags still opens the offline design preview.
+
+For example, with a local Responses server on port 8080, run from the repository root:
 
 ```sh
 cargo build --manifest-path apps/lumen/Cargo.toml --locked --release --features headless --bin lm
 export PATH="$PWD/apps/lumen/target/release:$PATH"
 export OPENAI_BASE_URL=http://127.0.0.1:8080/v1
 export OPENAI_MODEL=local-model
+lm --chat --workspace ./apps/lumen/src
+lm -p --workspace ./apps/lumen/src "Read main.rs and explain how input is handled"
 git diff | lm -p "Review this patch for regressions"
 lm -p --json "What is a race condition?"
 printf '%s\n' '{"prompt":"Name a planet"}' '{"prompt":"Describe it"}' | lm --headless
@@ -37,11 +39,40 @@ printf '%s\n' '{"prompt":"Name a planet"}' '{"prompt":"Describe it"}' | lm --hea
 Use `--model ID` and `--base-url URL` after the mode to override the environment.
 Custom endpoints use `LM_API_KEY` if set. HTTP is limited to loopback. To use
 OpenAI, unset `OPENAI_BASE_URL` and set `OPENAI_API_KEY` and `OPENAI_MODEL`.
-That sends prompts and piped data to OpenAI and can incur charges.
+That sends prompts, piped data and any tool results to OpenAI and can incur charges.
+
+### Live chat
+
+`lm --chat` displays the destination origin, model and access level. Enter
+sends a turn. Esc stops the current request and keeps completed history.
+You can draft the next message during streaming. Page Up, Page Down, Home
+and End navigate recent output. F2 cycles the four palettes. The preview’s
+sample account, model and skill pickers stay out of live chat. Use Ctrl C
+or Ctrl Q to exit. No session is saved. The display retains up to 8,192
+rows or 2 MiB of text. Moonkit manages model history separately.
+
+![Kitty session with two real workspace reads using the local scripted provider](docs/live.png)
+
+### Workspace permissions
+
+All three modes start without filesystem tools. `--workspace DIR` lets the
+model list directories, read UTF-8 files and search for literal text within
+a file. The provider can receive contents of **any** file in that directory,
+including hidden files. Choose a directory suitable for that provider.
+`--allow-create` additionally permits creating new files. It requires
+`--workspace`. These flags authorize operations for the entire session
+without further prompts. The host cannot overwrite files or run commands.
+Cancellation does not undo file operations that have already started.
+
+Reads and creates are limited to 48 KiB per file. Directory listings and
+search results return up to 128 entries. Tool events expose the operation,
+path and success flag. Raw tool results stay out of the event stream.
+
+### Headless output
 
 `-p` prints the final answer. Piped UTF-8 input (up to 4 MiB) follows the
 optional prompt after a blank line. With `--json`, stdout is JSON Lines with
-`delta` events and a `done` event containing the complete answer in `text`.
+`delta` and `tool` events and a `done` event containing the complete answer in `text`.
 `--headless` emits `{"type":"ready"}`, then reads one JSON prompt per line
 (up to 4 MiB including the newline). Send the next prompt after `done`.
 EOF discards history. Errors end the process with a nonzero status and

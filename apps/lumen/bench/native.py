@@ -65,7 +65,7 @@ def copilot_session(proc, env):
             return msg["result"]["sessionId"]
 
 
-def copilot_turn(proc, session, i, text):
+def copilot_turn(proc, session, i, text, expected_path=None):
     send(proc, dict(jsonrpc="2.0", id=i+1, method="session.send",
                     params=dict(sessionId=session, prompt=text)), True)
     accepted = False
@@ -80,17 +80,26 @@ def copilot_turn(proc, session, i, text):
             raise ValueError("wrong session")
         event = params["event"]
         kind = event["type"]
-        if kind == "assistant.message_delta":
+        if kind == "permission.requested":
+            req = event["data"]["permissionRequest"]
+            if not expected_path or req["kind"] != "read" or req["path"] != expected_path:
+                raise ValueError("unexpected permission request")
+            send(proc, dict(jsonrpc="2.0", id=10000+i, method="session.permissions.handlePendingPermissionRequest",
+                            params=dict(sessionId=session, requestId=event["data"]["requestId"],
+                                        result={"kind": "approve-once"})), True)
+        elif kind == "assistant.message_delta":
             yield event["data"]["deltaContent"]
         elif kind == "session.idle":
             if not accepted or event["data"].get("aborted"):
                 raise ValueError("prompt not completed")
             return
-        elif kind == "session.error" or kind.startswith("tool.execution"):
+        elif kind == "tool.execution_start" and (not expected_path or event["data"]["toolName"] != "view"):
+            raise ValueError(kind)
+        elif kind == "session.error" or (kind.startswith("tool.execution") and not expected_path):
             raise ValueError(kind)
 
 
-def pi_turn(proc, text):
+def pi_turn(proc, text, read_file=False):
     send(proc, dict(type="prompt", message=text))
     accepted = False
     while True:
@@ -106,15 +115,17 @@ def pi_turn(proc, text):
             if not accepted or event["messages"][-1].get("stopReason") != "stop":
                 raise ValueError("prompt not completed")
             return
-        elif kind == "tool_execution_start":
+        elif kind == "tool_execution_start" and not (read_file and event["toolName"] == "read"):
             raise ValueError(kind)
 
 
-def lumen_turn(proc, text):
+def lumen_turn(proc, text, read_file=False):
     send(proc, dict(prompt=text))
     parts = []
     while True:
         event = receive(proc)
+        if event["type"] == "tool" and read_file and event["name"] == "read_file" and event["success"]:
+            continue
         if event["type"] == "done" and event["text"] == "".join(parts):
             return
         if event["type"] != "delta":
@@ -140,15 +151,21 @@ def memory(pid):
     return round(total / 1024, 3)
 
 
-def run(app, turns, pace):
+def run(app, turns, pace, read_file):
+    options = ["--read-file", "--control"] if read_file else delivery(pace)
     with tempfile.TemporaryDirectory(dir=Path.home()) as root, mock_server(
-        app, turns, *delivery(pace)
+        app, turns, *options
     ) as (server, hello):
+        if read_file:
+            for n in range(1, turns + 1):
+                Path(root, f"sample-{n:03}.txt").write_text(f"LUMEN_FILE_{n:03}_VERIFIED\n")
         cmd, env, _ = client(app, root, hello["port"])
         copilot = app == "copilot"
         if copilot:
             cmd = [cmd[0], "--headless", "--stdio", "--no-auto-update"]
-        elif app != "lumen":
+        elif app == "lumen":
+            cmd = [cmd[0], "--headless", "--workspace", "."]
+        else:
             cmd += ["--mode", "rpc"]
         samples = []
         with subprocess.Popen(cmd, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -170,13 +187,14 @@ def run(app, turns, pace):
                     signal.alarm(15 + pace // 80)
                     parts = []
                     first = None
+                    expected = str(Path(root, f"sample-{i:03}.txt")) if read_file else None
                     start = time.monotonic_ns()
                     if copilot:
-                        events = copilot_turn(proc, session, i, text)
+                        events = copilot_turn(proc, session, i, text, expected)
                     elif app == "lumen":
-                        events = lumen_turn(proc, text)
+                        events = lumen_turn(proc, text, read_file)
                     else:
-                        events = pi_turn(proc, text)
+                        events = pi_turn(proc, text, read_file)
                     for delta in events:
                         if first is None and delta:
                             first = time.monotonic_ns()
@@ -189,7 +207,11 @@ def run(app, turns, pace):
                     stats = read_report(server)
                     if stats["turn"] != i or not start < stats["arrived"] <= stats["send_ns"] <= first <= idle:
                         raise ValueError("invalid request timing or turn count")
-                    sample = dict(turn=i, request_ms=(stats["arrived"]-start)/1e6,
+                    if app == "lumen" and stats["tools"] != 3:
+                        raise ValueError("expected Lumen's three workspace tools")
+                    if stats["reads"] != int(read_file):
+                        raise ValueError("unexpected file read count")
+                    sample = dict(turn=i, reads=stats["reads"], request_ms=(stats["arrived"]-start)/1e6,
                                   send_ms=(stats["send_ns"]-start)/1e6,
                                   first_ms=(first-start)/1e6, idle_ms=(idle-start)/1e6,
                                   request_bytes=stats["bytes"], tools=stats["tools"],
@@ -209,12 +231,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--read-file", action="store_true")
     parser.add_argument("--turns", type=int, default=100)
     parser.add_argument("--pace-ms", type=int, default=0)
     parser.add_argument("apps", nargs="*", default=APPS)
     args = parser.parse_args()
     if not 1 <= args.turns <= 999 or args.rounds < 1 or not 0 <= args.pace_ms <= 1000:
         parser.error("expected 1–999 turns, positive rounds and 0–1000 ms pacing")
+    if args.read_file and args.pace_ms:
+        parser.error("the read workload requires burst mode")
     if not set(args.apps) <= set(APPS) or len(args.apps) != len(set(args.apps)):
         parser.error("unknown or repeated app")
     if not args.inside:
@@ -230,7 +255,7 @@ if __name__ == "__main__":
         offset = n % len(args.apps)
         for app in args.apps[offset:] + args.apps[:offset]:
             print(n, app, file=sys.stderr)
-            samples = run(app, args.turns, args.pace_ms)
+            samples = run(app, args.turns, args.pace_ms, args.read_file)
             row = dict(round=n, app=app, pace_ms=args.pace_ms, transport="native",
                        binary_sha256_prefix=versions[app], resources=dict(swapped=False), samples=samples)
             print(json.dumps(row, separators=(",", ":")), flush=True)

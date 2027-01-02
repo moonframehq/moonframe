@@ -1,31 +1,25 @@
-//! Direct Responses client. No terminal setup, ACP transport, workspace access or tools.
+//! Parse the direct CLI modes and drive one-shot or JSON Lines sessions.
+use crate::backend::{Config, OPENAI, Result, Session};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{
     env,
     io::{self, BufRead, IsTerminal, Read, Write},
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::Mutex,
 };
 
-use moonkit_harness::{Host, RunnerEvent, Turn};
-use moonkit_llm::ChatMessage;
-use moonkit_providers::{Endpoint, Protocol};
-use serde::Deserialize;
-use serde_json::{Value, json};
-
 pub(super) const HELP: &str = "Options: --model ID (OPENAI_MODEL), --base-url URL (OPENAI_BASE_URL)
+--workspace DIR allows reading files. --allow-create also allows new files.
 Default endpoint uses OPENAI_API_KEY. Custom endpoints use LM_API_KEY.
 -p appends piped input. --headless reads one JSON {\"prompt\":\"…\"} per line.";
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-const OPENAI: &str = "https://api.openai.com/v1";
 const LIMIT: u64 = 4 << 20;
 
 struct Options {
     session: bool,
     json: bool,
     prompt: Option<String>,
-    base: String,
-    model: String,
+    config: Config,
 }
 
 impl Options {
@@ -33,7 +27,11 @@ impl Options {
         let mut args = env::args_os()
             .skip(1)
             .map(|arg| arg.into_string().map_err(|_| "expected UTF-8 arguments"));
-        let session = args.next().transpose()?.as_deref() == Some("--headless");
+        let mode = args.next().transpose()?.ok_or(HELP)?;
+        let session = mode == "--headless";
+        let single = mode == "-p";
+        let mut workspace = None;
+        let mut create = false;
         let mut json = session;
         let mut prompt = None;
         let mut model = None;
@@ -41,13 +39,15 @@ impl Options {
         while let Some(arg) = args.next() {
             let arg = arg?;
             match arg.as_str() {
-                "--json" => json = true,
+                "--json" if single => json = true,
+                "--workspace" => workspace = Some(args.next().ok_or("missing workspace")??.into()),
+                "--allow-create" => create = true,
                 "--model" => model = Some(args.next().ok_or("missing model")??),
                 "--base-url" => base = Some(args.next().ok_or("missing base URL")??),
-                "--" if !session && prompt.is_none() => {
+                "--" if single && prompt.is_none() => {
                     prompt = Some(args.next().ok_or("missing prompt")??)
                 },
-                s if !session && prompt.is_none() && !s.starts_with('-') => prompt = Some(arg),
+                s if single && prompt.is_none() && !s.starts_with('-') => prompt = Some(arg),
                 _ => return Err(HELP.into()),
             }
         }
@@ -62,59 +62,32 @@ impl Options {
             .or_else(|| env::var("OPENAI_MODEL").ok())
             .filter(|s| !s.trim().is_empty())
             .ok_or("set OPENAI_MODEL or pass --model ID")?;
+        if create && workspace.is_none() {
+            return Err("--allow-create requires --workspace DIR".into());
+        }
         Ok(Self {
             session,
             json,
             prompt,
-            base,
-            model,
+            config: Config {
+                base,
+                model,
+                workspace,
+                create,
+            },
         })
     }
-
-    fn endpoint(&self) -> Result<Endpoint> {
-        let key = if self.base.trim_end_matches('/') == OPENAI {
-            Some(
-                env::var("OPENAI_API_KEY")
-                    .ok()
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or("set OPENAI_API_KEY for OpenAI")?,
-            )
-        } else {
-            env::var("LM_API_KEY").ok()
-        };
-        Ok(Endpoint::new("lumen", &self.base, key.as_deref())?.with_protocol(Protocol::Responses))
-    }
 }
 
-fn emit(event: Value) -> io::Result<()> {
+pub(super) fn chat_config() -> Result<Config> {
+    Ok(Options::parse()?.config)
+}
+
+fn emit(event: impl Serialize) -> io::Result<()> {
     let mut out = io::stdout().lock();
-    writeln!(out, "{event}")?;
+    serde_json::to_writer(&mut out, &event)?;
+    writeln!(out)?;
     out.flush()
-}
-
-struct Direct {
-    json: bool,
-    output: Mutex<io::Result<()>>,
-}
-
-#[async_trait::async_trait]
-impl Host for Direct {
-    fn event(&self, _: RunnerEvent) {}
-
-    async fn stream_delta(&self, event: RunnerEvent) {
-        if self.json
-            && let RunnerEvent::TextDelta(text) = event
-        {
-            let mut output = self.output.lock().unwrap();
-            if output.is_ok() {
-                *output = emit(json!({"type":"delta","text":text}));
-            }
-        }
-    }
-
-    async fn sleep(&self, delay: Duration) {
-        tokio::time::sleep(delay).await;
-    }
 }
 
 #[derive(Deserialize)]
@@ -162,12 +135,7 @@ pub(super) fn run() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let model = Arc::new(options.endpoint()?.model(&options.model));
-    let mut host = Direct {
-        json: options.json,
-        output: Mutex::new(Ok(())),
-    };
-    let mut history = Vec::new();
+    let mut session = Session::open(options.config)?;
     let mut input = io::stdin().lock();
     if options.session {
         emit(json!({"type":"ready"}))?;
@@ -182,18 +150,23 @@ pub(super) fn run() -> Result<()> {
         let Some(prompt) = request else {
             return Ok(());
         };
-        history.push(ChatMessage::user(prompt));
-        let turn = Turn::new(model.clone(), history);
-        let result = runtime.block_on(moonkit_harness::run(turn, &host))?;
-        std::mem::replace(host.output.get_mut().unwrap(), Ok(()))?;
+        let output = Mutex::new(Ok(()));
+        let text = runtime.block_on(session.turn(prompt, |event| {
+            if options.json {
+                let mut guard = output.lock().unwrap();
+                if guard.is_ok() {
+                    *guard = emit(event);
+                }
+            }
+        }))?;
+        output.into_inner().unwrap()?;
         if options.json {
-            emit(json!({"type":"done","text":result.text}))?;
+            emit(json!({"type":"done","text":text}))?;
         } else {
-            writeln!(io::stdout().lock(), "{}", result.text)?;
+            writeln!(io::stdout().lock(), "{}", text)?;
         }
         if !options.session {
             return Ok(());
         }
-        history = result.messages;
     }
 }

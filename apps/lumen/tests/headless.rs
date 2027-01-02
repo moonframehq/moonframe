@@ -14,11 +14,15 @@ fn cli() -> Command {
 }
 
 fn run(args: &[&str], stdin: &str, turns: &str) -> Output {
+    replay(args, stdin, turns, "--burst")
+}
+
+fn replay(args: &[&str], stdin: &str, turns: &str, mode: &str) -> Output {
     let mut mock = Command::new(
         std::path::Path::new(env!("CARGO_BIN_EXE_lm"))
             .with_file_name(format!("lm-mock{}", std::env::consts::EXE_SUFFIX)),
     )
-    .args(["lumen", turns, "--burst"])
+    .args(["lumen", turns, mode])
     .stdout(Stdio::piped())
     .spawn()
     .unwrap();
@@ -107,4 +111,57 @@ fn refuses_missing_credentials_invalid_input_and_remote_plaintext() {
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
     }
+}
+
+#[test]
+fn read_tool_reaches_the_provider_and_continues_the_same_session() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 1..=2 {
+        std::fs::write(
+            dir.path().join(format!("sample-{n:03}.txt")),
+            format!("LUMEN_FILE_{n:03}_VERIFIED"),
+        )
+        .unwrap();
+    }
+    let result = replay(
+        &["--headless", "--workspace", dir.path().to_str().unwrap()],
+        r#"{"prompt":"Review example 001"}
+{"prompt":"Review example 002"}
+"#,
+        "2",
+        "--read-file",
+    );
+    let events: Vec<Value> = result
+        .stdout
+        .as_slice()
+        .lines()
+        .map(|s| serde_json::from_str(&s.unwrap()).unwrap())
+        .collect();
+    let tools: Vec<_> = events.iter().filter(|e| e["type"] == "tool").collect();
+    assert_eq!(tools.len(), 2);
+    for (i, event) in tools.into_iter().enumerate() {
+        assert_eq!(event["success"], true);
+        assert_eq!(event["name"], "read_file");
+        assert_eq!(event["path"], format!("sample-{:03}.txt", i + 1));
+    }
+    assert_eq!(events.last().unwrap()["type"], "done");
+    assert!(
+        !String::from_utf8(result.stdout)
+            .unwrap()
+            .contains("LUMEN_FILE_")
+    );
+}
+
+#[test]
+fn rejects_create_permission_without_a_directory() {
+    let result = cli()
+        .args(["--headless", "--allow-create"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .contains("requires --workspace")
+    );
 }
