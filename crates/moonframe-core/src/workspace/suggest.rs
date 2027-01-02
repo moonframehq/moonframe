@@ -112,8 +112,7 @@ impl Workspace {
     /// An agent that may use a view clicks in it too, so a click there is
     /// not known to be the user's.
     fn clicked(&self, from: &str, clicked: bool) -> Result<(), String> {
-        let shared = (self.agent_views().iter()).any(|view| agent_mod(view) == agent_mod(from));
-        if shared {
+        if self.has_agent_view(from) {
             return Err(
                 "agents may use this mod's view (`agents`), so a click there may not be \
                         the user's"
@@ -124,6 +123,11 @@ impl Workspace {
             return Err("only the user's own click in this mod starts a chat, one each".to_owned());
         }
         Ok(())
+    }
+
+    /// Whether agents may click in the mod `from`, or what it draws.
+    pub(super) fn has_agent_view(&self, from: &str) -> bool {
+        (self.agent_views().iter()).any(|view| agent_mod(view) == agent_mod(from))
     }
 
     pub(super) fn hand_over(

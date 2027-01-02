@@ -476,7 +476,8 @@ impl Folders {
     fn own_roots(&self) -> Roots {
         let (roots, running) = self.layered_roots();
         let manifest = packages::App::read(&running).ok().flatten();
-        roots.loading_on_mount(manifest.map(|app| app.on_mount).unwrap_or_default())
+        packages::permissions::guarded(roots)
+            .loading_on_mount(manifest.map(|app| app.on_mount).unwrap_or_default())
     }
 
     /// The layers, and the folder of the app they run.

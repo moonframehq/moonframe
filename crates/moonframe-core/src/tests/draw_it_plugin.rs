@@ -17,6 +17,7 @@ const ALLOWED: Grants = Grants {
     jobs: false,
     pages: false,
     trail: false,
+    host: crate::Granted::NONE,
 };
 
 /// Simple with the plugin, allowed to suggest or not, and its app shown.

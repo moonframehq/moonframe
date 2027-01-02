@@ -162,6 +162,7 @@ mod window_bar;
 mod window_bar_bench;
 mod window_closed;
 mod window_panes;
+mod window_publish_bench;
 mod window_size;
 mod windows;
 mod wrapped_rows;

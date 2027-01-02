@@ -42,15 +42,19 @@ struct App {
     busy: bool,
     full: bool,
     /// The hidden chat's status and its answers.
-    quiet: Option<(&'static str, Vec<&'static str>)>,
+    quiet: Option<(&'static str, Vec<Data>)>,
     /// The ids of what was sent, the latest last.
     ids: Vec<String>,
 }
 
 impl App {
     fn new() -> Self {
+        Self::with_window(LIST)
+    }
+
+    fn with_window(source: &str) -> Self {
         let user = tempfile::tempdir().unwrap();
-        write(user.path(), "mods/window-1/main.luau", LIST);
+        write(user.path(), "mods/window-1/main.luau", source);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let layer = AppLayer {
             path: root.join("apps/simple"),
@@ -96,13 +100,10 @@ impl App {
         };
         let shown = map([("title", "Runs".into()), ("status", self.status.into())]);
         let mut chats = vec![chat("a", SHELL, "/mods/window-1", shown)];
-        if let Some((status, answers)) = &self.quiet {
-            let rows = answers
-                .iter()
-                .map(|text| map([("type", "answer".into()), ("text", (*text).into())]));
+        if let Some((status, rows)) = &self.quiet {
             let view = map([
                 ("status", (*status).into()),
-                ("rows", Data::List(rows.collect())),
+                ("rows", Data::List(rows.clone())),
             ]);
             chats.push(chat("q", SHELL, "/simple/mends", view));
         }
@@ -196,7 +197,11 @@ impl App {
     }
 
     fn quiet(&mut self, status: &'static str, answers: &[&'static str]) -> Vec<Data> {
-        self.quiet = Some((status, answers.to_vec()));
+        let rows = answers
+            .iter()
+            .map(|text| map([("type", "answer".into()), ("text", (*text).into())]))
+            .collect();
+        self.quiet = Some((status, rows));
         self.publish();
         self.settle()
     }
@@ -468,4 +473,355 @@ fn turned_off_a_broken_window_stays_as_it_is() {
     app.on = false;
     app.publish();
     assert!(app.breaks().is_empty());
+}
+
+fn change_editor(ws: &Workspace) -> Option<String> {
+    (0..=1)
+        .map(|room| format!("shell/window-frame#w1-{room}/change-this#edit-a"))
+        .find(|name| ws.slot(name).is_some())
+}
+
+#[test]
+fn change_this_flag_removes_the_picker_without_resetting_the_window() {
+    let mut app = App::new();
+    let ws = &mut app.ws;
+    ws.set_host("config", map([("show_unread_count", true.into())]));
+    let editor = change_editor(ws).expect("the picker is enabled by default");
+    ws.send(WINDOW, WINDOW, map([("tick", Data::Integer(4))]));
+    ws.send(&editor, &editor, "menu".into());
+    ws.set_host("config", map([("change_this", false.into())]));
+    assert!(change_editor(ws).is_none());
+    assert_eq!(
+        ws.slot(WINDOW).unwrap().state_field("ticked"),
+        Some(Data::Integer(4))
+    );
+    ws.send(WINDOW, WINDOW, map([("tick", Data::Integer(7))]));
+    ws.set_host("config", map([("change_this", true.into())]));
+    assert_eq!(change_editor(ws), Some(editor));
+    assert_eq!(
+        ws.slot(WINDOW).unwrap().state_field("ticked"),
+        Some(Data::Integer(7))
+    );
+}
+
+#[test]
+fn change_this_picks_only_in_its_window_and_does_not_attach_the_report() {
+    let mut app = App::new();
+    let editor =
+        change_editor(&app.ws).expect("the shell mounts a picker for its local chat window");
+    let pick = |ws: &mut Workspace, owner: &'static str| {
+        ws.app_topic(
+            "inspect",
+            &editor,
+            map([
+                ("picked", true.into()),
+                ("mod", owner.into()),
+                ("element", "Tick".into()),
+                ("at", "/local/main.luau:6".into()),
+                ("report", "private state".into()),
+            ]),
+        );
+    };
+    let field = |ws: &Workspace, name| ws.slot(&editor).unwrap().state_field(name);
+    pick(&mut app.ws, "window-1#shown-elsewhere");
+    assert_eq!(field(&app.ws, "target"), Some(Data::Nil));
+    app.ws.send(&editor, &editor, "menu".into());
+    assert_eq!(field(&app.ws, "menu"), Some(true.into()));
+    pick(&mut app.ws, "window-1#shown/counter#one");
+    assert_eq!(field(&app.ws, "target"), Some("Tick · main.luau:6".into()));
+    assert_eq!(field(&app.ws, "menu"), Some(Data::Nil));
+    assert_eq!(field(&app.ws, "phase"), Some("edit".into()));
+    let slot = app.ws.slot(&editor).unwrap();
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    assert!(!format!("{:?}", slot.state()).contains("private state"));
+    assert!(app.settle().is_empty());
+    app.ws.send(&editor, &editor, "cancel".into());
+    assert_eq!(field(&app.ws, "target"), Some(Data::Nil));
+    assert!(app.ws.slot(WINDOW).is_some());
+}
+
+fn begin_change(app: &mut App) -> String {
+    let editor = change_editor(&app.ws).unwrap();
+    let ws = &mut app.ws;
+    ws.app_topic(
+        "inspect",
+        &editor,
+        map([
+            ("picked", true.into()),
+            ("mod", WINDOW.into()),
+            ("element", "untrusted label".into()),
+            ("at", "/private/main.luau:8".into()),
+        ]),
+    );
+    ws.send(
+        &editor,
+        &editor,
+        map([("msg", "draft".into()), ("value", "Bigger".into())]),
+    );
+    let plan = map([("agent", "claude".into()), ("mode", "plan".into())]);
+    ws.send(&editor, &editor, map([("begin", plan)]));
+    assert_eq!(
+        ws.slot(&editor).unwrap().state_field("phase"),
+        Some("start".into())
+    );
+    editor
+}
+
+fn prompted(app: &mut App) -> String {
+    let editor = begin_change(app);
+    let ws = &mut app.ws;
+    ws.send(
+        &editor,
+        &editor,
+        map([
+            ("reply", "change-start-1".into()),
+            ("ok", true.into()),
+            ("chat", "q".into()),
+        ]),
+    );
+    for (from, request) in ws.take_requests() {
+        if let Request::WindowState(asked) = request {
+            let answer = ws.answer_window_state(&asked, Default::default());
+            ws.send(&from, &from, answer);
+        }
+    }
+    let messages = ws.take_outbox();
+    let ask = messages
+        .iter()
+        .find(|(_, _, m)| m.get("phase") == Some(&"prepare".into()))
+        .unwrap();
+    assert_eq!(ask.2.get("target"), Some(&"main.luau:8".into()));
+    assert_eq!(ask.2.get("base"), Some(&"v1".into()));
+    assert!(!format!("{ask:?}").contains("untrusted label"));
+    ws.send(
+        &editor,
+        &editor,
+        map([
+            ("reply", "change-prepare-1".into()),
+            ("ok", true.into()),
+            ("ask", "test".into()),
+            ("base", "v1".into()),
+        ]),
+    );
+    ws.send(
+        &editor,
+        &editor,
+        map([("reply", "change-prompt-1".into()), ("ok", true.into())]),
+    );
+    editor
+}
+
+fn waiting(app: &mut App) -> String {
+    let editor = prompted(app);
+    app.quiet("working", &[]);
+    editor
+}
+
+#[test]
+fn change_this_waits_for_the_turn_when_the_prompt_arrives_before_work_starts() {
+    let mut app = App::new();
+    let editor = prompted(&mut app);
+    let user = map([("type", "user".into())]);
+    app.quiet = Some(("idle", vec![user.clone()]));
+    app.publish();
+    assert_eq!(
+        app.ws.slot(&editor).unwrap().state_field("phase"),
+        Some("waiting".into())
+    );
+    app.quiet = Some(("idle", vec![user, map([("type", "turn".into())])]));
+    app.publish();
+    let slot = app.ws.slot(&editor).unwrap();
+    assert_eq!(slot.state_field("phase"), Some(Data::Nil));
+    assert!(matches!(slot.state_field("error"), Some(Data::String(_))));
+}
+
+#[test]
+fn change_this_disabling_before_start_reply_releases_the_request() {
+    let mut app = App::new();
+    begin_change(&mut app);
+    app.ws
+        .set_host("config", map([("change_this", false.into())]));
+    assert!(
+        app.ws
+            .take_outbox()
+            .iter()
+            .any(|(_, _, msg)| msg.get("release_change") == Some(&true.into()))
+    );
+}
+
+#[test]
+fn change_this_detects_disappearance_and_empty_completion() {
+    let mut app = App::new();
+    for ending in [None, Some(("idle", Vec::new()))] {
+        let mut run = App::new();
+        let editor = waiting(&mut run);
+        run.quiet = ending;
+        run.publish();
+        let slot = run.ws.slot(&editor).unwrap();
+        assert_eq!(slot.state_field("phase"), Some(Data::Nil));
+        assert!(matches!(slot.state_field("error"), Some(Data::String(_))));
+        assert!(
+            run.ws
+                .take_outbox()
+                .iter()
+                .any(|(_, _, msg)| msg.get("release_change").is_some())
+        );
+    }
+    app.current = "v2";
+    let editor = change_editor(&app.ws).unwrap();
+    app.ws.app_topic(
+        "inspect",
+        &editor,
+        map([("picked", true.into()), ("mod", WINDOW.into())]),
+    );
+    app.publish();
+    app.ws.send(
+        &editor,
+        &editor,
+        map([("msg", "draft".into()), ("value", "Make bold".into())]),
+    );
+    app.ws.send(&editor, &editor, map([("begin", true.into())]));
+    assert_eq!(
+        app.ws.slot(&editor).unwrap().state_field("phase"),
+        Some(Data::Nil)
+    );
+    assert!(
+        !app.ws
+            .take_outbox()
+            .iter()
+            .any(|(_, _, msg)| msg.get("start").is_some())
+    );
+}
+
+#[test]
+fn change_this_comparison_keeps_the_live_instance_and_requires_review() {
+    let mut app = App::with_window(&LIST.replace("return mod {", "return mod { saved = false,"));
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "window/main.luau", LIST);
+    let entries = crate::entries::Entries::default();
+    let preview = entries
+        .add_tryout(
+            "demo",
+            dir.path().join("window"),
+            &serde_json::json!({"#shown":{"ticked":3}}),
+        )
+        .unwrap();
+    app.ws.set_roots(entries.apply(app.ws.roots().clone()));
+    let editor = waiting(&mut app);
+    app.ws.send(WINDOW, WINDOW, map([("tick", 17.into())]));
+    app.quiet("idle", &["EDIT"]);
+    let ws = &mut app.ws;
+    let field = |ws: &Workspace| ws.slot(&editor).unwrap().state_field("phase");
+    assert_eq!(field(ws), Some("stage".into()));
+    ws.send(
+        &editor,
+        &editor,
+        map([
+            ("reply", "change-stage-1".into()),
+            ("ok", true.into()),
+            ("token", "demo".into()),
+            ("preview", preview.into()),
+            ("review", "- old\n+ new".into()),
+        ]),
+    );
+    assert_eq!(field(ws), Some("compare".into()));
+    assert_eq!(ws.slot(&editor).unwrap().error(), None);
+    assert_eq!(
+        ws.slot("tryout:demo#shown").unwrap().state_field("ticked"),
+        Some(3.into())
+    );
+    ws.send(&editor, &editor, "apply".into());
+    assert_eq!(field(ws), Some("compare".into()));
+    for msg in ["toggle", "toggle", "review", "back", "cancel"] {
+        ws.send(&editor, &editor, msg.into());
+        assert_eq!(ws.slot(&editor).unwrap().error(), None);
+        assert_eq!(
+            ws.slot(WINDOW).unwrap().state_field("ticked"),
+            Some(17.into()),
+            "{msg}"
+        );
+        if msg == "review" {
+            assert_eq!(field(ws), Some("review".into()));
+        }
+    }
+    assert!(ws.slot("tryout:demo#shown").is_none());
+    assert!(
+        ws.take_outbox()
+            .iter()
+            .any(|(_, _, msg)| msg.get("phase") == Some(&"discard".into()))
+    );
+}
+
+#[test]
+fn change_this_large_tryout_state_is_confined_and_never_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"return mod {view=function() return ui.mount { "tryout:copy", id="shown" } end}"#,
+    );
+    write(
+        dir.path(),
+        "copy/main.luau",
+        r#"return mod {
+        init=function(previous) return previous or {note="empty"} end,
+        update=function(state) state.note="secret"; return state, {{to="provider:chat",msg="leaked"}} end,
+        view=function(state) return ui.text("ok") end,
+    }"#,
+    );
+    let entries = crate::entries::Entries::default();
+    // Valid individual strings, with a combined snapshot over the received-file cap.
+    let note = "é".repeat(265_000);
+    entries
+        .add_tryout(
+            "copy",
+            dir.path().join("copy"),
+            &serde_json::json!({"#shown":{"note": note, "other": note}}),
+        )
+        .unwrap();
+    let memory = Memory::default();
+    let mut ws = Workspace::open_with(
+        entries.apply(Roots::new([dir.path().to_owned()])),
+        false,
+        Some(Box::new(memory.clone())),
+    );
+    let key = "tryout:copy#shown";
+    let state = ws.slot(key).unwrap().state_field("note");
+    assert!(state == Some(note.clone().into()));
+    assert!(ws.slot(key).unwrap().state_field("other") == Some(note.into()));
+    ws.send(key, key, "edit".into());
+    assert_eq!(
+        ws.slot(key).unwrap().state_field("note"),
+        Some("secret".into())
+    );
+    assert!(ws.take_outbox().is_empty());
+    ws.flush();
+    assert!(!memory.0.borrow().0.keys().any(|k| k.contains("tryout:")));
+}
+
+#[test]
+#[ignore = "timing: cargo test -p moonframe-core change_this_cost -- --ignored --nocapture"]
+fn change_this_cost() {
+    let mut app = App::new();
+    let mut samples = [Vec::new(), Vec::new()];
+    for round in 0..8 {
+        for enabled in [round % 2 == 0, round % 2 != 0] {
+            app.ws
+                .set_host("config", map([("change_this", enabled.into())]));
+            assert_eq!(change_editor(&app.ws).is_some(), enabled);
+            let start = std::time::Instant::now();
+            for tick in 1..=50 {
+                app.ws
+                    .send(WINDOW, WINDOW, map([("tick", Data::Integer(tick))]));
+            }
+            samples[usize::from(enabled)].push(start.elapsed() / 50);
+        }
+    }
+    for (mode, mut times) in ["disabled", "enabled"].into_iter().zip(samples) {
+        times.sort_unstable();
+        eprintln!(
+            "Change this {mode}, median per window update {:?}",
+            times[times.len() / 2]
+        );
+    }
 }

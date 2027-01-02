@@ -376,7 +376,11 @@ fn a_chat_with_no_reply_yet_has_no_star_and_still_sends_a_copy_when_asked() {
     let drawn = |ws: &Workspace, key| format!("{:?}", ws.slot(key).unwrap().view().unwrap());
     let bar = drawn(&ws, SHELL);
     assert!(bar.contains("Home"), "{bar}");
-    assert!(!bar.contains("Add to favorites"), "{bar}");
+    let title = "shell/ui-bookmark#versions-1";
+    ws.send(title, title, "open".into());
+    let form = drawn(&ws, title);
+    assert!(!form.contains("Offer it over each new chat"), "{form}");
+    ws.send(title, title, "cancel".into());
     assert!(!drawn(&ws, SHARE).contains("Send a copy"));
     // As File > Send a Copy does.
     ws.send(SHARE, SHARE, "open".into());
@@ -410,8 +414,11 @@ fn an_ended_chat_known_only_by_its_reply_keeps_its_star() {
         .agent_command(SHELL, "show_chat", Some("1:a"), false)
         .unwrap();
     ws.send(&to, &to, msg);
-    let bar = format!("{:?}", ws.slot(SHELL).unwrap().view().unwrap());
-    assert!(bar.contains("Add to favorites"), "{bar}");
+    // In the form its title opens.
+    let title = "shell/ui-bookmark#versions-1";
+    ws.send(title, title, "open".into());
+    let form = format!("{:?}", ws.slot(title).unwrap().view().unwrap());
+    assert!(form.contains("Offer it over each new chat"), "{form}");
 }
 
 #[test]

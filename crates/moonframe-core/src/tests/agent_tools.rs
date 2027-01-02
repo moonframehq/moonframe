@@ -36,6 +36,7 @@ const ALL: Grants = Grants {
     jobs: false,
     pages: false,
     trail: false,
+    host: crate::Granted::NONE,
 };
 
 /// An app with `BRAIN` as a plugin of the user's, and one in their folder.

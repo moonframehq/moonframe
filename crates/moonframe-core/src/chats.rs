@@ -30,8 +30,8 @@ const HISTORY: &[&str] = &["revision"];
 const CHAT: &[&str] = &[
     "agent", "asks", "created", "cwd", "favorite", "id", "owner", "status", "unread", "waiting",
 ];
-/// What passes of a chat's `view`. Its title is the agent's, or how the
-/// user began it.
+/// What passes of a chat's `view`. Its title is the user's name for
+/// it, the agent's, or how the user began it.
 const VIEW: &[&str] = &["newest", "pull_requests", "since_ms", "status", "title"];
 /// What passes of a pull request.
 const PULL: &[&str] = &["number", "repo", "state", "url"];

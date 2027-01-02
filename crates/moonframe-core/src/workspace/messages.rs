@@ -227,6 +227,12 @@ impl Workspace {
                 continue;
             }
             if let Some(provider) = to.strip_prefix(PROVIDER) {
+                let clicked =
+                    || pressed && actor.is_some_and(|actor| agent_mod(actor) == agent_mod(&from));
+                if let Err(error) = self.may_send(&from, provider, &msg, clicked) {
+                    self.refuse(&from, error);
+                    continue;
+                }
                 let msg = match self.checked(provider, &from, msg) {
                     Ok(msg) => msg,
                     Err(refusal) => {

@@ -166,6 +166,7 @@ mod tests {
         let mut ws = Workspace::open_with(dir.path(), false, Some(Box::new(Store(saved))));
         let states = WindowStates::default();
         let request = WindowStateRequest {
+            instance: None,
             of: "window-1".into(),
             id: Some("shown".into()),
             sketch: false,

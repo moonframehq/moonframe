@@ -37,6 +37,10 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "waiting": waiting(chat),
         "view": null,
     });
+    // Also of a chat whose `view`, which has it as its title, is not loaded.
+    if let Some(name) = &chat.past.name {
+        record["name"] = json!(name);
+    }
     // Only while it waits: the list's room is counted in values.
     if let Some(asks) = asks(chat) {
         record["asks"] = json!(asks);
@@ -102,6 +106,9 @@ pub(crate) fn shown(
     // Nothing runs once its program ended, whatever was told last.
     if matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
         stop_subagents(&mut view);
+    }
+    if let Some(name) = &chat.past.name {
+        view.title = Some(name.clone());
     }
     clock(&mut view, now_ms);
     let mut fields = vec![("view", serde_json::to_value(view).unwrap_or_default())];

@@ -20,6 +20,7 @@ const JOBS: Grants = Grants {
     jobs: true,
     pages: false,
     trail: false,
+    host: crate::Granted::NONE,
 };
 
 /// Asks for a job when told to, and keeps what it is answered.
