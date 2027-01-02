@@ -109,6 +109,11 @@ pub(super) struct Chat {
     beat: u16,
 }
 
+/// Some local models reject every tool, so both can be turned off.
+fn agent_tools() -> bool {
+    std::env::var_os("LM_PANE").is_none_or(|value| value != "0")
+}
+
 fn worker(
     open: impl FnOnce() -> crate::backend::Result<Session>,
     tx: &tokio::sync::mpsc::Sender<Event>,
@@ -118,8 +123,9 @@ fn worker(
         .enable_all()
         .build()?;
     let mut session = open()?;
-    if std::env::var_os("LM_PANE").is_none_or(|value| value != "0") {
+    if agent_tools() {
         session.enable_pane();
+        session.enable_report();
     }
     let status = tx.clone();
     session.on_retry(move |retry| {
@@ -272,6 +278,15 @@ impl Chat {
             self.state,
             State::Idle | State::Interrupted(_) | State::Running { .. }
         )
+    }
+
+    /// Asking sends a turn, so the chat must be free and hold something.
+    /// An interrupted prompt stays recoverable until the user decides.
+    pub fn can_draft_report(&self) -> bool {
+        matches!(self.state, State::Idle)
+            && agent_tools()
+            && !self.is_empty()
+            && self.models.current().is_some()
     }
 
     pub fn interrupted(&self) -> bool {
@@ -442,6 +457,10 @@ impl Chat {
                     self.resize(self.size.0, self.size.1);
                 }
                 changed || waiting != self.waiting()
+            },
+            Event::Update(Update::Report(_)) => {
+                self.streamed = false;
+                self.append(Role::Tool, "Report drafted · /report to review", true)
             },
             Event::Update(Update::Tool { name, path, status }) => {
                 self.streamed = false;

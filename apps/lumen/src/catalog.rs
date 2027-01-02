@@ -115,6 +115,7 @@ pub const COMMANDS: &[Item] = &[
     item("/compact", "Preview a shorter history", "").opens(Menu::Compact),
     item("/theme", "Preview layouts and colors", "F2").opens(Menu::Theme),
     FILES_COMMAND,
+    item(crate::report::COMMAND, "Report a bug or an idea", ""),
     item("/approval", "Preview a tool request", "Demo").opens(Menu::Approval),
     item(QUIT, "Close Lumen", QUIT_KEYS),
     item(EXIT, "Close Lumen", QUIT_KEYS),

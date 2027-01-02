@@ -5,6 +5,7 @@ use {
     crate::{
         Preview,
         catalog::{QUIT_KEYS, THEMES},
+        report,
     },
     ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
 };
@@ -21,6 +22,7 @@ pub(crate) enum Action {
     Model,
     Pane,
     Quit,
+    Report,
     Theme(usize),
     Themes,
     // keep-sorted end
@@ -38,6 +40,12 @@ const COMMANDS: &[Choice] = &[
     choice("/theme", "Change the theme", "F2", Action::Themes),
     choice("/pane", "Show or hide the side pane", "F3", Action::Pane),
     choice("/help", "Keyboard shortcuts", "F1", Action::Help),
+    choice(
+        report::COMMAND,
+        "Report a bug or an idea",
+        "",
+        Action::Report,
+    ),
     choice("/quit", "Close Lumen", QUIT_KEYS, Action::Quit),
     choice("/exit", "Close Lumen", QUIT_KEYS, Action::Quit),
 ];
@@ -100,6 +108,9 @@ impl Chat {
         }
         if draft.trim().eq_ignore_ascii_case("/shortcuts") {
             return Some("Enter for shortcuts · Esc close");
+        }
+        if report::command(draft).is_some() {
+            return Some("Enter to review report · Esc close");
         }
         self.local_notice(draft).map(Notice::message)
     }
@@ -209,6 +220,14 @@ impl Preview {
             self.fill(String::new());
             return Some(true);
         }
+        if key.code == Enter
+            && chat.notice.is_none()
+            && let Some(words) = report::command(&self.draft).map(str::to_owned)
+        {
+            self.open_report(&words);
+            self.fill(String::new());
+            return Some(true);
+        }
         // A rejected paste owns the first Esc. Keep Enter blocked until
         // an edit, including when the existing draft is a quit command.
         if key.code == Esc && matches!(chat.notice, Some(Notice::RejectedPaste(_))) {
@@ -271,6 +290,7 @@ impl Preview {
                             chat.notice = Some(Notice::NoPane);
                         }
                     },
+                    Action::Report => self.open_report(""),
                     Action::Quit => return None, // The event loop closes the chat.
                     Action::Theme(index) => {
                         self.layout_changed = true;

@@ -35,6 +35,7 @@ mod live;
 mod pane;
 mod panels;
 mod preferences;
+mod report;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "headless")]
@@ -62,6 +63,8 @@ struct Preview {
     initial_layout_missing: bool,
     layout_changed: bool,
     theme_navigated: bool,
+    report: Option<report::Report>,
+    report_draft: Option<report::Draft>,
     menu: Option<Menu>,
     query: String,
     selected: usize,
@@ -117,7 +120,10 @@ impl Preview {
     }
 
     fn matches(&self) -> impl Iterator<Item = (usize, &'static Item)> {
-        let query = self.query.to_lowercase();
+        let mut query = self.query.to_lowercase();
+        if self.menu_report().is_some() {
+            query = report::COMMAND.into();
+        }
         self.menu
             .into_iter()
             .flat_map(Menu::entries)
@@ -130,6 +136,15 @@ impl Preview {
             })
     }
 
+    /// What follows `/report` in the command picker, whose filter has no slash.
+    fn menu_report(&self) -> Option<String> {
+        if self.menu != Some(Menu::Commands) {
+            return None;
+        }
+        let typed = self.query.trim_start_matches('/');
+        report::command(&format!("/{typed}")).map(str::to_owned)
+    }
+
     fn codex_panel(&self) -> bool {
         self.menu == Some(Menu::Login)
             && self
@@ -138,7 +153,7 @@ impl Preview {
     }
 
     fn quit_command(&self) -> bool {
-        if self.history.open {
+        if self.history.open || self.report.is_some() {
             return false;
         }
         #[cfg(feature = "headless")]
@@ -166,6 +181,11 @@ impl Preview {
 
     fn choose(&mut self) -> bool {
         let Some(menu) = self.menu else {
+            if let Some(words) = report::command(&self.draft).map(str::to_owned) {
+                self.open_report(&words);
+                self.draft.clear();
+                return true;
+            }
             let notice = "Offline preview · no message sent";
             let changed = self.notice != notice;
             self.notice = notice;
@@ -178,6 +198,11 @@ impl Preview {
             return self.show(Some(next));
         }
         match menu {
+            Menu::Commands if item.name == report::COMMAND => {
+                let words = self.menu_report().unwrap_or_default();
+                self.open_report(&words);
+                self.show(None);
+            },
             Menu::Commands => return false, // Exit commands are handled by the event loop.
             Menu::Api | Menu::Login => self.login_step = Some(item),
             Menu::Model => {
@@ -230,6 +255,9 @@ impl Preview {
     }
 
     fn edit(&mut self, text: Option<&str>) -> bool {
+        if let Some(report) = &mut self.report {
+            return report.edit(text);
+        }
         if self.history.open
             || self.login_step.is_some()
             || self.menu.is_some_and(|menu| !menu.searchable())
@@ -267,6 +295,9 @@ impl Preview {
     }
 
     fn animating(&self) -> bool {
+        if self.report.is_some() {
+            return false;
+        }
         #[cfg(feature = "headless")]
         return self.live.as_ref().is_some_and(live::Chat::animating);
         #[cfg(not(feature = "headless"))]
@@ -388,6 +419,7 @@ enum Message {
     Layout(Option<usize>),
     #[cfg(feature = "headless")]
     Live(live::Event),
+    ReportFailed,
     // keep-sorted end
 }
 
@@ -602,6 +634,9 @@ fn run(
             },
             #[cfg(feature = "headless")]
             Message::Live(event) => {
+                if let live::Event::Update(backend::Update::Report(draft)) = &event {
+                    preview.report_draft = Some(draft.clone());
+                }
                 let Some(chat) = &mut preview.live else {
                     continue;
                 };
@@ -611,7 +646,11 @@ fn run(
                         backend::Update::Delta { .. } | backend::Update::Tool { .. }
                     )
                 );
-                if !chat.receive(event, preview.draft.is_empty()) || !view::fits(size) {
+                // The report covers the chat.
+                if !chat.receive(event, preview.draft.is_empty())
+                    || !view::fits(size)
+                    || preview.report.is_some()
+                {
                     continue;
                 }
                 if transcript_only && chat.overlay_visible(&preview.draft) {
@@ -625,6 +664,11 @@ fn run(
             },
             Message::Layout(index) => {
                 if !preview.restore_layout(index, interacted) {
+                    continue;
+                }
+            },
+            Message::ReportFailed => {
+                if !preview.report.as_mut().is_some_and(report::Report::failed) {
                     continue;
                 }
             },
@@ -642,6 +686,12 @@ fn run(
                         break;
                     }
                     interacted = true;
+                    if let Some(changed) = preview.report_key(key, &sender)? {
+                        if changed {
+                            draw(preview)?;
+                        }
+                        continue;
+                    }
                     #[cfg(feature = "headless")]
                     if preview.codex_panel() {
                         match key.code {

@@ -201,6 +201,31 @@ support tools. `-p` and `--headless` never send it.
 
 ![The pane in Bare, Dusk, Paper and Studio, using a local scripted provider](docs/pane.png)
 
+### Report an issue
+
+Type `/report`, or `/report the menu flickers`, in live chat or the offline
+preview. Choose **Bug** or **Idea** with ↑ and ↓ and press Enter to see everything
+that goes into the form. For a bug that is your text, the Lumen version,
+operating system, theme, terminal size and terminal name. An idea shares
+only your text. Chat, files, model and account stay out.
+
+Enter opens the filled-in form on GitHub. Lumen needs no GitHub login and posts nothing.
+Complete the remaining fields and submit there. Issues are public. Over SSH or
+without a desktop, Enter shows the link instead. C copies it to the clipboard of your own terminal
+with OSC 52, which some terminals ignore. tmux needs `set-clipboard on` or
+`allow-passthrough on`. A link holds about 4,000 bytes. The review page says so when it cuts
+a longer text. Esc goes back, and closing an unsent report keeps its text for
+the next `/report` until you quit.
+
+In live chat you can also ask for a draft, or choose **Ask** under `/report`.
+**Ask** sends a visible message to your model, like any other prompt. The model
+writes the draft with its `draft_report` tool. Nothing opens by itself: type `/report` to review it.
+A draft can quote the chat, so check it for private details first. The tool
+adds about 0.7 KB to every request. `LM_PANE=0` leaves it out together with
+the side pane, and `-p` and `--headless` never send it.
+
+![Asking for a draft, the finished draft, its review and the link shown over SSH](docs/report.png)
+
 ### Workspace permissions
 
 All three modes start without filesystem tools. `--workspace DIR` lets the
@@ -282,6 +307,7 @@ These menus are available in the preview, outside live chat.
 | /jobs | Inspect job progress and stop a running job. Studio reflects the change. |
 | /mcp | Inspect available tools and toggle a server connection. |
 | /permissions | Cycle the selected rule through Ask, Allow and Deny. |
+| /report | Write a bug report or idea, review what is shared, then finish it on GitHub. |
 | /approval | Inspect a sample command. Deny is focused first. Neither choice executes anything. |
 
 ## Measurements

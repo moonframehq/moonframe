@@ -20,6 +20,7 @@ use {
 
 use crate::{
     pane::{self, Section},
+    report::{self, tool as report_tool},
     tools::Workspace,
 };
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -42,6 +43,8 @@ pub(super) enum Update {
     // Headless sessions never offer the pane.
     #[serde(skip)]
     Panel(Section),
+    #[serde(skip)]
+    Report(report::Draft),
     Tool {
         name: String,
         path: String,
@@ -82,6 +85,7 @@ struct Direct<'a, F> {
     error: Mutex<Option<io::Error>>,
     compaction: Compaction,
     pane: bool,
+    report: bool,
     workspace: Option<Arc<Workspace>>,
 }
 
@@ -126,6 +130,14 @@ where
             self.deliver(Update::Panel(section)).await;
             return ToolHookAction::Continue;
         }
+        if self.report
+            && call.name == report_tool::TOOL
+            && result.get("error").is_none()
+            && let Ok(draft) = report_tool::parse(&call.arguments)
+        {
+            self.deliver(Update::Report(draft)).await;
+            return ToolHookAction::Continue;
+        }
         self.deliver(Update::Tool {
             name: call.name.clone(),
             path: call.arguments["path"]
@@ -136,6 +148,9 @@ where
                 None => ToolStatus::Done,
                 Some(_) if call.name == pane::TOOL && self.pane => {
                     ToolStatus::Failed("Panel update rejected")
+                },
+                Some(_) if call.name == report_tool::TOOL && self.report => {
+                    ToolStatus::Failed("Draft rejected")
                 },
                 Some(error) => ToolStatus::Failed(crate::tools::failure_hint(error)),
             },
@@ -171,6 +186,10 @@ where
         if self.pane && call.name == pane::TOOL {
             return Approval::Allow;
         }
+        // A draft stays here until the user reviews and submits it.
+        if self.report && call.name == report_tool::TOOL {
+            return Approval::Allow;
+        }
         if self
             .workspace
             .as_ref()
@@ -186,6 +205,14 @@ where
             return match Section::parse(&call.arguments) {
                 Ok(_) => ToolOutcome::Success("ok".into()),
                 Err(reason) => ToolOutcome::Failure(reason),
+            };
+        }
+        if self.report && call.name == report_tool::TOOL {
+            return match report_tool::parse(&call.arguments) {
+                Ok(_) => ToolOutcome::Success(
+                    "Draft saved, not sent. The user types /report to review it.".into(),
+                ),
+                Err(reason) => ToolOutcome::Failure(reason.into()),
             };
         }
         let Some(workspace) = self.workspace.clone() else {
@@ -232,6 +259,7 @@ pub(super) struct Session {
     workspace: Option<Arc<Workspace>>,
     schemas: Vec<Value>,
     pane: bool,
+    report: bool,
     history: History,
     retry: Option<Box<RetryNotice>>,
 }
@@ -262,6 +290,7 @@ impl Session {
             workspace,
             schemas,
             pane: false,
+            report: false,
             history: History::default(),
             retry: None,
         })
@@ -275,6 +304,7 @@ impl Session {
             workspace: None,
             schemas: Vec::new(),
             pane: false,
+            report: false,
             history: History::default(),
             retry: None,
         }
@@ -293,6 +323,14 @@ impl Session {
         if !self.pane {
             self.pane = true;
             self.schemas.push(pane::schema());
+        }
+    }
+
+    /// Let the agent draft a `/report`. Only for a UI that can show it.
+    pub fn enable_report(&mut self) {
+        if !self.report {
+            self.report = true;
+            self.schemas.push(report_tool::schema());
         }
     }
 
@@ -334,6 +372,7 @@ impl Session {
             error: Mutex::default(),
             compaction: Compaction::default(),
             pane: self.pane,
+            report: self.report,
             send,
         };
         let result = moonkit_harness::run(turn, &host).await;

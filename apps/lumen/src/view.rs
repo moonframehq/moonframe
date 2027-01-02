@@ -24,6 +24,7 @@ mod modal;
 #[cfg(feature = "headless")]
 mod pane;
 mod panels;
+mod report;
 // keep-sorted end
 use layouts::Layout;
 
@@ -638,6 +639,10 @@ pub fn draw(frame: &mut Frame, app: &Preview) {
         .set_style(area, Style::new().bg(layout.color(BG)));
     if !fits((width, h)) {
         screen.put(0, 0, "40×13 needed · Ctrl+C quit", TEXT);
+        return;
+    }
+    if let Some(report) = &app.report {
+        screen.issue(report, h);
         return;
     }
     #[cfg(feature = "headless")]

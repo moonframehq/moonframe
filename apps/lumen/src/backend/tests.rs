@@ -82,16 +82,26 @@ async fn panel_calls_update_the_display_in_model_order_without_a_workspace() {
         session.schemas.is_empty(),
         "headless requests stay the same"
     );
-    session.enable_pane();
-    session.enable_pane();
-    assert_eq!(session.schemas.len(), 1);
+    for _ in 0..2 {
+        session.enable_pane();
+        session.enable_report();
+    }
+    let names: Vec<_> = (session.schemas.iter())
+        .map(|schema| schema["function"]["name"].as_str())
+        .collect();
+    assert_eq!(names, [Some(pane::TOOL), Some(report_tool::TOOL)]);
     let updates = Mutex::new(vec![]);
     let turn = session.turn("plan".into(), CancellationToken::new(), |update| {
         updates.lock().unwrap().push(update);
         std::future::ready(Ok(()))
     });
     let call = |n: usize, args: Value| {
-        json!({"type":"function_call","name":"panel","id":format!("fc_{n}"),
+        let name = if args["kind"].is_string() {
+            report_tool::TOOL
+        } else {
+            pane::TOOL
+        };
+        json!({"type":"function_call","name":name,"id":format!("fc_{n}"),
                "call_id":format!("call_{n}"),"arguments":args.to_string(),"status":"completed"})
     };
     let row = |text: &str| json!([{"kind":"text","text":text}]);
@@ -102,6 +112,7 @@ async fn panel_calls_update_the_display_in_model_order_without_a_workspace() {
             2,
             json!({"id":"a","title":"A","rows":[{"kind":"progress"}]}),
         ),
+        call(3, json!({"kind":"bug","text":"It flickers"})),
     ];
     let provider = async {
         let mut requests = vec![];
@@ -175,5 +186,7 @@ async fn panel_calls_update_the_display_in_model_order_without_a_workspace() {
         status: ToolStatus::Failed(_),
         ..
     }));
-    assert!(matches!(&updates[3], Update::Delta { text } if text == ANSWER));
+    assert!(matches!(&updates[3], Update::Report(draft) if draft.text == "It flickers"));
+    assert!(requests[1].contains("Draft saved, not sent"));
+    assert!(matches!(&updates[4], Update::Delta { text } if text == ANSWER));
 }

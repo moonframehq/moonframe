@@ -9,7 +9,12 @@ use {
 };
 
 fn app() -> Preview {
-    let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+    connected().0
+}
+
+/// The worker takes requests for as long as the receiver lives.
+fn connected() -> (Preview, std::sync::mpsc::Receiver<crate::Message>) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let mut chat = Chat::start(
         Config {
             base: "http://127.0.0.1:1/v1".into(),
@@ -21,10 +26,11 @@ fn app() -> Preview {
     );
     chat.receive(Event::Ready, true);
     chat.resize(96, 30);
-    Preview {
+    let app = Preview {
         live: Some(chat),
         ..Preview::default()
-    }
+    };
+    (app, rx)
 }
 
 fn names(app: &Preview) -> Vec<&'static str> {
@@ -185,4 +191,59 @@ fn the_menu_sits_above_the_composer_in_every_theme() {
             assert_eq!(rows.concat().contains("PANEL"), width >= 92);
         }
     }
+}
+
+#[test]
+fn report_takes_its_words_and_asks_the_agent_as_a_visible_message() {
+    let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+    let (mut app, _worker) = connected();
+    app.edit(Some("/report the menu\nflickers"));
+    assert_eq!(press(&mut app, KeyCode::Enter), Some(true));
+    assert!(app.draft.is_empty() && !app.animating());
+    let report = app.report.as_ref().unwrap();
+    assert_eq!(report.text, "the menu\nflickers");
+    assert!(!report.can_ask, "an empty chat holds nothing to draft from");
+    app.report = None;
+
+    let chat = app.live.as_mut().unwrap();
+    chat.receive(Event::Update(Update::Delta { text: "Hi".into() }), true);
+    app.edit(Some("/rep"));
+    press(&mut app, KeyCode::Enter);
+    app.edit(Some("it flickers"));
+    app.report_key(KeyCode::Up.into(), &tx).unwrap();
+    app.report_key(KeyCode::Enter.into(), &tx).unwrap();
+    assert!(app.report.is_none());
+    let chat = app.live.as_ref().unwrap();
+    assert!(chat.busy());
+    assert!(
+        chat.visible()
+            .any(|(_, text, _)| text.contains("it flickers"))
+    );
+}
+
+#[test]
+fn a_draft_waits_for_the_user_and_opens_for_review() {
+    let mut app = app();
+    let args = serde_json::json!({"kind":"idea","text":" Add\ttabs\u{1b} "});
+    let draft = crate::report::tool::parse(&args).unwrap();
+    for bad in [
+        serde_json::json!({"kind":"idea","text":" "}),
+        serde_json::json!({"kind":"other","text":"x"}),
+        serde_json::json!({"kind":"bug","text":"x".repeat(5000)}),
+    ] {
+        assert!(crate::report::tool::parse(&bad).is_err());
+    }
+    let chat = app.live.as_mut().unwrap();
+    chat.receive(Event::Update(Update::Report(draft.clone())), true);
+    assert!(
+        chat.visible()
+            .any(|(_, text, _)| text.contains("/report to review"))
+    );
+    assert!(app.report.is_none(), "it never opens on its own");
+    app.report_draft = Some(draft);
+    app.edit(Some("/report"));
+    press(&mut app, KeyCode::Enter);
+    let report = app.report.as_ref().unwrap();
+    assert_eq!(report.review.as_ref().unwrap().text, "Add tabs");
+    assert!(report.by_agent && app.report_draft.is_none());
 }
