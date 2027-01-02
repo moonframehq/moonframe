@@ -1,6 +1,8 @@
 //! Simple's default-on plugins: their window-only briefs, and Simple running
 //! cleanly with individual plugins disabled or all of them turned off.
 
+mod activity;
+
 #[path = "../../tests/support/simple.rs"]
 mod simple;
 

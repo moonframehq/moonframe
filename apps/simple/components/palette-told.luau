@@ -29,7 +29,7 @@ return component {
 		for _, chat in service.chats or {} do
 			local view = chat.view
 			table.insert(chats, {
-				id = chat.id, owner = chat.owner, cwd = chat.cwd, waiting = chat.waiting,
+				id = chat.id, owner = chat.owner, cwd = chat.cwd, waiting = chat.waiting, name = chat.name,
 				view = view and { title = view.title, status = view.status, permissions = view.permissions },
 			})
 		end

@@ -211,6 +211,11 @@ pub(super) fn look(
             let look = match said {
                 Ok(said) => {
                     let mut offers = offers::parse(&String::from_utf8_lossy(&said));
+                    // A remote chat still needs a configured model before it can start.
+                    offers.retain(|offer| {
+                        offer.agent != "moltis"
+                            || (crate::models::profile() == "simple" && offer.has_models())
+                    });
                     offers.truncate(MOST_AGENTS);
                     Look::Ready(offers)
                 },

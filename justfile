@@ -218,6 +218,17 @@ bundle out="target/bundle":
 bundle-app profile out="target/bundle":
     scripts/bundle-app.sh {{out}} {{profile}}
 
+# Run as `eval "$(just signing-env)"`, then `signed-app` for each build.
+# Give this shell a `signed-app` command that asks `pass` no more.
+signing-env:
+    @scripts/signing-env.sh
+    @echo "Loaded. Build with: signed-app [NAME]. Close this shell when done." >&2
+
+# In target/signed, its certificate from `pass` (scripts/signed-app.sh).
+# A profile's app signed with your Developer ID, so it can use the Keychain.
+signed-app profile="simple":
+    scripts/signed-app.sh {{quote(profile)}}
+
 # App-specific native features and only the Luau/provider dependency closure.
 bundle-app-sealed profile out="target/bundle":
     scripts/bundle-app.sh "{{out}}" "{{profile}}" --sealed

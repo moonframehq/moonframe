@@ -1,5 +1,6 @@
 -- Who gets a variable or a key, on its row in Settings.
 
+local chat_picks: any = use "chat-picks" {}
 local pill = use "pill"
 
 type Props = { scope: any }
@@ -20,7 +21,7 @@ return component {
 		if scope.kind == "folder" then
 			return pill { label = scope.folder, icon = "folder" }
 		elseif scope.kind == "agents" then
-			return pill { label = `Only {table.concat(scope.agents or {}, ", ")}`, icon = "bot" }
+			return pill { label = `Only {chat_picks.agent_labels(scope.agents or {})}`, icon = "bot" }
 		end
 		return pill { label = "Everywhere", icon = "globe", tone = "warning", tooltip = "Every terminal and agent gets it" }
 	end,

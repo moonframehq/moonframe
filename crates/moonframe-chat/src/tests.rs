@@ -22,6 +22,10 @@ pub(super) fn simple_packages(root: &Path) -> Vec<PathBuf> {
 pub(crate) type Seen = Arc<Mutex<Vec<Event>>>;
 
 pub(crate) fn host(settings: &str, dir: &Path) -> (Handle, Seen) {
+    // One profile for the whole process, as it is set once: the tests of
+    // Lumen's models need Simple's, and chats saved before one of them ran
+    // would else be refused as another profile's after.
+    moonframe_providers::set_profile("simple");
     let seen: Seen = Arc::new(Mutex::new(Vec::new()));
     let events: moonframe_providers::Events = {
         let seen = Arc::clone(&seen);
@@ -647,6 +651,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             signing_birth: None,
             endpoint: None,
             session: None,
+            thread_id: None,
             phase: Phase::Starting,
             context: Some("You help with mail.".to_owned()),
             fresh: true,
@@ -938,6 +943,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             signing_birth: None,
             endpoint: None,
             session: None,
+            thread_id: None,
             phase,
             context: None,
             fresh: false,

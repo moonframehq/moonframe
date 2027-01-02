@@ -23,6 +23,8 @@ pub struct WindowStateRequest {
     pub of: String,
     /// The mounted copy of it that is read.
     pub id: Option<String>,
+    /// Optional mounted instance to check as the snapshot is returned.
+    pub instance: Option<String>,
     /// Whether the answer has a picture of it too.
     pub sketch: bool,
     /// What comes back, with `state` added.
@@ -106,10 +108,10 @@ pub(super) fn window_state(msg: &Data) -> Result<WindowStateRequest, Error> {
     };
     if let Some(key) = fields
         .keys()
-        .find(|key| !matches!(key.as_str(), "mod" | "id" | "sketch" | "reply"))
+        .find(|key| !matches!(key.as_str(), "mod" | "id" | "instance" | "sketch" | "reply"))
     {
         return Err(fail(&format!(
-            "unknown key `{key}`; it takes mod, id, sketch and reply"
+            "unknown key `{key}`; it takes mod, id, instance, sketch and reply"
         )));
     }
     let name = |key: &str| match fields.get(key) {
@@ -120,6 +122,11 @@ pub(super) fn window_state(msg: &Data) -> Result<WindowStateRequest, Error> {
     Ok(WindowStateRequest {
         of: name("mod")?.ok_or_else(|| fail("needs `mod`, whose state to read"))?,
         id: name("id")?,
+        instance: match fields.get("instance") {
+            Some(Data::String(key)) => Some(key.clone()),
+            Some(_) => return Err(fail("instance must be a string")),
+            None => None,
+        },
         sketch: fields.get("sketch") == Some(&Data::Bool(true)),
         reply: fields
             .get("reply")

@@ -190,14 +190,24 @@ fn list_agents(
         cancelled,
     };
     let list = |args: &[&str]| {
-        bounded::output(Command::new(program).args(args).env("PATH", path), &bounds)
-            .inspect_err(|error| {
-                tracing::debug!("chat: {} {args:?}: {error}", program.display());
-            })
-            .ok()
+        bounded::output(
+            Command::new(program)
+                .args(args)
+                .env("PATH", path)
+                .env("SHEPRD_PROVIDER_PROFILE", crate::models::profile()),
+            &bounds,
+        )
+        .inspect_err(|error| {
+            tracing::debug!("chat: {} {args:?}: {error}", program.display());
+        })
+        .ok()
     };
     let output = list(&["agents", "--json"]).or_else(|| list(&["agents"]))?;
-    Some(offers::parse(&String::from_utf8_lossy(&output)))
+    let mut offers = offers::parse(&String::from_utf8_lossy(&output));
+    if crate::models::profile() != "simple" {
+        offers.retain(|offer| offer.agent != "moltis");
+    }
+    Some(offers)
 }
 
 /// Spawns `command`, retrying briefly on Linux `ETXTBSY` when a concurrent
@@ -277,6 +287,7 @@ pub(crate) struct Spawn<'a> {
     /// the user switch to another installed agent (`--choose`), which the
     /// program refuses for a continued one.
     pub load: Option<&'a str>,
+    pub thread_id: Option<herdr_chat_protocol::thread::ThreadId>,
     /// The settings its new session opens with, encoded.
     pub settings: Option<&'a str>,
     /// Whether it starts asking when the settings pick no mode.
@@ -349,6 +360,12 @@ pub(crate) fn spawn(
             }
         }
         match spawn.load {
+            Some(session) if spawn.agent == "moltis" => {
+                if let Some(thread) = spawn.thread_id {
+                    command.arg("--thread").arg(thread.to_string());
+                }
+                command.arg("--resume").arg(session)
+            },
             Some(session) => command.arg("--load").arg(session),
             None => command.arg("--choose"),
         };
@@ -368,6 +385,7 @@ pub(crate) fn spawn(
         ))
         .current_dir(spawn.cwd)
         .env("PATH", spawn.path)
+        .env("SHEPRD_PROVIDER_PROFILE", crate::models::profile())
         // Its own, also when the app was launched from inside another chat.
         .env(ENDPOINT_ENV, told.as_str())
         // Not a Herdr pane or terminal, even when the app runs in one.

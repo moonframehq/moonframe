@@ -1,7 +1,10 @@
 //! Drawing: what views get as `app`, running the views that need to run,
 //! and keeping the instances they draw.
 
-use super::*;
+use super::{
+    limited::{Cut, cut_in},
+    *,
+};
 
 /// Messages to deliver: from whom, to whom, and what.
 type Queue = VecDeque<(String, String, Data)>;
@@ -70,6 +73,9 @@ impl Workspace {
     }
 
     pub(super) fn settle(&mut self) {
+        if self.replayed.is_some() {
+            return self.replay_settle();
+        }
         let _span = crate::span!("settle").entered();
         // Each round can mount instances, which then hear their topics.
         for _ in 0..4 {
@@ -90,6 +96,7 @@ impl Workspace {
             catch_up.extend(self.take_pending());
             catch_up.extend(self.take_returning());
             if catch_up.is_empty() {
+                self.departed.clear();
                 break;
             }
             // A demo's opening is an action of its own: as many as there are
@@ -97,6 +104,7 @@ impl Workspace {
             for one in self.demos_apart(catch_up) {
                 self.process(one);
             }
+            self.departed.clear();
         }
         self.save();
     }
@@ -347,8 +355,8 @@ impl Workspace {
         self.versions.compare(&self.app, &app);
         self.app = app.clone();
         let limited = self.limited_mods();
-        if !limited.is_empty() {
-            self.limited.follow(&app, &self.versions);
+        for cut in limited.values() {
+            self.limited.follow(*cut, &app, &self.versions);
         }
         let style = self.style_generation;
         self.shell.strict = self.strict;
@@ -392,7 +400,7 @@ impl Workspace {
                 if let Some(slot) = self.mods.get_mut(&name) {
                     slot.strict = self.strict;
                     let whole = (&app, &self.versions);
-                    let (app, versions) = self.limited.seen(limited.contains(&name), whole);
+                    let (app, versions) = self.limited.seen(cut_in(&limited, &name), whole);
                     ran += usize::from(slot.render(
                         &name,
                         app,
@@ -414,7 +422,7 @@ impl Workspace {
                 for (name, slot) in &mut self.demos {
                     slot.strict = self.strict;
                     let whole = (&app, &self.versions);
-                    let (app, versions) = self.limited.seen(limited.contains(name), whole);
+                    let (app, versions) = self.limited.seen(cut_in(&limited, name), whole);
                     ran += usize::from(slot.render(
                         name,
                         app,
@@ -431,7 +439,7 @@ impl Workspace {
             for (name, slot) in self.mods.iter_mut().chain(demos) {
                 slot.strict = self.strict;
                 let whole = (&app, &self.versions);
-                let (app, versions) = self.limited.seen(limited.contains(name), whole);
+                let (app, versions) = self.limited.seen(cut_in(&limited, name), whole);
                 ran += usize::from(slot.render(
                     name,
                     app,
@@ -466,12 +474,10 @@ impl Workspace {
     /// falls back to a full view render. Returns whether anything changed.
     pub fn set_list_window(&mut self, owner: &str, id: &str, window: ListWindow) -> bool {
         let mod_window = self.slot_window(owner);
-        let list_only = self.list_only(owner);
-        if list_only {
-            self.limited.follow(&self.app, &self.versions);
-        }
+        let cut = self.cut_of(owner);
+        self.limited.follow(cut, &self.app, &self.versions);
         let whole = (&self.app, &self.versions);
-        let (app, versions) = self.limited.seen(list_only, whole);
+        let (app, versions) = self.limited.seen(cut, whole);
         let style = self.style_generation;
         let strict = self.strict;
         let slot = if owner == SHELL {
@@ -546,7 +552,7 @@ impl Workspace {
     }
 
     /// What every module sent from `init`, and as it left, not yet delivered.
-    fn take_pending(&mut self) -> Vec<(String, String, Data)> {
+    pub(super) fn take_pending(&mut self) -> Vec<(String, String, Data)> {
         let slots = std::iter::once((SHELL, &mut self.shell))
             .chain(
                 self.mods
@@ -600,8 +606,8 @@ impl Workspace {
         app: &Rc<AppData>,
         needed: &mut BTreeSet<String>,
         mut active_mods: Option<BTreeSet<String>>,
-        // The modules that get only the list of the user's chats.
-        mut limited: BTreeSet<String>,
+        // The modules that may not read everything, and what is cut.
+        mut limited: BTreeMap<String, Cut>,
     ) {
         let mut windows = self.mod_windows.clone();
         // Which mod's own window each draws in, as `windows` holds its state.
@@ -694,10 +700,8 @@ impl Workspace {
                 });
                 self.load_instance(&key);
             }
-            let list_only = self.limit_instance(&key, &owner, &mut limited);
-            if list_only {
-                self.limited.follow(app, &self.versions);
-            }
+            let cut = self.limit_instance(&key, &owner, &mut limited);
+            self.limited.follow(cut, app, &self.versions);
             let Some(mounted) = self.instances.get_mut(&key) else {
                 continue;
             };
@@ -707,7 +711,7 @@ impl Workspace {
             }
             mounted.slot.set_props(&instance.props);
             mounted.slot.strict = self.strict;
-            let (seen, versions) = self.limited.seen(list_only, (app, &self.versions));
+            let (seen, versions) = self.limited.seen(cut, (app, &self.versions));
             if mounted.slot.render(
                 &key,
                 seen,
@@ -728,7 +732,7 @@ impl Workspace {
                         slot.strict = self.strict;
                         let whole = (app, &self.versions);
                         let (seen, versions) =
-                            self.limited.seen(limited.contains(&mod_name), whole);
+                            self.limited.seen(cut_in(&limited, &mod_name), whole);
                         if slot.render(
                             &mod_name,
                             seen,
@@ -803,25 +807,33 @@ impl Workspace {
             }
             keep
         });
+        self.release_snapshots(&limited);
     }
 
     /// Collects what the instances about to be dropped send as they leave,
     /// addressed while the modules that drew them are still known.
     fn take_leave(&mut self, stays: impl Fn(&str) -> bool) {
         let mut left = Vec::new();
+        let mut departed = Vec::new();
         for (key, mounted) in &self.instances {
             let Some(module) = mounted.slot.module.as_ref().filter(|_| !stays(key)) else {
                 continue;
             };
             match module.leave() {
-                Ok(sends) => left.extend(sends.into_iter().filter_map(|send| {
-                    let to = self.recipient(key, &send.to)?;
-                    Some((key.clone(), to, send.msg))
-                })),
+                Ok(sends) => {
+                    if !sends.is_empty() {
+                        departed.push((key.clone(), self.standing(key)));
+                    }
+                    left.extend(sends.into_iter().filter_map(|send| {
+                        let to = self.recipient(key, &send.to)?;
+                        Some((key.clone(), to, send.msg))
+                    }));
+                },
                 // Its slot goes with it, so the log is all that can tell.
                 Err(error) => tracing::warn!(instance = %key, %error, "leave"),
             }
         }
         self.left.append(&mut left);
+        self.departed.extend(departed);
     }
 }

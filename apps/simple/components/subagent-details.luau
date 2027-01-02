@@ -79,7 +79,7 @@ return component {
 			-- Folded once it has answered, until the user says.
 			state.steps = if state.steps == nil then props.agent.status == "done" else not state.steps
 			return state, nil
-		elseif msg == "stop" then
+		elseif msg == "stop" and props.agent.status == "running" and props.agent.stoppable then
 			return state, tell(props, { stop_activity = props.agent.call_id, chat = props.chat })
 		end
 		return nil, nil
@@ -116,7 +116,7 @@ return component {
 				gap = "small",
 				style = { padding = { 8, 8, 4, 14 } },
 				ui.column { grow = true, width = 0, ui.text { agent.label, size = "small", weight = "semibold", truncate = true, tooltip = agent.label } },
-				agent.stoppable and ui.button { "Stop", small = true, variant = "outline", msg = "stop" },
+				agent.status == "running" and agent.stoppable and ui.button { "Stop", small = true, variant = "outline", msg = "stop" },
 				icon_button { icon = "x", size = "small", tooltip = "Close", to = "parent", msg = { close_details = true } },
 			},
 			ui.column {
@@ -125,6 +125,7 @@ return component {
 				gap = "small",
 				scroll = true,
 				style = { padding = { 0, 14, 14, 14 } },
+				agent.detail and (agent.status == "running" or not (did and did.result)) and ui.text { agent.detail, size = "small", tone = "muted", wrap = true },
 				agent.status == "unknown" and ui.text { "It worked in the background, and its agent does not say how it ended.", size = "small", tone = "muted", wrap = true },
 				count > 0 and ui.row {
 					shrink = false,
@@ -132,7 +133,7 @@ return component {
 				},
 				ui.column { gap = "small", shrink = false, table.unpack(lines) },
 				did and did.result and ui.column { shrink = false, chat_markdown { text = did.result, to = "shell", link = "link" } },
-				did and count == 0 and not did.result and agent.status ~= "unknown" and ui.text { if agent.status == "running" then "No steps yet." else "It left nothing to show.", size = "small", tone = "muted" },
+				did and count == 0 and not agent.detail and not did.result and agent.status ~= "unknown" and ui.text { if agent.status == "running" then "No steps yet." else "It left nothing to show.", size = "small", tone = "muted" },
 			},
 		}
 	end,

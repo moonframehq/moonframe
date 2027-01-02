@@ -31,6 +31,8 @@ impl MoonframeApp {
                 prompt: pick.prompt.clone().map(SharedString::from),
             })
         });
+        #[cfg(feature = "photo")]
+        let window = self.id;
         cx.spawn(async move |this, cx| {
             let picked = match (save, open) {
                 (Some(save), _) => save
@@ -42,6 +44,15 @@ impl MoonframeApp {
                 (None, Some(open)) => open.await.ok().and_then(Result::ok).flatten(),
                 (None, None) => None,
             };
+            #[cfg(feature = "photo")]
+            if moonframe_photo::owns_picker(&from) {
+                let answer = cx
+                    .background_executor()
+                    .spawn(async move { moonframe_photo::picker_answer(window, &pick, picked) })
+                    .await;
+                let _ = this.update(cx, |app, cx| app.deliver(&from, answer, cx));
+                return;
+            }
             if let Some(paths) = &picked {
                 if pick.kind == PickKind::Save {
                     for path in paths {

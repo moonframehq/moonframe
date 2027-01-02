@@ -29,7 +29,7 @@ use {
         collections::BTreeMap,
         path::{Path, PathBuf},
         sync::{
-            Arc,
+            Arc, Mutex, PoisonError,
             atomic::{AtomicUsize, Ordering},
         },
         thread,
@@ -174,10 +174,20 @@ impl Store {
         self.readers.states_with_prefix(prefix)
     }
 
-    /// A thread-safe handle for reading saved states by prefix off the UI thread.
+    /// A thread-safe handle for reading saved states by prefix off the UI
+    /// thread. Its first read waits for what was saved before it was made.
     pub fn prefix_reader(&self) -> moonframe_core::PrefixReader {
         let readers = Arc::clone(&self.readers);
-        Box::new(move |prefix| readers.states_with_prefix(prefix))
+        // Not the writer's sender, which would hold up its shutdown.
+        let written = Mutex::new(self.writer.as_ref().and_then(Writer::written));
+        Box::new(move |prefix| {
+            let mut waiting = written.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(written) = waiting.take() {
+                let _ = written.recv();
+            }
+            drop(waiting);
+            readers.states_with_prefix(prefix)
+        })
     }
 
     /// Saves `value` at `key`, after anything saved before it.

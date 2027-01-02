@@ -3,6 +3,8 @@
 
 // keep-sorted start
 mod frames;
+#[cfg(not(feature = "sealed"))]
+mod in_settings;
 mod made;
 mod repositories;
 mod rivals;

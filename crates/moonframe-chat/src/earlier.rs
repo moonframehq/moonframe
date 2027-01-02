@@ -12,7 +12,7 @@
 use {
     crate::{Phase, State, lock, room, send, send_command},
     herdr_chat_protocol::{Command, CommandId, Entry, EntryId},
-    moonframe_chat_view::{Limits, Page, Row, ToolItem, page},
+    moonframe_chat_view::{Limits, Page, Row, ToolItem},
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::sync::Mutex,
@@ -56,7 +56,13 @@ pub(crate) fn ask(
         .filter(|chat| chat.owner == owner)
         .ok_or("no such chat")?;
     let told = chat.told().ok_or("the chat is not ready yet")?;
-    let page = page(&told.entries, before, told.truncated, &LIMITS);
+    let page = Page::with_activities(
+        &told.entries,
+        &told.activities,
+        before,
+        told.truncated,
+        &LIMITS,
+    );
     let truncated = told.truncated;
     if !page.rows.is_empty() {
         let more = page.more || truncated;
@@ -88,7 +94,12 @@ pub(crate) fn arrived(
     let Some(pending) = state.pending.remove(&command) else {
         return;
     };
-    let mut page = page(entries, EntryId(u64::MAX), has_more, &LIMITS);
+    let activities = state
+        .chat(&pending.chat)
+        .and_then(|chat| chat.told())
+        .map(|t| t.activities.as_slice())
+        .unwrap_or_default();
+    let mut page = Page::with_activities(entries, activities, EntryId(u64::MAX), has_more, &LIMITS);
     // The original output of a call is read from the transcript here, which
     // no longer has these.
     for row in &mut page.rows {

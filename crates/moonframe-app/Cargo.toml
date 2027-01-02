@@ -95,6 +95,7 @@ default = [
   "notes",
   "parakeet",
   "past",
+  "photo",
   "pi",
   "planner",
   "procs",
@@ -214,12 +215,14 @@ msgvault       = ["moonframe/msgvault"]
 notes          = ["moonframe/notes"]
 parakeet       = ["moonframe/parakeet"]
 past           = ["moonframe/past"]
+photo          = ["moonframe/photo"]
 pi             = ["moonframe/pi"]
 planner        = ["moonframe/planner"]
 procs          = ["moonframe/procs"]
 profiler       = ["moonframe/profiler"]
 projects       = ["moonframe/projects"]
 prose          = ["moonframe/prose"]
+replay         = ["moonframe/replay"]
 restart        = ["moonframe/restart"]
 rune           = ["dep:moonframe-rune", "moonframe-rune/chat-ui", "moonframe-rune/ghostty"]
 runs           = ["moonframe/runs"]
