@@ -37,7 +37,7 @@ pub(crate) fn tools() -> Value {
     json!([
         {
             "name": "accounts",
-            "description": "The services the user can connect (their mail, GitHub, a model provider): which are signed in, whether this chat may use them, and how to call each. Look here first when they ask about their mail or pull requests, or want a window that uses one of these.",
+            "description": "The services the user can connect (their mail, GitHub, GitLab, a model provider): which are signed in, whether this chat may use them, and how to call each. Look here first when they ask about their mail, pull requests or merge requests, or want a window that uses one of these.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true },
         },

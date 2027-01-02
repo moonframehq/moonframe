@@ -4,7 +4,10 @@
 //! A new service is an entry in [`ALL`]. Its `need` must call a request a
 //! change unless it knows better: an unknown one asks the user.
 
+// keep-sorted start
+mod gitlab;
 mod linear;
+// keep-sorted end
 
 use serde_json::{Value, json};
 
@@ -76,8 +79,8 @@ pub(crate) struct Service {
     pub(crate) origin: &'static str,
     pub(crate) sends: Sends,
     /// The requests it takes: how, and the path, where a `*` stands for one
-    /// name between slashes ([`fits`]), and a `?` at the end lets a query
-    /// follow.
+    /// name between slashes ([`fits`]), `#` for a decimal ID, and a trailing
+    /// `?` allows a query.
     paths: &'static [(Method, &'static str)],
     /// Where a token is made, and what to say on the way there.
     help: (&'static str, &'static str),
@@ -101,6 +104,7 @@ pub(crate) const ALL: &[Service] = &[
     ANTHROPIC,
     FASTMAIL,
     GITHUB,
+    gitlab::GITLAB,
     linear::LINEAR,
     // keep-sorted end
 ];
@@ -281,7 +285,8 @@ fn fits(pattern: &str, path: &str) -> bool {
         match (wanted.next(), given.next()) {
             (None, None) => return true,
             (Some("*"), Some(name)) if named(name) => {},
-            (Some(part), Some(name)) if part == name && part != "*" => {},
+            (Some("#"), Some(id)) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => {},
+            (Some(part), Some(name)) if part == name && !matches!(part, "*" | "#") => {},
             _ => return false,
         }
     }
