@@ -386,6 +386,16 @@ impl Moonframe {
         self
     }
 
+    /// Permissions of the app's own for the plugins people install, beside
+    /// Moonframe's (`chats.read`, ...): what each says to the user, whose data
+    /// it lets a plugin read, and what each message to a native provider
+    /// takes. A plugin names them in its `moonframe.toml`, and the user is
+    /// asked as it is installed. The app's own mods need none. Called once.
+    pub fn permissions(self, permissions: moonframe_core::HostPermissions) -> Self {
+        crate::packages::declare_permissions(permissions);
+        self
+    }
+
     /// What the app is connected to beyond Moonframe's own, such as the
     /// accounts its server keeps: Settings lists `service`'s connections and
     /// who may read each, and [`connections::shared`](crate::connections::shared)
@@ -479,6 +489,19 @@ impl Moonframe {
     /// what they show changes. Called on the thread that runs the app.
     pub fn menus(self, build: impl Fn(&gpui_kit::App) -> Vec<gpui_kit::Menu> + 'static) -> Self {
         crate::host_menus::set(std::rc::Rc::new(build));
+        self
+    }
+
+    /// The app shows its plugins in Settings of its own, with a
+    /// [`PluginsPage`](crate::PluginsPage): `open` turns to it, on the list
+    /// or on the settings the plugin's mod of this name draws. **Plugins…**
+    /// and what asks for a plugin's settings then go there, instead of to a
+    /// window of Moonframe's. Called on the thread that runs the app.
+    pub fn plugins_in_settings(
+        self,
+        open: impl Fn(Option<&str>, &mut gpui_kit::App) + 'static,
+    ) -> Self {
+        crate::plugins_page::set(std::rc::Rc::new(open));
         self
     }
 

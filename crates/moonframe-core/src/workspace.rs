@@ -190,6 +190,8 @@ pub struct Workspace {
     outbox: Vec<(String, String, Data)>,
     /// What instances no longer drawn sent as they left, to deliver next.
     left: Vec<(String, String, Data)>,
+    /// What those instances might send the app's providers, until it is.
+    departed: BTreeMap<String, Option<limited::Standing>>,
     /// What modules asked of the app itself (`to = "app:<what>"`), with
     /// who asked, for the app to carry out.
     requests: Vec<(String, Request)>,
@@ -522,6 +524,7 @@ impl Workspace {
             trace: Default::default(),
             outbox: Vec::new(),
             left: Vec::new(),
+            departed: BTreeMap::new(),
             requests: Vec::new(),
             returning: None,
             appearance: (Appearance::System, BTreeMap::new()),
