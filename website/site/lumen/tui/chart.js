@@ -41,9 +41,17 @@ chart("paging", [
   "Median time from launch to the last page. Session preparation happened before launch.",
   "Median resident memory of the app and its child processes before paging."
 ]);
-chart("stream", [
+chart("native", [
+  "Median time from sending a prompt to the client reporting completion.",
+  "95% of prompts completed within the time shown.",
+  "Median time from sending a prompt to the first nonempty text delta.",
+  "Median process-tree PSS at turn 100. Shared pages count proportionally."
+]);
+const terminalMetrics = [
   "Median time from Enter until the first paragraph’s marker reached the terminal.",
   "Median time from Enter until the second paragraph’s marker reached the terminal.",
   "Median time from Enter until the server received the request headers.",
   "Median resident memory of the client and its child processes after a turn."
-]);
+];
+chart("burst", terminalMetrics);
+chart("stream", terminalMetrics);

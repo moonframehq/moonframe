@@ -1,6 +1,8 @@
 """Check the published terminal comparison against its downloadable trial data."""
 import csv
+import gzip
 from html.parser import HTMLParser
+import json
 import math
 from pathlib import Path
 from statistics import median
@@ -67,6 +69,59 @@ class TerminalStudy(unittest.TestCase):
                 rss = median(float(row["rss_mib"]) for row in runs)
                 self.assertEqual(cells, [f"{median(keys):.3f}", f"{p95:.3f}", f"{startup:.2f}", f"{rss:.2f}"])
 
+
+    def test_native_sessions(self):
+        table = Comparison("native")
+        table.feed((TUI / "index.html").read_text())
+        for name, rounds, turns, pace in (("native", 8, 100, 0), ("native-paced", 1, 3, 20)):
+            with gzip.open(TUI / f"{name}.jsonl.gz", "rt") as source:
+                records = [json.loads(line) for line in source]
+            order = list(dict.fromkeys(row["app"] for row in records))
+            self.assertEqual(set(table.rows), set(order))
+            self.assertEqual(len(records), len(order) * rounds)
+            for i, row in enumerate(records):
+                n, pos = divmod(i, len(order))
+                self.assertEqual(row["app"], order[(pos + n) % len(order)])
+                self.assertEqual(row["round"], n)
+                self.assertEqual(row["transport"], "native")
+                self.assertEqual(row["pace_ms"], pace)
+                self.assertFalse(row["resources"]["swapped"])
+                self.assertEqual(len(row["samples"]), turns)
+                for j, sample in enumerate(row["samples"], 1):
+                    self.assertEqual(sample["turn"], j)
+                    self.assertTrue(0 < sample["request_ms"] <= sample["send_ms"]
+                                    <= sample["first_ms"] <= sample["idle_ms"])
+                    self.assertIn(f'{sample["tools"]} tools', table.labels[row["app"]])
+                    if pace:
+                        self.assertGreaterEqual(sample["server_span_us"], 11000 * pace)
+                        self.assertLess(sample["first_ms"], sample["send_ms"] + 11 * pace)
+            if pace:
+                continue
+            for app, cells in table.rows.items():
+                chats = [r["samples"] for r in records if r["app"] == app]
+                samples = [s for chat in chats for s in chat]
+                idle = sorted(s["idle_ms"] for s in samples)
+                first = median(s["first_ms"] for s in samples)
+                memory = median(chat[-1]["pss_mib"] for chat in chats)
+                self.assertEqual(cells, [f"{median(idle):.3f}", f"{idle[math.ceil(.95*len(idle))-1]:.3f}",
+                                         f"{first:.3f}", f"{memory:.2f}"])
+
+    def test_terminal_burst(self):
+        table = Comparison("burst")
+        table.feed((TUI / "index.html").read_text())
+        with (TUI / "direct-tui.csv").open(newline="") as source:
+            records = list(csv.DictReader(source))
+        self.assertEqual(set(table.rows), {row["app"] for row in records})
+        for app, cells in table.rows.items():
+            rows = [r for r in records if r["app"] == app]
+            self.assertEqual([(int(r["round"]), int(r["turn"])) for r in rows],
+                             [(n, turn) for n in range(7) for turn in (1, 2, 3)])
+            for row in rows:
+                self.assertEqual(row["delivery"], "0ms")
+                self.assertTrue(0 < float(row["request_ms"]) < float(row["first_ms"]) <= float(row["tail_ms"]))
+                self.assertIn(row["tools"] + " tools", table.labels[app])
+            self.assertEqual(cells, [f"{median(float(r[key]) for r in rows):.2f}"
+                                     for key in ("first_ms", "tail_ms", "request_ms", "rss_mib")])
 
     def test_shared_stream(self):
         table = Comparison("stream")

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Lumen in the terminal · Typing, startup and scrollback · Moonframe</title>
-  <meta name="description" content="Compare typing latency, startup and memory across six terminal apps. See how Lumen’s offline preview handles a million lines of scrollback.">
+  <title>Lumen in the terminal · Headless, streaming and scrollback · Moonframe</title>
+  <meta name="description" content="Compare native CLI latency, memory and terminal output across seven clients. See how Lumen’s offline preview handles a million lines of scrollback.">
   <link rel="canonical" href="https://moonframe.dev/lumen/tui/">
   <link rel="icon" href="/img/icon.png">
   <link rel="stylesheet" href="/apps/collection.css">
@@ -38,7 +38,9 @@
       <p class="lead">How quickly does a letter come back after you type it? We measured 1,152 keystrokes across six terminal apps.</p>
       <p>In the typing test each app received the same keys, with no shared chat. Only the <a href="https://github.com/moonframehq/moonframe/pull/989">Lumen preview</a> ran with mock data. The other apps opened their own start screens. We measured streaming separately with a shared local server.</p>
       <div class="actions">
-        <a class="button" href="trials.csv" download>All 72 runs (CSV) ↓</a>
+        <a class="button" href="trials.csv" download>72 launches (CSV) ↓</a>
+        <a href="#direct">Headless ↓</a>
+        <a href="#terminals">Terminals ↓</a>
         <a href="#streaming">Streaming ↓</a>
         <a href="#sessions">Scrollback ↓</a>
       </div>
@@ -69,9 +71,82 @@
     </div>
   </section>
 
+  <section class="spread" id="direct" aria-labelledby="native-title">
+    <div>
+      <p class="label">Direct CLI · No ACP</p>
+      <h2 id="native-title">A turn without <i>the UI.</i></h2>
+      <p>Each client ran eight 100-turn chats. A local Rust server sent each reply in one burst of 12 fragments. All 3,200 replies matched. Times include the server and exclude startup.</p>
+      <p><strong>Lumen</strong> runs Moonkit’s turn loop with in-memory history and no tools. The other clients send their own instructions and tool definitions. No tools ran.</p>
+      <div class="actions">
+        <a href="native.jsonl.gz" download class="button">3,200 turns (JSONL.gz) ↓</a>
+        <a href="#direct-method">Test setup ↓</a>
+      </div>
+    </div>
+    <div class="comparison">
+      <fieldset hidden>
+        <legend>Compare headless sessions</legend>
+        <label><input type="radio" name="native" value="1" checked>Median turn</label>
+        <label><input type="radio" name="native" value="2">P95 turn</label>
+        <label><input type="radio" name="native" value="3">First text</label>
+        <label><input type="radio" name="native" value="4">Memory</label>
+      </fieldset>
+      <table id="native">
+        <caption>800 turns per client · Tools offered under each name</caption>
+        <thead>
+          <tr><th scope="col">Client</th><th scope="col">Median<br>ms</th><th scope="col">P95<br>ms</th><th scope="col">First text<br>ms</th><th scope="col">PSS<br>MiB</th></tr>
+        </thead>
+        <tbody>
+          <tr data-app="lumen"><th scope="row">Lumen<small>Text only · 0 tools</small></th><td>0.155</td><td>0.325</td><td>0.131</td><td>6.37</td></tr>
+          <tr data-app="pi-bolt"><th scope="row">Pi-Bolt<small>6 tools</small></th><td>0.345</td><td>0.853</td><td>0.314</td><td>43.85</td></tr>
+          <tr data-app="pi"><th scope="row">Pi<small>4 tools</small></th><td>1.121</td><td>2.829</td><td>0.976</td><td>114.90</td></tr>
+          <tr data-app="copilot"><th scope="row">GitHub Copilot CLI<small>16 tools</small></th><td>7.433</td><td>9.054</td><td>4.703</td><td>253.95</td></tr>
+        </tbody>
+      </table>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+    </div>
+  </section>
+
+  <section class="spread" id="terminals" aria-labelledby="burst-title">
+    <div>
+      <p class="label">Direct terminals · Burst delivery</p>
+      <h2 id="burst-title">When does text <i>appear?</i></h2>
+      <p>We sent the same three prompts to seven terminals. The local server sent both paragraphs at once. We timed from Enter until the app wrote the first eight-letter marker. Both markers often arrived together.</p>
+      <p><strong>Lumen preview</strong> uses a minimal HTTP client here. Only the headless test above runs Lumen’s model loop. Terminal timing includes app rendering and ends before the display draws a frame.</p>
+      <div class="actions">
+        <a href="direct-tui.csv" download class="button">147 turns (CSV) ↓</a>
+        <a href="#direct-method">Test setup ↓</a>
+      </div>
+    </div>
+    <div class="comparison">
+      <fieldset hidden>
+        <legend>Compare terminal output in burst mode</legend>
+        <label><input type="radio" name="burst" value="1" checked>First text</label>
+        <label><input type="radio" name="burst" value="2">Tail</label>
+        <label><input type="radio" name="burst" value="3">Request</label>
+        <label><input type="radio" name="burst" value="4">Memory</label>
+      </fieldset>
+      <table id="burst">
+        <caption>Medians of 21 turns per app · Tools offered under each name</caption>
+        <thead>
+          <tr><th scope="col">App</th><th scope="col">First text<br>ms</th><th scope="col">Tail<br>ms</th><th scope="col">Request<br>ms</th><th scope="col">RSS<br>MiB</th></tr>
+        </thead>
+        <tbody>
+          <tr data-app="lm"><th scope="row">Lumen<small>Preview · 0 tools</small></th><td>0.30</td><td>0.63</td><td>0.17</td><td>2.99</td></tr>
+          <tr data-app="pi-bolt"><th scope="row">Pi-Bolt<small>6 tools</small></th><td>3.03</td><td>3.03</td><td>1.99</td><td>47.55</td></tr>
+          <tr data-app="codex"><th scope="row">Codex<small>11 tools</small></th><td>21.36</td><td>21.36</td><td>16.67</td><td>219.05</td></tr>
+          <tr data-app="pi"><th scope="row">Pi<small>4 tools</small></th><td>22.15</td><td>22.15</td><td>5.22</td><td>99.27</td></tr>
+          <tr data-app="claude"><th scope="row">Claude Code<small>13 tools</small></th><td>29.91</td><td>29.91</td><td>19.53</td><td>153.72</td></tr>
+          <tr data-app="opencode"><th scope="row">OpenCode<small>10 tools</small></th><td>84.72</td><td>84.72</td><td>44.67</td><td>487.27</td></tr>
+          <tr data-app="copilot"><th scope="row">GitHub Copilot CLI<small>20 tools</small></th><td>127.86</td><td>127.86</td><td>32.92</td><td>328.04</td></tr>
+        </tbody>
+      </table>
+      <p class="note" aria-live="polite" aria-atomic="true"></p>
+    </div>
+  </section>
+
   <section class="spread" id="streaming" aria-labelledby="stream-title">
     <div>
-      <p class="label">Streaming · Loopback only</p>
+      <p class="label">Streaming · Gated delivery</p>
       <h2 id="stream-title">Same prompts, <i>same replies.</i></h2>
       <p>Six apps sent the same three prompts to a local Rust mock server. On all 108 turns, the server waited until the first paragraph’s marker reached the terminal before sending the second paragraph.</p>
       <p><strong>Lumen is a control.</strong> Its test client shows the cost of streaming into the preview without agent tools. The other apps run their own agent logic and advertise different tools. No tools ran.</p>
@@ -167,12 +242,20 @@
   <section id="method" aria-labelledby="methods">
     <p class="label">Test setup · AMD Ryzen 9 9950X3D</p>
     <h2 id="methods">How we measured</h2>
-    <p>We timed the bytes each program wrote to a 92 × 30 Linux pseudo-terminal. The clock stops before the terminal emulator draws those bytes on screen. The OS file cache could be warm. The measurements include all the startup work each app performs. They cannot isolate the cost of a UI library.</p>
+    <p>For terminal tests we timed the bytes each program wrote to a 92 × 30 Linux pseudo-terminal. The clock stops before the terminal emulator draws those bytes on screen. The OS file cache could be warm. Only the launch and open metrics include startup. They cannot isolate the cost of a UI library.</p>
     <details>
       <summary>Startup, typing and memory</summary>
       <p>We rotated launch order over twelve rounds. Each app got a fresh home and empty workspace. OpenCode ran with <code>--standalone</code> to include its server. Pi and Pi-Bolt trusted the temporary workspace. Pi-Bolt 1.7.4 bundled Pi 1.12.0 with JIT off. Codex and Claude Code used local placeholder endpoints and skipped onboarding.</p>
       <p>After detecting each app’s prompt and checking that kernel echo was off, the driver typed Ω. Startup includes everything from process launch until the app wrote Ω back. After 500 ms the driver typed 16 more distinct characters at least 50 ms apart. It never pressed Enter.</p>
       <p>We pooled the 192 key timings per app to find the median and the 95th percentile (the 183rd fastest key). Startup and memory are medians across twelve launches. We summed the resident memory of the app and its visible descendants after the typing test. Shared pages can count more than once.</p>
+    </details>
+    <details>
+      <summary id="direct-method">Direct headless and terminal benchmarks</summary>
+      <p>We rotated launch order in a loopback-only Linux namespace. The server checked numbered prompts and prior replies. We used OpenAI Responses, with a Messages adapter for Claude Code. GitHub Copilot CLI 1.0.129 ran offline with the local provider set through environment variables. Its native session also received the same provider settings at creation. No ACP transport or live model participated.</p>
+      <p>Headless timings begin with a prompt on stdin after initialization. We joined the text deltas and checked the complete answer against the script and waited for the native completion event from <code>lm --headless</code>, Pi and Pi-Bolt in RPC mode, or Copilot over stdio. Median server time as a share of each turn ranged from 1.86% for Copilot to 31.36% for Lumen. We sampled process-tree proportional set size (PSS) 150 ms after turns 1, 10, 50 and 100. Sampling pauses are excluded.</p>
+      <p>In a separate check the server sent fragments 20 ms apart. All 12 replies included text before the final fragment was due.</p>
+      <p>In seven terminal rounds of three turns each, we checked the marker at the start of each paragraph. Copilot sometimes split markers across cursor moves, so we also checked reconstructed terminal cells. We sampled process-tree RSS 350 ms after the second marker. RSS can count shared pages more than once.</p>
+      <div class="downloads"><a href="native-paced.jsonl.gz" download>Paced check (JSONL.gz) ↓</a><a href="https://github.com/moonframehq/moonframe/blob/d1e3c241c614655a4e3f01d7f5a8e4486b8e098f/apps/lumen/bench/DIRECT.md">Versions, drivers and commands ↗</a></div>
     </details>
     <details>
       <summary id="protocol">Local streaming protocol and timing</summary>
@@ -201,7 +284,7 @@
       <p>In a separate check over 30 warm launches per build, the reader took the release binary from 603.6 to 642.6 KiB. Median RSS rose from 2,888 to 2,960 KiB. Both builds wrote zero idle bytes over one second.</p>
     </details>
     <details>
-      <summary>Download the drivers and repeat the tests</summary>
+      <summary>Repeat typing, gated streaming and scrollback</summary>
       <p>Use Linux, Python 3.11 or later with <code>psutil</code>, and the CLI versions above on your path. Save all four drivers under <code>bench/</code> and put a local preview build with <code>--history</code> at <code>target/release/lm</code>. Install the <a href="https://github.com/opensec-git/Pi-Bolt/releases/tag/pi-bolt-v1.7.4">Pi-Bolt Linux x64 release</a> as <code>pi-bolt</code> alongside stock <code>pi</code>. The shared scrollback test also requires Node.js and npm. Streaming needs Bubblewrap, Python with psutil at <code>/usr/bin/python3</code>, and the optional <code>fixture</code> feature in <a href="https://github.com/moonframehq/moonframe/tree/94fd145e0770e969e1955cebf9b7ed4ef9709af6/apps/lumen">the preview</a>. Run the commands from <code>apps/lumen</code>.</p>
       <div class="downloads"><a href="compare.py" download>compare.py ↓</a><a href="stream.py" download>stream.py ↓</a><a href="resume.py" download>resume.py ↓</a><a href="scroll.py" download>scroll.py ↓</a><a href="trials.csv" download>trials.csv ↓</a></div>
       <pre>cargo build --release --locked

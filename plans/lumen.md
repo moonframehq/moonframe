@@ -333,6 +333,14 @@ server. The preview uses a test client without tools or a backend. Its
 RSS and warm-cache timings cannot establish the configured agent’s
 PSS or cold-start targets.
 
+The [direct comparison](../website/site/lumen/tui/index.html#direct)
+adds GitHub Copilot CLI and separates terminal output from native headless
+completion. [The optional headless build](https://github.com/moonframehq/moonframe/tree/d1e3c241c614655a4e3f01d7f5a8e4486b8e098f/apps/lumen#run-without-acp)
+runs Moonkit’s turn loop against an OpenAI Responses endpoint. It supports
+one-shot prompts, stdin and a JSON Lines session with in-memory history.
+The 3,200-turn comparison exercises text only. Tool approvals, persistent
+sessions and standalone coding tasks remain open.
+
 **Proposed release targets** for a hosted-model release build on a documented
 Linux reference VM. Use a fresh home on guest disk with normal persistence
 enabled for both `lm` and Pi. Measure medians of at least five alternating

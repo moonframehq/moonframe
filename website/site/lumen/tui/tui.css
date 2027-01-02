@@ -28,15 +28,15 @@ tr { border-bottom:1px solid var(--rule) }
 td { height:40px; padding:0 }
 .comparison table td { height:60px }
 .comparison table th:first-child { width:20% }
-[data-app="lm"] { color:var(--rust); font-weight:700 }
+:is([data-app="lm"], [data-app="lumen"]) { color:var(--rust); font-weight:700 }
 .chart th:first-child { white-space:nowrap; padding-right:16px }
 .chart td:not([hidden]) { display:flex; align-items:center; white-space:pre }
 .chart td::before {
   content:""; width:calc(100% - 11ch); height:14px; margin-right:auto;
-  background:linear-gradient(to right, var(--bar,var(--teal)) var(--length), transparent var(--length));
+  background:linear-gradient(to right, var(--bar,var(--teal)) max(1px,var(--length)), transparent max(1px,var(--length)));
 }
 .chart td::after { content:attr(data-unit) }
-.chart [data-app="lm"] { --bar:var(--rust) }
+.chart :is([data-app="lm"], [data-app="lumen"]) { --bar:var(--rust) }
 legend, .chart thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
 #scrollback thead { color:var(--rust) }
 #scrollback thead th { padding:10px 0 }
