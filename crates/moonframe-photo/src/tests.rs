@@ -89,7 +89,7 @@ fn film_responses_are_distinct_and_grain_is_repeatable() {
 #[test]
 fn ignores_extensions_and_flattens_transparency() {
     let temp = tempfile::tempdir().unwrap();
-    // macOS reaches its temporary folder through a link, which a photo's path may not hold.
+    // A photo's path must be its real one, and macOS and Windows name the temporary folder differently.
     let root = temp.path().canonicalize().unwrap();
     let p = root.join("a.png");
     fs::write(&p, b"invalid").unwrap();
@@ -128,8 +128,8 @@ fn private_worker_requires_window_tokens_and_grants_and_never_overwrites() {
         Arc::new(move || native(images.clone(), images.with_file_name("state"))),
     );
     let mut workers = Providers::start_with(
-        root.clone().into(),
-        root.join("build"),
+        temp.path().into(),
+        temp.path().join("build"),
         Arc::new(move |event| {
             if !matches!(event, Event::State { .. }) {
                 let _ = tx.send(event);
