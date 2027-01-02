@@ -5,6 +5,7 @@ use std::{
     thread,
 };
 
+use ratatui::crossterm::event::KeyCode;
 use tokio::sync::oneshot;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -112,15 +113,29 @@ impl Chat {
         self.running
     }
 
+    pub fn navigate(&mut self, code: KeyCode, height: u16) -> bool {
+        let page = usize::from(height.saturating_sub(9).max(1));
+        let max = self.rows.len().saturating_sub(page);
+        let before = self.scroll;
+        self.scroll = match code {
+            KeyCode::PageUp => (before + page).min(max),
+            KeyCode::PageDown => before.saturating_sub(page),
+            KeyCode::Home => max,
+            KeyCode::End => 0,
+            _ => return false,
+        };
+        before != self.scroll
+    }
+
     pub fn cancel(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
     }
 
-    pub fn submit(&mut self, draft: &mut String) {
+    pub fn submit(&mut self, draft: &mut String) -> bool {
         if !self.ready || self.busy() || draft.trim().is_empty() {
-            return;
+            return false;
         }
         let (stop, rx) = oneshot::channel();
         if self
@@ -132,7 +147,7 @@ impl Chat {
             .is_err()
         {
             self.append(Role::Error, "Worker unavailable. Restart lm.", true);
-            return;
+            return true;
         }
         self.running = true;
         self.stop = Some(stop);
@@ -140,6 +155,7 @@ impl Chat {
         self.streamed = false;
         self.append(Role::User, draft, true);
         draft.clear();
+        true
     }
 
     pub fn receive(&mut self, event: Event) {
@@ -289,7 +305,7 @@ mod tests {
         let mut draft = String::from("later");
         chat.cancel();
         assert!(rx.try_recv().is_ok());
-        chat.submit(&mut draft);
+        assert!(!chat.submit(&mut draft));
         assert_eq!(draft, "later");
         chat.receive(Event::Finished(Err("Stopped".into())));
         assert!(!chat.busy());

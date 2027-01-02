@@ -233,3 +233,93 @@ fn layout_name_round_trip() {
     std::fs::remove_file(file).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+// Count actual draw requests from the event loop, including startup.
+fn frames(app: &mut Preview, events: impl IntoIterator<Item = Event>) -> usize {
+    let (tx, rx) = std::sync::mpsc::sync_channel(32);
+    for event in events {
+        tx.try_send(Message::Input(Ok(event))).unwrap();
+    }
+    tx.try_send(Message::Input(Ok(Event::Key(KeyEvent::new(
+        KeyCode::Char('q'),
+        KeyModifiers::CONTROL,
+    )))))
+    .unwrap();
+    let mut count = 0;
+    run(app, rx, tx, None, (92, 30), |_| {
+        count += 1;
+        Ok(())
+    })
+    .unwrap();
+    count
+}
+
+#[test]
+fn ignored_keys_do_not_request_frames() {
+    use KeyCode::{Backspace, Down, Enter, Esc, Left, Right, Tab, Up};
+    let mut app = Preview::default();
+    let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    assert_eq!(
+        frames(
+            &mut app,
+            [Left, Right, Up, Down, Tab, Backspace, Esc].map(key)
+        ),
+        1
+    );
+    app.first_run = true;
+    assert_eq!(frames(&mut app, [Left, Left].map(key)), 2);
+    assert!(!app.first_run);
+    assert_eq!(frames(&mut app, [Enter, Enter].map(key)), 2);
+    app.show(Some(Menu::Model));
+    assert_eq!(frames(&mut app, [Up, Down, Up, Up].map(key)), 3);
+    app.edit(Some("no such model"));
+    assert_eq!(frames(&mut app, [Enter, Tab, Down, Up].map(key)), 1);
+    app.show(Some(Menu::Jobs));
+    assert_eq!(frames(&mut app, [Enter, Enter].map(key)), 2);
+}
+
+#[test]
+fn pasted_picker_queries_filter_and_preserve_the_draft() {
+    for (menu, query, expected) in [
+        (Menu::Commands, "model", "/model"),
+        (Menu::Model, "Work", "GPT-5.4"),
+        (Menu::Files, "src/cache.rs", "src/cache.rs"),
+        (Menu::Skills, "review", "review"),
+        (Menu::Resume, "cache", "Cache invalidation"),
+    ] {
+        let mut app = Preview::default();
+        app.edit(Some("draft"));
+        app.show(Some(menu));
+        press(&mut app, KeyCode::Down);
+        assert_eq!(
+            frames(&mut app, [Event::Paste(format!("\x1b{query}\n"))]),
+            2
+        );
+        assert_eq!(app.query, query);
+        assert_eq!(app.selected, 0);
+        assert_eq!(app.matches().next().unwrap().1.name, expected);
+        assert_eq!(app.draft, "draft");
+    }
+}
+
+#[test]
+fn ignored_pastes_leave_history_and_read_only_panels_untouched() {
+    let mut app = Preview::default();
+    let paste = || Event::Paste("ignored".into());
+    app.show(Some(Menu::Login));
+    app.choose();
+    assert!(app.login_step.is_some());
+    assert_eq!(frames(&mut app, [paste()]), 1);
+    app.show(Some(Menu::Approval));
+    assert_eq!(frames(&mut app, [paste()]), 1);
+    app.show(None);
+    app.history.open = true;
+    assert_eq!(frames(&mut app, [paste()]), 1);
+    assert!(app.draft.is_empty() && app.query.is_empty());
+    app.history.close();
+    assert_eq!(
+        frames(&mut app, [Event::Paste("x".repeat(2100)), paste()]),
+        2
+    );
+    assert_eq!(app.draft.len(), 2048);
+}

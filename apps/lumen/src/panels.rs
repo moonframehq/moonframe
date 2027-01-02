@@ -146,7 +146,7 @@ impl State {
         }
     }
 
-    pub fn activate(&mut self, menu: Menu, index: usize, item: &Item) {
+    pub fn activate(&mut self, menu: Menu, index: usize, item: &Item) -> bool {
         match menu {
             Menu::Jobs if self.status(menu, index, item) == "Running" => self.stopped.push(index),
             Menu::Mcp => {
@@ -165,7 +165,8 @@ impl State {
                 self.rules.retain(|(i, _)| *i != index);
                 self.rules.push((index, next));
             },
-            _ => {},
+            _ => return false,
         }
+        true
     }
 }

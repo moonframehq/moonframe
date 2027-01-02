@@ -46,6 +46,11 @@ def trial(idle, root):
                     os.read(master, 65536)
                 if select.select([master], [], [], 1)[0]:
                     raise RuntimeError("unexpected terminal output while idle")
+                os.write(master, b"\x1b[D" * 100)  # Left does nothing in the model picker.
+                if select.select([master], [], [], 0.1)[0]:
+                    raise RuntimeError("ignored keys redrew the picker")
+                os.write(master, b"\x1b[200~work\x1b[201~")
+                read_until(master, b"work")
             status = Path(f"/proc/{proc.pid}/status").read_text()
             rss = int(status.split("VmRSS:")[1].split()[0])
             os.write(master, b"\x03")
@@ -66,5 +71,6 @@ if __name__ == "__main__":
         trial(True, root)
         results = [trial(False, root) for _ in range(30)]
     print(f"Binary {BINARY.stat().st_size / 1024:.1f} KiB, 0 bytes in one idle second")
+    print("100 ignored Left keys emitted 0 bytes, bracketed paste reached the picker")
     for metric, values in zip(("Launch ms", "Ctrl K ms", "RSS KiB"), zip(*results)):
         print(f"{metric} median {statistics.median(values):.3f}")

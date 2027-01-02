@@ -70,22 +70,32 @@ impl Preview {
         redraw
     }
 
-    fn show(&mut self, menu: Option<Menu>) {
+    fn show(&mut self, menu: Option<Menu>) -> bool {
         if menu == Some(Menu::Compact) && self.state.compact() {
             self.show(None);
             self.notice = "Already summarized · 10k tokens";
-            return;
+            return true;
         }
-        self.menu = menu;
-        self.login_step = None;
-        self.query.clear();
-        self.selected = match menu {
+        let selected = match menu {
             Some(Menu::Model) => self.model,
             Some(Menu::Theme) => self.state.theme,
             Some(Menu::Resume) => self.state.session,
             _ => 0,
         };
+        if self.menu == menu
+            && self.login_step.is_none()
+            && self.query.is_empty()
+            && self.selected == selected
+            && self.notice.is_empty()
+        {
+            return false;
+        }
+        self.menu = menu;
+        self.login_step = None;
+        self.query.clear();
+        self.selected = selected;
         self.notice = "";
+        true
     }
 
     fn matches(&self) -> impl Iterator<Item = (usize, &'static Item)> {
@@ -102,17 +112,18 @@ impl Preview {
             })
     }
 
-    fn choose(&mut self) {
+    fn choose(&mut self) -> bool {
         let Some(menu) = self.menu else {
-            self.notice = "Offline preview · no message sent";
-            return;
+            let notice = "Offline preview · no message sent";
+            let changed = self.notice != notice;
+            self.notice = notice;
+            return changed;
         };
         let Some((index, item)) = self.matches().nth(self.selected) else {
-            return;
+            return false;
         };
         if let Some(next) = item.next {
-            self.show(Some(next));
-            return;
+            return self.show(Some(next));
         }
         match menu {
             Menu::Commands => unreachable!("commands open menus"),
@@ -150,8 +161,10 @@ impl Preview {
                     self.notice = "Summarized · saved 18k tokens";
                 }
             },
-            Menu::Jobs | Menu::Mcp | Menu::Permissions => self.state.activate(menu, index, item),
-            Menu::Usage | Menu::Context => self.show(None),
+            Menu::Jobs | Menu::Mcp | Menu::Permissions => {
+                return self.state.activate(menu, index, item);
+            },
+            Menu::Usage | Menu::Context => return self.show(None),
             Menu::Approval => {
                 self.show(None);
                 self.notice = if index == 0 {
@@ -161,20 +174,22 @@ impl Preview {
                 };
             },
         }
+        true
     }
 
-    fn edit(&mut self, text: Option<&str>) {
-        if self.login_step.is_some() || self.menu.is_some_and(|menu| !menu.searchable()) {
-            return;
+    fn edit(&mut self, text: Option<&str>) -> bool {
+        if self.history.open
+            || self.login_step.is_some()
+            || self.menu.is_some_and(|menu| !menu.searchable())
+        {
+            return false;
         }
-        self.first_run = false;
-        self.notice = "";
         let field = if self.menu.is_some() {
-            self.selected = 0;
             &mut self.query
         } else {
             &mut self.draft
         };
+        let before = field.len();
         if let Some(text) = text {
             field.extend(
                 text.chars()
@@ -184,21 +199,35 @@ impl Preview {
         } else if let Some((idx, _)) = field.grapheme_indices(true).next_back() {
             field.truncate(idx);
         }
+        if field.len() == before {
+            return false;
+        }
+        if self.menu.is_some() {
+            self.selected = 0;
+        }
+        self.first_run = false;
+        self.notice = "";
+        true
     }
 
-    fn key(&mut self, key: KeyEvent) {
+    // An otherwise ignored first key still dismisses the Bare layout hint.
+    fn key(&mut self, key: KeyEvent) -> bool {
+        let hint = std::mem::take(&mut self.first_run);
+        self.apply_key(key) || hint
+    }
+
+    fn apply_key(&mut self, key: KeyEvent) -> bool {
         use KeyCode::{BackTab, Backspace, Char, Down, Enter, Esc, Tab, Up};
-        self.first_run = false;
         if self.menu == Some(Menu::Theme) {
             match key.code {
                 KeyCode::Left | Up | BackTab => {
                     self.selected =
                         (self.selected + catalog::THEMES.len() - 1) % catalog::THEMES.len();
-                    return;
+                    return true;
                 },
                 KeyCode::Right | Down | Tab | KeyCode::F(2) => {
                     self.selected = (self.selected + 1) % catalog::THEMES.len();
-                    return;
+                    return true;
                 },
                 _ => {},
             }
@@ -206,26 +235,28 @@ impl Preview {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             let menu = match key.code {
                 Char('o')
-                    if self.menu.is_none() && catalog::THEMES[self.state.theme].name == "Bare" =>
+                    if self.menu.is_none()
+                        && self.state.session == 0
+                        && catalog::THEMES[self.state.theme].name == "Bare" =>
                 {
                     self.tools_expanded = !self.tools_expanded;
-                    return;
+                    return true;
                 },
                 Char('p') => Menu::Commands,
                 Char('r') => Menu::Resume,
                 Char('k') => Menu::Model,
                 Char('l') => Menu::Login,
                 Char('s') => Menu::Skills,
-                _ => return,
+                _ => return false,
             };
-            self.show(Some(menu));
-            return;
+            return self.show(Some(menu));
         }
         if self.login_step.is_some() {
             if key.code == Esc {
                 self.login_step = None;
+                return true;
             }
-            return;
+            return false;
         }
         match key.code {
             Esc if self.menu == Some(Menu::Api) => {
@@ -235,6 +266,7 @@ impl Preview {
                     .iter()
                     .position(|entry| entry.next == Some(Menu::Api))
                     .unwrap_or_default();
+                true
             },
             Esc => self.show(None),
             Enter => self.choose(),
@@ -245,6 +277,7 @@ impl Preview {
                 self.layout_changed = true;
                 self.state.theme = (self.state.theme + 1) % catalog::THEMES.len();
                 self.show(None);
+                true
             },
             Char('@' | '$')
                 if self.menu.is_none()
@@ -254,18 +287,22 @@ impl Preview {
                     Menu::Files
                 } else {
                     Menu::Skills
-                }));
+                }))
             },
             Char(ch) => self.edit(Some(ch.encode_utf8(&mut [0; 4]))),
             Backspace if self.menu == Some(Menu::Commands) && self.query.is_empty() => {
                 self.show(None)
             },
             Backspace => self.edit(None),
-            Up | BackTab => self.selected = self.selected.saturating_sub(1),
-            Down | Tab => {
-                self.selected = (self.selected + 1).min(self.matches().count().saturating_sub(1))
+            Up | BackTab if self.selected > 0 => {
+                self.selected -= 1;
+                true
             },
-            _ => {},
+            Down | Tab if self.matches().nth(self.selected + 1).is_some() => {
+                self.selected += 1;
+                true
+            },
+            _ => false,
         }
     }
 }
@@ -374,7 +411,15 @@ fn main() -> io::Result<()> {
                 }
             }
         });
-        let result = run(terminal, &mut preview, rx, sender, file);
+        let area = terminal.get_frame().area();
+        let result = run(
+            &mut preview,
+            rx,
+            sender,
+            file,
+            (area.width, area.height),
+            |app| terminal.draw(|frame| view::draw(frame, app)).map(|_| ()),
+        );
         execute!(io::stdout(), DisableBracketedPaste)?;
         result
     });
@@ -396,15 +441,14 @@ fn quit(key: KeyEvent) -> bool {
 }
 
 fn run(
-    terminal: &mut ratatui::DefaultTerminal,
     preview: &mut Preview,
     rx: std::sync::mpsc::Receiver<Message>,
     sender: std::sync::mpsc::SyncSender<Message>,
     file: Option<std::path::PathBuf>,
+    mut size: (u16, u16),
+    mut draw: impl FnMut(&Preview) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut interacted = false;
-    let area = terminal.get_frame().area();
-    let mut size = (area.width, area.height);
     #[cfg(feature = "headless")]
     if let Some(chat) = &mut preview.live {
         chat.resize(size.0);
@@ -414,7 +458,7 @@ fn run(
             .history
             .start(sender.clone(), file.clone(), 0, size, KeyCode::End);
     }
-    terminal.draw(|frame| view::draw(frame, preview))?;
+    draw(preview)?;
     for message in rx {
         match message {
             #[cfg(feature = "fixture")]
@@ -456,28 +500,28 @@ fn run(
                             },
                             _ => continue,
                         }
-                        terminal.draw(|frame| view::draw(frame, preview))?;
+                        draw(preview)?;
                         continue;
                     }
                     #[cfg(feature = "headless")]
                     if let Some(chat) = &mut preview.live {
-                        let page = usize::from(size.1.saturating_sub(9).max(1));
-                        let max = chat.rows.len().saturating_sub(page);
-                        match key.code {
+                        let changed = match key.code {
                             KeyCode::Enter => chat.submit(&mut preview.draft),
-                            KeyCode::Esc => chat.cancel(),
-                            KeyCode::PageUp => chat.scroll = (chat.scroll + page).min(max),
-                            KeyCode::PageDown => chat.scroll = chat.scroll.saturating_sub(page),
-                            KeyCode::Home => chat.scroll = max,
-                            KeyCode::End => chat.scroll = 0,
+                            KeyCode::Esc => {
+                                chat.cancel();
+                                continue; // The worker reports the visible outcome.
+                            },
                             KeyCode::F(2) => preview.key(key),
                             KeyCode::Backspace => preview.edit(None),
                             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                                 preview.edit(Some(ch.encode_utf8(&mut [0; 4])))
                             },
-                            _ => continue,
+                            _ => chat.navigate(key.code, size.1),
+                        };
+                        if !changed {
+                            continue;
                         }
-                        terminal.draw(|frame| view::draw(frame, preview))?;
+                        draw(preview)?;
                         continue;
                     }
                     if preview.history.open {
@@ -509,13 +553,15 @@ fn run(
                             size,
                             key.code,
                         );
-                    } else {
-                        preview.key(key);
+                    } else if !preview.key(key) {
+                        continue;
                     }
                 },
-                Event::Paste(text) if preview.menu.is_none() && !preview.history.open => {
+                Event::Paste(text) => {
+                    if !preview.edit(Some(&text)) {
+                        continue;
+                    }
                     interacted = true;
-                    preview.edit(Some(&text));
                 },
                 Event::Resize(w, h) => {
                     size = (w, h);
@@ -531,7 +577,7 @@ fn run(
                 _ => continue,
             },
         }
-        terminal.draw(|frame| view::draw(frame, preview))?;
+        draw(preview)?;
     }
     Ok(())
 }
