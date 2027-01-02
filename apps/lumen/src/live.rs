@@ -232,7 +232,20 @@ impl Chat {
     }
 
     fn append(&mut self, role: Role, text: &str, start: bool) -> bool {
-        let text = clean(text);
+        let mut text = clean(text);
+        // A delta can complete the previous glyph or change its cell width.
+        // Re-segment just that boundary, leaving ordinary ASCII appends alone.
+        if !start
+            && let Some((_, row, _)) = self.rows.back_mut()
+            && let Some(first) = text.chars().next()
+            && first != '\n'
+            && (!first.is_ascii() || !row.ends_with(|ch: char| ch.is_ascii()))
+            && let Some((offset, tail)) = row.grapheme_indices(true).next_back()
+        {
+            text.insert_str(0, tail);
+            self.bytes -= tail.len();
+            row.truncate(offset);
+        }
         let previous = self.rows.len();
         for (index, part) in text.split('\n').enumerate() {
             if start || index > 0 || self.rows.is_empty() {
@@ -311,6 +324,26 @@ mod tests {
         chat.resize(40, 13);
         assert_eq!(chat.rows[2].1, "");
         assert_eq!(chat.rows[3].1, "second");
+    }
+
+    #[test]
+    fn streamed_graphemes_wrap_like_a_complete_answer() {
+        for (padding, glyph) in [(32, "👩‍💻"), (33, "❤️"), (32, "🇫🇷"), (33, "e\u{301}")]
+        {
+            let prefix = "x".repeat(padding);
+            let mut whole = chat();
+            whole.resize(40, 13);
+            whole.append(Role::Assistant, &format!("{prefix}{glyph}!"), true);
+            for (split, _) in glyph.char_indices().skip(1) {
+                let mut streamed = chat();
+                streamed.resize(40, 13);
+                let (left, right) = glyph.split_at(split);
+                streamed.append(Role::Assistant, &format!("{prefix}{left}"), true);
+                streamed.append(Role::Assistant, &format!("{right}!"), false);
+                assert!(streamed.rows == whole.rows, "{glyph} split at {split}");
+                assert_eq!(streamed.bytes, whole.bytes);
+            }
+        }
     }
 
     #[test]
