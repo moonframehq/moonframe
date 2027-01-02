@@ -17,13 +17,17 @@ type Draft = {
 	acknowledge: boolean?,
 }
 
-type SaveKind = "key" | "add-host" | "remove-host"
+type SaveKind = "key" | "make-ssh" | "add-host" | "remove-host"
+
+-- A card: that of the key with this id, or of one there is not yet, "new" for
+-- signing.
+type Card = number | "new" | "no-ssh"
 
 type State = {
 	draft: Draft?,
 	-- The save waited for, by its number: a late answer to another is not
 	-- about what shows now.
-	request: { id: number, kind: SaveKind, at: number | string }?,
+	request: { id: number, kind: SaveKind, at: Card }?,
 	-- Errors without a request number can arrive after another card was used.
 	page_problem: string?,
 	-- The key whose host is being typed, and the host.
@@ -31,9 +35,8 @@ type State = {
 	host: string,
 	-- The key whose menu is open.
 	menu: number?,
-	-- What went wrong or was done, and the card it is about: a key's id, or
-	-- "new".
-	at: (number | string)?,
+	-- What went wrong or was done, and the card it is about.
+	at: Card?,
 	problem: string?,
 	told: string?,
 }
@@ -54,7 +57,7 @@ local function draft_of(var: any): Draft
 	return { id = var.id, name = var.name, email = "", scope = table.clone(var.scope) }
 end
 
-local function clear(state: State, at: (number | string)?)
+local function clear(state: State, at: Card?)
 	state.at, state.problem, state.told, state.menu = at, nil, nil, nil
 	state.page_problem = nil
 end
@@ -81,20 +84,20 @@ local function needs_consent(draft: Draft, env: any): boolean
 	return draft.id == nil and env ~= nil and env.open_keyring == true and not draft.acknowledge
 end
 
-local function outcome(state: State, at: number | string): (any, any)
+local function outcome(state: State, at: Card): (any, any)
 	if state.at ~= at then
 		return nil, nil
 	end
 	return state.problem and ui.text { state.problem, tone = "danger", size = "small", wrap = true }, state.told and ui.text { state.told, tone = "muted", size = "small", wrap = true }
 end
 
-local function code(text: string, copy: string): any
+local function code(text: string, copy: string, label: string): any
 	return ui.row {
 		class = "key-card-code",
 		gap = "small",
 		align = "center",
 		ui.row { grow = true, ui.text { text, truncate = true, class = "key-card-mono", size = "small" } },
-		ui.button { "Copy public key", icon = "copy", small = true, variant = "ghost", copy = copy },
+		ui.button { label, icon = "copy", small = true, variant = "ghost", copy = copy },
 	}
 end
 
@@ -169,7 +172,7 @@ local function editor(state: State, props: Props, about: string): any
 			ui.row { grow = true },
 			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
 			ui.button {
-				if new then "Create signing key" else "Save",
+				if new then "Create GPG key" else "Save",
 				small = true,
 				variant = "primary",
 				disabled = state.request ~= nil or draft.name == "" or needs_consent(draft, props.env),
@@ -224,23 +227,75 @@ local function hosts(state: State, var: any): any
 	return ui.row(row)
 end
 
+-- Several may be pasted, apart by commas or spaces.
+local function each_host(typed: string): { string }
+	local all: { string } = {}
+	for one in string.gmatch(typed, "[^%s,]+") do
+		table.insert(all, one)
+	end
+	return all
+end
+
+-- `host` or `user@host` as one word of a shell's that `ssh` takes for no
+-- option. The provider has the last word on what is kept (`check_host`).
+local function is_plain(host: string): boolean
+	local name = string.match(host, "^[%w%._][%w%._%-]*@(.+)$") or host
+	local _, colons = string.gsub(name, ":", "")
+	-- One colon would be a port, more are an IPv6 address.
+	return colons ~= 1 and string.match(name, "^[%w%._:][%w%._:%-]*$") ~= nil
+end
+
+-- What the user runs to put the key on the hosts `typed`, with their own
+-- login; nil until each is one. It holds the key shown here: the file that
+-- `ssh-copy-id` would read, any program could have changed.
+local function install_command(public: string, typed: string): string?
+	local all = each_host(typed)
+	local blob = string.match(public, "^ssh%-ed25519 ([%w%+/=]+)")
+	if #all == 0 or not blob or not string.match(public, "^[%w%+/=@%._ %-]+$") then
+		return nil
+	end
+	local commands: { string } = {}
+	for _, host in all do
+		if not is_plain(host) then
+			return nil
+		end
+		-- Once, also when run again, and never at the end of another's line.
+		-- A line with options before the key counts, one commented out doesn't.
+		table.insert(commands, `ssh {host} 'umask 077; mkdir -p ~/.ssh; grep -qs "^[[:space:]]*[^#[:space:]].*{blob}" ~/.ssh/authorized_keys || printf "\\n%s\\n" "{public}" >> ~/.ssh/authorized_keys'`)
+	end
+	return table.concat(commands, "; ")
+end
+
+local function host_editor(state: State, var: any): any
+	local install = install_command(var.ssh.public, state.host)
+	return ui.column {
+		key = "add-host",
+		class = "key-card-editor",
+		gap = "small",
+		ui.input { id = "key-host", value = state.host, placeholder = "deploy@web1", mono = true, change = { field = "host" }, submit = "save-host" },
+		ui.text {
+			if install then "Run this in a terminal: it logs in as you do and puts the key there. Then add the host, so that chats know of it." else "Your host, as you give it to ssh. Pick a user that can do only what agents should.",
+			size = "small",
+			tone = "muted",
+			wrap = true,
+		},
+		install and code(install, install, "Copy command"),
+		ui.row {
+			gap = "small",
+			align = "center",
+			ui.row { grow = true },
+			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
+			ui.button { "Add", small = true, variant = "primary", disabled = state.request ~= nil or state.host == "", msg = "save-host" },
+		},
+	}
+end
+
 local function ssh_card(state: State, props: Props, var: any): any
 	local problem, told = outcome(state, var.id)
-	local content: { any } = { code(var.ssh.public, var.ssh.public) }
-	table.insert(content, ui.text { "A host takes it once this is in its ~/.ssh/authorized_keys, for a user that can do only what agents should.", size = "small", tone = "muted", wrap = true })
+	local content: { any } = { code(var.ssh.public, var.ssh.public, "Copy public key") }
 	table.insert(content, hosts(state, var))
 	if state.adding == var.id then
-		table.insert(
-			content,
-			ui.row {
-				key = "add-host",
-				gap = "small",
-				align = "center",
-				ui.input { id = "key-host", value = state.host, placeholder = "deploy@web1", mono = true, grow = true, change = { field = "host" }, submit = "save-host" },
-				ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
-				ui.button { "Add", small = true, variant = "primary", disabled = state.request ~= nil or state.host == "", msg = "save-host" },
-			}
-		)
+		table.insert(content, host_editor(state, var))
 	end
 	for at, host in var.ssh.waiting or {} do
 		table.insert(content, host_waiting(var.id, at, host))
@@ -259,17 +314,27 @@ end
 
 local SIGNS = "You approve each commit here. Programs in allowed chats can request signatures for any repository."
 
+-- In fours, as `gpg --fingerprint` prints it.
+local function fingerprint(hex: string): string
+	local fours = string.gsub(hex, "%x%x%x%x", "%0 ")
+	return (string.gsub(fours, " $", ""))
+end
+
 local function signing_card(state: State, props: Props, var: any): any
 	local problem, told = outcome(state, var.id)
 	local content: { any } = {
-		code(var.gpg.fingerprint, var.gpg.public),
+		ui.column {
+			gap = "small",
+			ui.text { "Fingerprint", size = "small", tone = "muted" },
+			code(fingerprint(var.gpg.fingerprint), var.gpg.public, "Copy GPG public key"),
+		},
 		ui.row {
 			gap = "small",
 			align = "center",
 			ui.row { grow = true, ui.text { `{var.gpg.email} · you approve each commit`, size = "small", tone = "muted", truncate = true } },
 			ui.button { "Back up revocation certificate", small = true, variant = "outline", msg = { backup = var.id } },
 		},
-		ui.text { "Add the public key to your Git host. Without a private copy of the certificate, a lost key can't be revoked.", size = "small", tone = "muted", wrap = true },
+		ui.text { "Add the public key to your Git host as a GPG key. Without a private copy of the certificate, a lost key can't be revoked.", size = "small", tone = "muted", wrap = true },
 	}
 	if state.draft and state.draft.id == var.id then
 		table.insert(content, editor(state, props, SIGNS))
@@ -280,14 +345,20 @@ local function signing_card(state: State, props: Props, var: any): any
 	if told then
 		table.insert(content, told)
 	end
-	return card(`key-{var.id}`, "signature", "Commit signing", { given_to_pill { scope = var.scope }, more(state, var) }, content)
+	return card(`key-{var.id}`, "signature", "GPG signing key", { given_to_pill { scope = var.scope }, more(state, var) }, content)
 end
 
 -- Where there is no key yet: what makes one.
-local function no_ssh_card(): any
-	return card("no-ssh", "key-round", "SSH key", {}, {
-		ui.text { "No key yet. When an agent first needs one of your hosts, Simple makes a key for agents, and you add its public half to the host.", size = "small", tone = "muted", wrap = true },
-	})
+local function no_ssh_card(state: State): any
+	local problem = outcome(state, "no-ssh")
+	local create = ui.button { "Create SSH key", small = true, variant = "outline", disabled = state.request ~= nil, msg = "make-ssh" }
+	local content: { any } = {
+		ui.text { "No key yet. Create one for agents and put it on your hosts now, or Simple makes it when an agent first needs a host.", size = "small", tone = "muted", wrap = true },
+	}
+	if problem then
+		table.insert(content, problem)
+	end
+	return card("no-ssh", "key-round", "SSH key", { create }, content)
 end
 
 local function no_signing_card(state: State, props: Props): any
@@ -296,7 +367,7 @@ local function no_signing_card(state: State, props: Props): any
 	local creating = state.draft ~= nil and state.draft.id == nil
 	local content: { any } = {
 		ui.text {
-			if can then "Sign agents' commits with a GPG key of their own, not yours. The public key includes the email you give it." else "Agents' commits can't be signed on this computer.",
+			if can then "Create a GPG key that signs agents' commits, separate from your own. The public key includes the email you give it." else "Agents' commits can't be signed on this computer.",
 			size = "small",
 			tone = "muted",
 			wrap = true,
@@ -308,7 +379,7 @@ local function no_signing_card(state: State, props: Props): any
 	if problem then
 		table.insert(content, problem)
 	end
-	return card("no-signing", "signature", "Commit signing", { can and not creating and ui.button { "Set up signing", small = true, variant = "outline", msg = "set-up" } }, content)
+	return card("no-signing", "signature", "GPG signing key", { can and not creating and ui.button { "Set up signing", small = true, variant = "outline", msg = "set-up" } }, content)
 end
 
 -- It can open the native dialog, but never receives the commit, and has no
@@ -383,6 +454,14 @@ return component {
 		elseif pressed == "cancel" then
 			clear(state, nil)
 			state.draft, state.request, state.adding, state.host = nil, nil, nil, ""
+		elseif pressed == "make-ssh" then
+			if state.request then
+				return nil, nil
+			end
+			requests += 1
+			clear(state, "no-ssh")
+			state.request = { id = requests, kind = "make-ssh", at = "no-ssh" }
+			return state, { { to = PROVIDER, msg = { make_ssh = true, request = requests } } }
 		elseif pressed == "close-menu" then
 			state.menu = nil
 		elseif pressed == "acknowledge" and draft then
@@ -405,13 +484,18 @@ return component {
 				return nil, nil
 			end
 			local all = table.clone(var.ssh.hosts)
-			-- Several may be pasted, apart by commas or spaces.
-			for one in string.gmatch(host, "[^%s,]+") do
+			for _, one in each_host(host) do
 				table.insert(all, one)
 			end
 			return state, save_hosts(state, var, all, "add-host")
 		elseif type(msg) ~= "table" then
 			return nil, nil
+		elseif msg.cancelled then
+			-- The user's own Cancel is no error; what they typed stays.
+			if not state.request or msg.request ~= state.request.id then
+				return nil, nil
+			end
+			state.request = nil
 		elseif msg.saved or (msg.error and msg.request) then
 			local request = state.request
 			if not request or msg.request ~= request.id then
@@ -422,6 +506,9 @@ return component {
 				state.at, state.problem, state.told = request.at, msg.error, nil
 			elseif request.kind == "key" then
 				state.draft = nil
+			elseif request.kind == "make-ssh" then
+				-- Next, the hosts it goes on.
+				state.adding, state.host = msg.saved, ""
 			elseif request.kind == "add-host" then
 				state.adding, state.host = nil, ""
 			end
@@ -503,7 +590,7 @@ return component {
 					id = "in-file",
 					tone = "warning",
 					title = "This development build can't use the Keychain",
-					text = "Agents can't get an SSH key or a GPG signing key here. Use a released version of Simple.",
+					text = "Agents can't get an SSH key or a GPG signing key here. Use a released version of Simple, or build one with `just signed-app`.",
 				}
 			)
 			return ui.column(page)
@@ -530,7 +617,7 @@ return component {
 			end
 		end
 		if not ssh then
-			table.insert(page, no_ssh_card())
+			table.insert(page, no_ssh_card(state))
 		end
 		for _, var in env.vars or {} do
 			if var.gpg then
