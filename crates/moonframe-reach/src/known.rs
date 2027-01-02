@@ -3,7 +3,8 @@
 use {
     crate::{Fault, Machine, ScriptLimits, machine::Reach, ssh_config},
     serde_json::Value,
-    sheprd_client::{SavedHost, relay_host},
+    sha2::{Digest, Sha256},
+    sheprd_client::{Destination, SavedHost, relay_host, resolve_destination},
     std::{
         io,
         path::{Path, PathBuf},
@@ -61,6 +62,32 @@ impl Computers {
         all
     }
 
+    /// Bind unattended access to the configured target without storing command
+    /// arguments in the shared cache. A saved host's current route may change.
+    pub fn sync_identity(&self, id: &str) -> Option<[u8; 32]> {
+        if let Some(machine) = self.machines.iter().find(|machine| machine.id == id) {
+            let Reach::Command(argv) = &machine.reach else {
+                return None;
+            };
+            let bytes = serde_json::to_vec(&("command", id, argv)).ok()?;
+            return Some(Sha256::digest(bytes).into());
+        }
+        if !self.own {
+            return None;
+        }
+        let target = if let Some(alias) = id.strip_prefix(SSH) {
+            let hosts = ssh_config::hosts(moonframe_providers::program::home().as_deref());
+            hosts.into_iter().find(|host| host.alias == alias)?.alias
+        } else {
+            saved().into_iter().find(|host| host.id == id)?.target
+        };
+        // The discovery parser only lists aliases. Ask OpenSSH for the
+        // effective account, host and port, including wildcard and Match rules.
+        prepare(&programs());
+        let destination = resolve_destination(&target).ok()?;
+        ssh_identity(id, &target, &destination)
+    }
+
     /// The computer `id` and the way to it that works now.
     pub fn machine(&self, id: &str) -> Result<Machine, Fault> {
         if let Some(machine) = self.machines.iter().find(|machine| machine.id == id) {
@@ -83,6 +110,12 @@ impl Computers {
             reach: Reach::Ssh(alias.to_owned()),
         })
     }
+}
+
+fn ssh_identity(id: &str, target: &str, destination: &Destination) -> Option<[u8; 32]> {
+    let Destination { user, host, port } = destination;
+    let bytes = serde_json::to_vec(&("ssh", id, target, user, host, port)).ok()?;
+    Some(Sha256::digest(bytes).into())
 }
 
 /// Where Sheprd's programs may be: in an installed app, then on the search path.
@@ -206,6 +239,22 @@ fn route_in(listed: &Value, id: &str) -> Option<String> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {super::*, serde_json::json};
+
+    #[test]
+    fn ssh_consent_tracks_the_effective_destination_behind_an_alias() {
+        let identity = |user: &str, host: &str, port| {
+            let destination = Destination {
+                user: user.into(),
+                host: host.into(),
+                port,
+            };
+            ssh_identity("ssh-config:box", "box", &destination).unwrap()
+        };
+        let allowed = identity("me", "example.test", 22);
+        assert_ne!(allowed, identity("other", "example.test", 22));
+        assert_ne!(allowed, identity("me", "elsewhere.test", 22));
+        assert_ne!(allowed, identity("me", "example.test", 2222));
+    }
 
     #[test]
     fn the_settings_name_computers_and_the_ways_to_them() {

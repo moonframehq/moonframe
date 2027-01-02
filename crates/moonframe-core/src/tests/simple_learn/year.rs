@@ -548,27 +548,71 @@ fn chats_of_another_computer_come_only_when_asked_for() {
         ws.send(from, &computers, map(&msg));
         sent_by(ws, &computers)
     };
-    let fresh = json!({ "reply": "hosts", "ok": true, "hosts": hosts(json!({ "state": "new" })) });
-    let quiet = tell(&mut ws, "provider:past", fresh);
+    let fresh = json!({ "reply": "initial-hosts", "ok": true, "hosts": hosts(json!({ "state": "copied", "at": 12 })) });
+    ws.send("provider:past", &computers, map(&fresh));
+    let quiet = ws.take_outbox();
     assert!(
-        quiet.iter().all(|(_, msg)| msg.get("import").is_none()),
+        quiet
+            .iter()
+            .all(|(_, _, msg)| msg.get("import").is_none() && msg.get("find").is_none()),
         "{quiet:?}"
     );
-
+    for stale in [
+        json!({"copy":"gone"}),
+        json!({"forget":"gone"}),
+        json!({"sync":"gone","on":true}),
+    ] {
+        assert!(tell(&mut ws, &computers, stale).is_empty());
+    }
     // Unticked, a project stays so as others come.
     self::tell(&mut ws, json!({ "project": 1 }));
     let import = one(
-        &tell(&mut ws, &computers, json!({ "copy": 1 })),
+        &tell(&mut ws, &computers, json!({ "copy": "box" })),
         "past",
         "import",
     );
     assert_eq!(text(&import, "import"), "box");
-    let twice = tell(&mut ws, &computers, json!({ "copy": 1 }));
+    let twice = tell(&mut ws, &computers, json!({ "copy": "box" }));
     assert!(twice.is_empty(), "{twice:?}");
     let copied = hosts(json!({ "state": "copied", "chats": 2, "agents": ["OpenCode"] }));
     let copied = json!({ "reply": "copied", "ok": true, "hosts": copied });
     ws.send("provider:past", &computers, map(&copied));
     let find = one(&sent(&mut ws), "past", "find");
+    let sync = one(
+        &tell(&mut ws, &computers, json!({ "sync": "box", "on": true })),
+        "past",
+        "sync",
+    );
+    assert_eq!(text(&sync, "sync"), "box");
+    assert_eq!(sync.get("on"), Some(&Data::Bool(true)));
+    let synced = hosts(json!({ "state": "copied", "chats": 2, "sync": true }));
+    tell(
+        &mut ws,
+        "provider:past",
+        json!({ "reply": "sync", "ok": true, "hosts": synced }),
+    );
+    assert!(tell(&mut ws, &computers, json!({"sync":"box","on":true})).is_empty());
+    let stop = one(
+        &tell(&mut ws, &computers, json!({ "sync": "box", "on": false })),
+        "past",
+        "sync",
+    );
+    assert_eq!(stop.get("on"), Some(&Data::Bool(false)));
+    let refresh = one(
+        &tell(&mut ws, "provider:past", json!({ "refresh": true })),
+        "past",
+        "hosts",
+    );
+    assert_eq!(refresh.get("watch"), Some(&Data::Bool(true)));
+    let latest = hosts(json!({ "state": "copied", "chats": 3, "at": 123 }));
+    ws.send(
+        "provider:past",
+        &computers,
+        map(&json!({ "reply": "hosts", "ok": true, "hosts": latest })),
+    );
+    let newer = one(&sent(&mut ws), "past", "find");
+    assert_ne!(find.get("id"), newer.get("id"));
+    let find = newer;
     let mut rows = rows.as_array().unwrap().clone();
     rows.push(json!({ "app": "opencode", "name": "OpenCode", "session": "u", "repo": "box:/srv/api", "repo_name": "api on Tower", "host": "Tower", "updated": 2 }));
     says(

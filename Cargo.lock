@@ -10051,6 +10051,7 @@ dependencies = [
  "moonframe-packages",
  "moonframe-providers",
  "moonframe-reach",
+ "notify",
  "regex",
  "rusqlite",
  "serde",
@@ -10194,6 +10195,7 @@ version = "1.11.0"
 dependencies = [
  "moonframe-providers",
  "serde_json",
+ "sha2 0.11.1",
  "sheprd-client",
  "tempfile",
  "tracing",

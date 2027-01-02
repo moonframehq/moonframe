@@ -4,7 +4,12 @@
 //! it, so all that reads this computer's chats reads those too, also while the
 //! other computer is off. A newer copy takes the place of the one before.
 
+// keep-sorted start
+mod live;
 mod unpack;
+// keep-sorted end
+
+pub(super) use live::Notice;
 
 use {
     crate::{
@@ -19,10 +24,13 @@ use {
         io::{BufRead, BufReader, Read, Write},
         path::{Path, PathBuf},
         sync::{Arc, atomic::AtomicBool},
-        time::Duration,
+        time::{Duration, Instant},
     },
 };
 
+const RETRY_BUSY: Duration = Duration::from_secs(5);
+const RETRY_OFFLINE: Duration = Duration::from_secs(60);
+const SOURCES: &str = include_str!("elsewhere/sources.py");
 const TELL: &str = include_str!("elsewhere/tell.py");
 /// The most one computer may send, compressed, in bytes.
 const MOST: u64 = 512 << 20;
@@ -44,12 +52,48 @@ pub(crate) struct Host {
     pub(crate) home: String,
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum CopyError {
+    Busy,
+    Failed(String),
+}
+
+impl From<String> for CopyError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl CopyError {
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::Busy => "It is being copied from now.".to_owned(),
+            Self::Failed(message) => message,
+        }
+    }
+}
+
+fn consent(folder: &Path, computers: &Computers, id: &str) -> bool {
+    let marker = place(folder, id).with_extension("sync");
+    let Ok(file) = File::open(marker) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    file.take(33).read_to_end(&mut bytes).is_ok()
+        && computers
+            .sync_identity(id)
+            .is_some_and(|identity| bytes == identity)
+}
+
 pub(crate) struct Elsewhere {
     /// The folder with a copy for each computer.
     folder: PathBuf,
     computers: Computers,
     busy: HashSet<String>,
-    failed: HashMap<String, String>,
+    failed: HashMap<String, (Instant, CopyError)>,
+    versions: BTreeMap<String, i64>,
+    enabled: HashSet<String>,
+    watches: HashMap<String, live::Watch>,
 }
 
 /// What copying from one needs, on a thread of its own.
@@ -67,9 +111,64 @@ impl Elsewhere {
             computers: Computers::new(settings, settings["elsewhere"] == true),
             busy: HashSet::new(),
             failed: HashMap::new(),
+            versions: BTreeMap::new(),
+            enabled: HashSet::new(),
+            watches: HashMap::new(),
         };
         new.mend();
         new
+    }
+
+    /// Listen before taking the initial snapshot, even with no sync deadline.
+    /// A copy is swapped at the top level. Ignore its staging and lock files.
+    pub(super) fn watch(
+        &self,
+        inbox: std::sync::mpsc::Sender<crate::Heard>,
+    ) -> Option<notify::RecommendedWatcher> {
+        use notify::{EventKind, RecursiveMode, Watcher};
+        private(&self.folder).ok()?;
+        let mut watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                let changed = event.map_or(true, |event| {
+                    event.need_rescan()
+                        || (!matches!(event.kind, EventKind::Access(_))
+                            && event.paths.iter().any(|path| {
+                                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                                name.starts_with("host-")
+                                    && (!name.contains('.') || name.ends_with(".sync"))
+                            }))
+                });
+                if changed {
+                    let _ = inbox.send(crate::Heard::Shared);
+                }
+            })
+            .ok()?;
+        watcher
+            .watch(&self.folder, RecursiveMode::NonRecursive)
+            .ok()?;
+        Some(watcher)
+    }
+
+    /// Compare completed snapshots, ignoring repeated notifications from our own writes.
+    pub(super) fn changes(&mut self) -> (bool, bool) {
+        let mut versions = BTreeMap::new();
+        let mut enabled = HashSet::new();
+        for (id, copy) in self.copies() {
+            if self.syncing(&id) {
+                enabled.insert(id.clone());
+            }
+            let at = copy["at"].as_i64().unwrap_or_default();
+            if self.versions.get(&id) != Some(&at) {
+                self.failed.remove(&id);
+                self.watches.remove(&id);
+            }
+            versions.insert(id, at);
+        }
+        let changed = (versions != self.versions, enabled != self.enabled);
+        self.watches.retain(|id, _| enabled.contains(id));
+        self.versions = versions;
+        self.enabled = enabled;
+        changed
     }
 
     /// Puts back the copies an app that died had moved away.
@@ -108,13 +207,14 @@ impl Elsewhere {
             let mut host = json!({ "id": id, "name": name, "state": "new" });
             if let Some(copy) = copies.get(&id) {
                 host["state"] = json!("copied");
+                host["sync"] = json!(self.syncing(&id));
                 for key in ["agents", "at", "chats"] {
                     host[key] = copy[key].clone();
                 }
                 let now = chrono::Utc::now().timestamp_millis();
                 host["age"] = json!(list::age(copy["at"].as_i64().unwrap_or(now), now));
             }
-            if let Some(why) = self.failed.get(&id) {
+            if let Some((_, CopyError::Failed(why))) = self.failed.get(&id) {
                 host["error"] = json!(why);
             }
             if self.busy.contains(&id) {
@@ -165,6 +265,7 @@ impl Elsewhere {
         if !self.busy.insert(id.clone()) {
             return Err(format!("{name} is being copied from already."));
         }
+        self.watches.remove(&id);
         self.failed.remove(&id);
         Ok(Errand {
             id,
@@ -174,16 +275,69 @@ impl Elsewhere {
         })
     }
 
-    pub(crate) fn ended(&mut self, id: &str, how: &Result<(), String>) {
+    pub(crate) fn ended(&mut self, id: &str, how: &Result<(), CopyError>) {
         self.busy.remove(id);
         if let Err(why) = how {
-            self.failed.insert(id.to_owned(), why.clone());
+            self.failed
+                .insert(id.to_owned(), (Instant::now(), why.clone()));
         }
+    }
+
+    fn syncing(&self, id: &str) -> bool {
+        consent(&self.folder, &self.computers, id)
+    }
+
+    pub(crate) fn sync(&self, id: &str, on: bool) -> Result<(), String> {
+        let _only = only(&self.folder, id).map_err(CopyError::message)?;
+        let copy = place(&self.folder, id);
+        if !copy.join(ABOUT).is_file() {
+            return Err("Import this computer first.".to_owned());
+        }
+        let marker = copy.with_extension("sync");
+        if on {
+            let identity = self
+                .computers
+                .sync_identity(id)
+                .ok_or("There is no such computer any more.")?;
+            let pending = copy.with_extension("sync-new");
+            if pending.exists() {
+                fs::remove_file(&pending).map_err(|error| error.to_string())?;
+            }
+            File::create_new(&pending)
+                .and_then(|mut file| file.write_all(&identity))
+                .and_then(|()| fs::rename(pending, marker))
+                .map_err(|error| error.to_string())?;
+        } else if marker.exists() {
+            fs::remove_file(marker).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Healthy watchers have no deadline. Only disconnected watches retry.
+    pub(crate) fn schedule(&self) -> Vec<(String, Duration)> {
+        self.copies()
+            .into_keys()
+            .filter_map(|id| {
+                if self.watches.contains_key(&id) || self.busy.contains(&id) || !self.syncing(&id) {
+                    return None;
+                }
+                let wait = match self.failed.get(&id) {
+                    Some((at, CopyError::Busy)) => RETRY_BUSY.saturating_sub(at.elapsed()),
+                    Some((at, CopyError::Failed(_))) => RETRY_OFFLINE.saturating_sub(at.elapsed()),
+                    None => Duration::ZERO,
+                };
+                Some((id, wait))
+            })
+            .collect()
     }
 
     /// Deletes what was copied from the computer `id`.
     pub(crate) fn forget(&mut self, id: &str) -> Result<(), String> {
-        let _only = only(&self.folder, id)?;
+        let _only = only(&self.folder, id).map_err(CopyError::message)?;
+        if place(&self.folder, id).with_extension("sync").exists() {
+            fs::remove_file(place(&self.folder, id).with_extension("sync"))
+                .map_err(|error| error.to_string())?;
+        }
         self.failed.remove(id);
         clear(&place(&self.folder, id))
     }
@@ -191,20 +345,36 @@ impl Elsewhere {
 
 impl Errand {
     /// Asks the computer, and keeps what it tells. It waits on the network.
-    pub(crate) fn run(&self, stopped: &AtomicBool) -> Result<(), String> {
+    pub(crate) fn run(
+        &self,
+        stopped: &AtomicBool,
+        request: &crate::CopyRequest,
+    ) -> Result<(), CopyError> {
         let told = |fault: Fault| match fault {
             Fault::Missing => format!("{} has no Python 3, which copying needs.", self.name),
             fault => fault.told(&self.name),
         };
         // Another of the user's apps may copy from it too.
         let _only = only(&self.folder, &self.id)?;
+        // A second app may have updated or forgotten the copy while queued.
+        if let crate::CopyRequest::Scheduled(version) = request {
+            let copy = place(&self.folder, &self.id);
+            if !consent(&self.folder, &self.computers, &self.id) {
+                return Ok(());
+            }
+            let about = fs::read(copy.join(ABOUT)).map_err(|error| error.to_string())?;
+            let about: Value = serde_json::from_slice(&about).map_err(|error| error.to_string())?;
+            if about["at"].as_i64() != Some(*version) {
+                return Ok(());
+            }
+        }
         let machine = self.computers.machine(&self.id).map_err(told)?;
         let kept = |error: std::io::Error| format!("The copy could not be written: {error}");
         let to = place(&self.folder, &self.id);
         let half = to.with_extension("new");
         clear(&half)?;
         private(&half).map_err(kept)?;
-        let done = (|| {
+        let done: Result<(), String> = (|| {
             let packed = half.join("told");
             let file = File::create_new(&packed).map_err(kept)?;
             let limits = ScriptLimits {
@@ -213,12 +383,17 @@ impl Errand {
             };
             // The user asked: it is tried whatever went wrong before.
             machine.try_anew();
+            let prior = match request {
+                crate::CopyRequest::Manual(_) => unpack::Inventory::default(),
+                crate::CopyRequest::Scheduled(_) => unpack::Inventory::load(&to),
+            };
+            let tokens = prior.tokens();
             machine
-                .stream(&script(), &file, limits, stopped)
+                .exchange(&script(TELL, ""), tokens.as_slice(), &file, limits, stopped)
                 .map_err(told)?;
             let answer = File::open(&packed).map_err(kept)?;
             let answer = after_mark(answer).map_err(kept)?;
-            let home = unpack::unpack(answer, &half, stopped)
+            let home = unpack::unpack(answer, &half, stopped, prior)
                 .map_err(|why| format!("{}: {why}", self.name))?;
             fs::remove_file(&packed).map_err(kept)?;
             let about = self.about(&half, &home).to_string();
@@ -233,7 +408,7 @@ impl Errand {
             // What it told is not left behind.
             let _ = clear(&half);
         }
-        done
+        done.map_err(CopyError::from)
     }
 
     fn about(&self, dir: &Path, home: &str) -> Value {
@@ -258,20 +433,21 @@ impl Errand {
     }
 }
 
-/// What runs `tell.py` there. An app's `python3` on a Mac without Apple's tools
+/// What runs the watcher or exporter there. An app's `python3` on a Mac without Apple's tools
 /// would ask to install them, so that one is passed over.
-fn script() -> String {
+fn script(body: &str, argument: &str) -> String {
     format!(
         "for python in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
   python=\"$(command -v \"$python\")\" || continue
   if [ \"$python\" = /usr/bin/python3 ] && [ \"$(uname)\" = Darwin ]; then
     xcode-select -p >/dev/null 2>&1 || continue
   fi
-  exec \"$python\" -I -c {}
+  exec \"$python\" -I -c {} {}
 done
 exit {NO_PROGRAM}
 ",
-        shell_quote(TELL)
+        shell_quote(&format!("{SOURCES}\n{body}")),
+        shell_quote(argument)
     )
 }
 
@@ -294,9 +470,19 @@ fn place(folder: &Path, id: &str) -> PathBuf {
     folder.join(format!("host-{}", key(id)))
 }
 
+struct CopyLock(File);
+
+impl Drop for CopyLock {
+    fn drop(&mut self) {
+        // A concurrent fork can hold a duplicate until exec. Release the
+        // lock before reporting completion even while that child starts.
+        let _ = self.0.unlock();
+    }
+}
+
 /// Held while the copy of the computer `id` changes: the user's apps share it.
 /// It ends with the file, also when the app dies.
-fn only(folder: &Path, id: &str) -> Result<File, String> {
+fn only(folder: &Path, id: &str) -> Result<CopyLock, CopyError> {
     let kept = |error: std::io::Error| format!("The copy could not be changed: {error}");
     private(folder).map_err(kept)?;
     let to = place(folder, id);
@@ -306,10 +492,11 @@ fn only(folder: &Path, id: &str) -> Result<File, String> {
     match lock.try_lock() {
         Ok(()) => {},
         Err(TryLockError::WouldBlock) => {
-            return Err("It is being copied from now.".to_owned());
+            return Err(CopyError::Busy);
         },
-        Err(TryLockError::Error(error)) => return Err(kept(error)),
+        Err(TryLockError::Error(error)) => return Err(kept(error).into()),
     }
+    let lock = CopyLock(lock);
     // An app that died between the two moves of a swap left it so.
     let old = to.with_extension(OLD);
     if old.exists() {

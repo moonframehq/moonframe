@@ -151,7 +151,7 @@ fn a_newer_copy_takes_the_place_of_the_one_before() {
     app.ask(json!({ "import": "Box" }));
     fs::remove_dir_all(there.path().join(".pi")).unwrap();
     let again = app.ask(json!({ "import": "Box" }));
-    assert_eq!(again["hosts"][0]["chats"], 5);
+    assert_eq!(again["hosts"][0]["chats"], 5, "{again}");
     assert_eq!(app.copies(), 1);
 }
 
@@ -195,6 +195,7 @@ fn a_window_an_agent_wrote_reaches_no_computer() {
     for message in [
         json!({ "import": "Box" }),
         json!({ "hosts": true }),
+        json!({ "sync": "Box", "on": true }),
         json!({ "forget": "Box" }),
     ] {
         for from in ["window-1/chats-window", "window-1"] {
@@ -281,6 +282,7 @@ fn two_apps_do_not_copy_from_one_computer_at_once() {
         assert_eq!(refused["ok"], false);
         assert!(refused["error"].as_str().unwrap().contains("being copied"));
     }
+    other.unlock().unwrap();
     drop(other);
     assert_eq!(app.ask(json!({ "find": true }))["total"], 6);
 
@@ -380,4 +382,299 @@ fn what_another_app_copied_is_found_at_once() {
     )
     .unwrap();
     assert_eq!(mine.ask(json!({ "find": true }))["total"], 6);
+}
+
+#[test]
+fn live_sync_catches_up_on_restart_and_can_be_stopped() {
+    let there = home();
+    let mut app = app(there.path());
+    let enable = json!({ "sync": "Box", "on": true });
+    assert_eq!(app.ask(enable.clone())["ok"], false);
+    app.ask(json!({ "import": "Box" }));
+    let enabled = app.ask(enable.clone());
+    assert_eq!(enabled["hosts"][0]["sync"], true, "{enabled}");
+    let about = app.home.path().join("copies/host-_42ox/about.json");
+    let mut metadata: Value = serde_json::from_slice(&fs::read(&about).unwrap()).unwrap();
+    metadata["at"] = json!(0);
+    fs::write(&about, metadata.to_string()).unwrap();
+    let line = json!({ "type": "user", "cwd": PROJECT, "message": { "content": "A later chat" } });
+    write(
+        there.path(),
+        ".claude/projects/-srv-shop/later.jsonl",
+        &format!("{line}\n"),
+        1,
+    );
+    app.past = Past::default();
+    app.past.home = Some(app.home.path().to_owned());
+    app.past.start(&app.host).unwrap();
+    let started = Instant::now();
+    loop {
+        let hosts = app.ask(json!({ "hosts": true }));
+        if hosts["hosts"][0]["state"] != "copying" && hosts["hosts"][0]["chats"] == 7 {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "{hosts}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.copies(), 1);
+    let stopped = app.ask(json!({ "sync": "Box", "on": false }));
+    assert_eq!(stopped["hosts"][0]["sync"], false);
+    assert_eq!(app.copies(), 1);
+    app.ask(enable);
+    app.ask(json!({ "forget": "Box" }));
+    assert!(!app.home.path().join("copies/host-_42ox.sync").exists());
+}
+
+#[test]
+fn a_new_local_chat_wakes_the_watching_list() {
+    let mut app = App::new(&["false"]);
+    let dir = app.home.path().join(".claude/projects/-srv-shop");
+    let allowed = "window-1/chats-window";
+    let request = json!({ "find": true, "watch": true });
+    assert_eq!(app.asks("untrusted", request.clone())["ok"], false);
+    app.asks(allowed, request);
+    fs::create_dir_all(&dir).unwrap();
+    let line = json!({ "type": "user", "cwd": PROJECT, "message": { "content": "A later chat" } });
+    fs::write(dir.join("new.jsonl"), format!("{line}\n")).unwrap();
+    let started = Instant::now();
+    while !app.seen.lock().unwrap().iter().any(
+        |event| matches!(event, Event::Sent { to, msg, .. } if to == allowed && msg.as_str() == Some("past-changed")),
+    ) {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(10));
+    }
+    for event in app.seen.lock().unwrap().iter() {
+        match event {
+            Event::Published { data, .. } => {
+                assert!(data.get("revision").is_none());
+                assert!(data.get("copies").is_none());
+            },
+            Event::Sent { to, msg, .. } if msg.as_str() == Some("past-changed") => {
+                assert_eq!(to, allowed)
+            },
+            _ => {},
+        }
+    }
+    let found = app.ask(json!({ "find": true }));
+    assert_eq!(found["rows"][0]["session"], "new");
+}
+
+#[test]
+fn a_running_reader_adopts_sync_enabled_elsewhere_without_another_request() {
+    let there = home();
+    let mut app = app(there.path());
+    app.ask(json!({ "import": "Box" }));
+    let folder = app.home.path().join("copies");
+    let about = folder.join("host-_42ox/about.json");
+    let mut metadata: Value = serde_json::from_slice(&fs::read(&about).unwrap()).unwrap();
+    metadata["at"] = json!(0);
+    fs::write(&about, metadata.to_string()).unwrap();
+    app.ask(json!({ "hosts": true, "watch": true }));
+    let peer = Elsewhere::new(
+        folder,
+        &json!({"machines":[{"id":"Box","command":command(there.path())}]}),
+    );
+    write(
+        there.path(),
+        ".claude/projects/-srv-shop/new.jsonl",
+        "{}\n",
+        0,
+    );
+    peer.sync("Box", true).unwrap();
+    drop(peer);
+    let start = Instant::now();
+    loop {
+        if let Ok(bytes) = fs::read(&about)
+            && serde_json::from_slice::<Value>(&bytes).unwrap()["at"] != 0
+        {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(app.seen.lock().unwrap().iter().any(|event|
+        matches!(event, Event::Sent { to, msg, .. } if to == "shell" && msg.get("refresh") == Some(&Data::Bool(true)))
+    ));
+}
+
+#[test]
+fn sync_consent_is_specific_to_the_command_even_for_queued_copies() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().to_owned();
+    write(
+        &folder,
+        "host-_42ox/about.json",
+        r#"{"id":"Box","at":0}"#,
+        0,
+    );
+    let profile = |program: &str| {
+        Elsewhere::new(
+            folder.clone(),
+            &json!({
+                "machines": [{"id":"Box", "command":[program]}]
+            }),
+        )
+    };
+    let mut first = profile("missing-program-one");
+    let second = profile("missing-program-two");
+    fs::write(folder.join("host-_42ox.sync"), []).unwrap();
+    assert!(first.schedule().is_empty());
+    first.sync("Box", true).unwrap();
+    assert_eq!(first.schedule(), [("Box".to_owned(), Duration::ZERO)]);
+    assert!(second.schedule().is_empty());
+    assert_eq!(second.hosts()["hosts"][0]["sync"], false);
+    let queued = first.begin("Box").unwrap();
+    second.sync("Box", true).unwrap();
+    // Trying to run either nonexistent command would fail.
+    queued
+        .run(&AtomicBool::new(false), &CopyRequest::Scheduled(0))
+        .unwrap();
+    assert_eq!(second.schedule(), [("Box".to_owned(), Duration::ZERO)]);
+    first.forget("Box").unwrap();
+    assert!(!folder.join("host-_42ox.sync").exists());
+}
+
+#[test]
+fn a_busy_copy_is_retried_soon_unless_a_peer_finishes_first() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path();
+    write(folder, "host-_42ox/about.json", r#"{"id":"Box","at":0}"#, 0);
+    let mut copies = Elsewhere::new(
+        folder.into(),
+        &json!({
+            "machines": [{"id":"Box", "command":["unused"]}]
+        }),
+    );
+    copies.sync("Box", true).unwrap();
+    copies.changes();
+    let lock = fs::File::open(folder.join("host-_42ox.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let result = copies
+        .begin("Box")
+        .unwrap()
+        .run(&AtomicBool::new(false), &CopyRequest::Scheduled(0));
+    assert!(matches!(result, Err(CopyError::Busy)));
+    copies.ended("Box", &result);
+    let retry = copies.schedule()[0].1;
+    assert!(!retry.is_zero() && retry <= Duration::from_secs(5));
+    assert!(copies.hosts()["hosts"][0]["error"].is_null());
+    let metadata = json!({"id":"Box","at":chrono::Utc::now().timestamp_millis()});
+    fs::write(folder.join("host-_42ox/about.json"), metadata.to_string()).unwrap();
+    drop(lock);
+    assert!(copies.changes().0);
+    assert!(
+        copies.schedule()[0].1.is_zero(),
+        "rearm the watch without backoff"
+    );
+}
+
+#[test]
+fn live_sync_sleeps_reuses_transcripts_and_rearms_after_edits() {
+    use std::os::unix::fs::MetadataExt;
+    let there = home();
+    let mut app = app(there.path());
+    let copy = app.home.path().join("copies/host-_42ox");
+    let original = app.ask(json!({ "import": "Box" }));
+    let unchanged = copy.join("claude/-notes/claude-1.jsonl");
+    let inode = fs::metadata(&unchanged).unwrap().ino();
+    assert_eq!(app.ask(json!({"sync":"Box","on":true}))["ok"], true);
+    let about = copy.join("about.json");
+    let version = || {
+        fs::read(&about)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .map(|v| v["at"].clone())
+    };
+    // The new about.json is visible before cleanup releases the copy lock.
+    // Wait for the same completion state that enables Stop Sync in the UI.
+    let mut wait = |previous: &Value| {
+        let start = Instant::now();
+        loop {
+            let hosts = app.ask(json!({ "hosts": true }));
+            let host = &hosts["hosts"][0];
+            if host["state"] == "copied" && host["at"] != *previous {
+                return host["at"].clone();
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "watch did not finish refreshing the snapshot: {hosts}"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let before = &original["hosts"][0]["at"];
+    write(
+        there.path(),
+        ".claude/projects/-notes/unrelated.txt",
+        "ignored",
+        0,
+    );
+    thread::sleep(Duration::from_millis(950));
+    assert_eq!(version().as_ref(), Some(before));
+    let source = ".claude/projects/-notes/live.jsonl";
+    let output = copy.join("claude/-notes/live.jsonl");
+    let change = |text: &str| {
+        let row = json!({"type":"user","cwd":PROJECT,"message":{"content":text}});
+        write(there.path(), source, &format!("{row}\n"), 0);
+    };
+    change("first");
+    let added = wait(before);
+    assert!(fs::read_to_string(&output).unwrap().contains("first"));
+    assert_eq!(fs::metadata(&unchanged).unwrap().ino(), inode);
+    change("later");
+    let edited = wait(&added);
+    assert!(fs::read_to_string(&output).unwrap().contains("later"));
+    fs::remove_file(there.path().join(source)).unwrap();
+    let removed = wait(&edited);
+    assert!(!output.exists());
+    let stopped = app.ask(json!({"sync":"Box","on":false}));
+    assert_eq!(stopped["ok"], true, "{stopped}");
+    change("after stop");
+    thread::sleep(Duration::from_millis(950));
+    assert_eq!(version(), Some(removed));
+    assert!(!output.exists());
+}
+
+/// Compare a complete export and a one-file update on identical input.
+#[test]
+#[ignore = "a timing, run by hand"]
+fn live_copy_cost() {
+    let there = home();
+    let line =
+        json!({"type":"user","cwd":PROJECT,"message":{"content":"Project notes ".repeat(50)}});
+    let transcript = format!("{line}\n").repeat(50);
+    for n in 0..1000 {
+        write(
+            there.path(),
+            &format!(".claude/projects/shop/{n}.jsonl"),
+            &transcript,
+            0,
+        );
+    }
+    let mut app = app(there.path());
+    let start = Instant::now();
+    let imported = app.ask(json!({"import":"Box"}));
+    assert_eq!(imported["ok"], true);
+    println!("full copy: {:?}", start.elapsed());
+    let folder = app.home.path().join("copies");
+    drop(app.past);
+    let mut copies = Elsewhere::new(
+        folder,
+        &json!({"machines":[{"id":"Box","command":command(there.path())}]}),
+    );
+    copies.sync("Box", true).unwrap();
+    write(
+        there.path(),
+        ".claude/projects/shop/0.jsonl",
+        &transcript,
+        0,
+    );
+    let version = imported["hosts"][0]["at"].as_i64().unwrap();
+    let start = Instant::now();
+    copies
+        .begin("Box")
+        .unwrap()
+        .run(&AtomicBool::new(false), &CopyRequest::Scheduled(version))
+        .unwrap();
+    println!("one changed transcript: {:?}", start.elapsed());
 }

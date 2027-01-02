@@ -233,6 +233,8 @@ fn words_are_searched_everywhere_and_a_later_question_wins() {
     // Stopped, it says so to the provider; other words drop a late answer.
     told(&mut ws, json!("stop"));
     assert_eq!(asked(&mut ws, "past", "stop").len(), 1);
+    say(&mut ws, "past", &json!("past-changed"));
+    assert!(asked(&mut ws, "past", "find").is_empty());
     told(&mut ws, json!({ "field": "words", "value": "redirects" }));
     say(
         &mut ws,
@@ -427,6 +429,18 @@ fn as_many_chats_are_held_as_there_is_room_for() {
         }
         let text = shown(&ws);
         assert!(text.contains("Only the newest are here"), "{text}");
+        // External chats disappear. A partial Simple page was cut, so its
+        // cursor would skip rows. Refetch from the beginning just once.
+        say(&mut ws, "past", &json!("past-changed"));
+        assert_eq!(asked(&mut ws, "past", "find").len(), 1);
+        let empty = json!({"ok":true,"reply":format!("others:{}",seq(&ws)),
+            "action":"find","done":true,"looked":0,"total":0,"rows":[]});
+        say(&mut ws, "past", &empty);
+        let refill = asked(&mut ws, "chat", "history");
+        assert_eq!(refill.len(), 1);
+        assert!(refill[0].get("after").is_none());
+        own_page(&mut ws, "rows", 0, 200, Some("more"));
+        assert_eq!(asked(&mut ws, "chat", "after").len(), 1);
         // It goes on working: filters, and chats that go on.
         for again in 2..12 {
             told(&mut ws, json!({ "field": "project", "value": "sh" }));
@@ -708,4 +722,31 @@ fn a_project_selected_while_history_loads_filters_the_first_results() {
     assert!(shown(&ws).contains("shop"));
     answer(&mut ws, true);
     assert_eq!(listed(&ws), ["The login redirect"]);
+}
+
+#[test]
+fn a_private_notification_refreshes_the_current_filter_once() {
+    let (_dir, mut ws) = open(", days = 30");
+    ws.take_outbox();
+    let initial = seq(&ws);
+    let own = turn(&ws);
+    for _ in 0..3 {
+        say(&mut ws, "past", &json!("past-changed"));
+        assert_eq!(seq(&ws), initial);
+    }
+    answer(&mut ws, true);
+    assert_eq!(turn(&ws), own);
+    let finds = asked(&mut ws, "past", "find");
+    assert_eq!(finds.len(), 1);
+    assert_eq!(finds[0].get("days"), Some(&Data::Integer(30)));
+    assert_eq!(finds[0].get("watch"), Some(&Data::Bool(true)));
+    let refresh = seq(&ws);
+    say(
+        &mut ws,
+        "past",
+        &json!({"reply":format!("others:{refresh}"), "action":"find", "ok":true, "rows":[], "done":true}),
+    );
+    assert_eq!(listed(&ws), ["Fix the build", "A trip to Lisbon"]);
+    ws.set_host("past", map(&json!({ "elsewhere": 2 })));
+    assert!(asked(&mut ws, "past", "find").is_empty());
 }

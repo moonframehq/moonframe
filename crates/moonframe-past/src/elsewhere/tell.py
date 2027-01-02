@@ -14,7 +14,9 @@ import os
 import sys
 import time
 
-SINCE = time.time() - 365 * 24 * 60 * 60
+# sources.py is prepended by the provider.
+stamp, versions, paths = snapshot()
+known_files = set(sys.stdin.buffer.read().decode("ascii").splitlines())
 # The longest text of a message, in letters, and line, in bytes.
 TEXT = 65536
 LINE = 1 << 20
@@ -149,18 +151,12 @@ def pi(line):
     return {}
 
 
-def files(folder, deep):
-    """The files `deep` folders under `folder`, their paths split. No link is followed."""
-    try:
-        entries = sorted(os.scandir(folder), key=lambda entry: entry.name)
-    except (FileNotFoundError, NotADirectoryError):
-        return
-    for entry in entries:
-        if deep and entry.is_dir(follow_symlinks=False):
-            for path in files(entry.path, deep - 1):
-                yield (entry.name,) + path
-        elif not deep and entry.is_file(follow_symlinks=False):
-            yield (entry.name,)
+def reuse(version):
+    if version in known_files:
+        head("reuse", version)
+        return True
+    head("version", version)
+    return False
 
 
 def begin(app, folder, path):
@@ -169,22 +165,23 @@ def begin(app, folder, path):
     whole = os.path.join(folder, *path)
     try:
         name.encode("utf-8")
-        at = os.stat(whole).st_mtime
-        file = open(whole, "rb") if name.isprintable() and at > SINCE else None
+        version = versions.get(whole)
+        if not version or not name.isprintable() or reuse(version):
+            return None
+        at = os.stat(whole).st_mtime_ns // 1_000_000
+        file = open(whole, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW))
     except (FileNotFoundError, UnicodeEncodeError):
         # Gone since it was listed, or named as no other computer may name one.
         return None
     if file:
-        head("file", app, int(at), name)
+        head("file", app, str(at) + "ms", name)
     return file
 
 
-def lines(app, folder, deep, named, only, keep):
+def lines(app, only, keep):
     """Sends of each file the lines with one of `only`, as `keep` leaves them."""
-    for path in files(folder, deep):
-        if not named(path[-1]):
-            continue
-        file = begin(app, folder, path)
+    for path in paths[app]:
+        file = begin(app, ROOTS[app][0], path)
         if not file:
             continue
         with file:
@@ -203,13 +200,11 @@ def lines(app, folder, deep, named, only, keep):
 
 def gemini_files(folder):
     known = set()
-    for path in files(folder, 2):
-        if path[1] != "chats" or not path[2].startswith("session-") or not path[2].endswith((".json", ".jsonl")):
-            continue
+    for path in paths["gemini"]:
+        known.add(path[0])
         file = begin("gemini", folder, path)
         if not file:
             continue
-        known.add(path[0])
         with file:
             if path[2].endswith(".jsonl"):
                 for line in file:
@@ -249,7 +244,10 @@ def gemini_files(folder):
 
 
 def opencode(path):
-    if not os.path.isfile(path):
+    if path not in versions:
+        return
+    version = hashlib.sha256((versions[path] + versions.get(path + "-wal", "")).encode()).hexdigest()
+    if reuse(version):
         return
     import sqlite3
     from urllib.parse import quote
@@ -329,25 +327,14 @@ def opencode_1(database, chat):
 
 
 def tell():
-    home = os.path.expanduser("~")
-
-    def folder(name, default):
-        return os.environ.get(name) or os.path.join(home, default)
-
-    def logs(name):
-        return name.endswith(".jsonl")
-
-    head("home", home)
-    lines("claude", os.path.join(folder("CLAUDE_CONFIG_DIR", ".claude"), "projects"), 1, logs,
-          (b'"text"', b'"content":"', b'"content": "', b'"aiTitle"'), claude)
-    lines("codex", os.path.join(folder("CODEX_HOME", ".codex"), "sessions"), 3,
-          lambda name: logs(name) and name.startswith("rollout-"), (b'"message"', b'"session_meta"'), codex)
-    lines("copilot", os.path.join(folder("COPILOT_HOME", ".copilot"), "session-state"), 1,
-          lambda name: name == "events.jsonl", (b'"session.start"', b'"user.message"', b'"assistant.message"'), copilot)
-    lines("pi", os.path.join(folder("PI_CODING_AGENT_DIR", ".pi/agent"), "sessions"), 1, logs,
-          (b'"session"', b'"message"', b'"session_info"'), pi)
-    gemini_files(os.path.join(home, ".gemini", "tmp"))
-    opencode(os.path.join(folder("XDG_DATA_HOME", ".local/share"), "opencode", "opencode.db"))
+    head("home", HOME)
+    head("stamp", stamp)
+    lines("claude", (b'"text"', b'"content":"', b'"content": "', b'"aiTitle"'), claude)
+    lines("codex", (b'"message"', b'"session_meta"'), codex)
+    lines("copilot", (b'"session.start"', b'"user.message"', b'"assistant.message"'), copilot)
+    lines("pi", (b'"session"', b'"message"', b'"session_info"'), pi)
+    gemini_files(ROOTS["gemini"][0])
+    opencode(os.path.join(ROOTS["opencode"][0], "opencode.db"))
     head("end")
     out.close()
     sys.stdout.buffer.flush()

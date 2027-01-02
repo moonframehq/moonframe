@@ -4,15 +4,30 @@
 
 local icon_button = use "icon-button"
 
-type Host = { id: string, name: string, state: string, chats: number?, agents: { string }?, age: string?, error: string? }
+type Host = { id: string, name: string, state: "new" | "copying" | "copied", sync: boolean?, at: number?, chats: number?, agents: { string }?, age: string?, error: string? }
 
-type State = { hosts: { Host } }
+type State = { hosts: { Host }, problem: string? }
 
 type Props = { hosts: { Host }? }
 
 local PROVIDER = "provider:past"
 -- Agents named in full.
 local NAMED = 3
+
+-- Only completed copy changes affect which projects can be learned from.
+local function changed(before: { Host }, after: { Host }): boolean
+	local times: { [string]: number } = {}
+	for _, host in before do
+		times[host.id] = host.at
+	end
+	for _, host in after do
+		if times[host.id] ~= host.at then
+			return true
+		end
+		times[host.id] = nil
+	end
+	return next(times) ~= nil
+end
 
 local function detail(host: Host): (string, any)
 	if host.state == "copying" then
@@ -55,26 +70,44 @@ return component {
 		if props.hosts then
 			return { hosts = props.hosts }, nil
 		end
-		return previous or { hosts = {} }, { { to = PROVIDER, msg = { hosts = true, id = "hosts" } } }
+		return previous or { hosts = {} }, { { to = PROVIDER, msg = { hosts = true, watch = true, id = if previous then "hosts" else "initial-hosts" } } }
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
 		if type(msg) ~= "table" then
 			return nil, nil
-		elseif msg.reply == "hosts" then
+		elseif msg.refresh then
+			return nil, { { to = PROVIDER, msg = { hosts = true, watch = true, id = "hosts" } } }
+		elseif msg.reply == "initial-hosts" or msg.reply == "hosts" or msg.reply == "sync" then
+			if msg.reply == "sync" then
+				state.problem = if msg.ok then nil else msg.error
+			end
+			local refresh = msg.reply ~= "initial-hosts" and msg.hosts and changed(state.hosts, msg.hosts)
 			state.hosts = msg.hosts or state.hosts
-			return state, nil
+			return state, if refresh then { { to = "parent", msg = "computers-changed" } } else nil
 		elseif msg.reply == "copied" then
 			if msg.ok then
 				state.hosts = msg.hosts or state.hosts
 				return state, { { to = "parent", msg = "computers-changed" } }
 			end
 			-- Which failed, and why, is said of each.
-			return nil, { { to = PROVIDER, msg = { hosts = true, id = "hosts" } } }
+			return nil, { { to = PROVIDER, msg = { hosts = true, watch = true, id = "hosts" } } }
 		end
-		local host = state.hosts[msg.copy or msg.forget]
+		local id = msg.copy or msg.forget or msg.sync
+		local host: Host? = nil
+		for _, candidate in state.hosts do
+			if candidate.id == id then
+				host = candidate
+				break
+			end
+		end
 		if not host or host.state == "copying" then
 			return nil, nil
+		elseif msg.sync then
+			if host.state ~= "copied" or type(msg.on) ~= "boolean" or msg.on == (host.sync == true) then
+				return nil, nil
+			end
+			return nil, { { to = PROVIDER, msg = { sync = host.id, on = msg.on, id = "sync" } } }
 		elseif msg.forget then
 			return nil, { { to = PROVIDER, msg = { forget = host.id, id = "copied" } } }
 		end
@@ -87,7 +120,7 @@ return component {
 			return ui.row { height = 0, shrink = false }
 		end
 		local rows: { any } = {}
-		for index, host in state.hosts do
+		for _, host in state.hosts do
 			local copied = host.chats ~= nil
 			local said, tone = detail(host)
 			table.insert(rows, ui.row {
@@ -102,22 +135,30 @@ return component {
 					ui.text { host.name, truncate = true },
 					ui.text { said, size = "small", tone = tone, wrap = true },
 				},
-				copied and host.state ~= "copying" and icon_button { icon = "trash-2", size = "small", tooltip = "Delete the copy on this computer", msg = { forget = index } },
+				copied and ui.button {
+					if host.sync then "Stop Sync" else "Live Sync",
+					small = true,
+					variant = "outline",
+					disabled = host.state == "copying",
+					msg = { sync = host.id, on = not host.sync },
+				},
+				copied and host.state ~= "copying" and icon_button { icon = "trash-2", size = "small", tooltip = "Delete the copy on this computer", msg = { forget = host.id } },
 				ui.button {
 					if host.state == "copying" then "Copying…" elseif copied then "Update" else "Import",
 					small = true,
 					variant = "outline",
 					disabled = host.state == "copying",
-					msg = { copy = index },
+					msg = { copy = host.id },
 				},
 			})
 		end
 		return ui.column {
 			shrink = false,
 			gap = "small",
+			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
 			ui.text { "Chats on your other computers", size = "small", tone = "muted", weight = "medium" },
 			ui.column { scroll = true, max_height = 170, shrink = false, gap = "small", table.unpack(rows) },
-			ui.text { "Import copies what was said in the last year's chats to this computer. It connects only when you press it, so press Update for newer ones.", size = "small", tone = "muted", wrap = true },
+			ui.text { "Import copies what was said in the last year's chats to this computer. Turn on Live Sync to watch for changes while Simple is running.", size = "small", tone = "muted", wrap = true },
 		}
 	end,
 }

@@ -51,6 +51,8 @@ type View = {
 	own_next: string?,
 	own_last: number,
 	own_after: string?,
+	own_pending: boolean?,
+	own_cutoff: number?,
 	title: string,
 	words: string,
 	project: string,
@@ -60,6 +62,8 @@ type View = {
 	progress: any,
 	-- What is shown is of an older question, until the first answer.
 	stale: boolean,
+	scan: ("running" | "dirty" | "stopped")?,
+	replace_others: boolean?,
 	loaded: boolean,
 	problem: string?,
 	wrong: string?,
@@ -111,7 +115,11 @@ local function searching(view: View): boolean
 end
 
 local function settle(state: State, view: View)
+	local own = #view.held.own
 	chats.settle(view.held, { days = state.days, from = state.from, to = state.to, off = state.off, title = view.title, project = view.project, bar = view.bar })
+	if #view.held.own < own then
+		view.own_cutoff = view.held.floor
+	end
 	view.at = nil
 	for index, chat in view.held.shown do
 		if view.open and chat.id == view.open.id then
@@ -133,7 +141,7 @@ end
 -- one whose `next` is `after`, or the first.
 local function ask_own(state: State, view: View, after: string?): any
 	state.turn += 1
-	view.own_after = after
+	view.own_after, view.own_pending = after, true
 	local msg: any = { limit = PAGE, after = after, id = `own:{state.turn}` }
 	if searching(view) then
 		msg.search = view.words
@@ -143,14 +151,41 @@ local function ask_own(state: State, view: View, after: string?): any
 	return { to = "provider:chat", msg = dated(state, msg) }
 end
 
-local function ask(state: State, view: View): { any }
+local function ask_past(state: State, view: View): any
 	state.seq += 1
+	view.scan, view.replace_others = "running", true
+	return { to = "provider:past", msg = dated(state, { find = true, watch = true, words = if searching(view) then view.words else nil, id = `others:{state.seq}` }) }
+end
+
+local function ask(state: State, view: View): { any }
 	view.stale, view.progress, view.problem, view.counting = true, nil, nil, {}
-	view.own_known, view.own_next, view.own_last = false, nil, 0
-	return {
-		ask_own(state, view),
-		{ to = "provider:past", msg = dated(state, { find = true, words = if searching(view) then view.words else nil, id = `others:{state.seq}` }) },
-	}
+	view.own_known, view.own_next, view.own_last, view.own_cutoff = false, nil, 0, nil
+	return { ask_own(state, view), ask_past(state, view) }
+end
+
+-- The combined limit can cut through a Simple page, even its last one.
+-- A cursor beyond that page would skip discarded rows when space opens.
+local function more_own(state: State, view: View, asks: { any })
+	if view.own_pending then
+		return
+	end
+	local floor = view.held.floor
+	if view.own_cutoff and (not floor or floor < view.own_cutoff) then
+		view.own_known, view.own_next, view.own_last, view.own_cutoff = false, nil, 0, nil
+		table.insert(asks, ask_own(state, view))
+	elseif view.own_next and (not floor or view.own_last >= floor) then
+		table.insert(asks, ask_own(state, view, view.own_next))
+	end
+end
+
+-- Continuous writes must let the current scan reach its oldest matches.
+local function finished(state: State, view: View, asks: { any }): { any }
+	if view.scan == "dirty" then
+		table.insert(asks, ask_past(state, view))
+	else
+		view.scan = nil
+	end
+	return asks
 end
 
 -- What the props ask for, where they changed.
@@ -190,8 +225,8 @@ local function begin(view: View)
 	view.loaded = true
 end
 
--- Takes in a page of Simple's own chats, and says whether to ask for another.
-local function take_own(view: View, rows: { any }, after: string?): boolean
+-- Takes in a page of Simple's own chats.
+local function take_own(view: View, rows: { any }, after: string?)
 	local own: { any } = {}
 	for _, row in rows do
 		table.insert(own, own_row(row))
@@ -229,7 +264,6 @@ local function take_own(view: View, rows: { any }, after: string?): boolean
 		view.own_last = last.updated
 	end
 	view.own_known = true
-	return view.own_next ~= nil
 end
 
 -- Asks how many messages the rows in sight have, where nobody counted yet.
@@ -268,6 +302,7 @@ end
 
 local function answered(state: State, view: View, msg: any): { any }?
 	if msg.reply == `own:{state.turn}` then
+		view.own_pending = false
 		if not msg.ok then
 			view.problem = msg.error or "Your chats can't be read."
 			return nil
@@ -281,22 +316,23 @@ local function answered(state: State, view: View, msg: any): { any }?
 		end
 		-- Older providers can't distinguish removals from ordinary updates.
 		if removed or (not view.own_after and msg.deletions == nil) then
-			view.own_known, view.own_next, view.own_last = false, nil, 0
+			view.own_known, view.own_next, view.own_last, view.own_cutoff = false, nil, 0, nil
 		end
 		view.deletions = msg.deletions
-		local more = take_own(view, msg.rows or msg.hits or {}, msg.next)
+		take_own(view, msg.rows or msg.hits or {}, msg.next)
 		settle(state, view)
 		local asks = count(view)
-		local floor = view.held.floor
-		if more and (not floor or view.own_last >= floor) then
-			table.insert(asks, ask_own(state, view, view.own_next))
-		end
+		more_own(state, view, asks)
 		return asks
-	elseif msg.reply == `others:{state.seq}` then
+	elseif msg.reply == `others:{state.seq}` and view.scan ~= "stopped" then
 		if not msg.ok then
-			return nil
+			return finished(state, view, {})
 		end
 		begin(view)
+		if view.replace_others then
+			view.held.others, view.held.floor, view.counting = {}, nil, {}
+			view.replace_others = false
+		end
 		view.held.today = msg.today or view.held.today
 		view.progress = { looked = msg.looked, total = msg.total, reached = msg.reached, done = msg.done, more = msg.more }
 		for _, row in msg.rows or {} do
@@ -315,7 +351,11 @@ local function answered(state: State, view: View, msg: any): { any }?
 			view.progress.done = true
 			table.insert(asks, { to = "provider:past", msg = { stop = true } })
 		end
-		return asks
+		if not view.progress.done then
+			return asks
+		end
+		more_own(state, view, asks)
+		return finished(state, view, asks)
 	elseif msg.action == "count" and msg.ok then
 		for _, chat in view.held.others do
 			chat.messages = msg.counts[chat.id] or chat.messages
@@ -519,7 +559,15 @@ return component {
 	update = function(state: State, msg: any, props: Props): (State, { any }?)
 		local view = view_of(state, props)
 		state.heard += 1
-		if msg == "again" then
+		if msg == "past-changed" then
+			if view.scan == "stopped" then
+				return state, nil
+			elseif view.scan then
+				view.scan = "dirty"
+				return state, nil
+			end
+			return state, { ask_past(state, view) }
+		elseif msg == "again" then
 			if state.asked ~= wanted(props) then
 				follow(state, props)
 			end
@@ -536,6 +584,7 @@ return component {
 			settle(state, view)
 			return state, count(view)
 		elseif msg == "stop" then
+			view.scan = "stopped"
 			if view.progress then
 				view.progress.done = true
 			end

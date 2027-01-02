@@ -92,6 +92,13 @@ pub(crate) struct Row {
 }
 
 impl List {
+    pub(super) fn watch(
+        &self,
+        inbox: std::sync::mpsc::Sender<crate::Heard>,
+    ) -> Option<notify::RecommendedWatcher> {
+        crate::watch::start(&self.roots, inbox)
+    }
+
     pub(crate) fn new(home: &Path, stopped: Arc<AtomicBool>) -> Self {
         Self {
             home: home.to_owned(),

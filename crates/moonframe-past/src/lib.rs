@@ -8,7 +8,8 @@
 //! user before any title is read. [`latest`], which tells a new app the agents
 //! used last, opens some, and keeps no title nor anything said. `id` is the agent's name for the `chat`
 //! provider. It looks as it starts, at each `list`, and when sent `{ look =
-//! true }`, never on a timer.
+//! true }`. A `find` with `watch = true` also watches local transcripts,
+//! sending `"past-changed"` privately to that caller on the next local or copied change.
 //!
 //! `{ list = true, app?, search?, limit?, depth?, id? }` answers `{ reply = id,
 //! action = "list", ok, rows, more, older }`, newest first. A row is `{ app, name, session,
@@ -44,15 +45,15 @@
 //! - `{ carry_on = { app, session } }` asks the app's shell to go on with one:
 //!   it hears `{ carry_on = { app, session, cwd, title } }`.
 //!
-//! The chats had on another of the user's computers are copied from it when
-//! asked, and only then is it reached (see `elsewhere`):
-//! - `{ hosts = true }`: `{ hosts = { { id, name, state, chats?, agents?, at?,
+//! Another computer is reached on request or while its live sync is enabled:
+//! - `{ hosts = true, watch? }` (watch sends `{ refresh = true }` once on change): `{ hosts = { { id, name, state, chats?, agents?, at?,
 //!   age?, error? } } }`, the computers saved in Sheprd, those the user's SSH
 //!   configuration names, and those of `[settings] machines`. `state` is `"new"`,
 //!   `"copying"` or `"copied"`. That computer needs Python 3;
 //! - `{ import = id }` copies the last year's from one, in place of the copy
 //!   before; answered as `hosts` is, once it is done;
-//! - `{ forget = id }` deletes the copy.
+//! - `{ sync = id, on = true | false }` enables or stops live updates;
+//! - `{ forget = id }` stops sync and deletes the copy.
 //!
 //! `find`, `count`, `read` and `gather` then go through those chats too, and a
 //! row has `host`, its computer's name, and `computer`, which tells it from the
@@ -61,7 +62,7 @@
 //! `<app>@<computer>:<session>`. `list` and `carry_on` do not.
 //! `[settings] elsewhere = true` turns on all but the `machines`.
 //!
-//! Nothing read here is written anywhere, and the agents' files are never changed.
+//! Local transcripts are read in place. The agents' files are never changed.
 //!
 //! Only the mods in `[settings] readers`, and the `components`, each drawn by
 //! the mod before its `/`, are answered: titles and folders say much about a
@@ -78,6 +79,7 @@ mod latest;
 mod list;
 mod repo;
 mod text;
+mod watch;
 // keep-sorted end
 
 pub use {
@@ -86,7 +88,7 @@ pub use {
 };
 
 use {
-    elsewhere::Elsewhere,
+    elsewhere::{CopyError, Elsewhere},
     find::{Count, Find, Step},
     gather::Gather,
     list::{Ask, List},
@@ -103,6 +105,7 @@ use {
             mpsc::{self, Receiver, Sender},
         },
         thread,
+        time::Instant,
     },
 };
 
@@ -117,8 +120,8 @@ pub fn native() -> Box<dyn Native> {
 /// What may be asked, each with its answers' `action`.
 const ASKED: &[&str] = &[
     // keep-sorted start
-    "carry_on", "count", "find", "forget", "gather", "hosts", "import", "list", "read",
-    "stop",
+    "carry_on", "count", "find", "forget", "gather", "hosts", "import", "list", "read", "stop",
+    "sync",
     // keep-sorted end
 ];
 
@@ -126,18 +129,28 @@ const ASKED: &[&str] = &[
 const SHELL: &str = "shell";
 
 /// Who has chats copied from other computers, or deletes a copy.
-const COPIES: &[&str] = &["forget", "hosts", "import"];
+const COPIES: &[&str] = &["forget", "hosts", "import", "sync"];
+
+#[derive(Clone)]
+enum CopyRequest {
+    Manual(Question),
+    Scheduled(i64),
+}
 
 /// What the thread that reads hears.
 enum Heard {
     // keep-sorted start
     Asked(Question),
-    /// The computer named was copied from, or was not, as this one asked.
-    Copied(String, Question, Result<(), String>),
+    /// A transcript changed. Rebuild watches if a source folder came or went.
+    Changed(bool),
+    Copied(String, CopyRequest, Result<(), CopyError>),
+    Remote(elsewhere::Notice),
+    Shared,
     Stop,
     // keep-sorted end
 }
 
+#[derive(Clone)]
 struct Question {
     origin: Origin,
     from: String,
@@ -230,6 +243,8 @@ impl Native for Past {
             inbox: inbox.clone(),
             list,
             stopped: Arc::clone(&self.stopped),
+            listeners: watch::Listeners::default(),
+            next_sync: None,
             told: Value::Null,
             works: VecDeque::new(),
         };
@@ -289,6 +304,8 @@ struct Reader {
     host: Handle,
     inbox: Sender<Heard>,
     list: List,
+    listeners: watch::Listeners,
+    next_sync: Option<Instant>,
     stopped: Arc<AtomicBool>,
     /// What was published last.
     told: Value,
@@ -298,13 +315,33 @@ struct Reader {
 
 impl Reader {
     fn serve(mut self, heard: &Receiver<Heard>) {
+        let mut watcher = None;
+        let mut release = None;
+        let _shared = self.elsewhere.watch(self.inbox.clone());
+        self.elsewhere.changes();
         self.list.copy(self.elsewhere.roots());
+        self.schedule();
         self.publish();
         loop {
+            if release.is_some_and(|at| at <= Instant::now()) {
+                watcher = None;
+                release = None;
+            }
+            if self.next_sync.is_some_and(|at| at <= Instant::now()) {
+                self.schedule();
+            }
             // Sleeps unless something is left to look through.
             let mut all: Vec<Heard> = heard.try_iter().collect();
             if self.works.is_empty() && all.is_empty() {
-                let Ok(first) = heard.recv() else {
+                let first = if let Some(at) = self.next_sync.into_iter().chain(release).min() {
+                    match heard.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                        Ok(event) => event,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                } else if let Ok(event) = heard.recv() {
+                    event
+                } else {
                     return;
                 };
                 all.push(first);
@@ -317,12 +354,51 @@ impl Reader {
             let asked = !all.is_empty();
             for one in all {
                 match one {
-                    Heard::Asked(question) => waiting.push(question),
+                    Heard::Asked(question) => {
+                        if watcher.is_none()
+                            && question.message["watch"] == true
+                            && question.action() == Some("find")
+                        {
+                            watcher = self.list.watch(self.inbox.clone());
+                        }
+                        self.listeners.register(&question);
+                        waiting.push(question);
+                    },
+                    Heard::Changed(rebuild) => {
+                        if rebuild {
+                            // The next watched query reinstalls the roots before scanning.
+                            watcher = None;
+                        }
+                        self.listeners.chats(&self.host);
+                    },
+                    Heard::Remote(notice) => {
+                        let Some((id, result)) = self.elsewhere.notice(notice) else {
+                            continue;
+                        };
+                        match result {
+                            Ok(()) => {
+                                if let Some(version) = self.elsewhere.version(&id) {
+                                    self.import(&id, CopyRequest::Scheduled(version));
+                                }
+                            },
+                            Err(why) => {
+                                self.elsewhere.ended(&id, &Err(why.into()));
+                                self.refresh_copies(true);
+                            },
+                        }
+                    },
+                    Heard::Shared => self.refresh_copies(false),
                     Heard::Copied(id, question, how) => {
                         self.elsewhere.ended(&id, &how);
-                        self.list.copy(self.elsewhere.roots());
-                        let how = how.map(|()| self.elsewhere.hosts());
-                        reply(&self.host, &question, how);
+                        self.refresh_copies(true);
+                        if let CopyRequest::Manual(question) = question {
+                            reply(
+                                &self.host,
+                                &question,
+                                how.map_err(CopyError::message)
+                                    .map(|()| self.elsewhere.hosts()),
+                            );
+                        }
                     },
                     Heard::Stop => return,
                 }
@@ -338,13 +414,22 @@ impl Reader {
                 // nor is what is done rather than told.
                 let action = question.action();
                 let again = |later: &Question| {
-                    !matches!(action, Some("carry_on" | "count" | "forget" | "import"))
-                        && later.action() == action
+                    !matches!(
+                        action,
+                        Some("carry_on" | "count" | "forget" | "import" | "sync")
+                    ) && later.action() == action
                         && later.same_asker(&question)
                 };
                 if !waiting.iter().any(again) {
                     self.take(question);
                 }
+            }
+            // Allow a visible window to renew its one-shot subscription without
+            // installing thousands of recursive watches again after every write.
+            if self.listeners.watching() || watcher.is_none() {
+                release = None;
+            } else if release.is_none() {
+                release = Some(Instant::now() + std::time::Duration::from_secs(1));
             }
             // Each in turn, a chat at a time.
             if let Some(mut work) = self.works.pop_front() {
@@ -372,25 +457,64 @@ impl Reader {
         }
     }
 
-    /// Has a thread of its own copy the chats of the computer `question` names.
-    fn import(&mut self, question: Question) {
-        let id = question.message["import"].as_str().unwrap_or_default();
+    fn refresh_copies(&mut self, finished: bool) {
+        let (chats, settings) = self.elsewhere.changes();
+        if chats {
+            self.list.copy(self.elsewhere.roots());
+            self.listeners.chats(&self.host);
+        }
+        if chats || settings || finished {
+            self.schedule();
+            self.listeners.hosts(&self.host);
+        }
+    }
+
+    fn schedule(&mut self) {
+        self.next_sync = None;
+        for (id, delay) in self.elsewhere.schedule() {
+            let delay = if delay.is_zero() {
+                let Err(why) = self.elsewhere.listen(&id, self.inbox.clone()) else {
+                    continue;
+                };
+                self.elsewhere.ended(&id, &Err(why.into()));
+                std::time::Duration::from_secs(60)
+            } else {
+                delay
+            };
+            let at = Instant::now() + delay;
+            self.next_sync = Some(self.next_sync.map_or(at, |other| other.min(at)));
+        }
+    }
+
+    fn import(&mut self, id: &str, question: CopyRequest) {
         let errand = match self.elsewhere.begin(id) {
             Ok(errand) => errand,
-            Err(why) => return reply(&self.host, &question, Err(why)),
+            Err(why) => {
+                if let CopyRequest::Manual(question) = question {
+                    reply(&self.host, &question, Err(why));
+                } else {
+                    let _ =
+                        self.inbox
+                            .send(Heard::Copied(id.to_owned(), question, Err(why.into())));
+                }
+                return;
+            },
         };
         let (inbox, stopped) = (self.inbox.clone(), Arc::clone(&self.stopped));
         let id = errand.id.clone();
         // The question goes with it, and answers once it is done.
+        let request = question.clone();
         let work = move || {
-            let how = errand.run(&stopped);
+            let how = errand.run(&stopped, &question);
             let _ = inbox.send(Heard::Copied(errand.id.clone(), question, how));
         };
         let begun = thread::Builder::new()
             .name("past-copy".to_owned())
             .spawn(work);
         if let Err(error) = begun {
-            self.elsewhere.ended(&id, &Err(error.to_string()));
+            let _ = self
+                .inbox
+                .send(Heard::Copied(id, request, Err(error.to_string().into())));
         }
     }
 
@@ -437,12 +561,25 @@ impl Reader {
                 Err(error) => return reply(host, &question, Err(error)),
             },
             Some("hosts") => return reply(host, &question, Ok(self.elsewhere.hosts())),
-            Some("import") => return self.import(question),
+            Some("import") => {
+                let id = message["import"].as_str().unwrap_or_default().to_owned();
+                return self.import(&id, CopyRequest::Manual(question));
+            },
+            Some("sync") => {
+                let id = message["sync"].as_str().unwrap_or_default();
+                let result = self.elsewhere.sync(id, message["on"] == true);
+                self.refresh_copies(false);
+                return reply(
+                    &self.host,
+                    &question,
+                    result.map(|()| self.elsewhere.hosts()),
+                );
+            },
             Some("forget") => {
                 let id = message["forget"].as_str().unwrap_or_default();
                 let how = self.elsewhere.forget(id);
-                list.copy(self.elsewhere.roots());
-                return reply(host, &question, how.map(|()| self.elsewhere.hosts()));
+                self.refresh_copies(false);
+                return reply(&self.host, &question, how.map(|()| self.elsewhere.hosts()));
             },
             Some("count") => Long::Count(Box::new(Count::new(message, list))),
             Some("list") => {

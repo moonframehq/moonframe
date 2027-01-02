@@ -8,7 +8,7 @@ use {
     rusqlite::{Connection, params},
     serde_json::{Value, json},
     std::{
-        collections::HashSet,
+        collections::{HashMap, HashSet},
         fs::{self, File},
         io::{BufRead, BufReader, BufWriter, Read, Write},
         path::{Path, PathBuf},
@@ -24,19 +24,73 @@ const LINE: u64 = 2 << 20;
 
 /// Where the lines that come now go.
 enum Goes {
-    File(BufWriter<File>, u64),
+    File(BufWriter<File>, Duration),
     Rows,
     Nowhere,
 }
 
+/// Only a token issued for a file in the last completed copy may reuse it.
+/// The peer never chooses a source path or sees local filenames.
+#[derive(Default)]
+pub(super) struct Inventory {
+    previous: PathBuf,
+    known: HashMap<String, PathBuf>,
+}
+
+impl Inventory {
+    pub(super) fn load(previous: &Path) -> Self {
+        let mut known: HashMap<String, PathBuf> = fs::read(previous.join("inventory.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        known.retain(|token, path| {
+            valid(token)
+                && path
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+                && previous
+                    .join(path)
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file())
+        });
+        Self {
+            previous: previous.into(),
+            known,
+        }
+    }
+
+    pub(super) fn tokens(&self) -> Vec<u8> {
+        let mut tokens = Vec::new();
+        for token in self.known.keys() {
+            tokens.extend_from_slice(token.as_bytes());
+            tokens.push(b'\n');
+        }
+        tokens
+    }
+}
+
+fn valid(token: &str) -> bool {
+    token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 /// Unpacks `told`, the compressed answer, into the empty folder `dir`, and
 /// answers the home folder there.
-pub(super) fn unpack(told: impl Read, dir: &Path, stopped: &AtomicBool) -> Result<String, String> {
+pub(super) fn unpack(
+    told: impl Read,
+    dir: &Path,
+    stopped: &AtomicBool,
+    mut prior: Inventory,
+) -> Result<String, String> {
     let failed = |error: std::io::Error| format!("what it sent could not be kept: {error}");
     let mut lines = BufReader::new(GzDecoder::new(told).take(MOST));
     let mut home = String::new();
     let (mut to, mut files, mut line) = (Goes::Nowhere, 0, Vec::new());
     let mut chats = Chats::new(dir);
+    let mut inventory = HashMap::new();
+    let mut version = None;
+    let mut database = false;
+    let mut reused = 0_u64;
+    let mut stamp = None;
     loop {
         if stopped.load(Ordering::Relaxed) {
             return Err("it was stopped".to_owned());
@@ -51,6 +105,14 @@ pub(super) fn unpack(told: impl Read, dir: &Path, stopped: &AtomicBool) -> Resul
             } else {
                 "its answer was cut short".to_owned()
             });
+        }
+        if lines
+            .get_ref()
+            .limit()
+            .saturating_add(lines.buffer().len() as u64)
+            < reused
+        {
+            return Err("it has too many chats to copy".to_owned());
         }
         if line.pop() != Some(b'\n') {
             return Err("its answer was cut short".to_owned());
@@ -69,20 +131,77 @@ pub(super) fn unpack(told: impl Read, dir: &Path, stopped: &AtomicBool) -> Resul
         close(std::mem::replace(&mut to, Goes::Nowhere)).map_err(failed)?;
         let line = String::from_utf8_lossy(&line);
         let (kind, rest) = line.split_once(' ').unwrap_or((&line, ""));
+        if matches!(kind, "file" | "reuse") {
+            files += 1;
+            if files > FILES {
+                return Err("it has too many chats to copy".to_owned());
+            }
+        }
         match kind {
             "end" => {
                 chats.close()?;
+                if let Some(stamp) = stamp {
+                    fs::write(dir.join("stamp"), stamp).map_err(failed)?;
+                    let file = File::create_new(dir.join("inventory.json")).map_err(failed)?;
+                    let mut writer = BufWriter::new(file);
+                    serde_json::to_writer(&mut writer, &inventory).map_err(|e| e.to_string())?;
+                    writer.flush().map_err(failed)?;
+                }
                 return Ok(home);
             },
             "home" => home = rest.to_owned(),
-            "rows" if rest == "opencode" => to = Goes::Rows,
-            "file" => {
-                files += 1;
-                if files > FILES {
+            "stamp" if valid(rest) => stamp = Some(rest.to_owned()),
+            "version" if valid(rest) => version = Some(rest.to_owned()),
+            "reuse" => {
+                let path = prior
+                    .known
+                    .remove(rest)
+                    .ok_or("unknown transcript version")?;
+                if path.starts_with(App::OpenCode.id()) {
+                    if database {
+                        return Err("duplicate database".into());
+                    }
+                    database = true;
+                }
+                let dest = dir.join(&path);
+                if let Some(parent) = dest.parent() {
+                    fs::create_dir_all(parent).map_err(failed)?;
+                }
+                let source = prior.previous.join(&path);
+                reused = reused.saturating_add(source.metadata().map_err(failed)?.len());
+                if reused > MOST {
                     return Err("it has too many chats to copy".to_owned());
                 }
+                if fs::hard_link(&source, &dest).is_err() {
+                    let mut file = File::create_new(&dest).map_err(failed)?;
+                    let mut old = File::open(source).map_err(failed)?;
+                    std::io::copy(&mut old, &mut file).map_err(failed)?;
+                    file.set_modified(old.metadata().and_then(|m| m.modified()).map_err(failed)?)
+                        .map_err(failed)?;
+                }
+                inventory.insert(rest.to_owned(), path);
+            },
+            "rows" if rest == "opencode" => {
+                if database {
+                    return Err("duplicate database".into());
+                }
+                database = true;
+                if let Some(token) = version.take() {
+                    inventory.insert(token, PathBuf::from(App::OpenCode.id()).join("opencode.db"));
+                }
+                to = Goes::Rows;
+            },
+            "file" => {
                 to = match place(rest) {
-                    Some((path, at)) => make(&dir.join(path), at).map_err(failed)?,
+                    Some((path, at)) => {
+                        let file = make(&dir.join(&path), at).map_err(failed)?;
+                        if let Some(token) = version.take()
+                            && matches!(file, Goes::File(..))
+                        {
+                            inventory.insert(token, path);
+                        }
+                        file
+                    },
                     None => Goes::Nowhere,
                 };
             },
@@ -93,10 +212,14 @@ pub(super) fn unpack(told: impl Read, dir: &Path, stopped: &AtomicBool) -> Resul
 
 /// Where the file `said` (`<agent> <changed> <path>`) goes, and when it was
 /// changed; nothing for a path none of ours names.
-fn place(said: &str) -> Option<(PathBuf, u64)> {
+fn place(said: &str) -> Option<(PathBuf, Duration)> {
     let mut parts = said.splitn(3, ' ');
     let app = App::of(parts.next()?).filter(|app| *app != App::OpenCode)?;
-    let at = parts.next()?.parse().ok()?;
+    let time = parts.next()?;
+    let at = match time.strip_suffix("ms") {
+        Some(ms) => Duration::from_millis(ms.parse().ok()?),
+        None => Duration::from_secs(time.parse().ok()?),
+    };
     let path = parts.next()?;
     let plain = |part: &str| {
         !part.is_empty()
@@ -117,7 +240,7 @@ fn place(said: &str) -> Option<(PathBuf, u64)> {
     })
 }
 
-fn make(path: &Path, at: u64) -> std::io::Result<Goes> {
+fn make(path: &Path, at: Duration) -> std::io::Result<Goes> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -134,7 +257,7 @@ fn close(to: Goes) -> std::io::Result<()> {
     };
     let file = file.into_inner().map_err(|error| error.into_error())?;
     // A list is by when a chat was last changed there.
-    let changed = UNIX_EPOCH.checked_add(Duration::from_secs(at));
+    let changed = UNIX_EPOCH.checked_add(at);
     changed.map_or(Ok(()), |changed| file.set_modified(changed))
 }
 
@@ -249,6 +372,7 @@ mod tests {
             &packed.finish().unwrap()[..],
             &inside,
             &AtomicBool::new(false),
+            Inventory::default(),
         );
         (dir, found)
     }
@@ -273,6 +397,19 @@ mod tests {
         assert_eq!(names(dir.path()), ["in"]);
         assert_eq!(names(&dir.path().join("in")), ["claude"]);
         assert_eq!(names(&dir.path().join("in/claude")), ["-work"]);
+    }
+
+    #[test]
+    fn live_changes_keep_milliseconds_and_cannot_reuse_unknown_paths() {
+        let (_, at) = place("claude 100123ms -work/a.jsonl").unwrap();
+        assert_eq!(at, Duration::from_millis(100123));
+        for token in ["../about.json", &"a".repeat(64)] {
+            assert!(
+                told(&format!("home /home/me\nreuse {token}\nend\n"))
+                    .1
+                    .is_err()
+            );
+        }
     }
 
     #[test]
