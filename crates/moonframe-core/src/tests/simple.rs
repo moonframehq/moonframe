@@ -113,6 +113,7 @@ fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
     };
     // The provider puts the number in; what the brief leaves open is filled.
     assert!(brief.contains("/mods/window-*/main.luau"));
+    assert!(brief.contains("/mods/window-*/APP.md") && brief.contains("Preserve the user"));
     for left in [
         "{dir}",
         "{name}",

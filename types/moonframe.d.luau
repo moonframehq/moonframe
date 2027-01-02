@@ -6510,6 +6510,7 @@ type UseAgentChatProps = {
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,
+	read branch: any,
 	read recipes: boolean?,
 	read modes: { [string]: string }?, read host_modes: { [string]: { [string]: string } }?,
 	read compact: boolean?,
@@ -6528,6 +6529,7 @@ type UseAgentChatProps = {
 	read empty: any,
 	read above: { any }?,
 	read tools: any,
+	read library: any,
 	read voice: any,
 	read no_agents: boolean?,
 	read title: string?,
@@ -6908,6 +6910,7 @@ type UseChannelRowProps = {
 }
 type UseChatActionsProps = {
 	read usage: any,
+	read indicator: any,
 	read working: boolean?,
 	read accepts: boolean?,
 }
@@ -6922,6 +6925,7 @@ type UseChatBoxProps = {
 	read working: boolean?,
 	read accepts: boolean?,
 	read usage: any,
+	read indicator: any,
 }
 type UseChatBypassProps = {
 	read note: boolean?,
@@ -7005,6 +7009,7 @@ type UseChatCopyProps = {
 	read text: string?,
 	read key: string?,
 	read mine: boolean?,
+	read branch: string?,
 	read pending: boolean?,
 	read copied: boolean?,
 	read to: string?,
@@ -7118,6 +7123,7 @@ type UseChatWaitingProps = {
 	read view: any,
 	read agent: string?,
 	read chat: string?,
+	read editable: boolean?,
 	read plan_open: boolean?,
 	read plan_toggle: any,
 	read whole: { [string]: boolean }?,

@@ -10,9 +10,7 @@ use {
     herdr_chat_protocol::Agent,
     moonframe_providers::Handle,
     serde_json::{Value, json},
-    sheprd_client::{agent_manage, login_env},
     std::{
-        ffi::OsString,
         io::{BufRead, BufReader, ErrorKind, Read},
         process::{Command, Stdio},
         sync::{
@@ -126,6 +124,9 @@ impl Chats {
             return Err(format!("{name} is being installed: one at a time"));
         }
         let tools = setup.tools;
+        #[cfg(windows)]
+        let installer = super::windows::installer(agent, self.path.clone())?;
+        #[cfg(unix)]
         let script = (tools.script)(agent).ok_or_else(|| {
             let name = agent.display_name();
             format!("{name} can't be installed from here: use its own command")
@@ -136,7 +137,10 @@ impl Chats {
         let shared = Arc::clone(&self.state);
         let host = host.clone();
         // Of the user's own shell, for an app started from the desktop.
+        #[cfg(unix)]
         let login = !self.isolated;
+        #[cfg(unix)]
+        let installer = move || Ok(command(&script, login));
         thread::Builder::new()
             .name("chat-install".to_owned())
             .spawn(move || {
@@ -150,7 +154,7 @@ impl Chats {
                     drop(state);
                     host.wake();
                 };
-                let result = run(command(&script, login), &stopped, TIMEOUT, on_step);
+                let result = installer().and_then(|cmd| run(cmd, &stopped, TIMEOUT, on_step));
                 let signed_in = result.is_ok() && (tools.signed_in)(agent);
                 let mut state = lock(&shared);
                 let Some(job) = state.setup.installing(serial) else {
@@ -175,7 +179,12 @@ impl Chats {
     }
 }
 
+#[cfg(unix)]
 fn command(script: &str, login: bool) -> Command {
+    use {
+        sheprd_client::{agent_manage, login_env},
+        std::ffi::OsString,
+    };
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg(script).env("NO_COLOR", "1");
     if login {

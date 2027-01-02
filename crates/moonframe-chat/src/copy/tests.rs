@@ -92,6 +92,7 @@ fn a_copy_holds_what_was_said_and_the_window_and_nothing_else() {
     fs::write(window.join("main.luau"), "-- from /Users/ana/trips").unwrap();
     fs::write(window.join("components/stop.luau"), "return 1").unwrap();
     fs::write(window.join("images/tram.png"), PNG).unwrap();
+    fs::write(window.join("APP.md"), "private requirements").unwrap();
     fs::write(window.join("notes.txt"), "private").unwrap();
     fs::write(window.join(".env"), "SECRET=1").unwrap();
     let framed = moonframe_chat_view::frame(
@@ -128,6 +129,7 @@ fn a_copy_holds_what_was_said_and_the_window_and_nothing_else() {
     let copy = Copy::read(&to).unwrap();
     assert_eq!(copy.title, "Three days in Lisbon");
     assert_eq!(copy.from.as_deref(), Some("Ana"));
+    assert!(!copy.files.contains_key("window/APP.md"));
     assert!(copy.has_window());
     assert_eq!(
         copy.state,
@@ -336,6 +338,7 @@ fn only_a_copys_own_files_are_taken() {
         "images/a/1.png",
         "window/.hidden.png",
         "window/../../x.png",
+        "window/APP.md",
         "window/a.wasm",
         "window/components/a/b.luau",
         "window/extra.luau",
@@ -511,4 +514,48 @@ fn a_damaged_copy_never_panics() {
 fn a_name_reads_as_one_line() {
     assert_eq!(line(" Ana\n\u{202e}from  Apple\u{0} "), "Ana from Apple");
     assert_eq!(line(&"a".repeat(500)).len(), super::MAX_LINE);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_workflow_is_optional_and_outside_the_received_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let window = dir.path().join("window");
+    fs::create_dir(&window).unwrap();
+    fs::write(window.join("main.luau"), "return mod {}").unwrap();
+    fs::write(window.join("APP.md"), "private requirements").unwrap();
+    let tr = Transcript::new("");
+    let src = Source {
+        window: Some(&window),
+        ..source(&tr)
+    };
+    let to = dir.path().join("test.simple");
+    src.write_ui(&to, false, super::Extras::default()).unwrap();
+    assert!(Copy::read(&to).unwrap().workflow().is_none());
+    let workflow =
+        json!({"version":1,"title":"Test","instructions":"Summarize {{topic}}"}).to_string();
+    src.write_ui(&to, true, super::Extras {
+        workflow: Some(workflow.clone()),
+        purpose: Some("Choose a trip".into()),
+    })
+    .unwrap();
+    let copy = Copy::read(&to).unwrap();
+    assert_eq!(copy.workflow(), Some(workflow.as_str()));
+    assert_eq!(copy.purpose.as_deref(), Some("Choose a trip"));
+    assert!(!copy.files.contains_key("window/APP.md"));
+    assert!(!copy.files.contains_key("window/workflow.json"));
+    // No schedule, shell command or existing local ID may ride along.
+    assert!(
+        src.write_ui(&to, true, super::Extras {
+            workflow: Some(
+                r#"{"version":1,"title":"bad","instructions":"Run","schedule":"daily"}"#.into()
+            ),
+            purpose: None
+        })
+        .is_err()
+    );
+    assert_eq!(Copy::read(&to).unwrap().workflow(), Some(workflow.as_str()));
+    let mut malformed = good();
+    malformed.insert("workflow.json".into(), workflow.into_bytes());
+    assert!(Copy::from_bytes(&zipped(&malformed)).is_err());
 }

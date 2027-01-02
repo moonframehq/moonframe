@@ -36,20 +36,30 @@
 //! `app.mcp` is `{ available, error?, active, servers, presets, imports?,
 //! chats }`; see [`view`].
 
+// keep-sorted start
+mod approval;
+mod apps;
 mod chats;
 pub mod configuration_set;
 mod connected;
 mod edit;
+mod gateway;
 mod look;
 mod own;
 mod own_app;
+mod permissions;
 mod sign_in;
 mod state;
 #[cfg(test)]
 mod tests;
 mod view;
+// keep-sorted end
 
-pub use own::{GATEWAY, serve, server};
+pub use {
+    approval::ToolCall,
+    apps::{document as app_document, stdio as app_stdio},
+    own::{GATEWAY, serve, server},
+};
 
 use {
     crate::{
@@ -78,6 +88,13 @@ pub fn native() -> Box<dyn Native> {
     ))
 }
 
+/// Install the host's native one-shot approval dialog.
+pub fn native_with_approval(confirm: fn(ToolCall) -> bool) -> Box<dyn Native> {
+    let mut provider = Provider::new(own::config(), SignIns::new(Arc::new(sign_in::browser)));
+    provider.confirm = Some(confirm);
+    Box::new(provider)
+}
+
 /// What one message asks.
 const ACTIONS: &[&str] = &[
     // keep-sorted start
@@ -103,6 +120,9 @@ struct Provider {
     imports: Option<Vec<Found>>,
     /// In the app's connections while it runs.
     added: Option<Added>,
+    confirm: Option<fn(ToolCall) -> bool>,
+    apps: Option<apps::Apps>,
+    approvals: Option<moonframe_providers::mcp::socket::Listening>,
     /// The list, a sign-in or a server's tools changed since they were
     /// published.
     changed: Arc<AtomicBool>,
@@ -119,6 +139,9 @@ impl Provider {
             known: Known::default(),
             imports: None,
             added: None,
+            confirm: None,
+            apps: None,
+            approvals: None,
             changed: Arc::default(),
         }
     }
@@ -134,12 +157,16 @@ impl Provider {
     }
 
     fn publish(&self, host: &Handle) {
-        host.publish_json(&view::view(
+        let mut view = view::view(
             Some(&self.config),
             &self.known,
             self.imports.as_deref(),
             self.mods.as_deref(),
-        ));
+        );
+        if let Some(apps) = &self.apps {
+            apps.publish(&mut view);
+        }
+        host.publish_json(&view);
     }
 
     /// Reads again what a change to the list, a sign-in or its end changes.
@@ -180,7 +207,11 @@ impl Provider {
             "add" => {
                 return edit::add(config, message.get("add").unwrap_or(&Value::Null)).map(Some);
             },
-            "forget" => chats::forget(config, mods()?, name()?),
+            "forget" => {
+                let window = name()?;
+                apps::forget(window);
+                chats::forget(config, mods()?, window)
+            },
             "switch" => {
                 let chat = message.get("chat").and_then(Value::as_str);
                 let on = message.get("on").and_then(Value::as_bool);
@@ -241,6 +272,15 @@ impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.managers = Mods::from_settings(host.settings(), "managers");
         self.mods = chats::mods();
+        self.apps = self
+            .mods
+            .clone()
+            .and_then(|mods| apps::Apps::start(host, self.config.clone(), mods));
+        if let Some(confirm) = self.confirm {
+            self.approvals = approval::listen(self.config.clone(), confirm)
+                .inspect_err(|error| tracing::warn!("MCP approval requests unavailable: {error}"))
+                .ok();
+        }
         own::opened(&self.config);
         moonframe_providers::mcp::keeps_own_servers();
         // One started ahead before this has Sheprd's servers, not these.
@@ -252,6 +292,7 @@ impl Native for Provider {
             let (host, changed) = (host.clone(), Arc::clone(&self.changed));
             moonframe_providers::mcp::offer_pick(Box::new(move |chat, picks| {
                 chats::begin(&config, &mods, chat, picks)?;
+                apps::forget(chat);
                 changed.store(true, Ordering::Release);
                 host.wake();
                 Ok(())
@@ -269,12 +310,15 @@ impl Native for Provider {
 
     /// Woken by Settings, once it changed the list, and by a sign-in's end.
     fn tick(&mut self, host: &Handle) {
+        let delivered = self.apps.as_ref().is_some_and(apps::Apps::changed);
         if self.changed.swap(false, Ordering::AcqRel) {
             self.refresh();
             self.publish(host);
             shared().changed();
             // A chat started ahead was offered what was on before.
             moonframe_providers::mcp::changed();
+        } else if delivered {
+            self.publish(host);
         }
     }
 

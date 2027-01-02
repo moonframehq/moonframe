@@ -8,6 +8,7 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "New Chat", msg = "new", shortcut = "secondary-n" },
 		{ label = "New Window", command = "new-window", shortcut = "secondary-shift-n" },
 		{ label = "Open a Copy…", msg = "open-copy", shortcut = "secondary-o" },
+		{ label = "Save as Workflow…", msg = "save-workflow" },
 		{ label = "Send a Copy…", msg = "send-copy" },
 	} },
 	{ title = "View", items = {
@@ -18,6 +19,7 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y", hidden = true },
 		{ label = "Saved UIs", msg = "show-saved", shortcut = "secondary-shift-y", hidden = true },
 		{ label = "Apps", msg = "apps" },
+		{ label = "Workflows", msg = "workflows" },
 		{ label = "Agents", msg = { activity = "agents" }, mod = "agents" },
 		{ label = "Schedules", msg = { activity = "schedules" }, mod = "schedules" },
 		{ label = "Mute Agent Popups", msg = "mute-popups", checked = { mute_popups = true } },

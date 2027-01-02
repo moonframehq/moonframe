@@ -63,6 +63,41 @@ pub(crate) fn show_connections() -> Result<(), String> {
         .map(|_| ())
 }
 
+/// Keep arguments out of the cards readable by mods. A missing window,
+/// closed dialog or timeout never authorizes a tool.
+#[cfg(feature = "mcp-servers")]
+pub(crate) fn approve_tool(call: moonframe_mcp_servers::ToolCall) -> bool {
+    let Some(windows) = WINDOWS.get() else {
+        return false;
+    };
+    let (tell, told) = mpsc::channel();
+    let shown = windows.on(Which::Front, WAIT, move |_, window, cx| {
+        let origin = match call.window {
+            Some(id) => format!("{} in {id}", call.agent),
+            None => call.agent,
+        };
+        let answer = Question {
+            passed: Some(call.arguments),
+            patience: Some(ANSWERS),
+            ..Question::new(
+                "plug",
+                format!("Allow {} on {}?", call.tool, call.server),
+                format!(
+                    "{origin} wants to run this MCP tool once. It may send data or make changes."
+                ),
+                &["Allow Once", "Deny"],
+            )
+        }
+        .ask(window, cx);
+        cx.spawn(async move |_, _| {
+            let _ = tell.send(answer.await.ok() == Some(0));
+        })
+        .detach();
+        Ok(())
+    });
+    shown.is_ok() && told.recv_timeout(ANSWERS).unwrap_or(false)
+}
+
 fn ask(windows: &Windows, question: &Asked) -> Result<bool, String> {
     let which = match &question.who {
         Who::Agents => Which::Front,

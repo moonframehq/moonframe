@@ -14,6 +14,7 @@ local plugin_note = use "plugin-note"
 local simple_ideas = use "simple-ideas"
 local simple_links = use "simple-links"
 local status_line = use "status-line"
+local workflow_library = use "workflow-library"
 
 local pages: any = apps_asks { data = true }
 
@@ -33,7 +34,7 @@ type Props = {
 	-- The shell's: the app picked, and those opened once.
 	-- `note`: what components/plugin-note says. `chats`: the user's, for new
 	-- ideas. `barred`: the window was asked for with room for the bar.
-	state: { app: string?, seen: { [string]: boolean }, note: any?, chats: { any }?, barred: boolean? },
+	state: { workflow: any?, app: string?, seen: { [string]: boolean }, note: any?, chats: { any }?, barred: boolean? },
 	-- What the status line is given, when one shows.
 	status: any,
 	-- The command palette, while it shows.
@@ -160,6 +161,11 @@ return component {
 			},
 			framed and props.status and status_line(props.status),
 			props.palette,
+			props.state.workflow and workflow_library {
+				id = "library", source = props.state.workflow, current = props.current, window = props.window,
+				saved = props.saved, schedules = table.find(props.mods or {}, "schedules") ~= nil,
+				scheduling = open and open.id == "schedules",
+			},
 			-- What a window, the back button or a link asks to open.
 			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, ready = props.ready, state = props.state },
 			-- A `simple://` link asks app-go too, through the shell.

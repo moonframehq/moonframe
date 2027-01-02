@@ -138,6 +138,6 @@ impl Saved {
 
     /// One of `app.chat.saved`.
     pub(super) fn shared(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "from": self.from })
+        json!({ "id": self.id, "name": self.name, "from": self.from, "created": self.created.to_string() })
     }
 }

@@ -7,7 +7,7 @@ use {
 
 /// Only windows in this profile. A worktree may also be named `window-3`.
 /// Compare the paths as supplied by `place::own` without touching the disk.
-fn is_window_cwd(cwd: &Path, user: &Path) -> bool {
+pub(crate) fn is_window_cwd(cwd: &Path, user: &Path) -> bool {
     if cwd.strip_prefix(user).ok().and_then(Path::parent) != Some(Path::new("mods")) {
         return false;
     }

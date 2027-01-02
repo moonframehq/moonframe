@@ -26,6 +26,7 @@ mod adding;
 mod disk;
 mod empty;
 mod reading;
+mod tools;
 // keep-sorted end
 
 /// What the page asks of the window: to show what can be added, or no longer.
@@ -61,6 +62,7 @@ pub(super) struct ConnectionsPage {
     reading: HashMap<String, bool>,
     /// How much disk space each takes.
     disk: disk::Disk,
+    tools: tools::Panel,
     /// The first read took long enough to say so.
     slow: bool,
     /// Other apps here have some to import, as last looked, and whether that
@@ -101,6 +103,7 @@ impl ConnectionsPage {
             selected: None,
             reading: HashMap::new(),
             disk: disk::Disk::default(),
+            tools: tools::Panel::default(),
             slow: false,
             importable: false,
             looking: false,
@@ -383,6 +386,9 @@ impl ConnectionsPage {
                         .child(trouble),
                 )
             })
+            .when_some(connection.tools.as_ref(), |page, tools| {
+                page.child(self.tool_settings(connection, tools, cx))
+            })
             .when(for_everyone(connection), |page| {
                 page.child(
                     div()
@@ -620,7 +626,10 @@ fn added(listed: &[Listed]) -> impl Iterator<Item = (Key, &Connection)> {
 
 /// Whether every chat can use it as it is now.
 fn for_everyone(connection: &Connection) -> bool {
-    connection.everyone && connection.on != Some(false) && connection.state == State::Connected
+    connection.tools.is_none()
+        && connection.everyone
+        && connection.on != Some(false)
+        && connection.state == State::Connected
 }
 
 /// A row's second line, and whether it wants the user's attention.
@@ -632,6 +641,7 @@ fn summary(connection: &Connection) -> (String, bool) {
         State::Available => ("Not connected".to_owned(), false),
         State::SignIn => ("Needs sign-in".to_owned(), true),
         State::Failed(_) => ("Not working".to_owned(), true),
+        State::Connected if connection.tools.is_some() => ("MCP server".to_owned(), false),
         State::Connected if connection.everyone => ("Every chat".to_owned(), false),
         State::Connected => {
             let agents = connection

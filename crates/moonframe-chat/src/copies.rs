@@ -347,7 +347,18 @@ pub(crate) fn handle(
             if action == "open_copy" {
                 Box::new(move |shared| open(shared, &path))
             } else {
-                Box::new(move |_| Copy::read(&path).map(|copy| about(&copy)))
+                let review = from == "shell/open-copy#open";
+                Box::new(move |_| {
+                    let copy = Copy::read(&path)?;
+                    let mut info = about(&copy);
+                    if review && let Some(text) = &copy.purpose {
+                        info["purpose"] = json!(text);
+                    }
+                    if review && let Some(text) = copy.workflow() {
+                        info["attachment"] = json!(text);
+                    }
+                    Ok(info)
+                })
             }
         },
     };

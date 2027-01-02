@@ -5,6 +5,7 @@
 -- versions.rs). Going back makes a version live again in the same chat, which
 -- goes on from there; a saved UI stays as it was saved until it is updated.
 
+local requirements: any = use "app-spec-editor" {}
 local chat_form = use "chat-form"
 local checkbox = use "checkbox"
 local icon_button = use "icon-button"
@@ -20,6 +21,7 @@ type Folder = { id: string, name: string }
 
 type Props = {
 	chat: string,
+	duplicate: boolean?,
 	title: string?,
 	mod: string?,
 	version: Window?,
@@ -323,6 +325,7 @@ return component {
 		["version"] = "the mod's in `app.chat.versions`; without it there is only the chat to change",
 		["busy"] = "its agent is at work, and may be changing the window",
 		["icon"] = "its window's, for a version with no picture",
+		["duplicate"] = "Offer an independent copy of this local conversation",
 		["compact"] = "a button alone, where the open chats show by name",
 		["width"] = "the most the title takes, in pixels",
 		["favorite"] = "whether it is a favorite; nil when it can't be yet",
@@ -348,8 +351,14 @@ return component {
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
+		local handled = requirements.update(msg, props, state.open)
+		if handled then return state, handled end
 		if msg == "close" or (msg == "toggle" and state.open) then
 			return state, close(state, props)
+		elseif msg == "duplicate" and props.duplicate then
+			local sends = close(state, props) or {}
+			table.insert(sends, { to = "parent", msg = { branch = { chat = props.chat } } })
+			return state, sends
 		elseif msg == "toggle" or msg == "open" then
 			local title = props.title or ""
 			state.open, state.problem, state.about = true, nil, nil
@@ -406,7 +415,10 @@ return component {
 		local version: Window = props.version or {}
 		local still = props.busy ~= true
 		local content: { any } = {}
-		if state.naming then
+		local editor = state.open and requirements.view(props)
+		if editor then
+			table.insert(content, editor)
+		elseif state.naming then
 			content = offer(props, state, still)
 		else
 			table.insert(content, chat_form {
@@ -419,8 +431,12 @@ return component {
 				picking = state.picking,
 				filing = state.filing,
 			})
+			if props.duplicate then
+				table.insert(content, ui.button { "Duplicate Chat…", icon = "copy", variant = "ghost", small = true, disabled = not still, msg = "duplicate" })
+			end
 			if props.version then
 				table.insert(content, line())
+				table.insert(content, ui.button { "App Requirements…", icon = "file-text", variant = "ghost", small = true, disabled = not still or state.waiting, msg = "spec-open" })
 				if #state.list > 1 then
 					table.insert(content, ui.row {
 						align = "center",

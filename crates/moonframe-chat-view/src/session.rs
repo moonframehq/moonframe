@@ -18,6 +18,7 @@ pub fn agent_id(name: &str) -> &str {
 /// Older helpers and saved transcripts still supply the original display name.
 pub fn agent_label(label: &str) -> &str {
     match label {
+        "goose" => "Goose",
         "Moltis" | "moltis" | "lumen" => "Lumen",
         _ => label,
     }

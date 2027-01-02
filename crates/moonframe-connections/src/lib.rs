@@ -45,6 +45,7 @@
 mod ask;
 mod connection;
 mod service;
+mod tools;
 // keep-sorted end
 // keep-sorted end
 
@@ -52,4 +53,5 @@ pub use {
     ask::{Cards, Open, Question},
     connection::{Act, Connection, Fact, Reader, State, Who},
     service::{Added, Connections, Listed, Service, Watching, shared},
+    tools::{Permission, ToolAction, ToolRules, ToolSettings},
 };

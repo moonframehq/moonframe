@@ -36,7 +36,7 @@
 #
 # SHEPRD_ACP names the sheprd-acp (scripts/release/sheprd-acp.sh) an app
 # with a `chat` provider ships, where the provider looks first, so its chats
-# run without Sheprd installed: beside the executable on macOS, in
+# run without Sheprd installed: beside the executable on macOS and Windows, in
 # share/<binary> on Linux, which an update replaces whole. Without it such an
 # app finds Sheprd's own, as a linked app does.
 #
@@ -134,13 +134,21 @@ fi
 # Copies SHEPRD_ACP into the folder $1, where the app looks for it, when the
 # app staged under $2 has a `chat` provider.
 chat_program() {
+    local helper=$1/sheprd-acp
+    if "$windows"; then
+        helper=$helper.exe
+        if [[ $profile == simple && -n ${DIST:-} && -z ${SHEPRD_ACP:-} ]]; then
+            echo "A Windows Simple archive requires SHEPRD_ACP (scripts/release/sheprd-acp.sh)" >&2
+            exit 1
+        fi
+    fi
     if [ -n "${SHEPRD_ACP:-}" ] && [ -n "$(find "$2" -path '*/providers/chat/provider.toml' -print -quit)" ]; then
         [ -x "$SHEPRD_ACP" ] || { echo "SHEPRD_ACP: no program $SHEPRD_ACP" >&2; exit 1; }
-        cp "$SHEPRD_ACP" "$1/sheprd-acp"
-        chmod 755 "$1/sheprd-acp"
+        cp "$SHEPRD_ACP" "$helper"
+        chmod 755 "$helper"
     fi
     if "$require_lumen"; then
-        python3 -B scripts/release/check_moltis.py --bundle "$1/sheprd-acp" "$2"
+        python3 -B scripts/release/check_moltis.py --bundle "$helper" "$2"
     fi
 }
 
@@ -253,7 +261,7 @@ stage() {
 
 if [ "$windows" = true ]; then
     if "$require_lumen"; then
-        echo "Simple for Windows does not bundle chat" >&2
+        echo "The pinned Windows chat helper does not include Lumen" >&2
         exit 1
     fi
     # Windows: one folder to unpack anywhere. The executable takes the app's
@@ -263,6 +271,10 @@ if [ "$windows" = true ]; then
     mkdir -p "$bundle"
     cp "$binary" "$bundle/$title.exe"
     stage "$bundle"
+    chat_program "$bundle" "$bundle"
+    if [[ $profile == simple && -n ${DIST:-} ]]; then
+        "$(command -v python3 || command -v python)" -B scripts/release/check_windows_chat.py "$bundle"
+    fi
     cp LICENSE "$bundle/LICENSE"
     if [ -n "${MOONFRAME_STAGED_RESOURCES:-}" ]; then
         "$bundle/$title.exe" --no-user --check

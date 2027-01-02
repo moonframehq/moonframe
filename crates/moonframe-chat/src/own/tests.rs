@@ -120,6 +120,34 @@ fn an_agent_edits_its_own_window_without_asking() {
 }
 
 #[test]
+fn app_requirements_are_only_for_the_local_window() {
+    let rig = rig();
+    let path = rig.path("APP.md");
+    assert!(rig.edits(&path));
+    std::fs::write(&path, "requirements").unwrap();
+    assert!(rig.answers(read(&[format!("{path}:2")])));
+    for other in [
+        "notes.md",
+        "parts/APP.md",
+        "../window-2/APP.md",
+        "../window-1/APP.md",
+    ] {
+        let name = rig.path(other);
+        std::fs::create_dir_all(std::path::Path::new(&name).parent().unwrap()).unwrap();
+        std::fs::write(&name, "other").unwrap();
+        assert!(!rig.edits(&name));
+        assert!(!rig.answers(read(&[path.clone(), name])));
+    }
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(rig.path("notes.md"), &path).unwrap();
+        assert!(!rig.edits(&path));
+        assert!(!rig.answers(read(&[path])));
+    }
+}
+
+#[test]
 fn files_elsewhere_or_of_another_kind_ask() {
     let rig = rig();
     for path in [

@@ -325,6 +325,40 @@ fn the_tools_are_counted_once_a_key_is_typed_or_the_server_turned_on() {
     until(&mut harness, "counted once typed", |view| {
         server(view, "other")["tools"] == 1
     });
+
+    // Identical upstream names on two HTTP servers stay independent.
+    // The native list knows the names. Mods only get the count.
+    use moonframe_connections::{Permission, Service as _, ToolAction};
+    let service = harness.provider.servers(&harness.host);
+    let access = |name: &str| {
+        service
+            .connections()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == name)
+            .unwrap()
+            .tools
+            .unwrap()
+    };
+    let typed = access("typed");
+    assert_eq!(typed.names.unwrap(), ["search"]);
+    service
+        .configure_tools(
+            "typed",
+            &typed.binding,
+            ToolAction::Override("search".into(), Some(Permission::Deny)),
+        )
+        .unwrap();
+    assert_eq!(
+        access("typed").rules.unwrap().permission("search"),
+        Permission::Deny
+    );
+    assert_eq!(
+        access("other").rules.unwrap().permission("search"),
+        Permission::Allow
+    );
+    let published = harness.send("shell", json!({}));
+    assert!(!server(&published, "typed").to_string().contains("search"));
 }
 
 #[test]

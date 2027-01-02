@@ -450,6 +450,12 @@ mod platform {
             macos::build(builder, window, cx)
         }
 
+        /// Apply the document network rules before any MCP resource runs.
+        #[cfg(all(feature = "web-view", feature = "mcp-servers", target_os = "macos"))]
+        pub(crate) fn seal_app(self, ready: impl FnOnce(Result<Native, String>) + 'static) {
+            macos::seal_native(self, ready);
+        }
+
         /// Builds and seals a standalone warm `WKWebView` document host on
         /// macOS, invoking `on_ready` on the main thread once content rules
         /// are installed. `on_finish` fires whenever a load finishes, and

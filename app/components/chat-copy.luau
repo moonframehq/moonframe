@@ -7,6 +7,7 @@ type Props = {
 	text: string?,
 	key: string?,
 	mine: boolean?,
+	branch: string?,
 	pending: boolean?,
 	copied: boolean?,
 	to: string?,
@@ -22,6 +23,7 @@ return component {
 	props = {
 		["text"] = "what the button copies, as written (an answer's markdown); no button without it",
 		["key"] = "the message's key, so it stays in place as others arrive, and the `copied` of what it sends",
+		["branch"] = "chat offering a fork from this prompt, sent to the parent",
 		["mine"] = "the user's own message: the button goes to the right",
 		["pending"] = "the message is still being written: its room is kept, without a button",
 		["copied"] = "show the check (the mod sets it from the message it hears)",
@@ -65,11 +67,16 @@ end]],
 			-- A box with nothing to send takes no `to`.
 			to = if copied then props.to else nil,
 			props[1],
-			shows and ui.row {
+			(shows or props.branch) and ui.row {
 				class = "chat-copy-bar",
 				-- Out by the button's own edge, so the icon lines up with the words.
 				float = if props.mine then { bottom = 0, right = -3 } else { bottom = 0, left = -3 },
-				ui.button {
+				props.branch and ui.button {
+					class = "chat-copy-button", small = true, variant = "ghost", icon = "git-branch",
+					tooltip = "Fork from this message", to = "parent",
+					msg = { branch = { chat = props.branch, before = key } },
+				},
+				shows and ui.button {
 					class = if copied then "chat-copy-done" else "chat-copy-button",
 					icon = if copied then "check" else "copy",
 					small = true,

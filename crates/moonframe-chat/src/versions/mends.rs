@@ -92,7 +92,7 @@ pub(crate) struct Mends {
 
 /// While it is there, what starts a turn of the chat waits (see `hold`), as
 /// its agent would change the files being written.
-struct Writing<'a>(&'a Shared, String);
+pub(super) struct Writing<'a>(&'a Shared, String);
 
 impl Drop for Writing<'_> {
     fn drop(&mut self) {
@@ -341,7 +341,11 @@ fn still<'a>(shared: &'a Shared, id: &str) -> Result<Writing<'a>, String> {
     begin_write(shared, id, true)
 }
 
-fn begin_write<'a>(shared: &'a Shared, id: &str, automatic: bool) -> Result<Writing<'a>, String> {
+pub(super) fn begin_write<'a>(
+    shared: &'a Shared,
+    id: &str,
+    automatic: bool,
+) -> Result<Writing<'a>, String> {
     let mut state = lock(shared);
     if automatic && state.versions.mends.off {
         return Err("windows are not repaired: it is off in Settings".to_owned());

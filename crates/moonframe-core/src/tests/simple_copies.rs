@@ -585,3 +585,49 @@ fn the_sender_is_suggested_once_and_can_be_edited_or_cleared() {
     assert!(sent(&mut ws, "send_copy").get("from").is_none());
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn previewing_a_received_workflow_cannot_import_or_run_it() {
+    let (_user, mut ws) = simple(&Entries::default());
+    ws.send(SHELL, SHELL, "open-copy".into());
+    ws.take_requests();
+    ws.send(
+        OPEN,
+        OPEN,
+        map([
+            ("picked", true.into()),
+            ("paths", Data::List(vec!["/in/sample.simple".into()])),
+        ]),
+    );
+    let _ = sent(&mut ws, "read_copy");
+    let text = r#"{"version":1,"title":"Trip","instructions":"Find buses"}"#;
+    ws.send(
+        "provider:chat",
+        OPEN,
+        map([
+            ("action", "read_copy".into()),
+            ("reply", "/in/sample.simple".into()),
+            ("ok", true.into()),
+            ("messages", Data::Integer(0)),
+            ("title", "Trip".into()),
+            ("window", true.into()),
+            ("attachment", text.into()),
+        ]),
+    );
+    ws.send(OPEN, OPEN, "import-workflow".into());
+    ws.send(OPEN, OPEN, "review".into());
+    let persisted = ws.slot(OPEN).unwrap().state().unwrap().unwrap();
+    assert!(!format!("{persisted:?}").contains("Find buses"));
+    assert!(ws.take_outbox().is_empty());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    ws.send(OPEN, OPEN, "import-workflow".into());
+    let action = sent(&mut ws, "workflow");
+    assert_eq!(
+        action.get("workflow").unwrap().get("text"),
+        Some(&text.into())
+    );
+    assert_eq!(
+        action.get("workflow").unwrap().get("op"),
+        Some(&"receive".into())
+    );
+}

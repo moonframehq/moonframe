@@ -87,7 +87,11 @@ impl App {
         loop {
             let state = lock(&self.shared);
             if !state.versions.waits(&state.chats[0]) {
-                assert_eq!(shared(&state)["window-1"]["count"], versions);
+                if versions == 0 {
+                    assert!(shared(&state)["window-1"].is_null());
+                } else {
+                    assert_eq!(shared(&state)["window-1"]["count"], versions);
+                }
                 return;
             }
             drop(state);
@@ -246,7 +250,12 @@ fn a_saved_ui_stays_as_it_was_until_it_is_updated() {
     assert_eq!(id, "saved-1");
     assert_eq!(app.text("saved-1/main.luau"), "a calendar");
     assert_eq!(app.text("saved-1/components/day.luau"), "a day");
-    let listed = json!([{ "id": "saved-1", "name": "Run calendar", "from": "Half marathon" }]);
+    // Exactly the public metadata, including the workflow's creation stamp.
+    let created = lock(&app.shared).versions.saved(&id).unwrap().created;
+    let listed = json!([{
+        "id": "saved-1", "name": "Run calendar", "from": "Half marathon",
+        "created": created.to_string(),
+    }]);
     assert_eq!(lock(&app.shared).versions.shared(), listed);
     assert_eq!(app.versions()[0]["title"], "Run calendar");
     let changed = || shared(&lock(&app.shared))["window-1"]["changed"].clone();
@@ -326,6 +335,8 @@ fn what_is_not_the_senders_or_not_ready_is_refused() {
         handle(&app.shared, &app.host, ("other", "other"), action, &message)
     };
     assert!(other("versions_of", json!({ "versions_of": "a" })).is_err());
+    assert!(other("read_app_spec", json!({ "read_app_spec": "a" })).is_err());
+    assert!(other("write_app_spec", json!({ "write_app_spec": "a" })).is_err());
     assert!(
         app.tell("save_ui", &json!({ "save_ui": "a", "name": " " }))
             .is_err()
@@ -541,6 +552,7 @@ fn share_only_the_saved_snapshot_even_after_the_chat_is_gone() {
         "a day"
     );
     assert!(!window.join("saved.json").exists());
+    assert!(!window.join("APP.md").exists());
 
     moonframe_providers::grant_save("shell/x#1", &path);
     assert_eq!(app.ask("send_ui", send)["ok"], false);

@@ -143,6 +143,7 @@ mod bar;
 mod caller;
 mod commands;
 mod connection;
+mod context;
 mod copies;
 pub mod copy;
 mod earlier;
@@ -174,6 +175,7 @@ mod recording;
 mod remote;
 #[cfg(feature = "replay")]
 mod replay;
+mod reply;
 mod room;
 #[cfg(unix)]
 mod scheduler;
@@ -188,6 +190,8 @@ mod wake;
 mod warm;
 mod whereabouts;
 mod words;
+#[cfg(unix)]
+pub mod workflow;
 // keep-sorted end
 
 #[cfg(feature = "replay")]
@@ -463,22 +467,7 @@ pub(crate) fn lock(shared: &Mutex<State>) -> MutexGuard<'_, State> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
-    if let Ok(data) = moonframe_providers::from_json(answer) {
-        host.send(to, data);
-    }
-}
-
-pub(crate) fn send_to(
-    host: &Handle,
-    origin: moonframe_providers::Origin,
-    to: &str,
-    answer: &Value,
-) {
-    if let Ok(data) = moonframe_providers::from_json(answer) {
-        host.send_to_origin(origin, to, data);
-    }
-}
+use reply::{send, send_to};
 
 #[derive(Default)]
 pub struct Chats {
@@ -547,10 +536,7 @@ impl Native for Chats {
         self.path = if self.isolated {
             OsString::new()
         } else {
-            moonframe_providers::program::search_path(
-                std::env::var_os("PATH").as_deref(),
-                home.as_deref(),
-            )
+            program::search_path(std::env::var_os("PATH").as_deref(), home.as_deref())
         };
         let setting = settings
             .get("program")
@@ -670,6 +656,10 @@ impl Native for Chats {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        #[cfg(unix)]
+        if let Some(request) = message.get("workflow") {
+            return self.workflow(host, from, request);
+        }
         if let Some(request) = message.get("models") {
             return self.manage_models(host, from, request);
         }
@@ -688,6 +678,13 @@ impl Native for Chats {
                 && let Some(bridge) = &self.scheduler
             {
                 bridge.ui(message);
+            }
+            return;
+        }
+        if message.get("prompt_state").is_some() {
+            // A private checkpoint changes nothing on screen.
+            if self.starters.allows(from) {
+                versions::branch::complete(&self.state, owner(from), &message);
             }
             return;
         }
@@ -717,7 +714,10 @@ impl Native for Chats {
             }
             send(host, from, &answer);
             // What it answers with is no part of `app.chat`.
-            if matches!(action, "earlier" | "tool_output" | "share_name") {
+            if matches!(
+                action,
+                "earlier" | "tool_output" | "share_name" | "inspect_context"
+            ) {
                 return;
             }
         }
@@ -834,6 +834,9 @@ impl Chats {
             _ if self.asks_history(action, message) => {
                 self.ask_history(host, (from, owner), action, message)
             },
+            "inspect_context" | "compact_context" => {
+                context::handle(&self.state, from, action, message)
+            },
             "tool_output" => {
                 let page = message.get("page").and_then(Value::as_u64).unwrap_or(0);
                 output::page(
@@ -915,15 +918,8 @@ impl Chats {
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
                 let (context, ran) = self.prompt_context(action, message, owner, id);
-                let command = context.and_then(|context| {
-                    // The fixture keys are the words submitted in the composer.
-                    let frame = context.as_deref().filter(|_| {
-                        !lock(&self.state)
-                            .chat(id)
-                            .is_some_and(|chat| chat.agent == recording::AGENT)
-                    });
-                    commands::command(action, message, frame)
-                });
+                let command =
+                    context.and_then(|ctx| self.requested(action, id, message, ctx.as_deref()));
                 command.and_then(|command| {
                     let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
                     if let Command::SetAgent { agent } = command
@@ -931,7 +927,13 @@ impl Chats {
                     {
                         return lock(&self.state).handoff(from, id, agent, reply);
                     }
+                    let point = versions::branch::before(&self.state, owner, id, message);
                     let sent = lock(&self.state).submit(host, from, id, command, (reply, action));
+                    if sent.is_ok()
+                        && let Some(point) = point
+                    {
+                        point.sent(&self.state, message);
+                    }
                     self.runs_told(id, sent.is_ok(), ran);
                     sent
                 })

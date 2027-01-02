@@ -12,13 +12,24 @@ use {
 
 /// Without it a folder is no window.
 pub(crate) const MAIN: &str = "main.luau";
+/// Private requirements travel only with local snapshots.
+pub(crate) const SPEC: &str = "APP.md";
 /// What a saved UI is called and keeps, in its folder: no file of the window.
 pub(super) const RECORD: &str = "saved.json";
 /// The most files a window has, and bytes of all of them.
-const MAX_FILES: usize = 256;
-const MAX_ALL: u64 = 60 << 20;
+pub(super) const MAX_FILES: usize = 256;
+pub(super) const MAX_ALL: u64 = 60 << 20;
 /// How deep its folders go: `components/` and one more.
 const DEPTH: usize = 2;
+
+/// A local requirements file must never alias a different document.
+pub(crate) fn regular_spec(meta: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(meta) != 1 {
+        return false;
+    }
+    meta.is_file()
+}
 
 /// By their path in the window's folder, with `/`.
 pub(crate) type Files = BTreeMap<String, Vec<u8>>;
@@ -56,7 +67,11 @@ fn gather(
         if kind.is_dir() && deeper > 0 {
             gather(&entry.path(), &format!("{path}/"), deeper - 1, left, files)?;
         } else if kind.is_file() && path != RECORD {
-            let size = entry.metadata()?.len();
+            let meta = entry.metadata()?;
+            if path == SPEC && !regular_spec(&meta) {
+                continue;
+            }
+            let size = meta.len();
             *left = left
                 .checked_sub(size)
                 .filter(|_| files.len() < MAX_FILES)

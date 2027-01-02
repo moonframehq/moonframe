@@ -44,7 +44,9 @@ local status_line = use "status-line"
 local tree_asks = use "tree-asks"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
+local branches: any = use "simple-branch" { data = true }
 local seats: any = use "chat-seats" { data = true }
+local workflows: any = use "workflow-asks" { data = true }
 local many: any = forget_chats { data = true }
 local popups: any = popup_desk { data = true }
 local shows: any = plugin_show { data = true }
@@ -74,7 +76,7 @@ type State = {
 	example: string?, -- from `app.chat.examples`
 	-- The saved UI a new chat starts from: opened beside it, or to copy.
 	opened: string?,
-	seed: string?,
+	seed: string?, branch: any,
 	-- The worktree a new chat is to work in (components/tree-chat); `sure` for one
 	-- just added here. And the repository a new worktree is asked for.
 	folder: { path: string, sure: boolean? }?,
@@ -100,7 +102,7 @@ type State = {
 	-- The first favorites, offered over a new chat.
 	favorites: { any },
 	-- What a new chat is to be asked as it first shows.
-	begin: string?, aside: string?, seats: any, -- `aside` is for its agent, not shown; `seats` is components/chat-seats'
+	workflow: any?, begin: any?, aside: string?, seats: any, -- `aside` is for its agent, not shown; `seats` is components/chat-seats'
 	-- The app's window is the one in front, and what the chat provider was
 	-- last told this one shows: a chat's id, or `false`.
 	active: boolean,
@@ -267,7 +269,7 @@ local function fresh(state: State)
 	state.app, state.current = nil, nil
 	state.copy, state.example = nil, nil
 	state.opened, state.back = nil, nil
-	state.seed, state.folder, state.aside = nil, nil, nil
+	state.seed, state.folder, state.aside, state.branch = nil, nil, nil, nil
 	seats.leave(state)
 	state.tools = false
 end
@@ -461,10 +463,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "settings" then
 		return state, { { to = "app:window", msg = { open = "settings-chats" } } }
 	elseif msg == "begun" then
-		-- The new chat is drawn now, so it can be asked.
-		local prompt = state.begin
-		state.begin = nil
-		return state, if prompt then { { to = `agent-chat#talk-{state.last + 1}`, msg = { suggest = prompt } } } else nil
+		return state, workflows.begun(state)
+	elseif msg == "workflows" or msg == "save-workflow" or (type(msg) == "table" and (msg.workflow_run or msg.workflow_close)) then
+		return state, workflows.hear(state, msg, current(state), SHELL)
 	elseif msg == "room" or msg == "welcome" or msg == "welcome-compact" then
 		state.roomy = true
 		return state, { { to = "app:grow", msg = if msg == "room" then CHAT elseif msg == "welcome" then WELCOME else SHELF } }
@@ -511,6 +512,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 	elseif type(msg) ~= "table" then
 		return nil, nil
+	elseif msg.branch ~= nil or msg.branch_start or msg.branch_snapshot or msg.branch_loaded or (type(msg.reply) == "table" and msg.reply.simple_branch) then
+		return state, branches.hear(state, msg, open)
 	elseif msg.activity ~= nil then
 		if type(msg.activity) == "string" and loaded_mods and not table.find(loaded_mods, msg.activity) then return nil, nil end
 		state.app, state.from = msg.activity or nil, msg.from
@@ -691,7 +694,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.refused = if msg.ok then nil else msg.error
 		return state, if msg.ok and msg.action == "start" then open(state, { window = 0, chat = msg.chat, title = msg.reply }, false) else nil
 	elseif msg.started then
-		-- The first prompt of the chat of that number started its session.
 		local number = look.window_number(msg.cwd)
 		local sends: { any } = revoke({ { to = "app:grow", msg = CHAT } }, number, false)
 		state.roomy = true
@@ -757,7 +759,7 @@ return mod<<State>> {
 		end
 		state.reopens = true
 		state.refused = nil
-		if restored then popups.restore(state) end
+		if restored then state.branch = nil; popups.restore(state) end
 		state.chats = state.chats or {}
 		for _, chat in state.chats do
 			chat.window = chat.window or chat.n
@@ -773,7 +775,7 @@ return mod<<State>> {
 			state.home = state.start ~= "new"
 		end
 		if restored then state.note, state.launches = nil, (state.launches or 0) + 1 end
-		state.place, state.palette = pages.kept(state), nil
+		state.place, state.palette, state.workflow = pages.kept(state), nil, nil
 		trails.clear()
 		state.placed = state.placed or {}
 		state.seen = state.seen or {}
@@ -953,7 +955,7 @@ return mod<<State>> {
 				hidden = hidden,
 				places = { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
 				star = if live and not state.history then { id = live.id, on = live.favorite == true } else nil,
-				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, kept = (apps.all[`window-{chat.window}`] or {}).kept } else nil,
+				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), duplicate = chat.window > 0 and live ~= nil and not live.host, mod = if written then `window-{chat.window}` else nil, kept = (apps.all[`window-{chat.window}`] or {}).kept } else nil,
 				listed = state.history, apps = pages.shown(state),
 				versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,
 				topics = state.chats,

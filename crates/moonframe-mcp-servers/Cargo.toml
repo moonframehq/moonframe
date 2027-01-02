@@ -12,6 +12,7 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
+base64.workspace                = true
 herdr-credentials.workspace     = true
 herdr-mcp.workspace             = true
 moonframe-connections.workspace = true
@@ -20,7 +21,7 @@ moonframe-packages.workspace    = true
 moonframe-providers.workspace   = true
 secrecy.workspace               = true
 serde_json.workspace            = true
+tempfile.workspace              = true
 tracing.workspace               = true
-
-[dev-dependencies]
-tempfile.workspace = true
+url.workspace                   = true
+uuid.workspace                  = true

@@ -5,6 +5,7 @@
 //!
 //!   moonframe mcp accounts --socket PATH --window NAME --pass-file FILE
 //!   moonframe mcp app --socket PATH [--window NAME --pass-file FILE]
+//!   moonframe mcp apps COMMAND [ARG ...]
 //!   moonframe mcp boards --socket PATH --window NAME --pass-file FILE
 //!   moonframe mcp calendars --socket PATH
 //!   moonframe mcp diagrams [--dir FOLDER] [--agent NAME] [--run ID]
@@ -179,6 +180,14 @@ fn run<const WITH_SCHEDULER: bool>(words: &[String]) -> ExitCode {
         #[cfg(feature = "memories")]
         Some("memories") => memories(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "mcp-servers")]
+        Some("apps") => match moonframe_mcp_servers::app_stdio(words.as_slice()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("moonframe mcp apps: {error}");
+                ExitCode::FAILURE
+            },
+        },
+        #[cfg(feature = "mcp-servers")]
         Some("servers") => servers(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(any(feature = "acp", feature = "chat"))]
         Some("plugin") => plugin(&words.map(String::as_str).collect::<Vec<_>>()),
@@ -188,6 +197,7 @@ fn run<const WITH_SCHEDULER: bool>(words: &[String]) -> ExitCode {
             let has: Vec<&str> = [
                 (cfg!(feature = "accounts"), "accounts"),
                 (cfg!(any(feature = "acp", feature = "chat")), "app"),
+                (cfg!(feature = "mcp-servers"), "apps"),
                 (cfg!(feature = "boards"), "boards"),
                 (cfg!(feature = "calendars"), "calendars"),
                 (cfg!(feature = "diagram"), "diagrams"),

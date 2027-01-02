@@ -68,8 +68,18 @@ impl Source<'_> {
 
     /// A UI is the whole point of this copy. Never save an empty conversation
     /// without its window, or silently lose its code or saved values.
-    pub(crate) fn write_ui(&self, to: &Path, replace: bool) -> Result<Vec<String>, String> {
-        let (copy, mut left_out) = self.copy()?;
+    pub(crate) fn write_ui(
+        &self,
+        to: &Path,
+        replace: bool,
+        extra: super::Extras,
+    ) -> Result<Vec<String>, String> {
+        let (mut copy, mut left_out) = self.copy()?;
+        copy.purpose = extra.purpose;
+        if let Some(text) = extra.workflow {
+            copy.files
+                .insert(super::WORKFLOW.to_owned(), text.into_bytes());
+        }
         // A failed directory listing reports the directory, not its missing children.
         let missing_code = left_out.iter().any(|name| {
             matches!(name.as_str(), WINDOW | "window/components") || name.ends_with(".luau")
@@ -124,6 +134,7 @@ impl Source<'_> {
         }
         let copy = Copy {
             title: name(self.title, self.home),
+            purpose: None,
             from: self
                 .from
                 .map(|from| name(from, self.home))
@@ -208,7 +219,10 @@ impl Files<'_> {
         for entry in found {
             let file = entry.file_name().to_string_lossy().into_owned();
             let name = format!("{name}/{file}");
-            if file.starts_with('.') || name == MAIN {
+            if file.starts_with('.')
+                || name == MAIN
+                || file.eq_ignore_ascii_case(crate::versions::files::SPEC)
+            {
                 continue;
             }
             match entry.file_type() {

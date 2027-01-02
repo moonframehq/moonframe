@@ -4,9 +4,21 @@
 //! A chat is given the endpoint it listens at as it starts. A program from
 //! before that picks its own, which on Unix is found by its process.
 
+// keep-sorted start
 pub(crate) mod bounded;
 pub(crate) mod endpoint;
+pub(crate) mod goose;
 mod process;
+#[cfg(windows)]
+mod windows;
+// keep-sorted end
+
+#[cfg(windows)]
+use self::windows::helper;
+#[cfg(windows)]
+pub(crate) use self::windows::search_path;
+#[cfg(unix)]
+pub(crate) use moonframe_providers::program::search_path;
 
 pub(crate) use self::process::{Process, apart, end, kill_and_reap};
 
@@ -80,6 +92,7 @@ pub(crate) fn bundled(home: Option<&Path>) -> Vec<PathBuf> {
     roots
         .into_iter()
         .flatten()
+        .filter(|_| !cfg!(windows))
         .flat_map(|root| {
             BUNDLES.iter().flat_map(move |bundle| {
                 PROGRAMS
@@ -106,6 +119,7 @@ pub(crate) fn shipped(executable: Option<&Path>) -> Vec<PathBuf> {
     };
     let files = folder
         .parent()
+        .filter(|_| !cfg!(windows))
         .zip(executable.and_then(Path::file_name))
         .map(|(prefix, name)| prefix.join("share").join(name));
     files
@@ -178,6 +192,11 @@ pub(crate) fn installed(
     list_agents(program, path, INSTALLED_TIMEOUT, cancelled)
 }
 
+#[cfg(unix)]
+fn helper(program: &Path) -> Command {
+    Command::new(program)
+}
+
 fn list_agents(
     program: &Path,
     path: &OsStr,
@@ -191,7 +210,7 @@ fn list_agents(
     };
     let list = |args: &[&str]| {
         bounded::output(
-            Command::new(program)
+            helper(program)
                 .args(args)
                 .env("PATH", path)
                 .env("SHEPRD_PROVIDER_PROFILE", crate::models::profile()),
@@ -204,7 +223,9 @@ fn list_agents(
     };
     let output = list(&["agents", "--json"]).or_else(|| list(&["agents"]))?;
     let mut offers = offers::parse(&String::from_utf8_lossy(&output));
-    if crate::models::profile() != "simple" {
+    if crate::models::profile() == "simple" {
+        goose::inventory(&mut offers, path, &bounds);
+    } else {
         offers.retain(|offer| offer.agent != "moltis");
     }
     Some(offers)
@@ -250,10 +271,7 @@ fn takes_within(program: &Path, path: &OsStr, timeout: Duration) -> Option<Takes
         keep: HELP_MAX_BYTES,
         cancelled: &|| false,
     };
-    match bounded::output(
-        Command::new(program).arg("--help").env("PATH", path),
-        &bounds,
-    ) {
+    match bounded::output(helper(program).arg("--help").env("PATH", path), &bounds) {
         Ok(output) => {
             let help = String::from_utf8_lossy(&output);
             Some(Takes {
@@ -324,7 +342,7 @@ pub(crate) fn spawn(
     if endpoint::address(&told).is_none() {
         return Err("Sheprd's chat folder is unknown here".to_owned());
     }
-    let mut command = Command::new(spawn.program);
+    let mut command = helper(spawn.program);
     let mut given = Vec::new();
     let mut sheprds = false;
     if let Some(path) = spawn.fixture {
@@ -359,22 +377,6 @@ pub(crate) fn spawn(
                 );
             }
         }
-        match spawn.load {
-            Some(session) if spawn.agent == "moltis" => {
-                if let Some(thread) = spawn.thread_id {
-                    command.arg("--thread").arg(thread.to_string());
-                }
-                command.arg("--resume").arg(session)
-            },
-            Some(session) => command.arg("--load").arg(session),
-            None => command.arg("--choose"),
-        };
-        command.arg(spawn.agent);
-        command.args(crate::asks::arguments(
-            spawn.agent,
-            spawn.settings,
-            spawn.asks,
-        ));
     }
     command
         // The user's variables for this agent and folder, first: what the
@@ -401,6 +403,9 @@ pub(crate) fn spawn(
             Some(file) => Stdio::from(file),
             None => Stdio::null(),
         });
+    if spawn.fixture.is_none() {
+        agent_command(&mut command, spawn, &cancelled)?;
+    }
     if let Some(settings) = spawn.settings {
         command.env(SETTINGS_ENV, settings);
     }
@@ -451,6 +456,34 @@ pub(crate) fn spawn(
         }
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Agent arguments come last. Everything after -- belongs to the agent.
+fn agent_command(
+    command: &mut Command,
+    spawn: &Spawn<'_>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    if spawn.agent == goose::ID {
+        return goose::command(command, spawn, cancelled);
+    }
+    match spawn.load {
+        Some(session) if spawn.agent == "moltis" => {
+            if let Some(thread) = spawn.thread_id {
+                command.arg("--thread").arg(thread.to_string());
+            }
+            command.arg("--resume").arg(session)
+        },
+        Some(session) => command.arg("--load").arg(session),
+        None => command.arg("--choose"),
+    };
+    command.arg(spawn.agent);
+    command.args(crate::asks::arguments(
+        spawn.agent,
+        spawn.settings,
+        spawn.asks,
+    ));
+    Ok(())
 }
 
 /// Whether the chat at `endpoint` may still be running: it has its socket, or

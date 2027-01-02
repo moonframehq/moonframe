@@ -40,11 +40,13 @@ local ITEMS: { [string]: { icon: string, first: boolean?, words: string?, chat: 
 	["New Chat"] = { icon = "square-pen", first = true },
 	["New Window"] = { icon = "panel-top", first = true },
 	["Open a Copy…"] = { icon = "folder-open", words = "file import" },
+	["Save as Workflow…"] = { icon = "workflow", chat = true, words = "recipe reuse" },
 	["Saved UIs"] = { icon = "bookmark" },
 	["Schedules"] = { icon = "calendar-clock", first = true, words = "jobs automations" },
 	["Send a Copy…"] = { icon = "share", words = "share export", chat = true },
 	["Show Only the Chat"] = { icon = "panel-left", words = "hide window", chat = true },
 	["Switch to My Usual Navigation and Back"] = { icon = "compass", words = "left side bar", chat = true },
+	["Workflows"] = { icon = "workflow", words = "library recipes automation import" },
 	["Zoom"] = { icon = "maximize", words = "window" },
 	-- keep-sorted end
 }

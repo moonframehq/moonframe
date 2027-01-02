@@ -157,6 +157,9 @@ return component {
 			if state.open and state.from == nil then
 				return state, { { to = "provider:chat", msg = { share_name = true } } }
 			end
+		elseif msg == "workflow" and state.open then
+			state.open = false
+			return state, { { to = "parent", msg = "save-workflow" } }
 		elseif msg == "close" then
 			state.open = false
 		elseif msg == "start-link" or (type(msg) == "table" and (msg.link == "stop" or msg.link == "copy")) then
@@ -260,6 +263,7 @@ return component {
 				class = "chat-share",
 				gap = "normal",
 				live_panel(props, state),
+				ui.button { "Save as Workflow…", icon = "workflow", small = true, variant = "outline", msg = "workflow" },
 				ui.column {
 					gap = "none",
 					ui.text { "Send a copy", weight = "semibold" },

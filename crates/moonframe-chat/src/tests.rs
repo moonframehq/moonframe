@@ -447,28 +447,31 @@ fn a_program_setting_naming_no_file_falls_back_to_the_search() {
     let beside = own.join(format!("sheprd-acp{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(&beside, "").unwrap();
     assert_eq!(found_none(&shipped, &bundled), Some(beside));
-    // On Linux, among the app's files, before one another app put in `bin`.
-    let prefix = dir.path().join("prefix");
-    let program = format!("sheprd-acp{}", std::env::consts::EXE_SUFFIX);
-    let files = prefix.join("share/moonframe-simple");
-    for folder in [&prefix.join("bin"), &files] {
-        std::fs::create_dir_all(folder).unwrap();
-        std::fs::write(folder.join(&program), "").unwrap();
+    #[cfg(unix)]
+    {
+        // On Linux, among the app's files, before one another app put in `bin`.
+        let prefix = dir.path().join("prefix");
+        let program = format!("sheprd-acp{}", std::env::consts::EXE_SUFFIX);
+        let files = prefix.join("share/moonframe-simple");
+        for folder in [&prefix.join("bin"), &files] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join(&program), "").unwrap();
+        }
+        let shipped = program::shipped(Some(&prefix.join("bin/moonframe-simple")));
+        assert_eq!(found_none(&shipped, &bundled), Some(files.join(program)));
+        // An app's newest name for the program comes before its old one.
+        let bundled = program::bundled(Some(Path::new("/Users/me")));
+        let at = |name: &str| {
+            bundled
+                .iter()
+                .position(|path| path == Path::new(name))
+                .unwrap()
+        };
+        assert!(
+            at("/Users/me/Applications/Sheprd.app/Contents/MacOS/sheprd-acp")
+                < at("/Users/me/Applications/Sheprd.app/Contents/MacOS/herdr-acp")
+        );
     }
-    let shipped = program::shipped(Some(&prefix.join("bin/moonframe-simple")));
-    assert_eq!(found_none(&shipped, &bundled), Some(files.join(program)));
-    // An app's newest name for the program comes before its old one.
-    let bundled = program::bundled(Some(Path::new("/Users/me")));
-    let at = |name: &str| {
-        bundled
-            .iter()
-            .position(|path| path == Path::new(name))
-            .unwrap()
-    };
-    assert!(
-        at("/Users/me/Applications/Sheprd.app/Contents/MacOS/sheprd-acp")
-            < at("/Users/me/Applications/Sheprd.app/Contents/MacOS/herdr-acp")
-    );
     // The provider says the setting was passed over.
     let (_chats, _host, seen) = chats(
         dir.path(),

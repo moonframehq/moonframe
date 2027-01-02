@@ -6,7 +6,7 @@ use {
     crate::own_app,
     herdr_mcp::{
         client::{ClientAuth, Owner, SHEPRD},
-        gateway::{Auth, Config, Error, Server, Settings, forward_to, sourced_candidates},
+        gateway::{Auth, Config, Error, Server, Settings, sourced_candidates},
     },
     moonframe_packages::paths,
     serde_json::{Value, json},
@@ -116,14 +116,14 @@ pub fn server(exe: &Path) -> Option<Value> {
                     "mcp", "servers", "--dir", config.path().parent(), "--app", app.name,
                     "--title", app.title, "--agent", "{agent}",
                 ],
-                "env": [],
+                "env": crate::apps::environment(),
             })
         })
 }
 
 /// Serves one chat on stdio: `moonframe mcp servers`.
 pub fn serve(name: &str, title: &str, dir: PathBuf, agent: String) -> Result<(), String> {
-    forward_to(at(name, title, dir), agent).map_err(|error| told(&error))
+    crate::gateway::serve(at(name, title, dir), title, agent)
 }
 
 /// A server another app here has.

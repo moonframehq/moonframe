@@ -395,6 +395,11 @@ return mod {
 			return state, send(drafts.message(state.draft, state.saving))
 		elseif type(msg) ~= "table" then
 			return
+		elseif msg.workflow_draft and not state.saving then
+			local item = msg.workflow_draft
+			state.draft, state.failed, state.reveal = drafts.fresh(state.data, item.chat or state.shell.current), nil, nil
+			state.draft.kind, state.draft.title, state.draft.text = "wake_conversation", item.title, item.text
+			state.draft.awaiting_zone = not state.data.enabled
 		elseif msg.topic == "simple/chats" then
 			state.shell = msg.value or {}
 		elseif msg.topic == "provider/clock" then
@@ -428,6 +433,11 @@ return mod {
 			local was = state.data.enabled
 			local before = state.data.inbox and state.data.inbox[1]
 			state.data = msg.schedules
+			if state.data.enabled and state.draft and state.draft.awaiting_zone then
+				local initial = drafts.fresh(state.data, state.draft.chat)
+				state.draft.zone, state.draft.date, state.draft.month = initial.zone, initial.date, initial.month
+				state.draft.awaiting_zone = nil
+			end
 			state.busy = false
 			-- An answer to something sent before the click says neither.
 			if state.data.enabled or state.data.error then state.starting = false end

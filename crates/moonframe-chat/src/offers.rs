@@ -94,10 +94,7 @@ pub(crate) fn parse(output: &str) -> Vec<Offer> {
         .lines()
         .map(str::trim)
         .filter(|name| names_one(name))
-        .map(|name| Offer {
-            agent: moonframe_chat_view::agent_id(name).to_owned(),
-            ..Offer::default()
-        })
+        .map(Offer::named)
         .collect()
 }
 
@@ -122,6 +119,13 @@ fn offer(listed: &Value) -> Option<Offer> {
 }
 
 impl Offer {
+    pub(crate) fn named(name: &str) -> Self {
+        Self {
+            agent: moonframe_chat_view::agent_id(name).to_owned(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn has_models(&self) -> bool {
         self.options.iter().any(|option| {
             option.category == OptionCategory::Model

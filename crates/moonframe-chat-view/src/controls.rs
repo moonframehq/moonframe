@@ -101,6 +101,9 @@ pub struct PermissionChoice {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct QueuedView {
+    /// Only a complete, editable prompt can be replaced in place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_token: Option<String>,
     /// Taken back with `{ unqueue = id, chat }`.
     pub id: String,
     pub text: String,
@@ -321,6 +324,16 @@ pub(crate) fn queue(transcript: &Transcript, limits: &Limits) -> Vec<QueuedView>
                 (None, queued.text.as_str())
             };
             QueuedView {
+                edit_token: queued
+                    .edit_token
+                    .filter(|_| {
+                        !queued.steered
+                            && queued.guest.is_none()
+                            && prompt.len() <= limits.text
+                            && crate::poke::poked(&queued.text).0.is_none()
+                            && crate::auto::told(&queued.text).0 != Some(crate::auto::Sender::Auto)
+                    })
+                    .map(|token| token.0.to_string()),
                 id: queued.id.0.to_string(),
                 text: text::head(prompt, limits.text),
                 context: context.is_some(),

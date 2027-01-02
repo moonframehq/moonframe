@@ -9,7 +9,7 @@
 # happens later, in sign-apps.sh, and Authenticode signing in the release's
 # sign-apps-windows job. An app with a `chat` provider ships the pinned
 # sheprd-acp (sheprd-acp.sh; bundle-app.sh says where), so its chats need no
-# Sheprd; chats need Unix, so Windows bundles go without.
+# Sheprd installation. On Windows only Simple needs the helper.
 #
 # APPS names the only ones to package, one per line. BUILT_APP is
 # bundle-app.sh's.
@@ -72,7 +72,7 @@ check() {
 }
 
 # The chats' program, checked as each bundle is: it must run there.
-if [[ $windows == false ]]; then
+if [[ $windows == false || $apps =~ (^|[[:space:]])simple($|[[:space:]]) ]]; then
     export SHEPRD_ACP
     SHEPRD_ACP=$(scripts/release/sheprd-acp.sh "$work/sheprd-acp" | tail -1)
 fi

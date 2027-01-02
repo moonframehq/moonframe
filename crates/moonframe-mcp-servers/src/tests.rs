@@ -1,7 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+// keep-sorted start
 mod imports;
+mod permissions;
 mod signing;
+// keep-sorted end
 
 use {
     crate::{Provider, edit, own, sign_in::SignIns},

@@ -44,6 +44,7 @@ const VERSION: u32 = 1;
 const MANIFEST: &str = "simple.json";
 const CHAT: &str = "chat.json";
 const STATE: &str = "state.json";
+const WORKFLOW: &str = "workflow.json";
 /// The window's own file, without which it has no window.
 const MAIN: &str = "window/main.luau";
 const WINDOW: &str = "window";
@@ -58,10 +59,18 @@ const MAX_NAME: usize = 64;
 /// The longest title or person's name, in characters.
 const MAX_LINE: usize = 120;
 
+/// The sender supplies these explicitly. Never infer them from a chat or APP.md.
+#[derive(Default)]
+pub(crate) struct Extras {
+    pub(crate) purpose: Option<String>,
+    pub(crate) workflow: Option<String>,
+}
+
 /// Someone's chat, as a copy holds it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Copy {
     pub title: String,
+    pub(super) purpose: Option<String>,
     /// Who it says it is from: anyone can write any name.
     pub from: Option<String>,
     /// When it was made, in Unix milliseconds, by the sender's clock.
@@ -105,6 +114,8 @@ pub enum Who {
 struct Manifest {
     title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    purpose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     from: Option<String>,
     created: u64,
     moonframe: String,
@@ -127,10 +138,16 @@ enum Kind {
     /// Luau of the window's.
     Source,
     State,
+    Workflow,
     // keep-sorted end
 }
 
 impl Copy {
+    /// Only the guarded import dialog reads this. Kept outside window/.
+    pub(super) fn workflow(&self) -> Option<&str> {
+        std::str::from_utf8(self.files.get(WORKFLOW)?).ok()
+    }
+
     /// Whether it has a window, and not only a conversation.
     pub fn has_window(&self) -> bool {
         self.files.contains_key(MAIN)
@@ -167,6 +184,7 @@ impl Copy {
     fn all(&self) -> io::Result<BTreeMap<String, Vec<u8>>> {
         let mut manifest = serde_json::to_value(Manifest {
             title: self.title.clone(),
+            purpose: self.purpose.clone(),
             from: self.from.clone(),
             created: self.created,
             moonframe: self.version.clone(),
@@ -190,6 +208,7 @@ impl Kind {
             CHAT => return Some(Self::Chat),
             MANIFEST => return Some(Self::Manifest),
             STATE => return Some(Self::State),
+            WORKFLOW => return Some(Self::Workflow),
             _ => {},
         }
         let (path, extension) = name.rsplit_once('.')?;
@@ -210,6 +229,7 @@ impl Kind {
     fn limit(self) -> u64 {
         match self {
             Self::Chat => 8 << 20,
+            Self::Workflow => 64 << 10,
             Self::Manifest => 16 << 10,
             Self::Picture(_) => 20 << 20,
             Self::Source | Self::State => 1 << 20,

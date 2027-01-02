@@ -1,5 +1,7 @@
 //! The provider: where the skill goes, whether to offer it, and what mods ask.
 
+mod library;
+
 use {
     crate::{
         copy::{self, Found},
@@ -405,6 +407,10 @@ impl Native for AgentSkill {
             return;
         }
         let message = to_json(&message);
+        if message.get("library").is_some() {
+            self.folders.library(host, from, &message);
+            return;
+        }
         match self.act(&message) {
             Ok(answered) => {
                 if answered {

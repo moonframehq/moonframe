@@ -36,6 +36,8 @@ impl Chats {
                     "created": chat.created, "pid": chat.pid,
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
                     "session": chat.session, "thread": chat.thread_id, "favorite": chat.favorite,
+                    "branch_prefix": chat.past.branch_prefix,
+                    "branch_unsent": chat.past.branch_prefix.is_some() && chat.fresh,
                     "quiet": chat.quiet.as_ref().map(quiet::Tie::record),
                     "given": chat.given, "sheprds": chat.sheprds,
                     "host": chat.host.as_ref().map(remote::Host::record),
@@ -196,6 +198,10 @@ impl Chats {
             };
             // Only a chat the history doesn't have yet is told so by this.
             chat.past.old = chat.host.is_none();
+            chat.past.branch_prefix = record["branch_prefix"]
+                .as_u64()
+                .and_then(|n| n.try_into().ok());
+            chat.fresh = chat.past.branch_prefix.is_some() && record["branch_unsent"] == true;
             if chat.host.is_some() {
                 chat.show_kept_window();
             }

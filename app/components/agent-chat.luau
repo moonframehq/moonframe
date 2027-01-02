@@ -22,6 +22,7 @@ type Props = {
 	cwd: string?,
 	context: string?,
 	brief: string?,
+	branch: any,
 	recipes: boolean?,
 	modes: { [string]: string }?, host_modes: { [string]: { [string]: string } }?,
 	compact: boolean?,
@@ -40,6 +41,7 @@ type Props = {
 	empty: any,
 	above: { any }?,
 	tools: any,
+	library: any,
 	voice: any,
 	no_agents: boolean?,
 	title: string?,
@@ -70,6 +72,7 @@ type State = {
 	folds: { [string]: boolean },
 	copied: string?, -- the message copied last, by key
 	output: any,
+	inspector: any,
 	open: string,
 	pick: number,
 	seq: number,
@@ -103,8 +106,10 @@ local chat_box = use "chat-box"
 local chat_bypass: any = use "chat-bypass" {}
 local chat_connect = use "chat-connect"
 local chat_commands: any = use "chat-commands" {}
+local chat_context_inspector: any = use "chat-context-inspector" {}
 local chat_controls = use "chat-controls"
 local chat_copy = use "chat-copy"
+local dispatch: any = use "chat-dispatch" {}
 local chat_draft: any = use "chat-draft" {}
 local chat_drops: any = use "chat-drops" {}
 local chat_held: any = use "chat-held" {}
@@ -283,7 +288,7 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	if id then
 		table.insert(sends, tell(props, { focus = id }))
 		local draft = { prompt = prompt, files = files, typed = typed }
-		table.insert(sends, tell(props, chat_picks.prompt(state, props, id, props.chat and props.agent or state.agent or props.agent, draft)))
+		dispatch.prompt(props, state, id, props.chat and props.agent or state.agent or props.agent, draft, sends)
 	else
 		local agent = new_agent(props, state)
 		state.waiting = { prompt = prompt, files = files, typed = typed, agent = agent }
@@ -313,7 +318,8 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 	local kind = row.type
 	if kind == "user" then
 		local prompt = chat_prompt { text = row.text, files = row.files, guest = row.guest, auto = row.auto, poke = row.poke, context = row.context ~= nil and row.context ~= false }
-		return chat_copy { key = row.key, text = row.text, mine = true, copied = state.copied == row.key, prompt }
+		local branch = props.branch and props.branch.enabled and not (row.guest or row.auto or row.poke)
+		return chat_copy { key = row.key, text = row.text, mine = true, branch = if branch then props.chat else nil, copied = state.copied == row.key, prompt }
 	elseif kind == "answer" then
 		return chat_copy {
 			key = row.key, text = if row.streaming then nil else chat_markdown { plain = row.text or "" } :: any, pending = row.streaming, copied = state.copied == row.key,
@@ -381,7 +387,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		then (service.commands or {})[state.agent or props.agent or service.default or "claude"]
 		else nil
 	local found = chat_commands.found(state.draft, view, offered_commands)
-	local completing = #found > 0 and state.open ~= "no-complete"
+	local completing = #found > 0 and state.open ~= "no-complete" and state.open ~= "context"
 	local working = view ~= nil and view.status == "working"
 	local accepts = chat == nil or view == nil or view.accepts
 	local keys: { [string]: any }? = nil
@@ -460,16 +466,17 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		strong = note,
 	}
 	local asks = note and (use "chat-bypass" { note = true, mode = view.mode and view.mode.current_name } :: any)
+	local indicator = view and not props.view and not props.to and chat_context_inspector.indicator(state, chat, compact)
 	local box = field
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if not chat and setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings, state.undecided and ui.text { "Finding your agent…", size = "small", tone = "muted" } or false }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil, note = asks,
+			settings = { on or false, picker or false, if not chat and setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings, chat_draft.library(props.library, agent, state, chat) or false, state.undecided and ui.text { "Finding your agent…", size = "small", tone = "muted" } or false }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil, note = asks,
 			voice = props.voice,
 			typed = string.match(state.draft, "%S") ~= nil or #state.files > 0,
 			working = working,
 			accepts = accepts,
-			usage = view and view.usage,
+			usage = view and view.usage, indicator = indicator,
 		}
 	end
 	local completed = chat_commands.popover(found, state.pick, completing, box)
@@ -493,7 +500,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 			settings,
 			asks,
 			ui.spacer(),
-			chat_actions { usage = view and view.usage, working = working, accepts = accepts },
+			chat_actions { indicator = indicator, usage = view and view.usage, working = working, accepts = accepts },
 		},
 	}
 end
@@ -536,11 +543,13 @@ return component {
 		["setup"] = "{ card, waits?, agent?, chat?, later? }: an element scoped to the agent and chat in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays; with `later`, the card waits until a prompt was held back so, or its button under the field is pressed",
 		["empty"] = "an element in place of the empty chat's title and suggestions, such as a welcome",
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
+		["library"] = "a local library picker for the new chat, adding instructions to its draft",
 		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there",
 		["voice"] = "with `compact`, an element beside Send, such as a mic; `{ spoken = text }` it sends its parent is sent as a prompt, and what is typed stays",
 		["focus"] = "false leaves the keyboard where it is as it appears, for one of several that show (default true)",
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
+		["branch"] = "Local window checkpoint and fork options from Simple, with an optional initial draft",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
 		["to"] = "where its commands go (default \"provider:chat\"; \"parent\" sends them to the mod, as a demo does)",
@@ -583,6 +592,9 @@ end
 
 	init = function(previous: State?, props: any, restored: boolean)
 		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", pick = 1, seq = 0 }
+		if not previous and props.branch and props.branch.draft then
+			state.draft, state.borrowed, state.open = props.branch.draft, true, "no-complete"
+		end
 		if restored then
 			state.open, state.saving, state.connecting = "", nil, nil
 			chat_held.restored(state)
@@ -595,6 +607,9 @@ end
 		if id and not props.view then
 			-- One of several, it goes behind the one that has the keyboard.
 			local sends = { tell(props, { focus = id, beside = if props.focus == false then true else nil }) }
+			if props.branch and props.branch.draft then
+				table.insert(sends, { to = "parent", msg = { branch_loaded = id } })
+			end
 			state.held = nil -- A new provider was not told.
 			hold(props, state, sends)
 			return state, sends
@@ -675,6 +690,8 @@ end
 		elseif type(msg) == "table" and msg.auto ~= nil then
 			state.held = if chat_draft.composing(state) then id else nil
 			chat_msg({ auto = msg.auto, held = state.held ~= nil, id = "agent-chat" })
+		elseif type(msg) == "table" and msg.library_draft and props.library and not id and idle and not state.host then
+			chat_draft.apply(state, msg)
 		elseif type(msg) == "table" and msg.suggested ~= nil then
 			local suggested = msg.suggested or nil
 			state.heard = if suggested then suggested.n else state.heard
@@ -688,6 +705,8 @@ end
 			state.offer = if there then nil else suggested
 		elseif type(msg) == "table" and msg.picked_servers then
 			state.servers = msg.picked_servers
+		elseif not props.view and not props.to and chat_context_inspector.update(state, id, msg, chat_msg) then
+			-- A private reply or action, independent of the draft.
 		elseif type(msg) == "table" and msg.close_output then
 			state.output = nil
 		elseif type(msg) == "table" and msg.inspect then
@@ -794,27 +813,9 @@ end
 				table.insert(sends, { to = "parent", msg = forward })
 			end
 		elseif type(msg) == "table" and msg.reply == "agent-chat-start" then
-			if msg.ok and msg.chat then
-				state.chat = msg.chat
-				if props.started ~= nil then
-					local told = if type(props.started) == "table" then table.clone(props.started) else { msg = props.started }
-					told.chat = msg.chat
-					told.cwd = msg.cwd
-					told.state = msg.state
-					told.prompt = state.waiting and state.waiting.prompt
-					table.insert(sends, { to = "parent", msg = told })
-				end
-				-- Its own controls show what was picked from here on.
-				state.picks, state.host, state.servers = nil, nil, nil
-				local waiting = state.waiting
-				state.waiting = nil
-				if waiting then
-					table.insert(sends, tell(props, chat_picks.prompt(state, props, msg.chat, waiting.agent, waiting)))
-				end
-			else
-				if state.waiting and state.waiting.agent == "moltis" then chat_picks.restore(state) end
-				state.error, state.waiting = msg.error or "The chat could not start", nil
-			end
+			dispatch.started(props, state, msg, sends)
+		elseif type(msg) == "table" and msg.prompt_state and msg.chat == id and props.branch then
+			chat_msg({ prompt_state = msg.prompt_state, state = msg.state })
 		elseif type(msg) == "table" and (msg.recover or msg.dismiss_draft) then
 			chat_picks.review(state, id, msg)
 		elseif type(msg) == "table" and chat_picks.receipt(state, msg) then
@@ -921,6 +922,7 @@ end
 					table.insert(bottom, chat_pulls { pulls = view.pull_requests })
 				end
 				local waiting = chat_waiting {
+					editable = props.branch ~= nil and not props.view and not props.to,
 					view = view,
 					agent = chat.agent,
 					chat = chat_id(props, state),
@@ -959,6 +961,10 @@ end
 		local blocked = setup_of(props, state)
 		if state.unsent and blocked and blocked.waits then
 			table.insert(bottom, ui.text { blocked.waits, size = "small", tone = "muted", wrap = true })
+		end
+		if props.branch and props.branch.panel then
+			local panel = use "chat-branch"
+			table.insert(bottom, panel(props.branch.panel))
 		end
 		for _, element in props.above or {} do
 			table.insert(bottom, element)

@@ -193,11 +193,19 @@ fn run_here(command: &str, folder: &Path, path: &OsStr, limit: Duration) -> (Str
         Ok(errors) => errors,
         Err(error) => return failed(error),
     };
-    let mut shell = if cfg!(windows) {
-        let mut shell = Command::new("cmd");
-        shell.arg("/C").arg(command);
+    #[cfg(windows)]
+    let mut shell = {
+        use std::os::windows::process::CommandExt as _;
+        // Only a command typed by the user reaches here. Let cmd parse
+        // its quotes once, without a registry AutoRun command first.
+        let mut shell = Command::new("cmd.exe");
         shell
-    } else {
+            .args(["/D", "/S", "/C"])
+            .raw_arg(format!("\"{command}\""));
+        shell
+    };
+    #[cfg(unix)]
+    let mut shell = {
         let mut shell = Command::new("/bin/sh");
         shell.arg("-c").arg(command);
         shell
@@ -211,8 +219,7 @@ fn run_here(command: &str, folder: &Path, path: &OsStr, limit: Duration) -> (Str
         shell.env("PATH", path);
     }
     // All it starts ends with it.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut shell, 0);
+    program::apart(&mut shell);
     let spawned = shell.spawn();
     // It holds the pipe's other end, which would never close.
     drop(shell);
@@ -275,7 +282,18 @@ impl Chats {
             if !prompts {
                 return own;
             }
-            let context = own.or_else(|| self.start_context(owner, id));
+            let context = if own.is_some()
+                && lock(&self.state)
+                    .chat(id)
+                    .is_some_and(|chat| chat.past.branch_prefix.is_some() && chat.fresh)
+            {
+                [self.start_context(owner, id), own]
+                    .into_iter()
+                    .flatten()
+                    .reduce(|a, b| format!("{a}\n\n{b}"))
+            } else {
+                own.or_else(|| self.start_context(owner, id))
+            };
             let context = self.with_words(id, context);
             match (context, &ran) {
                 (Some(context), Some((said, _))) => Some(format!("{context}\n\n{said}")),

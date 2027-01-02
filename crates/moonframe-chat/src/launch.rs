@@ -259,7 +259,7 @@ impl Chats {
                 chat.hold_words();
             }
             chat.signing_birth = None;
-            chat.fresh = false;
+            chat.fresh &= chat.past.branch_prefix.is_some();
             chat.phase = Phase::Starting;
             chat.cursor = None;
             (

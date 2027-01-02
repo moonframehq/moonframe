@@ -16,6 +16,7 @@ type Props = {
 	view: any,
 	agent: string?,
 	chat: string?,
+	editable: boolean?,
 	plan_open: boolean?,
 	plan_toggle: any,
 	whole: { [string]: boolean }?,
@@ -238,38 +239,7 @@ local function permission_card(permission: any, more: number, props: Props): any
 	}
 end
 
-local function queued_row(queued: any, view: any): any
-	local working = view.status == "working"
-	local label: string? = nil
-	if queued.steered then
-		label = "Steering"
-	elseif queued.held then
-		label = "Held"
-	end
-	-- Into the running turn when the agent steers; else the turn stops
-	-- and this goes in its place. Held prompts wait for it.
-	local now = (working or queued.held) and not queued.steered and ui.button {
-		icon = if view.can_steer and working then "arrow-right" else "arrow-up",
-		small = true,
-		variant = "ghost",
-		tooltip = if view.can_steer and working then "Steer it into this turn" elseif working then "Stop the turn and send this now" else "Send it now",
-		msg = { send_now = queued.id },
-	}
-	return ui.row {
-		key = queued.id,
-		class = "chat-waiting-queued",
-		state = if queued.held then "held" else nil,
-		gap = "small",
-		align = "center",
-		shrink = false,
-		ui.icon { name = if queued.steered then "arrow-right" else "clock", size = "small" },
-		label and ui.text { label, size = "small", weight = "medium" },
-		queued.guest and ui.text { queued.guest, size = "small", tone = "muted" },
-		ui.column { grow = true, ui.text { queued.text, size = "small", truncate = true } },
-		now,
-		not queued.steered and ui.button { icon = "close", small = true, variant = "ghost", tooltip = "Take it back", msg = { unqueue = queued.id } },
-	}
-end
+local queued_row = use "chat-queued-row"
 
 return component {
 	title = "Chat Waiting",
@@ -279,6 +249,7 @@ return component {
 	when = "Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`.",
 	props = {
 		["view"] = "the chat's view: its `plan`, `permissions`, `queue`, `status` and `can_steer`",
+		["editable"] = "Allow in-place edits on prompts with an edit token",
 		["chat"] = "the chat's id, which keeps each question's instance its own",
 		["plan_open"] = "the plan is listed item by item rather than folded",
 		["plan_toggle"] = "message sent when the plan's line is clicked",
@@ -342,7 +313,13 @@ return component {
 			table.insert(children, permission_card(permissions[1], #permissions - 1, props))
 		end
 		for _, queued in view.queue or {} do
-			table.insert(children, queued_row(queued, view))
+			local data = { queued = queued, status = view.status, can_steer = view.can_steer }
+			if props.editable and props.chat and queued.edit_token then
+				local editor = use "chat-edit-queued"
+				table.insert(children, editor { id = `edit-{queued.id}`, chat = props.chat, data = data })
+			else
+				table.insert(children, queued_row(data))
+			end
 		end
 		if #children == 0 then
 			return nil

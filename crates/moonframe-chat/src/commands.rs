@@ -20,6 +20,8 @@ pub(crate) const ACTIONS: &[&str] = &[
     "tools",
     "tool_output",
     "earlier",
+    "inspect_context",
+    "compact_context",
     "open_subagent",
     "close_subagent",
     "start",
@@ -29,6 +31,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "answer",
     "mode",
     "setting",
+    "edit_queued",
     "unqueue",
     "send_now",
     "stop_activity",
@@ -84,6 +87,27 @@ pub(crate) fn chat_of<'a>(action: &str, message: &'a Value) -> Option<&'a str> {
         _ => "chat",
     };
     message.get(key).and_then(Value::as_str)
+}
+
+impl crate::Chats {
+    pub(super) fn requested(
+        &self,
+        action: &str,
+        id: &str,
+        message: &Value,
+        context: Option<&str>,
+    ) -> Result<Command, String> {
+        if action == "edit_queued" {
+            return edit_queued(&crate::lock(&self.state), id, message);
+        }
+        // The fixture keys are the words submitted in the composer.
+        let frame = context.filter(|_| {
+            !crate::lock(&self.state)
+                .chat(id)
+                .is_some_and(|chat| chat.agent == crate::recording::AGENT)
+        });
+        command(action, message, frame)
+    }
 }
 
 /// The herdr command a message asks for.
@@ -208,6 +232,41 @@ fn answer(message: &Value) -> Result<Command, String> {
     })
 }
 
+/// Replace just the visible words. The session also checks the token at
+/// delivery, so a race with sending or another edit never starts a new turn.
+pub(super) fn edit_queued(state: &State, chat: &str, message: &Value) -> Result<Command, String> {
+    let id = queued(message["edit_queued"].as_str())?;
+    let token = queued(message["token"].as_str())?;
+    let text = message["replacement"].as_str().unwrap_or_default();
+    if text.trim().is_empty() || text.trim_start().starts_with('/') || text.len() > MAX_PROMPT {
+        return Err("Enter a message without a slash command.".into());
+    }
+    let row = state
+        .chat(chat)
+        .and_then(|c| c.transcript.as_ref())
+        .and_then(|t| {
+            t.queued.iter().find(|q| {
+                q.id == id
+                    && q.edit_token == Some(token)
+                    && !q.steered
+                    && q.guest.is_none()
+                    && moonframe_chat_view::poke::poked(&q.text).0.is_none()
+                    && moonframe_chat_view::auto::told(&q.text).0
+                        != Some(moonframe_chat_view::auto::Sender::Auto)
+            })
+        })
+        .ok_or("That prompt changed or left the queue.")?;
+    let (_, old) = moonframe_chat_view::unframe(&row.text);
+    let prefix = row.text.strip_suffix(old).unwrap_or_default();
+    Ok(Command::EditQueued {
+        id,
+        edit_token: token,
+        text: format!("{prefix}{text}"),
+        keep: (0..row.attachments.len()).collect(),
+        attachments: Vec::new(),
+    })
+}
+
 /// A queued prompt's id, as the view gives it.
 fn queued(id: Option<&str>) -> Result<CommandId, String> {
     serde_json::from_value(json!(id.unwrap_or_default()))
@@ -315,7 +374,9 @@ pub(super) fn queue(
     // brought its own instead.
     if prompts {
         chat.context = None;
+        let first_copy = chat.fresh && chat.past.branch_prefix.is_some();
         chat.fresh = false;
+        state.unsaved |= first_copy;
     }
     state.autos.answered(id, answered);
     let summary = poke::Summary::of(state.chat(id).and_then(|chat| chat.transcript.as_ref()));

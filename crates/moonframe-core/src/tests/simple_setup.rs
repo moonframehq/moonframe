@@ -6,7 +6,11 @@ use {
     serde_json::{Value, json},
 };
 
+// keep-sorted start
+mod goose;
 mod models;
+mod windows;
+// keep-sorted end
 
 const TALK: &str = "shell/agent-chat#talk-1";
 const SETUP: &str = "shell/agent-chat#talk-1/agent-setup#setup";
@@ -117,6 +121,9 @@ fn the_agents_show_only_once_none_was_found() {
         "Claude",
         "Codex",
         "Antigravity",
+        "Goose",
+        "goose configure",
+        "aaif-goose/goose/releases/download/stable/download_cli.sh",
         "OpenCode",
         "Copilot",
         "Kimi Code",

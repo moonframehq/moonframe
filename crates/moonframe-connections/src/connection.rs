@@ -32,6 +32,9 @@ pub struct Connection {
     pub readers: Vec<Reader>,
     /// More to say about it, in order.
     pub facts: Vec<Fact>,
+    /// Settings only. Never publish an inventory to the app's mods.
+    #[serde(skip)]
+    pub tools: Option<crate::ToolSettings>,
 }
 
 impl Connection {

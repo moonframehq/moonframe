@@ -168,7 +168,8 @@ mod tests {
     #[test]
     fn configuration_set_keeps_identity_and_disabled_state_and_rechecks_conflicts() {
         let dir = tempfile::tempdir().unwrap();
-        let config = own::at("simple", "Simple", dir.path().into());
+        // Let Config create its private directory, even with a group-writable umask.
+        let config = own::at("simple", "Simple", dir.path().join("mcp"));
         config
             .edit(|settings| {
                 settings.allow_plaintext = true;

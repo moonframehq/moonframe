@@ -78,11 +78,27 @@ fn beside(ws: &Workspace) -> Vec<String> {
         })
         .unwrap();
     let mut out = Vec::new();
-    if let Some(view) = frame.and_then(|key| ws.slot(&key)?.view()) {
+    // The editable main window is nested inside change-this. Follow
+    // that wrapper to check the actual mounted copy alongside its panes.
+    if let Some(key) = frame
+        && let Some(view) = ws.slot(&key).and_then(|slot| slot.view())
+    {
         view.mounts(&mut |node| {
-            if let Node::Instance(instance) = node {
-                out.push(instance.id.clone());
+            let Node::Instance(instance) = node else {
+                return;
+            };
+            if matches!(&instance.of, InstanceOf::Component(name) if name == "change-this") {
+                let wrapper = ws.slot(&instance.key(&key)).unwrap().view().unwrap();
+                wrapper.mounts(&mut |node| {
+                    if let Node::Instance(inner) = node
+                        && matches!(&inner.of, InstanceOf::Mod(name) if name == "window-7")
+                    {
+                        out.push(inner.id.clone());
+                    }
+                });
+                return;
             }
+            out.push(instance.id.clone());
         });
     }
     out
