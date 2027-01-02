@@ -14,6 +14,7 @@ site/                 what is published (netlify.toml at the repo root)
   docs/index.html     docs.moonframe.dev (served by a host rewrite in site/_redirects)
   docs/docs.css, docs/docs.js   the docs' styles and script, shared with the guides
   docs/guide.css      extra styles for a guide generated from Markdown
+  404.html            shown for a missing page; docs/404.html does it for the docs
   llms.txt            for coding agents: how to start a Moonframe app in the user's project
   components-browser.js, data/components.js   the Components browser on the home page
   img/                thumbnails (WebP, transparent corners) and img/full/ PNGs for the viewer
