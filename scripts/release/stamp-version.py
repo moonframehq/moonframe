@@ -51,6 +51,22 @@ def stamp(root, number):
             version = shared
         versions[package["name"]] = version, stamped(version, number)
     lock = root / "Cargo.lock"
+    edits[lock] = update_lock(lock, versions)
+    # Lumen is a standalone Cargo workspace with a separate lockfile.
+    lumen = root / "apps/lumen/Cargo.toml"
+    if lumen.exists():
+        text = "\n" + lumen.read_text(encoding="utf-8")
+        package = tomllib.loads(text)["package"]
+        version = package["version"]
+        edits[lumen] = restate(text, "package", version, number)[1:]
+        lock = lumen.with_name("Cargo.lock")
+        edits[lock] = update_lock(lock, {package["name"]: (version, stamped(version, number))})
+    for path, text in edits.items():
+        path.write_text(text, encoding="utf-8", newline="\n")
+    print(f"stamped {len(edits)} files: Moonframe {stamped(shared, number)}")
+
+
+def update_lock(lock, versions):
     blocks = lock.read_text(encoding="utf-8").split("\n[[package]]\n")
     for index, block in enumerate(blocks[1:], 1):
         name = re.match(r'name = "(.+)"', block)[1]
@@ -61,10 +77,7 @@ def stamp(root, number):
             blocks[index] = block.replace(f'\nversion = "{old}"', f'\nversion = "{new}"', 1)
     if versions:
         raise SystemExit(f"stamp-version.py: not in Cargo.lock: {', '.join(sorted(versions))}")
-    edits[lock] = "\n[[package]]\n".join(blocks)
-    for path, text in edits.items():
-        path.write_text(text, encoding="utf-8", newline="\n")
-    print(f"stamped {len(edits)} files: Moonframe {stamped(shared, number)}")
+    return "\n[[package]]\n".join(blocks)
 
 
 if __name__ == "__main__":

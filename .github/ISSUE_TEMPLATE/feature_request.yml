@@ -12,6 +12,7 @@ body:
         - Simple
         - Moonframe, the starter app
         - Writing mods, plugins or apps (Luau, components, providers)
+        - Lumen
         - Another app made with Moonframe
     validations:
       required: true

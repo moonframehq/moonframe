@@ -22,6 +22,7 @@ class Product(NamedTuple):
     main: str  # the crate with the app's executable
     runners: tuple[str, ...]
     released: bool = True  # False: checked, but never packaged or published
+    package_runners: tuple[str, ...] = DESKTOP
 
 
 # The same registry drives local commands, CI and release packaging.
@@ -35,7 +36,15 @@ PRODUCTS = {
     "msgvault": Product("msgvault-moonframe", DESKTOP),
     # keep-sorted end
 }
-RELEASED = {app for app, product in PRODUCTS.items() if product.released}
+# Independent Cargo workspaces use the product test matrix, but have no
+# desktop smoke test or framework dependencies.
+STANDALONE = {
+    # keep-sorted start
+    "lumen": Product("lumen-tui-preview", (MAC, LINUX), package_runners=(MAC, LINUX, "ubuntu-24.04-arm")),
+    # keep-sorted end
+}
+TEST_PRODUCTS = PRODUCTS | STANDALONE
+RELEASED = {app for app, product in TEST_PRODUCTS.items() if product.released}
 TYPED = {"moonbase", "mooncast", "moonmux"}
 # Framework crates whose behaviour their products' own tests pin, so a change
 # to one runs those products' full checks rather than a smoke launch
@@ -221,7 +230,7 @@ def plan(files=None, *, nightly=False, release=False):
 
     def package(names, platforms=PACKAGE):
         for app in RELEASED.intersection(names):
-            for runner in PRODUCTS[app].runners:
+            for runner in TEST_PRODUCTS[app].package_runners:
                 family = "macos" if runner == MAC else "windows" if runner.startswith("windows") else "linux"
                 if family in platforms:
                     packaging.add((app, runner))
@@ -233,11 +242,11 @@ def plan(files=None, *, nightly=False, release=False):
 
     def full():
         flags.update(FLAGS)
-        select(PRODUCTS)
-        package(PRODUCTS)
+        select(TEST_PRODUCTS)
+        package(RELEASED)
         examples.add("*")
         packages.update(PACKAGE)
-        audits.update(["framework", "providers"])
+        audits.update(["framework", "providers", "standalone"])
 
     if files is None:
         full()
@@ -246,7 +255,10 @@ def plan(files=None, *, nightly=False, release=False):
         name, _, sub = rest.partition("/")
         base = path.rsplit("/", 1)[-1]
         if base in {"Cargo.lock", "Cargo.toml", "deny.toml"}:
-            audits.add("providers" if "/providers/" in path else "framework")
+            if top == "apps" and name in STANDALONE:
+                audits.add("standalone")
+            else:
+                audits.add("providers" if "/providers/" in path else "framework")
         if path.endswith((".rs", ".toml", ".luau", ".sh", ".swift", ".py")):
             flags.add("repository")
         if top == ".github":
@@ -264,12 +276,12 @@ def plan(files=None, *, nightly=False, release=False):
                     examples.add("*")
                 elif sub == "products.yml":
                     flags.add("planner")
-                    select(PRODUCTS)
-                    package(PRODUCTS)
+                    select(TEST_PRODUCTS)
+                    package(RELEASED)
                 elif sub == "package.yml":
                     packages.update(PACKAGE)
                 elif sub == "supply-chain.yml":
-                    audits.update(["framework", "providers"])
+                    audits.update(["framework", "providers", "standalone"])
                 elif sub == "site.yml":
                     flags.add("site")
         elif path == ".claude/skills/moonframe-components/SKILL.md":
@@ -288,8 +300,13 @@ def plan(files=None, *, nightly=False, release=False):
             flags.update(["build", "lint"])
         elif matches(path, *DOC_GLOBS):
             continue
-        elif top == "apps" and name in PRODUCTS:
+        elif top == "apps" and name in TEST_PRODUCTS:
             if sub.startswith(("docs/", "design/")) or sub in {"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "NOTICE"}:
+                continue
+            if name in STANDALONE:
+                if sub.startswith("scripts/release/"):
+                    package([name])
+                select([name])
                 continue
             if sub.startswith(("scripts/release/", "assets/macos/", "assets/linux/", "assets/windows/")):
                 if "macos" in sub or "dmg" in base:
@@ -367,7 +384,7 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("lint")
         elif path == "clippy.toml":
             flags.update(["build", "lint"])
-            select(PRODUCTS, "test")
+            select(TEST_PRODUCTS, "test")
         elif path == ".gitattributes":
             # Line endings reach what is built into the framework and the apps.
             flags.update(["build", "lint"])
@@ -388,13 +405,13 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("planner")  # scripts/ci/test_symbols.py runs them.
             if base == "split-symbols.sh":
                 packages.update(PACKAGE)
-                package(PRODUCTS)
+                package(RELEASED)
         elif path.startswith("scripts/release/"):
             if base in {"apps.py", "check_moltis.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh",
                         "stamp-version.py", "update-homebrew.sh"}:
                 flags.add("planner")  # Release tests under scripts/ci run them.
             if base == "version.sh":
-                package(PRODUCTS)
+                package(RELEASED)
             if "dmg" in base:
                 package(PRODUCTS, {"macos"})
             if "macos" in base or "dmg" in base or "homebrew" in base:
@@ -491,12 +508,15 @@ def plan(files=None, *, nightly=False, release=False):
             if top == "assets":
                 select(PRODUCTS, "ui")
         elif path == "deny.toml":
-            audits.add("providers")
+            audits.update(["providers", "standalone"])
         elif path in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "justfile"} or top in {".cargo", "wit"}:
             flags.update(["build", "lint", "providers", "features", "rune", "pi", "planner"])
             if path == "justfile":
                 flags.update(["t3", "types"])
-            select(PRODUCTS, "test" if path == "rust-toolchain.toml" else "ui")
+            if path == "rust-toolchain.toml":
+                select(TEST_PRODUCTS)
+            else:
+                select(PRODUCTS, "ui")
         else:
             full()
     if "providers" in flags:
@@ -520,7 +540,7 @@ def plan(files=None, *, nightly=False, release=False):
         flags.add("lint")
     smoke = sorted(app for app, mode in apps.items() if mode == "ui")
     rows = [{"app": app, "task": "test", "runner": runner}
-            for app, mode in sorted(apps.items()) if mode == "test" for runner in PRODUCTS[app].runners]
+            for app, mode in sorted(apps.items()) if mode == "test" for runner in TEST_PRODUCTS[app].runners]
     rows.extend({"app": app, "task": "package", "runner": runner}
                 for app, runner in sorted(packaging))
     return {"smoke": smoke, "provider_dirs": sorted(provider_dirs), **{flag: flag in flags for flag in sorted(FLAGS)}, "products": rows,

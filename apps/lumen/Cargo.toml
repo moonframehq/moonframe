@@ -1,0 +1,71 @@
+[package]
+default-run = "lm"
+edition     = "2024"
+license     = "MIT"
+name        = "lumen-tui-preview"
+publish     = false
+version     = "0.1.0"
+
+# Keep the terminal prototype buildable without the desktop workspace.
+[workspace]
+
+[[bin]]
+name = "lm"
+path = "src/main.rs"
+
+[[bin]]
+name              = "lm-mock"
+path              = "bench/mock/main.rs"
+required-features = ["fixture"]
+
+[features]
+fixture = ["dep:rustix", "dep:serde", "dep:serde_json"]
+
+headless = [
+  "dep:async-trait",
+  "dep:cap-std",
+  "dep:getrandom",
+  "dep:moonkit-harness",
+  "dep:moonkit-llm",
+  "dep:moonkit-provider-setup",
+  "dep:moonkit-providers",
+  "dep:reqwest",
+  "dep:rustix",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:tokio",
+  "dep:tokio-util",
+  "dep:url",
+]
+
+[dependencies]
+async-trait            = { optional = true, version = "0.1" }
+cap-std                = { optional = true, version = "4" }
+getrandom              = { optional = true, version = "0.4" }
+moonkit-harness        = { git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+moonkit-llm            = { git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+moonkit-provider-setup = { features = ["network"], git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+moonkit-providers      = { features = ["http"], git = "https://github.com/moonframehq/moonkit", optional = true, rev = "4aa36172e63e349bf24b50d4c6ab37fdb461e648" }
+
+ratatui              = { default-features = false, features = ["crossterm_0_29"], version = "0.30" }
+ratatui-braille-bar  = "0.3"
+reqwest              = { default-features = false, features = ["form", "json", "rustls"], optional = true, version = "0.13" }
+rustix               = { features = ["event", "fs", "process", "time"], optional = true, version = "1" }
+serde                = { features = ["derive"], optional = true, version = "1" }
+serde_json           = { optional = true, version = "1" }
+tokio                = { features = ["io-util", "macros", "net", "rt", "sync", "time"], optional = true, version = "1" }
+tokio-util           = { features = ["rt"], optional = true, version = "0.7" }
+unicode-segmentation = "1"
+unicode-width        = "0.2"
+
+url = { optional = true, version = "2" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio    = { features = ["process"], version = "1" }
+
+[profile.release]
+codegen-units = 1
+lto           = true
+opt-level     = "z"
+strip         = true

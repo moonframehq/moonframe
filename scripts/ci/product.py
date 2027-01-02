@@ -1,12 +1,13 @@
-"""One workspace, and each product's own checks and release binaries."""
+"""Run each product's checks and build its release binaries."""
 import argparse
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 
-from plan import PRODUCTS, ROOT, TYPED
+from plan import PRODUCTS, ROOT, STANDALONE, TEST_PRODUCTS, TYPED
 
 
 def run(*args):
@@ -14,6 +15,9 @@ def run(*args):
 
 
 def package():
+    if app == "lumen":
+        run("bash", "scripts/release/package.sh")
+        return
     binary = "msgvault-moonframe" if app == "msgvault" else app
     if sys.platform == "darwin":
         targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
@@ -53,7 +57,10 @@ def execute():
     elif task == "package":
         package()
     elif task in ("test", "ui"):
-        if sys.platform == "darwin":
+        if app in STANDALONE:
+            nightly = re.search(r'^nightly_toolchain := "(nightly-[0-9-]+)"$', (ROOT / "justfile").read_text(), re.M)
+            run("cargo", "+" + nightly[1], "fmt", "--all", "--check")
+        elif sys.platform == "darwin":
             if app in TYPED:
                 run("just", "types")
             if task == "test":
@@ -78,6 +85,15 @@ def execute():
                     "--features", "read-only", "--", "-D", "warnings")
                 run("cargo", "test", "--locked", "-p", "moonmail-network", "-p",
                     "moonmail-calendar", "--lib", "--features", "read-only")
+        if app in STANDALONE:
+            run("cargo", "clippy", "--locked", "--all-targets", "--all-features", "--", "-D", "warnings")
+            run("cargo", "test", "--locked", "--all-features")
+            if app == "lumen":
+                run("cargo", "build", "--locked", "--all-features", "--bins")
+                target = os.environ.get("CARGO_TARGET_DIR", "target")
+                os.environ["LM_TEST_BIN_DIR"] = os.path.join(target, "debug")
+                run(sys.executable, "-B", "-m", "unittest", "discover", "-s", "bench")
+            return
         if app == "msgvault":
             os.environ["MSGVAULT_DEMO"] = "1"
         # Only the shared UI job overrides the workspace's graphics optimizations.
@@ -89,17 +105,20 @@ def execute():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("app", choices=sorted(PRODUCTS))
+    parser.add_argument("app", choices=sorted(TEST_PRODUCTS))
     parser.add_argument("task", nargs="?", default="run")
     parser.add_argument("--runner", default="all")
     parser.add_argument("--mode", choices=["build", "test", "package"], default="build")
     parser.add_argument("extra", nargs="*")
     args = parser.parse_args()
     app, task = args.app, args.task
-    if not PRODUCTS[app].released and "package" in (task, args.mode):
+    mode = args.mode if task == "matrix" else task
+    if app in STANDALONE and mode not in {"test", "package"}:
+        parser.error(f"{app} only supports test and package")
+    if not TEST_PRODUCTS[app].released and "package" in (task, args.mode):
         parser.error(f"{app} is not released, so it has no package")
     directory = ROOT / "apps" / app
-    runners = PRODUCTS[app].runners
+    runners = TEST_PRODUCTS[app].package_runners if mode == "package" else TEST_PRODUCTS[app].runners
     try:
         execute()
     except subprocess.CalledProcessError as error:

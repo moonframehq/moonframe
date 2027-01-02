@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install Lumen · Moonframe</title>
+  <meta name="description" content="Install the Lumen terminal agent on macOS or Linux and start a chat with Codex, an OpenAI API key or a local model.">
+  <link rel="canonical" href="https://moonframe.dev/lumen/install/">
+  <meta name="theme-color" content="#f6eedc">
+  <link rel="icon" href="/img/icon.png">
+  <link rel="stylesheet" href="/apps/collection.css">
+  <link rel="stylesheet" href="/header.css">
+  <link rel="stylesheet" href="install.css">
+  <script defer src="copy.js"></script>
+</head>
+<body>
+<div class="site-head">
+  <header class="site-mast">
+    <span>Open source · MIT</span>
+    <a class="site-brand" href="/"><img src="/img/icon.png" alt="" width="28" height="28">Moonframe</a>
+    <a class="site-repo" aria-label="GitHub" href="https://github.com/moonframehq/moonframe"><span class="mark" aria-hidden="true"></span><span class="repo-name">GitHub</span></a>
+  </header>
+  <nav class="site-nav" aria-label="Primary">
+    <a href="/vision/">Vision</a>
+    <a href="/#tour">Tour</a>
+    <a class="site-wide" href="/#components">Components</a>
+    <a href="/docs/">Docs</a>
+    <span class="div" aria-hidden="true"></span>
+    <a href="/apps/">Apps</a>
+    <a href="/moonmail/">Moonmail</a>
+    <a href="/moondata/">Moondata</a>
+  </nav>
+</div>
+<main>
+  <div class="intro">
+    <div>
+      <a class="label" href="../">← Lumen · Terminal preview</a>
+      <h1>Install <i>Lumen</i></h1>
+      <p>Run the coding agent directly in your terminal on macOS or Linux. The command is <code>lm</code>.</p>
+    </div>
+    <img alt="" src="../prism.svg" width="620" height="390">
+  </div>
+  <section aria-labelledby="install-cli">
+    <h2 id="install-cli"><span class="label">01</span> Install the CLI</h2>
+    <div>
+      <p data-preview>Use Cargo until the first Homebrew and Linux packages are published.</p>
+      <div data-packages hidden>
+        <h3>Homebrew <small>macOS · Linux</small></h3>
+        <pre><code>brew install moonframehq/tap/lumen</code></pre>
+        <details>
+          <summary>Debian or Ubuntu</summary>
+          <p>In a new directory, download the package for your processor. Check its SHA-256 hash against <a href="/download/lumen/notes">SHA256SUMS on GitHub</a> before installing.</p>
+          <pre><code>curl -fL "https://moonframe.dev/download/lumen/$(dpkg --print-architecture).deb" -o lumen.deb &amp;&amp;
+sha256sum lumen.deb</code></pre>
+          <p>If the hash matches, install with APT.</p>
+          <pre><code>sudo apt install ./lumen.deb</code></pre>
+          <p>Available for amd64 and arm64. If APT reports an older system library, use Cargo below.</p>
+        </details>
+        <details>
+          <summary>Linux archive</summary>
+          <p>Download <a href="/download/lumen/linux-x64">Linux x86_64</a> or <a href="/download/lumen/linux-arm64">Linux ARM64</a> for a glibc system. Check the archive against <a href="/download/lumen/notes">SHA256SUMS on GitHub</a>. Extract it, then run this from the folder containing <code>lm</code>.</p>
+          <pre><code>install -Dm755 lm "$HOME/.local/bin/lm"</code></pre>
+          <p>Make sure <code>~/.local/bin</code> is on your <code>PATH</code>.</p>
+        </details>
+      </div>
+      <details open id="source">
+        <summary>Build from source with Cargo</summary>
+        <p>Install Git, <a href="https://rustup.rs/">Rust</a>, CMake and a C compiler. Run these commands in a directory without a <code>moonframe</code> folder.</p>
+        <pre><code>git clone --depth 1 --filter=blob:none --sparse https://github.com/moonframehq/moonframe.git &amp;&amp;
+git -C moonframe sparse-checkout set apps/lumen &amp;&amp;
+cargo install --locked --path moonframe/apps/lumen --features headless --bin lm</code></pre>
+        <p>Cargo installs <code>lm</code> in <code>~/.cargo/bin</code> by default. Add that directory to your <code>PATH</code> if your shell cannot find it.</p>
+      </details>
+    </div>
+  </section>
+  <section aria-labelledby="start">
+    <h2 id="start"><span class="label">02</span> Start a chat</h2>
+    <div>
+      <h3>Sign in with Codex</h3>
+      <pre><code>lm --codex</code></pre>
+      <p>Open the link on any device and enter the code shown in your terminal. This works over SSH. Lumen saves your login in <code>~/.lumen/codex.json</code> in plain text. On a shared machine, use <code>lm --codex --temporary</code> instead.</p>
+      <details>
+        <summary>Use an API key or local model</summary>
+        <p>For OpenAI, set <code>OPENAI_API_KEY</code> and <code>OPENAI_MODEL</code> in your shell. API usage can incur charges. For a local Responses server, set <code>OPENAI_BASE_URL</code> and <code>OPENAI_MODEL</code> instead.</p>
+        <pre><code>lm --chat</code></pre>
+      </details>
+      <p class="tip">Run <code>lm</code> alone for the offline preview. In live chat, type <code>/model</code> to change models or <code>/quit</code> to leave.</p>
+    </div>
+  </section>
+</main>
+<footer>
+  <a href="../">← About Lumen</a>
+  <a href="https://github.com/moonframehq/moonframe/tree/main/apps/lumen">CLI guide on GitHub ↗</a>
+</footer>
+</body>
+</html>

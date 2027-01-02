@@ -48,10 +48,10 @@ jobs:
         with:
           command: check ${{ matrix.check }}
 
-  # The Wasm providers have lockfiles of their own, outside the workspace.
+  # Independent lockfiles outside the desktop workspace.
   providers-audit:
-    if: inputs.scopes == '' || contains(fromJSON(inputs.scopes), 'providers')
-    name: Provider advisories
+    if: inputs.scopes == '' || contains(fromJSON(inputs.scopes), 'providers') || contains(fromJSON(inputs.scopes), 'standalone')
+    name: Independent workspaces
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -64,7 +64,20 @@ jobs:
         with:
           tool: cargo-deny@0.20.2
           fallback: none
+      - name: Audit standalone workspaces
+        if: inputs.scopes == '' || contains(fromJSON(inputs.scopes), 'standalone')
+        run: |
+          python3 -B - <<'PY'
+          import subprocess
+          import sys
+          sys.path.insert(0, "scripts/ci")
+          from plan import STANDALONE
+          for app in STANDALONE:
+              subprocess.run(["cargo", "deny", "--manifest-path", f"apps/{app}/Cargo.toml",
+                              "--all-features", "check"], check=True)
+          PY
       - name: Check each provider's lockfile against the advisory database
+        if: inputs.scopes == '' || contains(fromJSON(inputs.scopes), 'providers')
         run: |
           for manifest in app/providers/*/Cargo.toml apps/*/providers/*/Cargo.toml examples/*/providers/*/Cargo.toml examples/*/app/providers/*/Cargo.toml examples/*/bench/providers/*/Cargo.toml examples/plugins/*/providers/*/Cargo.toml; do
             [ -e "$manifest" ] || continue

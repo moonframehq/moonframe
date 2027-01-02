@@ -146,7 +146,7 @@ jobs:
       - if: runner.os == 'macOS' && matrix.app == 'moonmail' && matrix.task == 'test'
         run: command -v gpg || brew install gnupg
       - run: rustup toolchain install
-      - if: runner.os == 'macOS' && matrix.task == 'test'
+      - if: matrix.task == 'test' && (runner.os == 'macOS' || matrix.app == 'lumen')
         run: |
           nightly=$(sed -n 's/^nightly_toolchain := "\(.*\)"/\1/p' justfile)
           rustup toolchain install "$nightly" --profile minimal --component rustfmt
@@ -157,6 +157,12 @@ jobs:
         with:
           tool: ${{ runner.os == 'macOS' && matrix.task == 'test' && 'just@1.58.0,taplo@0.10.0' || 'just@1.58.0' }}
           fallback: none
+      - if: matrix.app == 'lumen' && matrix.task == 'test'
+        name: Install offline protocol test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lumen-tests"
+          "$RUNNER_TEMP/lumen-tests/bin/python" -m pip install psutil==7.0.0 pyte==0.8.2 wcwidth==0.2.13
+          echo "$RUNNER_TEMP/lumen-tests/bin" >> "$GITHUB_PATH"
       - run: |
           python=$(command -v python3 || command -v python)
           "$python" -B scripts/ci/product.py "$APP" "$TASK"

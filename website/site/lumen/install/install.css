@@ -1,0 +1,37 @@
+main, footer { width:min(100% - 40px,1020px) }
+main a, footer a, h1 i { color:var(--rust) }
+p a { text-decoration:underline; text-underline-offset:3px }
+.intro, section { display:grid; grid-template-columns:34% minmax(0,1fr); gap:6%; padding:40px 0; border-bottom:1px solid var(--ink) }
+.intro { grid-template-columns:1fr 32%; align-items:center; padding:32px 0 }
+.intro img { height:auto }
+h1 { font-size:clamp(56px,8vw,96px); margin:10px 0 14px }
+.intro p { max-width:40ch; font-size:clamp(20px,2.2vw,24px); line-height:1.35; letter-spacing:-.02em }
+h2 { font-size:clamp(32px,3.4vw,44px) }
+h2 span { display:block; margin-bottom:8px }
+h3 { font-size:28px }
+h3 small { display:inline; margin-left:10px; letter-spacing:normal }
+p { text-wrap:pretty; overflow-wrap:anywhere }
+details { border-top:1px solid var(--rule) }
+details[open] { padding-bottom:14px }
+summary { font:550 16px/1.4 var(--sans); padding:15px 0; cursor:pointer; color:var(--rust) }
+summary:hover { text-decoration:underline }
+code { font: .9em/1.55 ui-monospace,Menlo,monospace }
+p code { color:#205c54 }
+pre { display:flex; align-items:start; gap:12px; background:var(--ink); color:var(--paper); margin:14px 0 20px; padding:15px; border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere }
+pre code { flex:1; min-width:0; font-size:14px }
+pre button { font:500 13px/1.5 var(--sans); color:var(--paper); border:1px solid #f6eedc70; border-radius:4px; padding:3px 9px; margin:-3px 0 }
+pre button:hover { color:white; border-color:white }
+.tip, [data-preview] { margin:0 0 18px; font:15px/1.55 var(--sans); color:var(--muted) }
+.tip { border-left:3px solid var(--rust); margin:15px 0 0; padding-left:14px }
+section > div > p + details { margin-top:20px }
+@media (max-width:740px) {
+  .intro, section { display:block; padding:25px 0 }
+  .intro img { display:none }
+  h2 { margin-bottom:22px }
+  h2 span { display:inline; vertical-align:middle; margin-right:6px }
+  h3 { font-size:24px }
+  pre { flex-wrap:wrap; gap:10px; padding:13px }
+  pre code { flex:auto; max-width:100%; font-size:13px }
+  pre button { padding:6px 12px; margin-left:auto }
+  footer { font-size:13px; flex-wrap:wrap }
+}

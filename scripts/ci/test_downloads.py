@@ -61,7 +61,7 @@ class Downloads(unittest.TestCase):
         self.assertTrue(links["/download/t3-overview/windows"].endswith("/T3-Overview-1.11.43-x86_64-pc-windows-msvc-setup.exe"))
 
     def test_products_follow_their_own_releases(self):
-        self.assertEqual(set(downloads.PRODUCTS), RELEASED)
+        self.assertEqual({*downloads.PRODUCTS, "lumen"}, RELEASED)
         apps = release("apps-v1.11.43", "Simple")
         links = self.links(apps)
         self.assertEqual(links["/download/moonmail/mac"], GITHUB)
@@ -70,6 +70,20 @@ class Downloads(unittest.TestCase):
         for name, version in (("moonmail", "0.1.51"), ("moonmap", "1.0.51")):
             self.assertEqual(links[f"/download/{name}/mac"], f"{GITHUB}/download/{name}-v{version}/"
                              f"{name.capitalize()}-{version}-universal-apple-darwin.dmg")
+
+    def test_lumen_needs_one_complete_production_release(self):
+        apps = release("apps-v1.11.43", "Simple")
+        cli = release("lumen-v0.1.10", "Lumen", targets=[
+            "universal-apple-darwin.tar.gz", "x86_64-unknown-linux-gnu.tar.gz", "aarch64-unknown-linux-gnu.tar.gz"])
+        cli["assets"].extend(["SHA256SUMS", "lumen-cli_0.1.10_amd64.deb", "lumen-cli_0.1.10_arm64.deb"])
+        partial = release("lumen-v0.1.11", "Lumen")
+        self.assertNotIn("/download/lumen/notes", self.links(apps, partial, {**cli, "live": False}))
+        links = self.links(apps, partial, cli)
+        self.assertEqual(links["/download/lumen/notes"], f"{GITHUB}/tag/lumen-v0.1.10")
+        for platform in ("amd64.deb", "arm64.deb", "linux-x64", "linux-arm64", "mac"):
+            url = links[f"/download/lumen/{platform}"]
+            self.assertTrue(url.startswith(f"{GITHUB}/download/lumen-v0.1.10/"))
+            self.assertIn(url.rsplit("/", 1)[1], cli["assets"])
 
     def test_every_link_on_the_pages_has_a_redirect(self):
         # The pages are generated from the same names; these are written by hand.

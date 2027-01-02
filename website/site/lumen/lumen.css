@@ -9,6 +9,13 @@ section { border-bottom:1px solid var(--ink) }
 .deck { text-wrap:balance; font-size:clamp(21px,2vw,26px); max-width:34ch; letter-spacing:-.024em }
 .hero img { width:100%; height:auto }
 .actions { margin:28px 0 0 }
+.hero .actions { display:grid; grid-template-columns:max-content max-content; gap:14px 22px }
+.hero .actions .button + .button { background:transparent; color:var(--rust); padding:0 }
+.hero .actions .button + .button:hover { text-decoration:underline }
+@media (max-width:365px) {
+  .hero .actions { grid-template-columns:1fr 1fr; gap:12px; font-size:13px }
+  .hero .actions .button:first-child { padding:12px 8px; text-align:center }
+}
 
 .benchmark { display:grid; grid-template-columns:36% 57%; gap:0 7% }
 .benchmark, #fit { padding:clamp(32px,4vw,56px) 0 }

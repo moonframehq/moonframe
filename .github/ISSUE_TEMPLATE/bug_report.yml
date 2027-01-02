@@ -1,9 +1,10 @@
 # Simple's plugin Report Issue (examples/plugins/report-issue) fills this in
 # through the link it opens, by the `id` of each field and the text of each
 # option of `app`: change them in both. A test checks that they agree
-# (crates/moonframe-core/src/tests/plugin_report_issue.rs).
+# (crates/moonframe-core/src/tests/plugin_report_issue.rs). So does Lumen's
+# `/report` (apps/lumen/src/report.rs), with a test of its own.
 name: Bug report
-description: Something in Moonframe, Simple or another app is broken or behaves unexpectedly
+description: Something in Moonframe, Simple, Lumen or another app is broken or behaves unexpectedly
 title: "[Bug]: "
 labels:
   - bug
@@ -19,6 +20,7 @@ body:
       options:
         - Simple
         - Moonframe
+        - Lumen
         - Another app made with Moonframe
     validations:
       required: true
@@ -44,7 +46,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: On a Mac, in the app's menu under About. Elsewhere, what `moonframe --version` prints. For a build of your own, add the commit.
+      description: On a Mac, in the app's menu under About. Elsewhere, what `moonframe --version` or `lm --version` prints. For a build of your own, add the commit.
       placeholder: "1.11.0"
     validations:
       required: true

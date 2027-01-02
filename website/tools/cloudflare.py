@@ -33,7 +33,15 @@ def main():
     shutil.copytree(SITE / "img", docs / "img")
     shutil.copy(SITE / "llms.txt", docs / "llms.txt")
     shutil.copy(SITE / "_headers", docs / "_headers")
-    (main_site / "_redirects").write_text(exact_first((SITE / "_redirects").read_text()))
+    redirects = exact_first((SITE / "_redirects").read_text())
+    (main_site / "_redirects").write_text(redirects)
+    # The initial site deploy can precede the CLI release. The product
+    # workflow redeploys once the packages and Homebrew formula are out.
+    if any(line.startswith("/download/lumen/notes ") for line in redirects.splitlines()):
+        page = main_site / "lumen/install/index.html"
+        page.write_text(page.read_text().replace("data-packages hidden", "data-packages")
+                        .replace("data-preview>", "data-preview hidden>")
+                        .replace('<details open id="source">', '<details id="source">'))
     (docs / "_redirects").write_text(DOCS_REDIRECTS)
 
 
