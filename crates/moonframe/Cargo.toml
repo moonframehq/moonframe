@@ -161,6 +161,9 @@ diskmap = ["dep:moonframe-diskmap"]
 # app keeps and makes requests with, for windows and agents the user allows.
 # Off by default; the starter turns it on.
 accounts = ["dep:moonframe-accounts", "secrets"]
+# The `telegram` native provider: the user talks with the app's chats through a
+# Telegram bot of their own. Off by default; the starter turns it on.
+telegram = ["connections", "dep:moonframe-channels", "moonframe-channels/telegram", "secrets"]
 # The `boards` native provider and `moonframe mcp boards`: diagrams that several
 # chats and apps change at once, for `use "diagram-board"` with a `board`. Off
 # by default; the starter turns it on.
@@ -313,9 +316,8 @@ restart = ["moonframe-providers/restart"]
 # system's keyring. Off by default.
 secrets = ["moonframe-providers/secrets"]
 # The messaging components (`conversation-list`, `message-thread`,
-# `contact-header`, `safety-number`, `invite-card` and `qr-code`): without
-# it they are left out of `use` and the gallery. Off by default; the
-# starter turns it on.
+# `contact-header`, `safety-number` and `invite-card`): without it they are
+# left out of `use` and the gallery. Off by default; the starter turns it on.
 messaging = ["chat-ui-embeds", "chat-ui-messages"]
 # The `msgvault` native provider and `moonframe mcp msgvault`: searches of the
 # user's msgvault archive, for the agents they let read it. Off by default;
@@ -452,6 +454,7 @@ moonframe-agent-skill         = { optional = true, workspace = true }
 moonframe-audio               = { optional = true, workspace = true }
 moonframe-boards              = { optional = true, workspace = true }
 moonframe-calendars           = { optional = true, workspace = true }
+moonframe-channels            = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
 moonframe-connections         = { optional = true, workspace = true }
 moonframe-core.workspace      = true

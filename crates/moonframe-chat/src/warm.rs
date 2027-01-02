@@ -9,9 +9,7 @@
 //! launch ends what a crash left.
 
 use {
-    crate::{
-        Chat, Chats, Phase, State, end_chat, lock, now_ms, place, program, recording, start::Ask,
-    },
+    crate::{Chat, Chats, Phase, State, lock, now_ms, place, program, recording, start::Ask},
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::{path::PathBuf, thread::JoinHandle},
@@ -89,7 +87,7 @@ impl Warm {
     /// Ends it, waiting for a program still on its way, which ends as its
     /// chat is no longer there. It must be out of the state, and that unlocked.
     pub(crate) fn end(mut self) {
-        end_chat(&mut self.chat);
+        program::end_chat(&mut self.chat);
         if let Some(starting) = self.starting.take() {
             let _ = starting.join();
         }

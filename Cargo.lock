@@ -9307,6 +9307,7 @@ dependencies = [
  "moonframe-audio",
  "moonframe-boards",
  "moonframe-calendars",
+ "moonframe-channels",
  "moonframe-chat",
  "moonframe-connections",
  "moonframe-core",
@@ -9533,6 +9534,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-channels"
+version = "1.11.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "moonframe-connections",
+ "moonframe-core",
+ "moonframe-providers",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
 name = "moonframe-chat"
 version = "1.11.0"
 dependencies = [
@@ -9542,6 +9559,7 @@ dependencies = [
  "chrono-tz",
  "iana-time-zone",
  "libc",
+ "moonframe-channels",
  "moonframe-chat-view",
  "moonframe-core",
  "moonframe-env",

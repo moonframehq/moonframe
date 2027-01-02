@@ -1,6 +1,7 @@
 -- Settings, Connections, Add: what Simple can connect to. The app itself
 -- draws the list of what is connected, and shows this page, by its name, for
--- Add. The `accounts` and `mcp` providers trust it, so it is `guarded`.
+-- Add. The `accounts`, `mcp` and `telegram` providers trust it, so it is
+-- `guarded`.
 
 local connection_catalogue = use "connection-catalogue"
 
@@ -165,7 +166,7 @@ return mod {
 			class = "settings-body",
 			grow = true,
 			scroll = true,
-			connection_catalogue { id = "page", accounts = app.accounts, mcp = app.mcp },
+			connection_catalogue { id = "page", accounts = app.accounts, mcp = app.mcp, telegram = app.telegram },
 		}
 	end,
 }

@@ -27,7 +27,7 @@ mod install;
 mod sign_in;
 // keep-sorted end
 
-pub(crate) use sign_in::{commands, of_chat};
+pub(crate) use sign_in::of_chat;
 
 use {
     crate::{Chats, State, lock, recent},

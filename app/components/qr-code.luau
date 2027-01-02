@@ -1,4 +1,3 @@
--- feature: messaging
 -- A QR code for a text (a link, an invite), encoded here in Luau: byte
 -- mode, the smallest version (1 to 15) that holds it at the error
 -- correction level asked for, and the mask with the lowest penalty. Dark

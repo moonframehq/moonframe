@@ -50,7 +50,8 @@ pub(super) fn trim(state: &mut State, scripted: bool, keep: Option<usize>) {
 }
 
 /// With a history, nothing is lost by leaving memory, so the oldest ended
-/// chats past `keep` do, favorites too, but none that a window shows.
+/// chats past `keep` do, favorites too, but none that a window shows or that
+/// was just loaded for a prompt.
 fn unload(state: &mut State, keep: usize) {
     let mut over = state.chats.len().saturating_sub(keep);
     if !state.history.holds() {
@@ -62,7 +63,9 @@ fn unload(state: &mut State, keep: usize) {
         }
         let chat = &state.chats[at];
         let shown = state.shown.rank(&chat.id).is_some() || state.history.is_open(&chat.id);
+        let awaited = state.history.loaded.iter().any(|(id, _)| *id == chat.id);
         if !shown
+            && !awaited
             && chat.agent != recording::AGENT
             && matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
         {

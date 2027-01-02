@@ -99,6 +99,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "system",
         "tailscale",
         "tcp",
+        "telegram",
         "terminal",
         "terminals",
         "tinyasr",

@@ -45,6 +45,9 @@ pub(crate) fn record(chat: &Chat) -> Value {
     if let Some(asks) = asks(chat) {
         record["asks"] = json!(asks);
     }
+    if chat.unbriefed {
+        record["unbriefed"] = json!(true);
+    }
     if chat.sheprds {
         record["sheprds"] = true.into();
     }

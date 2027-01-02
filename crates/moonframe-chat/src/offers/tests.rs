@@ -169,6 +169,59 @@ fn a_started_program_is_given_the_picked_settings() {
 }
 
 #[test]
+fn a_chat_nobody_picked_a_mode_for_is_one_that_asks() {
+    let start = |offers: &Value, agent: &str| {
+        let mut start = json!({ "start": agent });
+        ask_first(&mut start, agent, &parse(&offers.to_string()))
+            .then(|| (start["mode"].clone(), start["settings"].clone()))
+    };
+    let mode = |id: &str| Some((json!(id), Value::Null));
+    // Codex as it is: its own default keeps what the user's settings say.
+    let modes = |agent: &str, ids: &[&str]| {
+        let available: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({ "id": id, "name": id }))
+            .collect();
+        json!({ "agents": [{ "agent": agent, "modes": {
+            "available": available, "current": ids[0],
+        } }] })
+    };
+    let codex = modes("codex", &["configured", "read-only", "auto", "full-access"]);
+    assert_eq!(start(&codex, "codex"), mode("read-only"));
+    let claude = modes("claude", &["bypassPermissions", "acceptEdits", "default"]);
+    assert_eq!(start(&claude, "claude"), mode("default"));
+    assert_eq!(start(&modes("codex", &["configured"]), "codex"), None);
+    // One that edits unasked is only ever the user's own pick.
+    assert_eq!(start(&modes("codex", &["auto"]), "codex"), None);
+    assert_eq!(start(&modes("pi", &["default"]), "pi"), None);
+
+    // One that has them as a setting, last left in what never asks.
+    let picked = json!({ "id": "access", "value": { "type": "choice", "id": "full-access" } });
+    let offers = json!({ "agents": [{
+        "agent": "codex",
+        "options": [select("access", "mode", &["full-access", "read-only"], "full-access")],
+        "picked": { "agent": "codex", "options": [picked] },
+    }] });
+    let asked = json!({ "access": "read-only" });
+    assert_eq!(start(&offers, "codex"), Some((Value::Null, asked.clone())));
+    // It is what the program is given, in place of the last pick.
+    let given = json!({ "settings": asked });
+    let given = settings(&given, "codex", &parse(&offers.to_string())).unwrap();
+    let given = given.unwrap().encoded;
+    assert!(
+        given.contains("read-only") && !given.contains("full-access"),
+        "{given}"
+    );
+
+    // Before they ever ran.
+    let none = json!({ "agents": [] });
+    assert_eq!(start(&none, "claude"), mode("default"));
+    assert_eq!(start(&none, "codex"), mode("read-only"));
+    assert_eq!(start(&none, "pi"), None);
+    assert_eq!(start(&none, "opencode"), None);
+}
+
+#[test]
 fn moltis_starts_with_the_published_destination_even_without_a_manual_pick() {
     let offered = |current: &str, ids: &[&str]| {
         let mut models = select("model", "model", ids, current);

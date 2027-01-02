@@ -9,6 +9,7 @@ type Props = {
 	about: string?,
 	auth: any,
 	open: boolean?,
+	connect: string?,
 	msg: any,
 	to: string?,
 	[number]: any,
@@ -44,6 +45,7 @@ return component {
 		["about"] = "what connecting it gives, while signed out",
 		["auth"] = "where its sign-in stands, as `sign-in` takes it",
 		["open"] = "show the children under the row",
+		["connect"] = "what the button says, for one with no sign-in; default \"Sign in\"",
 		["msg"] = "message a click sends, to open or close it",
 		["to"] = "mod to send `msg` to, if not the drawing one",
 		["[children]"] = "shown while open: the service's `sign-in`",
@@ -102,7 +104,7 @@ account_row {
 				signed_in and not auth.error and ui.icon { name = "circle-check", class = "account-row-on" },
 				if open or busy or signed_in
 					then ui.icon { name = if open then "chevron-down" else "chevron-right", size = "small", tone = "muted" }
-					else ui.button { "Sign in", small = true, variant = "outline", msg = props.msg, to = props.to },
+					else ui.button { props.connect or "Sign in", small = true, variant = "outline", msg = props.msg, to = props.to },
 			},
 			open and props[1] and ui.column { class = "account-row-body", props[1] },
 		}

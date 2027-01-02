@@ -1,5 +1,5 @@
 use {
-    super::*,
+    super::{sign_in::commands, *},
     crate::{
         Chat, Phase,
         tests::{Seen, chats, message, published, replies},

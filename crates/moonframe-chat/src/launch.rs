@@ -3,8 +3,8 @@
 
 use {
     crate::{
-        Chat, Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program,
-        recording, remote, versions,
+        Chat, Chats, Phase, attach, history::Ask, lock, missing, place, program, recording, remote,
+        versions,
     },
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -325,7 +325,7 @@ impl Chats {
         drop(state);
         remote::go_on(&self.state);
         versions::closed(&self.state, &[(chat.id.clone(), chat.cwd.clone())]);
-        end_chat(&mut chat);
+        program::end_chat(&mut chat);
         #[cfg(unix)]
         if let Some(b) = &self.scheduler {
             b.forget(id)
@@ -362,6 +362,7 @@ mod tests {
             phase: Phase::Starting,
             context: None,
             fresh: true,
+            unbriefed: false,
             validation: None,
             settings: None,
             given: Vec::new(),

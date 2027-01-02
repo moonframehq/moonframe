@@ -196,6 +196,7 @@ mod simple_skill;
 mod simple_stack;
 mod simple_stage;
 mod simple_tabs;
+mod simple_telegram;
 mod simple_templates;
 mod simple_terminals;
 mod simple_threads;

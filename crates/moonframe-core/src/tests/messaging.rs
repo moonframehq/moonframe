@@ -562,7 +562,10 @@ return mod { view = function() return qr_code { text = "hi" } end }
     write(
         dir.path(),
         "components/qr-code.luau",
-        include_str!("../../../../app/components/qr-code.luau"),
+        concat!(
+            "-- feature: messaging\n",
+            include_str!("../../../../app/components/qr-code.luau")
+        ),
     );
     // A build without the feature: no such component, for `use` or the list.
     let off = Workspace::open(dir.path(), false);

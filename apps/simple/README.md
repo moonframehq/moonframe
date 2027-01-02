@@ -496,7 +496,7 @@ the message box. Its built-in server runs as `omp acp`.
   ([the layout](#the-layout)), the environment of terminals and agents,
   the keys made for agents, how long chats are kept, connections, and plugins.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
-  Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
+  Mac's calendars, [Telegram](#telegram), and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command. X takes an app of your own: its row says how to
   make one, and signs in with its client ID, for all X lets an app do or, if you
@@ -649,6 +649,40 @@ changed without another question. Any chat that changes Linear still asks.
   they can everything the app shows.
 - It keeps chats apart from each other, not from a program on your Mac:
   an agent you let run any command can do what you can.
+
+## Telegram
+
+Write to Simple from your phone, through a Telegram bot of your own. Settings,
+Connections, Add, Telegram takes you through it: make a bot with @BotFather,
+paste its token, open its link on your phone (it works once, for ten minutes),
+then say on this computer that the account is yours.
+
+- A message starts a chat, which is in Simple's list as any other, and the next
+  ones go on with it. `/new` starts another, `/stop` stops the agent.
+- A chat started from Telegram asks before it acts (but for its own window, as
+  in any chat), and you answer in Simple: Telegram only says that it waits. In
+  Simple you can let that chat edit files without asking: Claude's Accept
+  Edits, Codex's Auto (which also runs commands, in its sandbox) or Gemini's
+  Auto Edit.
+- Telegram reaches only Claude, Codex and Gemini, which are known to ask. A chat
+  in a mode that never asks, such as Bypass Permissions, in Codex's Session
+  Policy, or with another agent takes nothing from it. Where new chats start
+  with an agent it can't reach, it starts them with one of these, if installed.
+- Forwarded messages are refused: they are someone else's words.
+- Turned off in Settings, it also sends nothing more, not even an answer that
+  was on its way: that is in the chat.
+- One account may write, known by its number and not its name, and only in its
+  private chat with the bot. Everyone else gets no answer.
+- It can't see your other chats, run `!` commands, or send an agent's own `/`
+  commands.
+- It works while Simple is open and the computer awake. What you wrote more than
+  ten minutes before, or while it was turned off, is not acted on: the bot asks
+  you to send it again.
+- Bot chats are not end-to-end encrypted: Telegram can read what you write and
+  what Simple answers.
+- The token is kept in the Keychain (in a build of your own, a private file), and
+  no chat, window or agent sees it (`crates/moonframe-channels`). Use a bot only
+  Simple uses: another app that reads its messages takes them away.
 
 ## Virtual machines
 

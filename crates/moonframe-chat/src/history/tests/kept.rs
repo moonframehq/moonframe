@@ -47,6 +47,7 @@ fn said_by(id: &str, at: u64, said: &[&str]) -> Words {
             favorite: false,
             asleep: false,
             old: false,
+            unbriefed: false,
         },
         said,
         title: None,
@@ -259,6 +260,7 @@ fn claudes_record_gives_what_was_said_alone() {
         favorite: false,
         asleep: false,
         old: true,
+        unbriefed: false,
     };
     assert!(db.record(&record, NOW).unwrap());
     assert!(!db.record(&record, NOW).unwrap(), "nothing changed");
@@ -477,6 +479,20 @@ fn words_kept_late_undo_nothing_that_changed_since() {
         .unwrap();
     assert_eq!(favorite, Some(true));
     assert_eq!(find(&worker.db, "some").len(), 1);
+}
+
+#[test]
+fn a_chat_opened_again_still_lacks_the_brief_until_it_had_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut worker = worker(dir.path());
+    let mut record = said_by("a", NOW, &[]).record;
+    for unbriefed in [true, false] {
+        record.unbriefed = unbriefed;
+        worker.work(Job::Records(vec![record.clone()]));
+        lock(&worker.shared).chats.clear();
+        worker.open("a", "shell", false).unwrap();
+        assert_eq!(lock(&worker.shared).chats[0].unbriefed, unbriefed);
+    }
 }
 
 /// The agent let go of the start of a long chat while the database refused it.

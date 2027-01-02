@@ -760,6 +760,25 @@ local function elsewhere(service: any, id: string?): boolean
 	return false
 end
 
+-- By chat, the brief of one that answers, as `untold` last wrote it.
+local kept: { [string]: string } = {}
+
+-- The brief the chat `id` still lacks, as one started from Telegram does: its
+-- next prompt typed here brings it. It is long, and this runs with each word
+-- of an answer, so it is written once for all of them.
+local function untold(app: any, id: string?, name: string): string?
+	for _, chat in if id and app.chat then app.chat.chats or {} else {} do
+		if chat.id ~= id then
+			continue
+		end
+		local works = chat.unbriefed and chat.view and chat.view.status == "working"
+		local told = if not chat.unbriefed then nil else (works and kept[chat.id]) or brief(app, name, nil)
+		kept[chat.id] = if works then told else nil
+		return told
+	end
+	return nil
+end
+
 -- What shows in place of a new chat while this computer has no agent, or one
 -- is being installed or signed in to. Nothing until the provider has looked.
 -- `later` keeps it for when something is sent.
@@ -854,6 +873,10 @@ return component {
 			voice = voice_chat { id = `voice-{props.seat}`, chat = props.chat, voice = app.voice, window = app.window }
 		end
 		local notes: { string } = {}
+		local lacks = untold(app, props.chat, window)
+		if lacks then
+			table.insert(notes, lacks)
+		end
 		local remote = elsewhere(service, props.chat)
 		local blank = props.blank and not windowless and not remote
 		if blank then
@@ -917,7 +940,8 @@ return component {
 			focus = not props.beside,
 			-- A first prompt's `context` takes the brief's place, so a new chat in an
 			-- app's panel has its note in the brief, and later prompts in `context`.
-			-- One started has had it: it is long, and this runs with each word of an answer.
+			-- One started has had it, or lacks it (`untold`): it is long, and this runs
+			-- with each word of an answer.
 			brief = if props.chat then nil else (if tree then tree.brief else brief(app, window, props.seed)) .. if #notes > 0 and not blank then `\n\n{together(notes)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank and tree == nil,

@@ -1,0 +1,43 @@
+[package]
+description            = "Talking with an app's agents from a messaging service: the hand-off between the service and the app's chats, and the `telegram` native provider"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-channels"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[features]
+# The `telegram` native provider. Without it this is the hand-off alone, which
+# the `chat` provider needs.
+telegram = [
+  # keep-sorted start
+  "dep:getrandom",
+  "dep:moonframe-connections",
+  "dep:moonframe-core",
+  "dep:moonframe-providers",
+  "dep:secrecy",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:tracing",
+  "dep:ureq",
+  # keep-sorted end
+]
+
+[dependencies]
+getrandom             = { optional = true, workspace = true }
+moonframe-connections = { optional = true, workspace = true }
+moonframe-core        = { optional = true, workspace = true }
+moonframe-providers   = { features = ["secrets"], optional = true, workspace = true }
+secrecy               = { optional = true, workspace = true }
+serde                 = { optional = true, workspace = true }
+serde_json            = { optional = true, workspace = true }
+tracing               = { optional = true, workspace = true }
+ureq                  = { optional = true, workspace = true }
+
+[dev-dependencies]
+tempfile.workspace = true

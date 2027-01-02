@@ -76,6 +76,7 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
         ("tailscale", tailscale::native),
         #[cfg(not(all(unix, feature = "tailscale")))]
         ("tailscale", || Box::new(LeftOut)),
+        ("telegram", telegram),
         ("terminals", terminals),
         ("torrent", torrent),
         ("usage", usage),
@@ -450,6 +451,16 @@ fn shell() -> Box<dyn Native> {
 #[cfg(feature = "speech")]
 fn speech() -> Box<dyn Native> {
     moonframe_speech::native()
+}
+
+#[cfg(feature = "telegram")]
+fn telegram() -> Box<dyn Native> {
+    moonframe_channels::telegram::native()
+}
+
+#[cfg(not(feature = "telegram"))]
+fn telegram() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "terminals")]
@@ -850,6 +861,7 @@ mod tests {
             "repo",
             "runs",
             "shell",
+            "telegram",
             "terminals",
             "torrent",
             "usage",

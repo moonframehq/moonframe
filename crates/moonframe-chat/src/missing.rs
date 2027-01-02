@@ -95,7 +95,7 @@ fn last_words(log: &str) -> Option<String> {
     (!line.is_empty()).then(|| line.chars().take(WORDS).collect())
 }
 
-fn name(agent: &str) -> &str {
+pub(crate) fn name(agent: &str) -> &str {
     moonframe_chat_view::agent_id(agent)
         .parse::<Agent>()
         .map_or(agent, |agent| {

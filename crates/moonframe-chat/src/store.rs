@@ -37,7 +37,7 @@ impl Chats {
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
                     "session": chat.session, "thread": chat.thread_id, "favorite": chat.favorite,
                     "quiet": chat.quiet.as_ref().map(quiet::Tie::record),
-                    "given": chat.given, "sheprds": chat.sheprds,
+                    "given": chat.given, "sheprds": chat.sheprds, "unbriefed": chat.unbriefed,
                     "host": chat.host.as_ref().map(remote::Host::record),
                     "ended": match &chat.phase {
                         // Still to wake, if the user never opened it.
@@ -191,6 +191,7 @@ impl Chats {
                     .get("sheprds")
                     .map_or(running, |saved| *saved == Value::Bool(true)),
                 favorite: record.get("favorite") == Some(&Value::Bool(true)),
+                unbriefed: record.get("unbriefed") == Some(&Value::Bool(true)),
                 quiet: quiet::Tie::restore(&record["quiet"]),
                 ..Chat::starting(id, owner, agent, cwd)
             };

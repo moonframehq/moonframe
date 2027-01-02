@@ -851,14 +851,6 @@ impl Workspace {
             .map(|(key, mounted)| (key.as_str(), &mounted.slot))
     }
 
-    /// A component's live preview, and the module name its controls send
-    /// from.
-    pub fn demo(&self, component: &str) -> Option<(&str, &Slot)> {
-        self.demos
-            .get_key_value(&format!("{DEMO}{component}"))
-            .map(|(name, slot)| (name.as_str(), slot))
-    }
-
     /// The mods that asked for `region`, in order.
     pub fn region(&self, region: &str) -> Vec<&str> {
         let mut members: Vec<(i64, &str)> = self

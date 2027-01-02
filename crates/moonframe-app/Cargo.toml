@@ -114,6 +114,7 @@ default = [
   "studio",
   "tailscale",
   "tcp",
+  "telegram",
   "terminals",
   "tinyasr",
   "tokio",
@@ -240,6 +241,7 @@ syntax         = ["moonframe/syntax"]
 system         = ["moonframe/system"]
 tailscale      = ["moonframe/tailscale"]
 tcp            = ["moonframe/tcp"]
+telegram       = ["moonframe/telegram"]
 terminal       = ["moonframe/terminal"]
 terminals      = ["moonframe/terminals"]
 tinyasr        = ["moonframe/tinyasr"]

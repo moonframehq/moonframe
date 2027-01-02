@@ -777,3 +777,58 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
         assert!(ws.forgetful(user.path()).is_empty(), "{at} loses its state");
     }
 }
+
+/// One started from Telegram knows nothing of the app until it is written to
+/// here; then it is told, once.
+#[test]
+fn a_chat_from_telegram_gets_the_brief_with_the_first_prompt_typed_here() {
+    let (_user, mut ws) = simple(&[]);
+    let known = |unbriefed: bool, status: &str, at: &str| {
+        let mut service = service(&[("a", "/mods/window-4")]);
+        let Data::Map(fields) = &mut service else {
+            panic!("a map");
+        };
+        let chat = Data::map([
+            ("id", "a".into()),
+            ("owner", SHELL.into()),
+            ("cwd", "/mods/window-4".into()),
+            ("status", "live".into()),
+            ("unbriefed", unbriefed.into()),
+            ("view", Data::map([("status", status.into())])),
+        ]);
+        fields.insert("chats".into(), Data::List(vec![chat]));
+        fields.insert("cwd".into(), at.into());
+        service
+    };
+    ws.set_host("chat", known(true, "working", "/old"));
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("4:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    let opened = Data::map([("reply", "open-past:a".into()), ("ok", true.into())]);
+    ws.send(SHELL, SHELL, opened);
+    ws.take_outbox();
+    let prompt = |ws: &mut Workspace| {
+        let send = Data::map([("msg", "send".into()), ("value", "go on".into())]);
+        ws.send(TALK, TALK, send);
+        let sent = ws.take_outbox().into_iter().map(|(.., msg)| msg);
+        let mut sent = sent.filter(|msg| msg.get("prompt").is_some());
+        sent.next().unwrap().get("context").cloned()
+    };
+    // Written once for an answer under way, and anew after it.
+    for (status, at, told) in [
+        ("working", "/old", "/old"),
+        ("working", "/mods", "/old"),
+        ("idle", "/mods", "/mods"),
+    ] {
+        ws.set_host("chat", known(true, status, at));
+        let Some(Data::String(brief)) = prompt(&mut ws) else {
+            panic!("no brief");
+        };
+        let file = format!("{told}/window-4/main.luau");
+        assert!(brief.contains(&file), "{status} {at}");
+    }
+    ws.set_host("chat", known(false, "idle", "/mods"));
+    assert_eq!(prompt(&mut ws), None);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

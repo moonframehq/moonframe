@@ -3,7 +3,7 @@
 
 use {
     super::{
-        Ask, Job, Wake, claude,
+        Ask, Job, Loaded, Wake, claude,
         db::{Db, Fault, Record, Result, time},
         pages::{self, Now, Place},
         past::Stands,
@@ -254,6 +254,26 @@ impl Worker {
                         self.host.wake();
                     }
                 }
+            },
+            Job::Load(chat) => {
+                let loaded = if self.deleted.contains(&chat) {
+                    Ok(false)
+                } else {
+                    // At once, or it could leave memory again as it comes.
+                    self.load(&chat, |state| {
+                        state.history.loaded.push((chat.clone(), Loaded::Here));
+                    })
+                };
+                let missed = match &loaded {
+                    Ok(true) => None,
+                    Ok(false) => Some(Loaded::Gone),
+                    Err(_) => Some(Loaded::Failed),
+                };
+                if let Some(missed) = missed {
+                    lock(&self.shared).history.loaded.push((chat, missed));
+                }
+                self.log(loaded.map(drop));
+                self.host.wake();
             },
             Job::Launch => {
                 let launched = self.launch(now);
@@ -584,12 +604,29 @@ impl Worker {
         Ok(Some(answer))
     }
 
-    /// Loads the chat `id` among the others, with what was said in it.
-    fn open(&self, id: &str, owner: &str, wake: bool) -> Result<bool> {
+    /// Loads the chat `id` for a window that shows it. False where there is
+    /// none.
+    pub(super) fn open(&self, id: &str, owner: &str, wake: bool) -> Result<bool> {
+        self.load(id, |state| {
+            state.show(id);
+            if wake {
+                state.history.wakes.push(Wake {
+                    owner: owner.to_owned(),
+                    chat: id.to_owned(),
+                });
+            }
+        })
+    }
+
+    /// Loads the chat `id` among the others, with what was said in it, and does
+    /// `then` before any may leave memory for it. False where there is none.
+    fn load(&self, id: &str, then: impl FnOnce(&mut crate::State)) -> Result<bool> {
         let found = self.db.one(
             "SELECT n, owner, agent, cwd, created, session, favorite, asleep,
-                coalesce(names.was, title), hosts.id, hosts.name, pinned.folder, names.name
+                coalesce(names.was, title), hosts.id, hosts.name, pinned.folder, names.name,
+                unbriefed.chat IS NOT NULL
              FROM chats LEFT JOIN hosts ON hosts.chat = n LEFT JOIN pinned ON pinned.chat = n
+                LEFT JOIN unbriefed ON unbriefed.chat = n
                 LEFT JOIN names ON names.chat = n
              WHERE chats.id = ?",
             [id],
@@ -609,6 +646,7 @@ impl Worker {
                 chat.created = time(row.get(4)?);
                 chat.session = row.get(5)?;
                 chat.favorite = row.get(6)?;
+                chat.unbriefed = row.get(13)?;
                 chat.phase = Phase::Ended(why.to_owned());
                 chat.past.title = row.get(8)?;
                 chat.past.name = row.get(12)?;
@@ -654,15 +692,9 @@ impl Worker {
         if !state.chats.iter().any(|loaded| loaded.id == id) {
             state.chats.insert(0, chat);
         }
-        state.show(id);
+        then(&mut state);
         let most = state.history.keep;
         keep::trim(&mut state, false, most);
-        if wake {
-            state.history.wakes.push(Wake {
-                owner: owner.to_owned(),
-                chat: id.to_owned(),
-            });
-        }
         state.unsaved = true;
         state.dirty = true;
         drop(state);

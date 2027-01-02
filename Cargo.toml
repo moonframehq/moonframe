@@ -25,6 +25,7 @@ members = [
   "crates/moonframe-audio",
   "crates/moonframe-boards",
   "crates/moonframe-calendars",
+  "crates/moonframe-channels",
   "crates/moonframe-chat",
   "crates/moonframe-chat-view",
   "crates/moonframe-connections",
@@ -223,6 +224,7 @@ moonframe-agent-skill = { path = "crates/moonframe-agent-skill" }
 moonframe-audio       = { path = "crates/moonframe-audio" }
 moonframe-boards      = { path = "crates/moonframe-boards" }
 moonframe-calendars   = { path = "crates/moonframe-calendars" }
+moonframe-channels    = { path = "crates/moonframe-channels" }
 moonframe-chat        = { path = "crates/moonframe-chat" }
 moonframe-chat-view   = { path = "crates/moonframe-chat-view" }
 moonframe-connections = { path = "crates/moonframe-connections" }

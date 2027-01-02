@@ -1,0 +1,16 @@
+# Talking with Simple's chats from a phone, through a Telegram bot the user
+# makes. The provider keeps the bot's token (in the Keychain) and hands what
+# the one paired account writes straight to the `chat` provider: no mod sees
+# it. A native provider: Rust built into the app (crates/moonframe-channels,
+# the `telegram` feature).
+capabilities = ["secrets"]
+interval     = 1.0
+kind         = "native"
+start        = "always"
+
+[settings]
+# Who connects it: Settings' page, which is `guarded`, so no agent can click
+# there or read the link that pairs.
+keepers = ["settings-connections"]
+# What the bot calls the app.
+title = "Simple"

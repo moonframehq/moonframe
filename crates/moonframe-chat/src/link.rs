@@ -303,6 +303,7 @@ pub(crate) fn session(
                 if rejected.is_some() {
                     state.pokes.rejected(id, command);
                 }
+                state.briefing_answered(id, command, rejected.is_none());
                 state.sharing.acknowledge(id, command, rejected.is_none());
                 if rejected.is_some()
                     && let Some(chat) = state.chat_mut(id)

@@ -140,7 +140,9 @@ mod asks;
 mod auto;
 mod bang;
 mod bar;
+mod briefing;
 mod caller;
+mod channel;
 mod commands;
 mod connection;
 mod copies;
@@ -250,6 +252,9 @@ pub(crate) struct Chat {
     /// Nothing was sent yet: its first prompt also brings the words the app
     /// has for every new chat (`mcp::offer_words`).
     pub(crate) fresh: bool,
+    /// Begun from a messaging service (see `channel`), and the app's own
+    /// brief is still to come, with the first prompt from a view.
+    pub(crate) unbriefed: bool,
     pub(crate) validation: Option<versions::repair::Run>,
     /// The settings `start` picked, encoded, for a session not opened yet.
     pub(crate) settings: Option<offers::Launch>,
@@ -298,6 +303,7 @@ impl Chat {
             phase: Phase::Starting,
             context: None,
             fresh: false,
+            unbriefed: false,
             validation: None,
             settings: None,
             given: Vec::new(),
@@ -379,6 +385,7 @@ pub(crate) struct State {
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
     pub(crate) pokes: poke::Pokes,
+    pub(crate) briefings: briefing::Briefings,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
     /// The styles the user picked for the parts of the window.
@@ -440,6 +447,7 @@ impl State {
         };
         self.finish_preference(id, false);
         self.pokes.rejected(&pending.chat, id);
+        self.briefing_answered(&pending.chat, id, false);
         let answer = json!({
             "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
         });
@@ -464,6 +472,9 @@ pub(crate) fn lock(shared: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
+    if channel::answered(to, answer) {
+        return;
+    }
     if let Ok(data) = moonframe_providers::from_json(answer) {
         host.send(to, data);
     }
@@ -489,6 +500,8 @@ pub struct Chats {
     models: models::Management,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
+    /// What messaging services ask of the chats (see `channel`).
+    channels: channel::Channels,
     state: Shared,
     starters: Mods,
     /// Mods that may only change what [`keep::SETTINGS`] names (`keepers`).
@@ -645,6 +658,7 @@ impl Native for Chats {
             self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store, computers);
         }
         self.look_for_agents(host);
+        self.channels = channel::Channels::from_settings(&settings, host);
         lock(&self.state).dirty = true;
         self.publish(host);
         Ok(())
@@ -662,6 +676,7 @@ impl Native for Chats {
         self.drive_autos();
         #[cfg(unix)]
         self.tick_scheduler(host);
+        self.tick_channels(host);
         self.tick_history(host);
         self.tick_setup(host);
         self.cool();
@@ -952,28 +967,6 @@ impl Chats {
         action: &'static str,
     ) -> Result<Option<Value>, String> {
         send_command(&mut lock(&self.state), from, id, command, (reply, action))
-    }
-
-    /// Passes one of [`setup`]'s messages about signing in on to a chat.
-    fn sign_in_to_chat(
-        &self,
-        from: &str,
-        action: &'static str,
-        message: &Value,
-    ) -> Result<Option<Value>, String> {
-        let id = commands::chat_of(action, message).unwrap_or_default();
-        let mut state = lock(&self.state);
-        let prompt = state.chat(id).and_then(|chat| chat.transcript.as_ref());
-        let asked = setup::commands(
-            action,
-            message,
-            prompt.and_then(|transcript| transcript.auth.as_ref()),
-        )?;
-        let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
-        for command in asked {
-            send_command(&mut state, from, id, command, (reply.clone(), action))?;
-        }
-        Ok(None)
     }
 }
 
