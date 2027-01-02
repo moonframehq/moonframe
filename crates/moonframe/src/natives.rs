@@ -17,6 +17,8 @@ use {
 // keep-sorted start
 mod data_sources;
 mod launcher_apps;
+#[cfg(all(unix, feature = "tailscale"))]
+mod tailscale;
 // keep-sorted end
 
 pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
@@ -60,6 +62,7 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
         ("msgvault", msgvault),
         ("notes", notes),
         ("past", past),
+        ("photo", photo),
         ("pi", pi),
         ("planner", planner),
         ("procs", procs),
@@ -69,6 +72,10 @@ pub(crate) fn natives(_windows: &crate::app::Windows) -> Natives {
         ("shared", shared),
         ("shell", shell),
         ("speech", speech),
+        #[cfg(all(unix, feature = "tailscale"))]
+        ("tailscale", tailscale::native),
+        #[cfg(not(all(unix, feature = "tailscale")))]
+        ("tailscale", || Box::new(LeftOut)),
         ("terminals", terminals),
         ("torrent", torrent),
         ("usage", usage),
@@ -209,6 +216,10 @@ pub(crate) fn kept_files(name: &str) -> Vec<std::path::PathBuf> {
     if name == "memories" {
         return moonframe_packages::space::database(&moonframe_memories::file()).into();
     }
+    #[cfg(feature = "photo")]
+    if name == "photo" {
+        return vec![photo_root(&crate::paths::state_dir())];
+    }
     let _ = name;
     Vec::new()
 }
@@ -330,6 +341,45 @@ fn media() -> Box<dyn Native> {
 #[cfg(feature = "notes")]
 fn notes() -> Box<dyn Native> {
     moonframe_notes::native()
+}
+
+#[cfg(feature = "photo")]
+fn photo_root(state: &std::path::Path) -> std::path::PathBuf {
+    state.join("photo")
+}
+
+#[cfg(all(test, feature = "photo"))]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn photo_storage_includes_imports_and_excludes_references() {
+    use moonframe_packages::space::used;
+    let temp = tempfile::tempdir().unwrap();
+    let root = photo_root(temp.path());
+    let imports = root.join("originals");
+    std::fs::create_dir_all(&imports).unwrap();
+    let before = used(&root);
+    std::fs::write(imports.join("a.png"), [1; 16384]).unwrap();
+    std::fs::write(root.join("backup.sqlite"), [2; 8192]).unwrap();
+    let after = used(&root);
+    assert!(after >= before + 24576);
+    std::fs::write(temp.path().join("outside.png"), [1; 16384]).unwrap();
+    assert_eq!(used(&root), after);
+    assert_eq!(kept_files("photo"), vec![photo_root(
+        &crate::paths::state_dir()
+    )]);
+}
+
+#[cfg(feature = "photo")]
+fn photo() -> Box<dyn Native> {
+    moonframe_photo::native(
+        crate::paths::images(),
+        photo_root(&crate::paths::state_dir()),
+    )
+}
+
+#[cfg(not(feature = "photo"))]
+fn photo() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "past")]
@@ -617,6 +667,7 @@ fn words() -> Box<dyn Native> {
         feature = "msgvault",
         feature = "notes",
         feature = "past",
+        feature = "photo",
         feature = "pi",
         feature = "planner",
         feature = "procs",
@@ -792,6 +843,7 @@ mod tests {
             "msgvault",
             "notes",
             "past",
+            "photo",
             "pi",
             "procs",
             "projects",

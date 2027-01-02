@@ -18,14 +18,14 @@ local quiet: any = quiet_chat {}
 -- `topics`: how the user began each chat, `{ chat, title }`, in their words.
 type Props = { found: any, topics: { any }? }
 
+-- What is under way: a chat starts, is there to be prompted, then answers.
+type Run = { step: "starting" } | { step: "started", chat: string } | { step: "prompted", chat: string }
+
 type State = {
 	-- Launches counted, and the last one an agent was asked in.
 	launch: number,
 	asked: number,
-	-- The chat asked, until it answers.
-	run: string?,
-	-- It started and was not prompted yet.
-	starting: boolean?,
+	run: Run?,
 }
 
 -- Where its chat works: under the user's folder, but not in `mods`, so its
@@ -139,9 +139,9 @@ local function outcome(app: any, id: string): any
 	return if #ideas > 0 then ideas else false
 end
 
--- Any left from a launch that quit before it heard which chat it started:
--- nothing else would end them. Only those done or failed, as another of the
--- app's windows may be asking one now.
+-- Any left by a version that did not start them `quiet`: nothing else would
+-- end them. Only those done or failed, as another of the app's windows may be
+-- asking one now.
 local function left(app: any): { string }
 	local ids: { string } = {}
 	for _, chat in (app.chat and app.chat.chats) or {} do
@@ -152,11 +152,29 @@ local function left(app: any): { string }
 	return ids
 end
 
+-- The run in a state as it was kept, which had `run` as the chat's id and
+-- `starting` until it was prompted.
+local function kept(previous: any): Run?
+	local run = previous.run
+	if type(run) ~= "string" then
+		return run
+	end
+	return if previous.starting then { step = "started", chat = run } else { step = "prompted", chat = run }
+end
+
+-- Ends the chat of `run`, once it is known which that is.
+local function close(run: Run?): { any }
+	if not run or run.step == "starting" then
+		return {}
+	end
+	return { { to = "provider:chat", msg = { close = run.chat } } }
+end
+
 return component {
 	title = "Simple Ideas",
 	category = "Simple",
 	icon = "sparkles",
-	description = "Asks an agent in the background, once a launch, for a few prompts that suit the user now, and hands them to the shell.",
+	description = "Asks an agent in the background, once a window, for a few prompts that suit the user now, and hands them to the shell.",
 	when = "Simple's shell only: it draws nothing.",
 	props = {
 		["found"] = "sent with `ideas`, a list of { label, prompt }, once the agent answered",
@@ -167,12 +185,11 @@ return component {
 	guarded = true,
 
 	init = function(previous: any, _: Props, restored: boolean)
-		local state: State = { launch = 0, asked = 0, run = nil }
+		local state: State = { launch = 0, asked = 0 }
 		if previous then
 			state.launch = previous.launch or 0
 			state.asked = previous.asked or 0
-			state.run = previous.run
-			state.starting = previous.starting
+			state.run = kept(previous)
 		end
 		-- A live reload goes on with the run under way.
 		if previous and not restored then
@@ -180,23 +197,22 @@ return component {
 		end
 		state.launch += 1
 		-- One from the last launch that never answered.
-		if state.run then
-			local run = state.run
-			state.run, state.starting = nil, nil
-			return state, { { to = "provider:chat", msg = { close = run } } }
-		end
-		return state
+		local run = state.run
+		state.run = nil
+		return state, close(run)
 	end,
 
-	-- Nothing would hear its answer, nor end it.
-	leave = function(state: State): { any }?
-		return if state.run then { { to = "provider:chat", msg = { close = state.run } } } else nil
+	-- No longer drawn in a window that stays, nothing would hear its answer.
+	-- With a window that closes, the provider ends it (`quiet`).
+	leave = function(state: State): { any }
+		return close(state.run)
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		if type(msg) ~= "table" then
 			return nil, nil
 		end
+		local run = state.run
 		if msg.ask and msg.ask == state.launch and state.asked < state.launch then
 			state.asked = state.launch
 			local sends: { any } = {}
@@ -204,26 +220,27 @@ return component {
 				table.insert(sends, { to = "provider:chat", msg = { close = id } })
 			end
 			if msg.plan then
+				state.run = { step = "starting" }
 				table.insert(sends, quiet.start(msg.plan, CWD, BRIEF, "ideas-start") :: any)
 			end
 			return state, sends
 		elseif msg.reply == "ideas-start" then
-			if not (msg.ok and msg.chat) then
-				return state, nil
-			end
-			state.run, state.starting = msg.chat, true
+			local started: Run? = if msg.ok and msg.chat then { step = "started", chat = msg.chat } else nil
+			state.run = started
 			return state, nil
-		elseif msg.prompt and msg.prompt == state.run and state.starting then
-			state.starting = nil
+		elseif not run or run.step == "starting" then
+			return nil, nil
+		elseif msg.prompt and msg.prompt == run.chat and run.step == "started" then
+			local prompted: Run = { step = "prompted", chat = run.chat }
+			state.run = prompted
 			local ask = string.gsub(ASK, "{(%a+)}", { count = tostring(IDEAS), chats = msg.chats } :: any)
-			return state, { { to = "provider:chat", msg = { prompt = ask, chat = state.run, id = "ideas-prompt" } } }
-		elseif msg.reply == "ideas-prompt" and not msg.ok and state.run then
+			return state, { { to = "provider:chat", msg = { prompt = ask, chat = run.chat, id = "ideas-prompt" } } }
+		elseif msg.reply == "ideas-prompt" and not msg.ok then
 			-- The prompt never reached it: it would wait idle for good.
-			local run = state.run
 			state.run = nil
-			return state, { { to = "provider:chat", msg = { close = run } } }
-		elseif msg.found and msg.found == state.run then
-			local sends: { any } = { { to = "provider:chat", msg = { close = state.run } } }
+			return state, close(run)
+		elseif msg.found and msg.found == run.chat then
+			local sends = close(run)
 			state.run = nil
 			if msg.ideas and props.found ~= nil then
 				local told = if type(props.found) == "table" then table.clone(props.found) else { msg = props.found }
@@ -249,16 +266,17 @@ return component {
 			end
 			return hidden
 		end
-		if not state.run then
+		local run = state.run
+		if not run or run.step == "starting" then
 			return hidden
 		end
-		if state.starting then
-			return simple_once { id = `prompt-{state.run}`, msg = { prompt = state.run, chats = chats_of(shared, props.topics or {}) } }
+		if run.step == "started" then
+			return simple_once { id = `prompt-{run.chat}`, msg = { prompt = run.chat, chats = chats_of(shared, props.topics or {}) } }
 		end
-		local result = outcome(shared, state.run)
+		local result = outcome(shared, run.chat)
 		if result == nil then
 			return hidden
 		end
-		return simple_once { id = `found-{state.run}`, msg = { found = state.run, ideas = result or nil } }
+		return simple_once { id = `found-{run.chat}`, msg = { found = run.chat, ideas = result or nil } }
 	end,
 }

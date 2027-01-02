@@ -4,7 +4,10 @@
 //! they are read. One that starts again to get tools (see `remote::tools`)
 //! takes nothing until then.
 use {
-    super::{Chat, Chats, State, lock},
+    super::{
+        Chat, Chats, State, lock,
+        models::pin::{self, Route},
+    },
     herdr_chat_protocol::Command,
 };
 
@@ -15,9 +18,9 @@ pub(super) const MAX_HELD: usize = 8;
 /// program to be started again.
 pub(super) fn waits(state: &State, id: &str, command: &Command) -> bool {
     let turns = matches!(command, Command::Prompt { .. } | Command::SendNow { .. });
-    state
-        .chat(id)
-        .is_some_and(|chat| chat.restarts() || (turns && state.versions.waits(chat)))
+    state.chat(id).is_some_and(|chat| {
+        chat.restarts() || (turns && (chat.pinned() || state.versions.waits(chat)))
+    })
 }
 
 impl Chat {
@@ -44,15 +47,36 @@ impl Chat {
 
 impl Chats {
     /// Sends what was held for a window that is kept now.
-    pub(super) fn send_held(&self) {
+    pub(super) fn send_held(&self, host: &moonframe_providers::Handle) {
+        let mut refused = Vec::new();
         let mut state = lock(&self.state);
         let suggests = state.suggests;
         let State {
             chats, versions, ..
         } = &mut *state;
-        for chat in chats.iter_mut().filter(|chat| !chat.held.is_empty()) {
-            if chat.restarts() || versions.waits(chat) {
+        for chat in chats.iter_mut().filter(|chat| {
+            !chat.held.is_empty() || (chat.pinned() && chat.uploading().next().is_some())
+        }) {
+            if chat.restarts() || versions.waits(chat) || chat.writer.is_none() {
                 continue;
+            }
+            match chat.startup_route() {
+                Route::Starting => continue,
+                Route::Changed => {
+                    chat.reject_start(&mut refused);
+                    continue;
+                },
+                Route::Ready => {},
+            }
+            // Keep the pin during file transfer. A reconnect or options
+            // change must be checked again before writing the actual prompt.
+            if chat.pinned()
+                && chat
+                    .held
+                    .iter()
+                    .any(|(_, cmd)| matches!(cmd, Command::Prompt { .. }))
+            {
+                chat.settings = None;
             }
             let Some(writer) = chat.writer.as_mut() else {
                 continue;
@@ -63,6 +87,9 @@ impl Chats {
                     break;
                 }
             }
+        }
+        for id in refused {
+            state.refuse(host, id, pin::CHANGED);
         }
     }
 }
@@ -101,10 +128,10 @@ mod tests {
         send(typed("Make it a calendar".to_owned(), Vec::new()), "prompt");
         // Nor does what follows it overtake it.
         send(Command::Cancel, "cancel");
-        chats.send_held();
+        chats.send_held(&host);
         assert_eq!(held(), 2);
         crate::versions::watch(&chats.state, &host);
-        chats.send_held();
+        chats.send_held(&host);
         assert_eq!(held(), 0);
         assert!(matches!(taken(), Command::Prompt { text, .. } if text == "Make it a calendar"));
         assert!(matches!(taken(), Command::Cancel));

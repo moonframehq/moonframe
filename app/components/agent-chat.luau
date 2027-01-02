@@ -36,7 +36,7 @@ type Props = {
 	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
-	setup: { card: any, waits: string?, later: boolean? }?,
+	setup: { card: any, waits: string?, agent: string?, chat: string?, later: boolean? }?,
 	empty: any,
 	above: { any }?,
 	tools: any,
@@ -65,7 +65,8 @@ type State = {
 	files: { string },
 	sent: { string },
 	-- A prompt waiting for the chat `start` makes.
-	waiting: { prompt: string, files: { string }, typed: boolean? }?,
+	waiting: { prompt: string, files: { string }, typed: boolean?, agent: string? }?,
+	deliveries: { any }?,
 	folds: { [string]: boolean },
 	copied: string?, -- the message copied last, by key
 	output: any,
@@ -200,7 +201,9 @@ end
 -- The agent a new chat starts; empty for the provider's default, or, on
 -- another computer, for one that is there.
 local function new_agent(props: Props, state: State): string
-	return state.agent or (if host_of(props, state) then nil else props.agent) or ""
+	local host = host_of(props, state)
+	local destination = chat_picks.destination(props, host)
+	return state.agent or (if host then destination and destination.agent else props.agent) or ""
 end
 
 -- What was picked for a new chat with it, to change.
@@ -235,9 +238,11 @@ local function chat_warm_id(props: Props, state: State): string
 	return `warm-{chat_picks.stamp(start.settings, new_agent(props, state), start.mode or "", tostring(start.auto_accept == true), tostring(state.draft ~= ""))}`
 end
 
--- What stands in a new chat's way here, which another computer is not in.
+-- Setup for the local composer, scoped to the same chat or new draft.
 local function setup_of(props: Props, state: State): any
-	return if chat_id(props, state) == nil and host_of(props, state) == nil then props.setup else nil
+	local setup = props.setup
+	if not setup or setup.chat ~= chat_id(props, state) or host_of(props, state) then return nil end
+	return if not setup.agent or setup.agent == new_agent(props, state) then setup else nil
 end
 
 -- Whether it is still being found which agent a new chat starts.
@@ -248,6 +253,7 @@ end
 -- Sends the draft: to the chat, or a new chat first. `typed` is what the
 -- user wrote and sent, which alone may run as a `!` command.
 local function send_prompt(props: Props, state: State, text: string, typed: boolean?): { any }
+	if state.waiting and state.waiting.agent == "moltis" then return {} end
 	local card = setup_of(props, state)
 	state.unsent = card ~= nil and card.waits ~= nil
 	if state.unsent then
@@ -276,21 +282,17 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	local id = chat_id(props, state)
 	if id then
 		table.insert(sends, tell(props, { focus = id }))
-		table.insert(sends, tell(props, {
-			prompt = prompt,
-			typed = typed,
-			chat = id,
-			files = if #files > 0 then files else nil,
-			context = props.context,
-			id = "agent-chat",
-		}))
+		local draft = { prompt = prompt, files = files, typed = typed }
+		table.insert(sends, tell(props, chat_picks.prompt(state, props, id, props.chat and props.agent or state.agent or props.agent, draft)))
 	else
-		state.waiting = { prompt = prompt, files = files, typed = typed }
+		local agent = new_agent(props, state)
+		state.waiting = { prompt = prompt, files = files, typed = typed, agent = agent }
+		chat_picks.bind(state, props, agent, prompt)
 		local start = start_of(props, state)
 		for key, value in props.start or {} do
-			start[key] = value
+			if key ~= "draft_model" and key ~= "draft_hosts" then start[key] = value end
 		end
-		start.start = new_agent(props, state)
+		start.start = agent
 		start.context = if start.host then props.remote_brief or props.brief
 			elseif props.recipes then (use "chat-recipes" { brief = props.brief, prompt = prompt } :: any) else props.brief
 		start.id = "agent-chat-start"
@@ -394,8 +396,8 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	local machine = if chat then nil else machine_of(props, state, service)
 	local source = machine or service or {}
 	local choices, offers = source.agents or {}, source.controls or {}
-	if machine and state.agent == nil and #choices > 0 and not table.find(choices, agent) then
-		agent = choices[1]
+	if machine and state.agent == nil and #choices > 0 then
+		agent = chat_picks.remote_agent(choices, props.agent or agent)
 	end
 	local show = chat == nil and (#choices > 1 or (#choices == 1 and (compact or machine or choices[1] ~= agent)))
 	local agents, selected, agent_name, agent_event = chat_picks.agents(agent, if show then choices else nil, offers, view)
@@ -429,7 +431,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	}
 	local picker = #agents > 0 and dropdown {
 		icon = agent_icon(selected),
-		value = agent_name or selected,
+		value = chat_picks.agent_label(selected, agent_name),
 		selected = selected,
 		options = agents,
 		open = state.open == "agent",
@@ -462,7 +464,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings, state.undecided and ui.text { "Finding your agent…", size = "small", tone = "muted" } or false }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil, note = asks,
+			settings = { on or false, picker or false, if not chat and setup_of(props, state) and #choices == 0 then chat_connect { setup = props.setup, open = state.unsent or state.connecting } else settings, state.undecided and ui.text { "Finding your agent…", size = "small", tone = "muted" } or false }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil, note = asks,
 			voice = props.voice,
 			typed = string.match(state.draft, "%S") ~= nil or #state.files > 0,
 			working = working,
@@ -531,7 +533,7 @@ return component {
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
-		["setup"] = "{ card, waits?, later? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays; with `later`, the card waits until a prompt was held back so, or its button under the field is pressed",
+		["setup"] = "{ card, waits?, agent?, chat?, later? }: an element scoped to the agent and chat in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays; with `later`, the card waits until a prompt was held back so, or its button under the field is pressed",
 		["empty"] = "an element in place of the empty chat's title and suggestions, such as a welcome",
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
 		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there",
@@ -585,10 +587,9 @@ end
 			state.open, state.saving, state.connecting = "", nil, nil
 			chat_held.restored(state)
 			-- The app quit before the chat started: its prompt is a draft again.
-			if state.waiting then
-				state.borrowed = not state.waiting.typed or nil
-				state.draft, state.files, state.waiting = state.waiting.prompt, state.waiting.files, nil
-			end
+			chat_picks.restore(state)
+			for _, item in state.deliveries or {} do item.review = true end
+			if not state.agent and state.picks and state.picks.moltis and chat_draft.composing(state) then state.agent = "moltis" end
 		end
 		local id = props.chat or state.chat
 		if id and not props.view then
@@ -751,6 +752,7 @@ end
 			end
 			if not id and setting then
 				chat_picks.pick(picks_of(props, state), send, setting, choice)
+				if setting == "model" then state.error = nil end
 			end
 			state.open = ""
 		elseif type(msg) == "table" and msg.toggle_setting then
@@ -807,22 +809,25 @@ end
 				local waiting = state.waiting
 				state.waiting = nil
 				if waiting then
-					table.insert(sends, tell(props, {
-						prompt = waiting.prompt,
-						typed = waiting.typed,
-						chat = msg.chat,
-						files = if #waiting.files > 0 then waiting.files else nil,
-						context = props.context,
-						id = "agent-chat",
-					}))
+					table.insert(sends, tell(props, chat_picks.prompt(state, props, msg.chat, waiting.agent, waiting)))
 				end
 			else
+				if state.waiting and state.waiting.agent == "moltis" then chat_picks.restore(state) end
 				state.error, state.waiting = msg.error or "The chat could not start", nil
 			end
+		elseif type(msg) == "table" and (msg.recover or msg.dismiss_draft) then
+			chat_picks.review(state, id, msg)
+		elseif type(msg) == "table" and chat_picks.receipt(state, msg) then
+			-- A prompt has its own receipt, separate from all other commands.
 		elseif type(msg) == "table" and msg.reply == "agent-chat" then
 			state.error = if msg.ok then nil else msg.error
 		else
 			return nil
+		end
+		-- Files and suggestions can start a draft without a text edit, even
+		-- after choosing an agent. A pending start still owns its model.
+		if not id and not state.waiting then
+			chat_picks.bind(state, props, new_agent(props, state), state.draft)
 		end
 		hold(props, state, sends)
 		if props.room ~= nil and fitted and chat_draft.needs_room(state) then
@@ -917,6 +922,7 @@ end
 				end
 				local waiting = chat_waiting {
 					view = view,
+					agent = chat.agent,
 					chat = chat_id(props, state),
 					plan_open = state.folds["plan"] == true,
 					plan_toggle = { fold = "plan" },
@@ -945,6 +951,8 @@ end
 		if machine and machine.error then
 			table.insert(bottom, ui.text { machine.error, size = "small", class = "agent-chat-error", wrap = true })
 		end
+		local review = chat_picks.review(state, id)
+		if review then table.insert(bottom, review) end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
 		end
@@ -959,7 +967,7 @@ end
 		table.insert(bottom, connect_card { asks = props.asks ~= false and app and app.connections and app.connections.asks })
 		table.insert(bottom, composer(props, state, view, chat, service))
 		-- Once the agents are known, as what they offer is part of a start.
-		local ahead = props.warm and host_of(props, state) == nil and chat_id(props, state) == nil and state.waiting == nil and service and #(service.agents or {}) > 0
+		local ahead = props.warm and not blocked and host_of(props, state) == nil and chat_id(props, state) == nil and state.waiting == nil and service and #(service.agents or {}) > 0
 		return ui.column {
 			class = "agent-chat",
 			grow = true,

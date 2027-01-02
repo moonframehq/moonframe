@@ -235,7 +235,10 @@ fn an_unavailable_agent_can_be_removed() {
     let (_dir, mut ws) = page();
     let scope = Data::map([
         ("kind", "agents".into()),
-        ("agents", Data::List(vec!["codex".into(), "retired".into()])),
+        (
+            "agents",
+            Data::List(vec!["codex".into(), "moltis".into(), "retired".into()]),
+        ),
     ]);
     let var = Data::map([
         ("name", "TOKEN".into()),
@@ -247,11 +250,15 @@ fn an_unavailable_agent_can_be_removed() {
     ws.set_host("env", Data::map([("vars", Data::List(vec![var]))]));
     tell(&mut ws, Data::map([("edit", Data::Integer(4))]));
     assert!(lines(&ws).contains("retired (unavailable)"));
+    assert!(lines(&ws).contains("Lumen (unavailable)"));
     pick(&mut ws, "retired (unavailable)");
     tell(&mut ws, "save".into());
     let sent = asked(&mut ws);
     let scope = sent[0].get("save").unwrap().get("scope").unwrap();
-    assert_eq!(scope.get("agents"), Some(&Data::List(vec!["codex".into()])));
+    assert_eq!(
+        scope.get("agents"),
+        Some(&Data::List(vec!["codex".into(), "moltis".into()]))
+    );
 }
 
 #[test]
@@ -297,7 +304,7 @@ fn a_row_says_who_gets_it_and_never_which_folder() {
         Data::map([("kind", "folder".into()), ("folder", "/work/acme".into())]),
         Data::map([
             ("kind", "agents".into()),
-            ("agents", Data::List(vec!["codex".into()])),
+            ("agents", Data::List(vec!["codex".into(), "moltis".into()])),
         ]),
     ];
     let vars = scopes.into_iter().enumerate().map(|(id, scope)| {
@@ -315,7 +322,7 @@ fn a_row_says_who_gets_it_and_never_which_folder() {
     for name in [
         "Edit VAR_0. Given everywhere",
         "Edit VAR_1. Given in one folder",
-        "Edit VAR_2. Given only to codex",
+        "Edit VAR_2. Given only to codex, Lumen",
     ] {
         assert!(names.contains(&name), "{name}: {names:?}");
     }

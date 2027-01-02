@@ -388,9 +388,9 @@ def plan(files=None, *, nightly=False, release=False):
                 packages.update(PACKAGE)
                 package(PRODUCTS)
         elif path.startswith("scripts/release/"):
-            if base in {"apps.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh", "stamp-version.py",
-                        "update-homebrew.sh"}:
-                flags.add("planner")  # scripts/ci/test_release.py runs them.
+            if base in {"apps.py", "check_moltis.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh",
+                        "stamp-version.py", "update-homebrew.sh"}:
+                flags.add("planner")  # Release tests under scripts/ci run them.
             if base == "version.sh":
                 package(PRODUCTS)
             if "dmg" in base:

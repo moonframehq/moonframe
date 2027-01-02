@@ -3,6 +3,7 @@
 // keep-sorted start
 mod kept;
 mod said;
+mod visibility;
 // keep-sorted end
 
 use {

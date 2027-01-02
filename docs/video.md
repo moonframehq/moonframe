@@ -300,3 +300,11 @@ NOTARY_PROFILE=nova scripts/sign-app.sh target/bundle/Nova.app \
 `sign-app.sh` signs every binary inside first, then the app, with the hardened
 runtime. A Python that loads unsigned native modules may need
 `com.apple.security.cs.disable-library-validation` in your entitlements.
+
+## Still frames
+
+For a completed, immutable ring pass `still = true` to `ui.video` or
+`video-viewer`. Publish the frame before mounting it, keep the writer alive
+and replace `source` with a fresh ring name when pixels change. The reader
+sleeps until a view, probe, geometry or source change. There is no periodic
+stats message in this mode. Live producers should keep the default.

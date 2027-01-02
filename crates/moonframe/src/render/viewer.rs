@@ -106,13 +106,13 @@ pub(super) fn draw<'w>(
     let Some(shown) = shown else {
         // Not laid out yet, or not a picture: fitted, as a plain image.
         let element = element.child(
-            img(path.to_owned())
+            super::images::picture(path.to_owned())
                 .object_fit(ObjectFit::Contain)
                 .size_full(),
         );
         return with_extras(element, &image.extras, painter, place, cx).into_any_element();
     };
-    let picture = img(path.to_owned())
+    let picture = super::images::picture(path.to_owned())
         .object_fit(ObjectFit::Fill)
         .absolute()
         .left(shown.origin.x)

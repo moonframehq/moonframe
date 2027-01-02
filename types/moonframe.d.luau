@@ -3749,6 +3749,7 @@ export type VideoProps = {
 	style: Style?,
 	state: string?,
 	source: string,
+	still: boolean?,
 	id: string?,
 	-- Device pixels per picture pixel, 1 being 100 %; nil fits it.
 	zoom: number?,
@@ -6523,7 +6524,7 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
-	read setup: { read card: any, read waits: string?, read later: boolean? }?,
+	read setup: { read card: any, read waits: string?, read agent: string?, read chat: string?, read later: boolean? }?,
 	read empty: any,
 	read above: { any }?,
 	read tools: any,
@@ -7115,6 +7116,7 @@ type UseChatToolsProps = {
 type UseChatToolsState = any
 type UseChatWaitingProps = {
 	read view: any,
+	read agent: string?,
 	read chat: string?,
 	read plan_open: boolean?,
 	read plan_toggle: any,
@@ -10163,6 +10165,7 @@ type UseVerticalBarProps = {
 }
 type UseVideoViewerProps = {
 	read source: string,
+	read still: boolean?,
 	read zoom: number?,
 	read center: { number }?,
 	read change: any,

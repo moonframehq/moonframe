@@ -55,7 +55,7 @@ impl DefaultAgent {
 
     pub(crate) fn record(&self) -> Option<&'static str> {
         match self {
-            Self::Recent(Recent::Kept(agent)) => Some(agent.name()),
+            Self::Recent(Recent::Kept(agent)) => Some(agent.wire_name()),
             Self::Recent(Recent::Unknown | Recent::Used(_)) | Self::Named(_) => None,
         }
     }
@@ -64,7 +64,7 @@ impl DefaultAgent {
     pub(crate) fn name(&self) -> &str {
         match self {
             Self::Named(name) => name,
-            Self::Recent(Recent::Kept(agent)) => agent.name(),
+            Self::Recent(Recent::Kept(agent)) => agent.wire_name(),
             Self::Recent(Recent::Unknown | Recent::Used(_)) => FALLBACK,
         }
     }
@@ -114,7 +114,7 @@ impl State {
         };
         let kept = used
             .iter()
-            .find(|agent| installed.iter().any(|one| one == agent.name()));
+            .find(|agent| installed.iter().any(|one| one == agent.wire_name()));
         let Some(&agent) = kept.filter(|_| first_run) else {
             return false;
         };
@@ -135,7 +135,7 @@ impl State {
             // Gone since: as if it had not been found.
             DefaultAgent::Recent(Recent::Kept(agent))
                 if !self.agents.is_empty()
-                    && !self.agents.iter().any(|one| one == agent.name()) =>
+                    && !self.agents.iter().any(|one| one == agent.wire_name()) =>
             {
                 FALLBACK
             },

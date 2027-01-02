@@ -337,6 +337,31 @@ fn report_issue() -> BenchResult {
 }
 
 fn main() -> BenchResult {
+    for open in [false, true] {
+        let toggle = [("tailscale", json!("toggle"))];
+        publications(
+            if open {
+                "Tailscale, menu open"
+            } else {
+                "Tailscale, icon only"
+            },
+            true,
+            "tailscale",
+            "tailscale",
+            if open {
+                &toggle
+            } else {
+                &[]
+            },
+            |i| {
+                if i % 2 == 0 {
+                    json!({"state": "Running", "ip": "100.64.0.1"})
+                } else {
+                    json!({"state": "Stopped"})
+                }
+            },
+        )?;
+    }
     worktrees()?;
     strokes()?;
     report_issue()?;
