@@ -22,9 +22,12 @@ use {
 #[cfg(unix)]
 use crate::mcp;
 
+// keep-sorted start
 mod connected;
 mod github;
+mod gitlab;
 mod linear;
+// keep-sorted end
 
 const TOKEN: &str = "fmu1-a-real-token";
 

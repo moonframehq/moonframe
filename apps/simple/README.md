@@ -620,10 +620,11 @@ and persistence. A restored filter or selection counts as persistence.
 
 ## Accounts
 
-Settings, under Connections, signs in to services, for now Fastmail (an API
-token), GitHub (a classic token with `repo` and `read:org`), Linear (a personal
-key) and Anthropic (an API key). A chat can then show your inbox or your pull
-requests, or a window can ask Claude. The
+Settings → Connections lets you sign in to Fastmail (an API token), GitHub
+(a classic token with `repo` and `read:org`), GitLab.com (a personal access
+token with `read_api`), Linear (a personal key) and Anthropic (an API key).
+A chat can then show your inbox or your pull requests, or a window can ask
+Claude. The
 [Linear plugin](../../examples/plugins/linear) shows your issues as a list or a
 board in the activity bar; you allow it once, and what you click in it is then
 changed without another question. Any chat that changes Linear still asks.
@@ -632,7 +633,14 @@ changed without another question. Any chat that changes Linear still asks.
   build of your own, a private file) and makes the
   requests itself, only to that service's own addresses
   (`crates/moonframe-accounts`). Agents and windows never see a token.
-- What it reads from GitHub's REST API is kept in `~/.cache/moonframe/http`,
+- To connect GitLab.com, choose **Add → GitLab → Make a token**. Select only
+  [`read_api`](https://docs.gitlab.com/user/profile/personal_access_tokens/)
+  and paste the token into Settings. Try “Which GitLab merge requests need my
+  review?” or “Show the latest failed pipelines for my GitLab project.”
+  Chats and windows can read your profile, project list, issues, merge requests,
+  comments and pipelines, including private work. They cannot change GitLab.
+  Self-managed instances are unsupported here.
+- REST reads from GitHub and GitLab can be kept in `~/.cache/moonframe/http`,
   in files only you can open (they are not encrypted), so a window can show
   the last answer at once. GitHub is still asked each time, and sends an
   answer again only when it changed, which costs none of its hourly limit
