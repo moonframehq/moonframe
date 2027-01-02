@@ -217,6 +217,9 @@ pub(crate) struct Wiring {
     pub(crate) scrolled: Option<Data>,
     pub(crate) multiline: bool,
     pub(crate) disabled: bool,
+    /// A recording leaves out what is typed.
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    pub(crate) unrecorded: bool,
     /// Tab walks its `[…]` placeholders.
     pub(crate) placeholders: bool,
     /// The browser it is the address bar of.
@@ -240,6 +243,8 @@ impl Wiring {
             scrolled: input.scrolled.clone(),
             multiline: input.multiline,
             disabled: input.disabled,
+            #[cfg(all(feature = "replay", target_os = "macos"))]
+            unrecorded: input.secret || input.private,
             placeholders: input.placeholders,
             browser: input.browser.clone(),
         }
@@ -502,6 +507,34 @@ impl Inputs {
         field.map(|field| field.editor.clone())
     }
 
+    /// What the fields of `window` hold that a recording may keep, whether
+    /// drawn now or not: each one's key, whose it is, and its words.
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    pub(crate) fn recordable(&self, window: WindowId, cx: &App) -> Vec<(String, String, String)> {
+        let registry = self.0.borrow();
+        let fields = registry.fields.iter().filter(|(_, field)| {
+            !field.wiring.unrecorded && (field.window == window || field.seen.contains_key(&window))
+        });
+        fields
+            .map(|(key, field)| {
+                let words = field.editor.value(cx).to_string();
+                (key.clone(), field.wiring.owner.clone(), words)
+            })
+            .collect()
+    }
+
+    /// Puts `text` in the field at `key`, as a replay does. False without one.
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    pub(crate) fn replay(&self, key: &str, text: &str, window: &mut Window, cx: &mut App) -> bool {
+        let Some(editor) = self.editor(Some(key), window, cx) else {
+            return false;
+        };
+        if editor.value(cx).as_ref() != text {
+            editor.set_value(text, window, cx);
+        }
+        true
+    }
+
     /// Carries out `app:edit` from the mod `owner` on its field `edit.field`:
     /// replaces the spliced text as one undoable edit, selects what the
     /// edit leaves selected, and keeps the keyboard there. The field sends
@@ -711,6 +744,10 @@ impl MoonframeApp {
         let mut caret = None;
         let msg = match event {
             InputEvent::Change => {
+                #[cfg(all(feature = "replay", target_os = "macos"))]
+                if !wiring.unrecorded && self.workspace.is_kept(&wiring.owner) {
+                    crate::replay::field(window, key, &value);
+                }
                 caret = self
                     .inputs
                     .editor(Some(key), window, cx)

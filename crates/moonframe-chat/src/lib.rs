@@ -171,6 +171,8 @@ mod quiet;
 mod recent;
 mod recording;
 mod remote;
+#[cfg(feature = "replay")]
+mod replay;
 mod room;
 #[cfg(unix)]
 mod scheduler;
@@ -183,12 +185,16 @@ mod subagents;
 mod versions;
 mod wake;
 mod warm;
+mod whereabouts;
 mod words;
 // keep-sorted end
 
+#[cfg(feature = "replay")]
+pub use replay::{Message, said_in, said_line, said_opening};
 pub use {
     copies::{Fill, set_copy_fill},
     jobs::jobs,
+    whereabouts::{history_of, store_of},
 };
 use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},
@@ -586,14 +592,7 @@ impl Native for Chats {
             Ok(fixture) => self.fixture = fixture,
             Err(error) => self.fixture_error = Some(error),
         }
-        let state = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home.map(|home| home.join(".local/state")));
-        let profile = moonframe_providers::profile().unwrap_or("default");
-        self.store = match settings.get("store").and_then(Value::as_str) {
-            Some(store) => Some(PathBuf::from(store)),
-            None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
-        };
+        self.store = store_of(&settings, moonframe_providers::profile());
         let saved = self.saved()?;
         lock(&self.state).default_agent =
             recent::DefaultAgent::restore(&settings["agent"], &saved["recent_agent"]);

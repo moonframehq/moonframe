@@ -91,11 +91,11 @@ pub use {
         ICON_TYPES, Launcher, LauncherAsk, LauncherIcon, LauncherRequest, MAX_BRIEF, MAX_DROPPED,
         MAX_LAUNCHER_NAME, MAX_SELECTION, MAX_SOURCE, MAX_SUGGESTED, MAX_SUGGESTED_LINES, MAX_ZOOM,
         MIN_ZOOM, Notification, NowPlaying, PageAct, PageKey, PageRequest, PaneWindow, Paper, Pdf,
-        PdfSource, Pick, PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request,
-        Room, SETTINGS_CONNECTIONS, SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share,
-        Sound, Splice, StatusEntry, StatusIcon, StatusItem, StatusLook, Suggestion, TextOf,
-        TextRequest, ToolAnswer, TryVariant, Update, WindowRequest, WindowRestoreRequest,
-        WindowStateRequest, launcher_color, public_address,
+        PdfSource, Pick, PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Record,
+        Request, Room, SETTINGS_CONNECTIONS, SOUND_TYPES, ScratchWindow, Selected,
+        SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon, StatusItem, StatusLook,
+        Suggestion, TextOf, TextRequest, ToolAnswer, TryVariant, Update, WindowRequest,
+        WindowRestoreRequest, WindowStateRequest, launcher_color, public_address,
     },
     roots::{AppLayer, Grants, Replaces, Roots, mod_name},
     schema::{
@@ -123,7 +123,8 @@ pub use {
         EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView, PROVIDER, PageAccess,
         PreparedCatalogue, PreparedShell, ReadAhead, ReplayJob, ReplayResult, ReplayedEdit, SHELL,
         ShellLoader, ShellReload, Slot, TOPIC, TabsJob, ViewCause, ViewContext, ViewDiagnostics,
-        ViewSample, ViewWork, WaitingTabs, Workspace, agent_mod, causal, personal,
+        ViewSample, ViewWork, WaitingTabs, Witness, Witnessed, WitnessedLook, Workspace, agent_mod,
+        causal, personal,
     },
 };
 

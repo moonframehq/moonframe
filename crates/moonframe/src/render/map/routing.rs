@@ -67,7 +67,7 @@ impl Ask {
 }
 
 /// A route's way along streets.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(super) struct Way {
     /// `[lat, lon]` corners in order.
     pub(super) points: Vec<[f64; 2]>,
@@ -86,6 +86,9 @@ pub(super) enum Routed {
 #[derive(Default)]
 struct Shared {
     routes: HashMap<Ask, Routed>,
+    /// Those drawn since a recording of the window began, which it keeps.
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    seen: std::collections::HashSet<Ask>,
     queue: VecDeque<Ask>,
     started: bool,
 }
@@ -103,7 +106,17 @@ fn shared() -> std::sync::MutexGuard<'static, Shared> {
 /// The way for `ask` if it is known, asking for it (in the background)
 /// when it is not.
 pub(super) fn way(ask: &Ask) -> Routed {
+    if super::offline::check().is_err() {
+        return match super::offline::way(&ask.url()) {
+            Some(way) => Routed::Found(way),
+            None => Routed::Failed(Instant::now()),
+        };
+    }
     let mut shared = shared();
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    if !shared.seen.contains(ask) {
+        shared.seen.insert(ask.clone());
+    }
     match shared.routes.get(ask) {
         Some(Routed::Failed(at)) if at.elapsed() >= RETRY => {},
         Some(known) => return known.clone(),
@@ -130,6 +143,25 @@ pub(super) fn way(ask: &Ask) -> Routed {
     }
     SHARED.1.notify_one();
     Routed::Waiting
+}
+
+/// Forgets which routes were drawn: a recording begins.
+#[cfg(all(feature = "replay", target_os = "macos"))]
+pub(super) fn see_anew() {
+    shared().seen.clear();
+}
+
+/// The ways found of the routes drawn since, by what they were asked with.
+#[cfg(all(feature = "replay", target_os = "macos"))]
+pub(super) fn seen() -> HashMap<String, Arc<Way>> {
+    let shared = shared();
+    let found = shared.seen.iter().filter_map(|ask| {
+        let Some(Routed::Found(way)) = shared.routes.get(ask) else {
+            return None;
+        };
+        Some((ask.url(), way.clone()))
+    });
+    found.collect()
 }
 
 fn work() {
@@ -170,6 +202,7 @@ fn work() {
 }
 
 fn fetch(agent: &ureq::Agent, ask: &Ask) -> Result<Way, String> {
+    super::offline::check()?;
     let mut response = agent
         .get(&ask.url())
         .call()
